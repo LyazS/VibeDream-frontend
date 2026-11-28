@@ -16,6 +16,23 @@ export type {
   AudioMediaConfig,
 } from './model/timelineItem'
 
+export type {
+  AudioChunk,
+  AudioChunkCallback,
+  ClipCapabilities,
+  ExactReadOptions,
+  PrepareOptions,
+  PreviewAudioRequestOptions,
+  PreviewRequestOptions,
+  TimelineClipRuntime,
+  VisualFrame,
+  IteratedVisualFrame,
+} from './runtime/TimelineClipRuntime'
+
+export { createTimelineClipRuntime } from './runtime/createTimelineClipRuntime'
+export { MediaBunnyTimelineClipRuntime } from './runtime/MediaBunnyTimelineClipRuntime'
+export { StaticTimelineClipRuntime } from './runtime/StaticTimelineClipRuntime'
+
 export type { KeyframeButtonState, KeyframeUIState } from './model/keyframeUi'
 
 export * as TimelineItemModel from './model/timelineItem'
@@ -25,10 +42,7 @@ export * as TimelineItemRuntimeFactory from './runtime/factory'
 export * as TimelineItemUiStatus from './ui/statusDisplay'
 
 export { TimelineItemFactory } from './runtime/factory'
-export {
-  TimelineStatusDisplayUtils,
-  createStatusDisplayComputeds,
-} from './ui/statusDisplay'
+export { TimelineStatusDisplayUtils, createStatusDisplayComputeds } from './ui/statusDisplay'
 export type { StatusDisplayInfo } from './ui/statusDisplay'
 export { TimelineItemQueries } from './queries'
 

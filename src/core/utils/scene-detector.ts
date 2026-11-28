@@ -173,7 +173,7 @@ function calculateHistogramDiff(hist1: Float32Array, hist2: Float32Array): numbe
 /**
  * 检测时间轴项目中的场景分割点
  *
- * @param itemData 时间轴项目数据（包含 timeRange 和 runtime.bunnyClip）
+ * @param itemData 时间轴项目数据（包含 timeRange 和 clipRuntime）
  * @param config 可选配置
  * @returns 分割点帧索引数组（相对于timeRange.timelineStart）
  *
@@ -192,13 +192,12 @@ export async function detectScene(
   itemData: UnifiedTimelineItemData,
   config: SceneDetectorConfig = {},
 ): Promise<bigint[]> {
-  const bunnyClip = itemData.runtime.bunnyClip
-  if (!bunnyClip) {
-    throw new Error('BunnyClip不存在')
+  const clipRuntime = itemData.runtime.clipRuntime
+  if (!clipRuntime?.capabilities.visual) {
+    throw new Error('视觉运行时不存在')
   }
 
-  // 复制一份 bunnyClip 用于场景检测，避免影响原始实例
-  const clonedBunnyClip = bunnyClip.clone()
+  const clonedClipRuntime = clipRuntime.clone()
 
   const threshold = config.threshold ?? 0.3
   const maxSize = config.maxSize ?? 600
@@ -234,8 +233,8 @@ export async function detectScene(
       const currentFrameN = startFrame + frameOffset
 
       // 获取当前帧
-      const result = await clonedBunnyClip.tickN(currentFrameN, false, true)
-      const videoSample = result.video
+      const visualFrame = await clonedClipRuntime.waitVisualFrame(Number(currentFrameN))
+      const videoSample = visualFrame?.videoSample ?? null
 
       if (!videoSample) {
         reportProgress(Number(frameOffset), totalFrames, `跳过帧 ${currentFrameN}`)
@@ -274,11 +273,13 @@ export async function detectScene(
 
         // 显示进度
         if (Number(frameOffset) % 30 === 0) {
-          reportProgress(Number(frameOffset), totalFrames, `已处理 ${frameOffset}/${totalFrames} 帧`)
+          reportProgress(
+            Number(frameOffset),
+            totalFrames,
+            `已处理 ${frameOffset}/${totalFrames} 帧`,
+          )
         }
       } finally {
-        // 及时释放资源：videoSample、frame
-        videoSample.close()
         frame?.close()
       }
     }
@@ -292,8 +293,7 @@ export async function detectScene(
 
     return boundaries
   } finally {
-    // 释放复制的 bunnyClip 资源
-    await clonedBunnyClip.dispose()
+    await clonedClipRuntime.dispose()
   }
 
   /**
@@ -440,6 +440,6 @@ export async function detectScene(
     console.log('总帧数:', diffs.length)
     console.log('最大差异值:', maxDiff.toFixed(4))
     console.log('阈值:', threshold.toFixed(4))
-    console.log('超过阈值的帧数:', diffs.filter(d => d > threshold).length)
+    console.log('超过阈值的帧数:', diffs.filter((d) => d > threshold).length)
   }
 }

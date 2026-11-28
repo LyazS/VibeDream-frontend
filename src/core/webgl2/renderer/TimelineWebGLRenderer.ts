@@ -8,7 +8,7 @@ import { ChainBuilder } from '@/core/webgl2/chains/ChainBuilder'
 import { TimelineRenderChainAdapter } from '@/core/webgl2/chains/TimelineRenderChainAdapter'
 import { SourceTextureUploader } from '@/core/webgl2/renderer/SourceTextureUploader'
 import type { RenderPassContext } from '@/core/webgl2/renderchain/RenderPassContext'
-import type { FrameData } from '@/core/webgl2/types'
+import type { VisualFrame } from '@/core/timelineitem/runtime/TimelineClipRuntime'
 import { TimelineItemQueries } from '@/core/timelineitem/queries'
 
 interface TimelineWebGLRendererOptions {
@@ -30,7 +30,7 @@ export class TimelineWebGLRenderer {
     this.runtime = new WebGL2Runtime(options.canvas)
     this.clearPass = new ClearMainPass()
     this.presentPass = new PresentPass(this.runtime.programs)
-    this.sourceUploader = new SourceTextureUploader(this.runtime, options.getMediaItem)
+    this.sourceUploader = new SourceTextureUploader(this.runtime)
     const chainBuilder = new ChainBuilder({
       programs: this.runtime.programs,
       targets: this.runtime.targets,
@@ -43,7 +43,7 @@ export class TimelineWebGLRenderer {
   render(
     timelineItems: UnifiedTimelineItemData<MediaType>[],
     currentFrame: number,
-    bunnyCurFrameMap: Map<string, FrameData>,
+    visualFrames: ReadonlyMap<string, VisualFrame>,
   ): void {
     const mainTarget = this.runtime.targets.ensureMainTarget(
       this.options.canvas.width,
@@ -64,17 +64,16 @@ export class TimelineWebGLRenderer {
 
     const selectedTimelineItemId = this.options.getSelectedTimelineItemId?.() ?? null
     const selectedBoundaryItem = selectedTimelineItemId
-      ? timelineItems.find(
+      ? (timelineItems.find(
           (item) =>
-            item.id === selectedTimelineItemId &&
-            currentFrame === item.timeRange.timelineEndTime,
-        ) ?? null
+            item.id === selectedTimelineItemId && currentFrame === item.timeRange.timelineEndTime,
+        ) ?? null)
       : null
     const visibleItems = getVisibleRenderableItems(timelineItems, {
       currentFrame,
       canvasWidth: this.options.canvas.width,
       canvasHeight: this.options.canvas.height,
-      bunnyCurFrameMap,
+      visualFrames,
       getTrack: this.options.getTrack,
       getMediaItem: this.options.getMediaItem,
       trackIndexMap: this.options.trackIndexMap(),
@@ -95,7 +94,7 @@ export class TimelineWebGLRenderer {
       })
 
     for (const item of renderQueue) {
-      this.sourceUploader.ensureTextureForItem(item, bunnyCurFrameMap)
+      this.sourceUploader.ensureTextureForItem(item, visualFrames)
       this.chainAdapter.getChain(item).render(ctx)
     }
 

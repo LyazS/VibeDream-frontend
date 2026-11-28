@@ -410,6 +410,24 @@ export class BunnyClip implements IClip {
     }
   }
 
+  /** 按素材帧位置批量生成临时视频帧，供 runtime 的独立读取流程使用。 */
+  async *iterateVisualFrames(
+    clipFramePositions: readonly (number | bigint)[],
+  ): AsyncGenerator<{ frame: VideoFrame | null; state: boolean }, void, unknown> {
+    if (this.videoSampleAtTSFunc) {
+      const timeIter = clipFramePositions
+        .map((framePosition) => Number(framePosition) / RENDERER_FPS)
+        [Symbol.iterator]()
+      for await (const sample of this.videoSampleAtTSFunc(timeIter)) {
+        const frame = sample?.toVideoFrame() ?? null
+        sample?.close()
+        yield { frame, state: true }
+      }
+    } else {
+      yield { frame: null, state: false }
+    }
+  }
+
   /**
    * 克隆当前 Clip 实例
    * @returns 克隆后的新 Clip 实例

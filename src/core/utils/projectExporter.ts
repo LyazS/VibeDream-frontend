@@ -28,12 +28,14 @@ export interface AudioBufferWithVolume {
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
 import type { MediaType } from '@/core/mediaitem'
 import type { UnifiedMediaItemData } from '@/core/mediaitem/types'
-import type { IClip } from '@/core/mediabunny/IClip'
 import { TimelineItemFactory } from '@/core/timelineitem/runtime/factory'
+import type {
+  TimelineClipRuntime,
+  VisualFrame,
+} from '@/core/timelineitem/runtime/TimelineClipRuntime'
 import { TimelineItemQueries } from '@/core/timelineitem/queries'
 import { AudioSegmentRenderer } from '@/core/mediabunny/audio-segment-renderer'
 import { RENDERER_FPS, AUDIO_DEFAULT_SAMPLE_RATE } from '@/core/mediabunny/constant'
-import { VideoFrameMap } from '@/core/mediabunny/VideoFrameMap'
 import { applyAnimationToConfig } from '@/core/utils/animationInterpolation'
 import { setupTimelineItemBunny } from '@/core/bunnyUtils/timelineItemSetup'
 import { WebGLExportRenderer } from '@/core/utils/WebGLExportRenderer'
@@ -134,11 +136,8 @@ export class ExportManager {
   // 克隆的时间轴项目
   private clonedTimelineItems: UnifiedTimelineItemData<MediaType>[] = []
 
-  // Clip 映射表（使用 TimelineItem ID 作为键）
-  private clipsMap: Map<string, IClip> = new Map()
-
-  // 帧数据映射（类似 UnifiedMediaBunnyModule 的 bunnyCurFrameMap）
-  private bunnyCurFrameMap = new VideoFrameMap()
+  // 导出会话专用的片段 runtime
+  private clipRuntimes: Map<string, TimelineClipRuntime> = new Map()
 
   // 导出配置
   private config: ExportProjectOptions
@@ -157,10 +156,7 @@ export class ExportManager {
     this.linkedSnapshots.get(id) ?? this.config.getMediaItem(id)
 
   private async prepareLinkedMedia(): Promise<void> {
-    const usedIds = new Set(
-      this.config.timelineItems
-        .map((item) => item.mediaItemId),
-    )
+    const usedIds = new Set(this.config.timelineItems.map((item) => item.mediaItemId))
     const linkedMedia = [...usedIds].flatMap((id) => {
       const media = id ? this.config.getMediaItem(id) : undefined
       return media?.source.type === 'linked-file' ? [media] : []
@@ -246,33 +242,22 @@ export class ExportManager {
   ): Promise<UnifiedTimelineItemData<MediaType>[]> {
     const clonedItems = this.clonedTimelineItems
     clonedItems.length = 0
-    this.clipsMap = new Map() // 初始化 clipsMap
+    this.clipRuntimes.clear()
 
     for (const originalItem of originalItems) {
-      // 1. 使用 TimelineItemFactory.clone 克隆项目
       const clonedItem = TimelineItemFactory.clone(originalItem)
-
-      // 2. 获取关联的媒体项目（如果需要）
-      let mediaItem: UnifiedMediaItemData | undefined
-      if (
-        TimelineItemQueries.isVideoTimelineItem(clonedItem) ||
-        TimelineItemQueries.isAudioTimelineItem(clonedItem) ||
-        TimelineItemQueries.isImageTimelineItem(clonedItem)
-      ) {
-        mediaItem = getMediaItem(clonedItem.mediaItemId)
-        if (!mediaItem) {
-          throw new Error(`找不到媒体项目: ${clonedItem.mediaItemId}`)
-        }
+      const mediaItem = getMediaItem(clonedItem.mediaItemId)
+      if (!mediaItem) {
+        throw new Error(`找不到媒体项目: ${clonedItem.mediaItemId}`)
       }
 
-      // 3. 使用 setupTimelineItemBunny 重建 runtime
       await setupTimelineItemBunny(clonedItem, mediaItem).catch((error) =>
         this.throwMediaReadError(clonedItem, error),
       )
 
-      // 4. 如果是音视频项目，添加到 clipsMap
-      if (clonedItem.runtime.bunnyClip) {
-        this.clipsMap.set(clonedItem.id, clonedItem.runtime.bunnyClip)
+      const runtime = clonedItem.runtime.clipRuntime
+      if (runtime) {
+        this.clipRuntimes.set(clonedItem.id, runtime)
       }
 
       clonedItems.push(clonedItem)
@@ -280,7 +265,6 @@ export class ExportManager {
 
     return clonedItems
   }
-
   /**
    * 渲染帧并收集音频
    */
@@ -288,157 +272,115 @@ export class ExportManager {
     currentTimeN: number,
   ): Promise<Map<string, AudioBufferWithVolume>> {
     const audioBuffersMap = new Map<string, AudioBufferWithVolume>()
-
-    // 🔴 关键转换：目标帧率 → 30fps
+    const visualFrames = new Map<string, VisualFrame>()
     const frameIn30fps = Math.round(currentTimeN * (RENDERER_FPS / this.frameRate))
 
-    // 1. 更新所有 clips 的帧数据
     await Promise.all(
       this.clonedTimelineItems.map(async (item) => {
-        // 应用动画插值（使用 30fps 的帧数）
         applyAnimationToConfig(item, frameIn30fps)
-
-        // 处理视频/音频项目
+        const runtime = item.runtime.clipRuntime
+        if (!runtime) return
         if (
-          TimelineItemQueries.isVideoTimelineItem(item) ||
-          TimelineItemQueries.isAudioTimelineItem(item)
+          frameIn30fps < item.timeRange.timelineStartTime ||
+          frameIn30fps >= item.timeRange.timelineEndTime
         ) {
-          const bunnyClip = item.runtime.bunnyClip
-          if (!bunnyClip) return
+          return
+        }
 
-          // 检查是否在时间范围内（使用 30fps 的帧数）
-          if (
-            frameIn30fps < item.timeRange.timelineStartTime ||
-            frameIn30fps >= item.timeRange.timelineEndTime
-          ) {
-            return
+        const hasVisualMedia =
+          TimelineItemQueries.isVideoTimelineItem(item) ||
+          TimelineItemQueries.isImageTimelineItem(item)
+        const visualPromise =
+          runtime.capabilities.visual && hasVisualMedia
+            ? runtime.waitVisualFrame(frameIn30fps, { signal: this.exportAbort.signal })
+            : Promise.resolve(null)
+        const audioPromise = runtime.capabilities.audio
+          ? runtime
+              .waitAudioFrames(frameIn30fps, { signal: this.exportAbort.signal })
+              .catch((error) => this.throwMediaReadError(item, error))
+          : Promise.resolve([])
+        const [visualFrame, audio] = await Promise.all([visualPromise, audioPromise])
+
+        if (runtime.capabilities.visual && hasVisualMedia) {
+          if (!visualFrame) {
+            throw new Error(`frame_unavailable：必要视觉帧不可用 ${item.id}`)
           }
+          visualFrames.set(item.id, visualFrame)
+        }
 
-          // 获取轨道静音状态
-          const track = this.config.tracks.find((t) => t.id === item.trackId)
-          const isTrackMuted = track?.isMuted ?? false
-          const isItemMuted =
-            TimelineItemQueries.getResolvedRenderConfig(item).audio.isMuted ?? false
-          const shouldRequestAudio = !isTrackMuted && !isItemMuted
-
-          // 调用 tickN 获取音视频数据（使用 30fps 的帧数）
-          const { audio, video, state } = await bunnyClip
-            .tickN(BigInt(frameIn30fps), true, true, 0n)
-            .catch((error) => this.throwMediaReadError(item, error))
-
-          if (state === 'success') {
-            // 更新视频帧
-            if (video) {
-              this.bunnyCurFrameMap.set(item.id, {
-                timeRange: { ...item.timeRange },
-                frameNumber: frameIn30fps,
-                clockwiseRotation: bunnyClip.clockwiseRotation,
-                videoSample: video,
-              })
-            }
-
-            // 收集音频缓冲（使用 item.id 作为键）
-            if (shouldRequestAudio && audio && audio.length > 0) {
-              // ✅ 使用辅助函数获取当前音量值（应用了动画插值）
-              const config = TimelineItemQueries.getResolvedRenderConfig(item)
-              const currentVolume = config.audio.volume ?? 1.0
-              audioBuffersMap.set(item.id, {
-                buffers: audio,
-                volume: currentVolume,
-              })
-            }
-          } else {
-            // 清理无效帧
-            this.bunnyCurFrameMap.delete(item.id)
+        const track = this.config.tracks.find((trackItem) => trackItem.id === item.trackId)
+        const isTrackMuted = track?.isMuted ?? false
+        const audioConfig = (
+          TimelineItemQueries.getResolvedRenderConfig(item) as {
+            audio?: { isMuted?: boolean; volume?: number }
           }
+        ).audio
+        const isItemMuted = audioConfig?.isMuted ?? false
+        if (!isTrackMuted && !isItemMuted && audio.length > 0) {
+          audioBuffersMap.set(item.id, {
+            buffers: [...audio],
+            volume: audioConfig?.volume ?? 1,
+          })
         }
       }),
     )
 
-    // 2. 渲染到 Canvas
     if (!this.webglRenderer) {
       throw new Error('WebGL 导出渲染器未初始化')
     }
 
-    this.webglRenderer.render(this.clonedTimelineItems, frameIn30fps, this.bunnyCurFrameMap)
-
+    this.webglRenderer.render(this.clonedTimelineItems, frameIn30fps, visualFrames)
     return audioBuffersMap
   }
 
-  /**
-   * 仅收集音频（不渲染 Canvas）
-   * 用于音频导出模式
-   */
+  /** 仅收集导出音频，不渲染 Canvas。 */
   private async collectAudioOnly(
     currentTimeN: number,
   ): Promise<Map<string, AudioBufferWithVolume>> {
     const audioBuffersMap = new Map<string, AudioBufferWithVolume>()
-
-    // 🔴 关键转换：目标帧率 → 30fps
     const frameIn30fps = Math.round(currentTimeN * (RENDERER_FPS / this.frameRate))
 
-    // 更新所有 clips 的帧数据并收集音频
     await Promise.all(
       this.clonedTimelineItems.map(async (item) => {
-        // 应用动画插值（使用 30fps 的帧数）
         applyAnimationToConfig(item, frameIn30fps)
-
-        // 处理视频/音频项目
+        const runtime = item.runtime.clipRuntime
+        if (!runtime?.capabilities.audio) return
         if (
-          TimelineItemQueries.isVideoTimelineItem(item) ||
-          TimelineItemQueries.isAudioTimelineItem(item)
+          frameIn30fps < item.timeRange.timelineStartTime ||
+          frameIn30fps >= item.timeRange.timelineEndTime
         ) {
-          const bunnyClip = item.runtime.bunnyClip
-          if (!bunnyClip) return
+          return
+        }
 
-          // 检查是否在时间范围内（使用 30fps 的帧数）
-          if (
-            frameIn30fps < item.timeRange.timelineStartTime ||
-            frameIn30fps >= item.timeRange.timelineEndTime
-          ) {
-            return
+        const track = this.config.tracks.find((trackItem) => trackItem.id === item.trackId)
+        const isTrackMuted = track?.isMuted ?? false
+        const audioConfig = (
+          TimelineItemQueries.getResolvedRenderConfig(item) as {
+            audio?: { isMuted?: boolean; volume?: number }
           }
-
-          // 获取轨道静音状态
-          const track = this.config.tracks.find((t) => t.id === item.trackId)
-          const isTrackMuted = track?.isMuted ?? false
-          const isItemMuted =
-            TimelineItemQueries.getResolvedRenderConfig(item).audio.isMuted ?? false
-          const shouldRequestAudio = !isTrackMuted && !isItemMuted
-
-          // 调用 tickN 获取音频数据（不请求视频）
-          const { audio, state } = await bunnyClip
-            .tickN(
-              BigInt(frameIn30fps),
-              true, // 需要音频
-              false, // 不需要视频
-              0n,
-            )
-            .catch((error) => this.throwMediaReadError(item, error))
-
-          if (state === 'success' && shouldRequestAudio && audio && audio.length > 0) {
-            // 获取当前音量值（应用了动画插值）
-            const config = TimelineItemQueries.getResolvedRenderConfig(item)
-            const currentVolume = config.audio.volume ?? 1.0
-            audioBuffersMap.set(item.id, {
-              buffers: audio,
-              volume: currentVolume,
-            })
-          }
+        ).audio
+        const isItemMuted = audioConfig?.isMuted ?? false
+        const audio = await runtime
+          .waitAudioFrames(frameIn30fps, { signal: this.exportAbort.signal })
+          .catch((error) => this.throwMediaReadError(item, error))
+        if (!isTrackMuted && !isItemMuted && audio.length > 0) {
+          audioBuffersMap.set(item.id, {
+            buffers: [...audio],
+            volume: audioConfig?.volume ?? 1,
+          })
         }
       }),
     )
 
     return audioBuffersMap
   }
-
   /**
    * 初始化音频渲染器
    */
   private async initializeAudioRenderer(): Promise<void> {
     // 初始化 AudioSegmentRenderer（传入 clipsMap）
     this.audioSegmentRenderer = new AudioSegmentRenderer({
-      clips: this.clipsMap,
+      clips: this.clipRuntimes,
       segmentDuration: 1.0, // 1 秒分段
       overlapDuration: 0.1, // 0.1 秒重叠
       sampleRate: AUDIO_DEFAULT_SAMPLE_RATE,
@@ -688,17 +630,14 @@ export class ExportManager {
   private async cleanup(): Promise<void> {
     console.log('🧹 清理导出资源...')
 
-    // 清理帧数据
-    this.bunnyCurFrameMap.clear()
-
-    // 清理音频渲染器
     this.audioSegmentRenderer?.dispose()
-
-    // 清理克隆的 BunnyClips
-    for (const clip of this.clipsMap.values()) {
-      await clip.dispose().catch((error) => console.warn('导出片段清理失败', error))
-    }
-    this.clipsMap.clear()
+    await Promise.allSettled(
+      [...this.clipRuntimes.values()].map((runtime) =>
+        runtime.dispose().catch((error) => console.warn('导出片段清理失败', error)),
+      ),
+    )
+    this.clipRuntimes.clear()
+    this.clonedTimelineItems = []
     await Promise.allSettled([...this.ownedSnapshots].map(disposeVerifiedMedia))
     this.ownedSnapshots.clear()
     this.linkedSnapshots.clear()

@@ -1,6 +1,4 @@
-import type { VideoSample } from 'mediabunny'
-import type { UnifiedTimeRange } from '@/core/types/timeRange'
-
+export type { VisualFrame } from '@/core/timelineitem/runtime/TimelineClipRuntime'
 /**
  * WebGL2 渲染层共享类型。
  *
@@ -17,18 +15,6 @@ export interface TextureResource {
   width: number
   height: number
   depth?: number
-}
-
-/**
- * MediaBunny 解码后、在预览/导出间共享的当前帧数据。
- */
-export interface FrameData {
-  /** 当前 VideoSample 对应的时间轴片段范围快照。 */
-  readonly timeRange: Readonly<UnifiedTimeRange>
-  /** 这份帧在时间轴上的展示位置。 */
-  readonly frameNumber: number
-  readonly videoSample: VideoSample
-  readonly clockwiseRotation: number
 }
 
 /**

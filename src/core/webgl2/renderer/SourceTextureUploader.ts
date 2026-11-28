@@ -1,9 +1,9 @@
 import { TimelineItemQueries } from '@/core/timelineitem/queries'
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
-import type { MediaType, UnifiedMediaItemData } from '@/core/mediaitem/types'
+import type { MediaType } from '@/core/mediaitem/types'
 import { areUnifiedTimeRangesEqual } from '@/core/types/timeRange'
 import { WebGL2Runtime } from '@/core/webgl2/runtime/WebGL2Runtime'
-import type { FrameData, TextureResource } from '@/core/webgl2/types'
+import type { VisualFrame, TextureResource } from '@/core/webgl2/types'
 
 type UploadableSource = ImageBitmap | VideoFrame
 
@@ -42,7 +42,7 @@ type SourceTextureEntry =
   | (SourceTextureEntryBase & {
       sourceKind: 'video'
       frameNumber: number
-      timeRange: FrameData['timeRange']
+      timeRange: VisualFrame['timeRange']
     })
   | (SourceTextureEntryBase & {
       sourceKind: 'image'
@@ -59,25 +59,21 @@ type SourceTextureEntry =
 export class SourceTextureUploader {
   private readonly entries = new Map<string, SourceTextureEntry>()
 
-  constructor(
-    private readonly runtime: WebGL2Runtime,
-    private readonly getMediaItem: (mediaItemId: string) => UnifiedMediaItemData | undefined,
-  ) {}
+  constructor(private readonly runtime: WebGL2Runtime) {}
 
   /**
    * 为单个 item 准备 source texture，并返回逻辑 textureId。
    */
   ensureTextureForItem(
     item: UnifiedTimelineItemData<MediaType>,
-    bunnyCurFrameMap: Map<string, FrameData>,
+    visualFrames: ReadonlyMap<string, VisualFrame>,
   ): string | null {
     if (TimelineItemQueries.isVideoTimelineItem(item)) {
-      return this.uploadVideoTexture(item, bunnyCurFrameMap.get(item.id))
+      return this.uploadVideoTexture(item, visualFrames.get(item.id))
     }
 
     if (TimelineItemQueries.isImageTimelineItem(item)) {
-      const mediaItem = this.getMediaItem(item.mediaItemId)
-      return this.uploadStaticTexture(item.id, mediaItem?.runtime.bunny?.imageClip)
+      return this.uploadStaticTexture(item.id, visualFrames.get(item.id)?.imageBitmap)
     }
 
     return null
@@ -117,24 +113,24 @@ export class SourceTextureUploader {
    */
   private uploadVideoTexture(
     item: UnifiedTimelineItemData<'video'>,
-    frameData?: FrameData,
+    visualFrame?: VisualFrame,
   ): string | null {
-    if (!frameData) {
+    if (!visualFrame?.videoSample) {
       return null
     }
 
     const cached = this.entries.get(item.id)
     if (
       cached?.sourceKind === 'video' &&
-      cached.frameNumber === frameData.frameNumber &&
-      areUnifiedTimeRangesEqual(cached.timeRange, frameData.timeRange)
+      cached.frameNumber === visualFrame.frameNumber &&
+      areUnifiedTimeRangesEqual(cached.timeRange, visualFrame.timeRange)
     ) {
       // 视频按 frameNumber 判定是否需要重新上传，避免每帧重复走 VideoFrame -> GPU。
       return cached.resource.id
     }
 
     const textureId = getSourceTextureId(item.id)
-    const videoFrame = frameData.videoSample.toVideoFrame()
+    const videoFrame = visualFrame.videoSample.toVideoFrame()
     try {
       const resource = this.runtime.textures.uploadSource(
         textureId,
@@ -145,8 +141,8 @@ export class SourceTextureUploader {
       this.entries.set(item.id, {
         resource,
         sourceKind: 'video',
-        frameNumber: frameData.frameNumber,
-        timeRange: { ...frameData.timeRange },
+        frameNumber: visualFrame.frameNumber,
+        timeRange: { ...visualFrame.timeRange },
         width: videoFrame.displayWidth,
         height: videoFrame.displayHeight,
       })
@@ -162,10 +158,7 @@ export class SourceTextureUploader {
    * - 同一个对象引用可视为同一份静态内容
    * - 尺寸变化会触发重新上传
    */
-  private uploadStaticTexture(
-    itemId: string,
-    source?: ImageBitmap,
-  ): string | null {
+  private uploadStaticTexture(itemId: string, source?: ImageBitmap): string | null {
     if (!source) {
       return null
     }

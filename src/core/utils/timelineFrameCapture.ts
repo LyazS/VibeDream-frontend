@@ -2,14 +2,16 @@ import { cloneDeep } from 'lodash'
 import { abortable } from './abortable'
 import { setupTimelineItemBunny } from '@/core/bunnyUtils/timelineItemSetup'
 import { RENDERER_FPS } from '@/core/mediabunny/constant'
-import type { IClip } from '@/core/mediabunny/IClip'
 import type { MediaType, UnifiedMediaItemData } from '@/core/mediaitem/types'
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
 import { TimelineItemQueries } from '@/core/timelineitem/queries'
 import { TimelineItemFactory } from '@/core/timelineitem/runtime/factory'
+import type {
+  TimelineClipRuntime,
+  VisualFrame,
+} from '@/core/timelineitem/runtime/TimelineClipRuntime'
 import { applyAnimationToConfig } from '@/core/utils/animationInterpolation'
 import { WebGLExportRenderer } from '@/core/utils/WebGLExportRenderer'
-import { VideoFrameMap } from '@/core/mediabunny/VideoFrameMap'
 
 export interface TimelineFrameCaptureOptions {
   videoWidth: number
@@ -37,8 +39,8 @@ export class TimelineFrameCaptureSession {
   private canvas: HTMLCanvasElement | null = null
   private webglRenderer: WebGLExportRenderer | null = null
   private clonedTimelineItems: UnifiedTimelineItemData<MediaType>[] = []
-  private clipsMap = new Map<string, IClip>()
-  private bunnyCurFrameMap = new VideoFrameMap()
+  /** 当前截帧会话独占的 runtime，连续截帧期间复用这些缓存。 */
+  private readonly clipRuntimes = new Map<string, TimelineClipRuntime>()
   private frameRate: number
   private initialized = false
   private disposed = false
@@ -154,11 +156,9 @@ export class TimelineFrameCaptureSession {
 
   async dispose(): Promise<void> {
     this.disposed = true
-    this.bunnyCurFrameMap.clear()
 
-    const clips = [...this.clipsMap.values()]
-    this.clipsMap.clear()
-
+    const runtimes = [...this.clipRuntimes.values()]
+    this.clipRuntimes.clear()
     this.clonedTimelineItems = []
 
     this.webglRenderer?.dispose()
@@ -166,11 +166,11 @@ export class TimelineFrameCaptureSession {
     if (this.canvas) this.canvas.width = this.canvas.height = 0
     this.canvas = null
     this.initialized = false
-    // 原生迭代器的 return() 可能等待解码器；先释放当前画面资源，再接收异步清理结果。
-    // 调用已取消时立即结束等待，避免解码器清理拖住工具退出。
-    await abortable(Promise.allSettled(clips.map((clip) => clip.dispose())), this.signal).catch(
-      () => {},
-    )
+
+    await abortable(
+      Promise.allSettled(runtimes.map((runtime) => runtime.dispose())),
+      this.signal,
+    ).catch(() => {})
   }
 
   private createCanvas(width: number, height: number): void {
@@ -196,7 +196,7 @@ export class TimelineFrameCaptureSession {
     getMediaItem: (id: string) => UnifiedMediaItemData | undefined,
   ): Promise<UnifiedTimelineItemData<MediaType>[]> {
     this.clonedTimelineItems = []
-    this.clipsMap = new Map()
+    this.clipRuntimes.clear()
 
     for (const originalItem of originalItems) {
       this.check()
@@ -204,50 +204,50 @@ export class TimelineFrameCaptureSession {
       this.clonedTimelineItems.push(clonedItem)
       if (clonedItem.mediaType === 'audio' || !this.isTrackVisible(clonedItem.trackId)) continue
 
-      let mediaItem: UnifiedMediaItemData | undefined
-      if (
-        TimelineItemQueries.isVideoTimelineItem(clonedItem) ||
-        TimelineItemQueries.isImageTimelineItem(clonedItem)
-      ) {
-        mediaItem = getMediaItem(clonedItem.mediaItemId)
-        if (!mediaItem) {
-          throw new Error(`找不到媒体项目: ${clonedItem.mediaItemId}`)
-        }
+      const mediaItem = getMediaItem(clonedItem.mediaItemId)
+      if (!mediaItem) {
+        throw new Error(`找不到媒体项目: ${clonedItem.mediaItemId}`)
       }
 
       const hasResource =
         clonedItem.mediaType === 'image'
-          ? mediaItem?.runtime.bunny?.imageClip
-          : mediaItem?.runtime.bunny?.bunnyMedia
-      if (mediaItem && !hasResource && this.config.prepareMedia) {
+          ? mediaItem.runtime.bunny?.imageClip
+          : mediaItem.runtime.bunny?.bunnyMedia
+      if (!hasResource && this.config.prepareMedia) {
         await abortable(this.config.prepareMedia(mediaItem.id), this.signal)
         this.check()
         // 准备完成后只补充解码资源，素材名称、配置等可编辑元数据仍使用初始快照。
-        const source = this.mediaSources.get(clonedItem.mediaItemId!)
+        const source = this.mediaSources.get(clonedItem.mediaItemId)
         mediaItem.runtime.bunny = { ...source?.runtime.bunny }
       }
+
       await abortable(setupTimelineItemBunny(clonedItem, mediaItem), this.signal, () => {
-        void clonedItem.runtime.bunnyClip?.dispose()
+        void clonedItem.runtime.clipRuntime?.dispose()
       })
       this.check()
 
-      if (clonedItem.runtime.bunnyClip) {
-        this.clipsMap.set(clonedItem.id, clonedItem.runtime.bunnyClip)
+      const runtime = clonedItem.runtime.clipRuntime
+      if (runtime) {
+        this.clipRuntimes.set(clonedItem.id, runtime)
       }
     }
 
     return this.clonedTimelineItems
   }
-
   private async renderFrame(frameNumber: number): Promise<void> {
     const frameIn30fps = Math.round(frameNumber * (RENDERER_FPS / this.frameRate))
+    const visualFrames = new Map<string, VisualFrame>()
 
     this.check()
     const rendered = await Promise.allSettled(
       this.clonedTimelineItems.map(async (item) => {
         this.check()
         applyAnimationToConfig(item, frameIn30fps)
-        if (!this.isTrackVisible(item.trackId) || !TimelineItemQueries.isVideoTimelineItem(item)) {
+        if (
+          !this.isTrackVisible(item.trackId) ||
+          (!TimelineItemQueries.isVideoTimelineItem(item) &&
+            !TimelineItemQueries.isImageTimelineItem(item))
+        ) {
           return
         }
 
@@ -255,39 +255,28 @@ export class TimelineFrameCaptureSession {
           frameIn30fps < item.timeRange.timelineStartTime ||
           frameIn30fps >= item.timeRange.timelineEndTime
         ) {
-          this.bunnyCurFrameMap.delete(item.id)
           return
         }
 
-        const bunnyClip = item.runtime.bunnyClip
-        if (!bunnyClip) throw new Error(`frame_unavailable：视频解码器不可用 ${item.id}`)
-        const { video, state } = await abortable(
-          bunnyClip.tickN(BigInt(frameIn30fps), false, true, 0n),
+        const runtime = item.runtime.clipRuntime
+        if (!runtime?.capabilities.visual) {
+          throw new Error(`frame_unavailable：视觉运行时不可用 ${item.id}`)
+        }
+
+        const visualFrame = await abortable(
+          runtime.waitVisualFrame(frameIn30fps, { signal: this.signal }),
           this.signal,
-          (late) => late.video?.close(),
+          (late) => late?.videoSample?.close(),
         )
-        if (this.signal.aborted || this.disposed) {
-          video?.close()
-          this.check()
+        this.check()
+        if (!visualFrame) {
+          throw new Error(`frame_unavailable：必要视觉帧不可用 ${item.id}`)
         }
 
-        if (state === 'success' && video) {
-          this.bunnyCurFrameMap.set(item.id, {
-            timeRange: { ...item.timeRange },
-            frameNumber: frameIn30fps,
-            clockwiseRotation: bunnyClip.clockwiseRotation,
-            videoSample: video,
-          })
-          return
-        }
-
-        video?.close()
-        this.bunnyCurFrameMap.delete(item.id)
-        throw new Error(`frame_unavailable：必要视频帧不可用 ${item.id}`)
+        visualFrames.set(item.id, visualFrame)
       }),
     )
 
-    // 等待各片段完成以便统一回收资源；必要画面解码失败时不能输出残缺合成图。
     const failed = rendered.find((result) => result.status === 'rejected')
     if (failed?.status === 'rejected') throw failed.reason
     this.check()
@@ -295,9 +284,8 @@ export class TimelineFrameCaptureSession {
       throw new Error('离屏渲染器未初始化')
     }
 
-    this.webglRenderer.render(this.clonedTimelineItems, frameIn30fps, this.bunnyCurFrameMap)
+    this.webglRenderer.render(this.clonedTimelineItems, frameIn30fps, visualFrames)
   }
-
 }
 
 export async function captureTimelineFrames(

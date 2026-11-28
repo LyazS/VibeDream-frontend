@@ -146,7 +146,7 @@ function estimatedKernelSize(frameWidth: number, frameHeight: number): number {
 /**
  * 给定帧的数据
  */
-interface FrameData {
+interface ContentDetectorFrameData {
   /** 帧色调图 [2D 8位] */
   hue: Uint8Array
   /** 帧饱和度图 [2D 8位] */
@@ -232,11 +232,7 @@ class FlashFilter {
     if (this._mergeTriggered) {
       // 此帧低于阈值，检查是否通过了足够的帧以禁用过滤器
       const numMergedFrames = (this._lastAbove ?? 0) - (this._mergeStart ?? 0)
-      if (
-        minLengthMet &&
-        !aboveThreshold &&
-        numMergedFrames >= this._filterLength
-      ) {
+      if (minLengthMet && !aboveThreshold && numMergedFrames >= this._filterLength) {
         this._mergeTriggered = false
         return [this._lastAbove ?? frameNum]
       }
@@ -273,7 +269,7 @@ class FlashFilter {
 class ContentDetector {
   private _threshold: number
   private _lastAboveThreshold: number | null = null
-  private _lastFrame: FrameData | null = null
+  private _lastFrame: ContentDetectorFrameData | null = null
   private _weights: ContentDetectorComponents
   private _fps: number
   private _kernel: number | null = null
@@ -336,7 +332,9 @@ class ContentDetector {
 
     // 性能优化：仅在需要时计算边缘
     const calculateEdges = this._weights.deltaEdges > 0.0
-    const edges = calculateEdges ? this._detectEdges(lum, frameImg.displayWidth, frameImg.displayHeight) : null
+    const edges = calculateEdges
+      ? this._detectEdges(lum, frameImg.displayWidth, frameImg.displayHeight)
+      : null
 
     if (this._lastFrame === null) {
       // 需要另一帧进行比较以计算分数
@@ -369,7 +367,11 @@ class ContentDetector {
   /**
    * 将视频帧转换为 HSV 颜色空间
    */
-  private _convertFrameToHsv(frame: VideoFrame): { hue: Uint8Array; sat: Uint8Array; lum: Uint8Array } {
+  private _convertFrameToHsv(frame: VideoFrame): {
+    hue: Uint8Array
+    sat: Uint8Array
+    lum: Uint8Array
+  } {
     const width = frame.displayWidth
     const height = frame.displayHeight
 
@@ -555,7 +557,7 @@ class ContentDetector {
 /**
  * 检测时间轴项目中的场景分割点（使用 ContentDetector）
  *
- * @param itemData 时间轴项目数据（包含 timeRange 和 runtime.bunnyClip）
+ * @param itemData 时间轴项目数据（包含 timeRange 和 clipRuntime）
  * @param config 可选配置
  * @returns 分割点帧索引数组（相对于timeRange.timelineStart）
  *
@@ -575,13 +577,12 @@ export async function detectSceneContent(
   itemData: UnifiedTimelineItemData,
   config: SceneDetectorContentConfig = {},
 ): Promise<bigint[]> {
-  const bunnyClip = itemData.runtime.bunnyClip
-  if (!bunnyClip) {
-    throw new Error('BunnyClip不存在')
+  const clipRuntime = itemData.runtime.clipRuntime
+  if (!clipRuntime?.capabilities.visual) {
+    throw new Error('视觉运行时不存在')
   }
 
-  // 复制一份 bunnyClip 用于场景检测，避免影响原始实例
-  const clonedBunnyClip = bunnyClip.clone()
+  const clonedClipRuntime = clipRuntime.clone()
 
   const threshold = config.threshold ?? 27.0
   const minSceneLen = config.minSceneLen ?? 15
@@ -632,8 +633,8 @@ export async function detectSceneContent(
       const currentFrameN = startFrame + frameOffset
 
       // 获取当前帧
-      const result = await clonedBunnyClip.tickN(currentFrameN, false, true)
-      const videoSample = result.video
+      const visualFrame = await clonedClipRuntime.waitVisualFrame(Number(currentFrameN))
+      const videoSample = visualFrame?.videoSample ?? null
 
       if (!videoSample) {
         reportProgress(Number(frameOffset), totalFrames, `跳过帧 ${currentFrameN}`)
@@ -668,11 +669,13 @@ export async function detectSceneContent(
 
         // 显示进度
         if (Number(frameOffset) % 30 === 0) {
-          reportProgress(Number(frameOffset), totalFrames, `已处理 ${frameOffset}/${totalFrames} 帧`)
+          reportProgress(
+            Number(frameOffset),
+            totalFrames,
+            `已处理 ${frameOffset}/${totalFrames} 帧`,
+          )
         }
       } finally {
-        // 及时释放资源：videoSample、frame
-        videoSample.close()
         frame?.close()
       }
     }
@@ -686,8 +689,7 @@ export async function detectSceneContent(
 
     return boundaries
   } finally {
-    // 释放复制的 bunnyClip 资源
-    await clonedBunnyClip.dispose()
+    await clonedClipRuntime.dispose()
   }
 
   /**
@@ -834,6 +836,6 @@ export async function detectSceneContent(
     console.log('总帧数:', scores.length)
     console.log('最大分数:', maxScore.toFixed(4))
     console.log('阈值:', threshold.toFixed(4))
-    console.log('超过阈值的帧数:', scores.filter(s => s > threshold).length)
+    console.log('超过阈值的帧数:', scores.filter((s) => s > threshold).length)
   }
 }

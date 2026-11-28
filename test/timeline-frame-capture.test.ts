@@ -64,8 +64,9 @@ it('fails a visible video frame instead of encoding a blank canvas, but accepts 
       getMediaItem: () => ({ id: 'media', runtime: {} }) as UnifiedMediaItemData,
     })
   vi.mocked(setupTimelineItemBunny).mockImplementation(async (item) => {
-    item.runtime.bunnyClip = {
-      tickN: async () => ({ state: 'error', video: null }),
+    item.runtime.clipRuntime = {
+      capabilities: { visual: true, audio: false, exact: true },
+      waitVisualFrame: async () => null,
       dispose: async () => {},
     } as never
   })
@@ -81,11 +82,24 @@ it('fails a visible video frame instead of encoding a blank canvas, but accepts 
 // 解码和释放都可能迟到；取消必须及时结束，同时关闭最终返回的视频帧。
 it('cancels pending frame decoding and closes a late sample without rendering or persisting it', async () => {
   const gate = deferred<{ state: string; video: { close: () => void } }>()
-  const tick = vi.fn().mockReturnValue(gate.promise),
-    close = vi.fn(),
-    dispose = vi.fn().mockReturnValue(new Promise(() => {}))
+  const tick = vi.fn().mockReturnValue(gate.promise)
+  const close = vi.fn()
   vi.mocked(setupTimelineItemBunny).mockImplementation(async (item) => {
-    item.runtime.bunnyClip = { tickN: tick, dispose } as never
+    item.runtime.clipRuntime = {
+      capabilities: { visual: true, audio: false, exact: true },
+      waitVisualFrame: async () => {
+        const result = await tick()
+        return result.video
+          ? {
+              timeRange: item.timeRange,
+              frameNumber: 0,
+              videoSample: result.video,
+              clockwiseRotation: 0,
+            }
+          : null
+      },
+      dispose: async () => {},
+    } as never
   })
   const controller = new AbortController()
   const capture = new TimelineFrameCaptureSession({
@@ -139,8 +153,19 @@ it('keeps borrowed media resources and metadata from the initial snapshot across
     baseRenderConfig: { visual: {} },
     runtime: {},
   } as UnifiedTimelineItemData<'image'>
-  vi.mocked(setupTimelineItemBunny).mockImplementationOnce(async () => {
+  vi.mocked(setupTimelineItemBunny).mockImplementationOnce(async (item, mediaItem) => {
     await gate.promise
+    const imageBitmap = mediaItem?.runtime.bunny?.imageClip
+    item.runtime.clipRuntime = {
+      capabilities: { visual: true, audio: false, exact: true },
+      waitVisualFrame: async () => ({
+        timeRange: item.timeRange,
+        frameNumber: 0,
+        imageBitmap,
+        clockwiseRotation: 0,
+      }),
+      dispose: async () => {},
+    } as never
   })
   const capture = new TimelineFrameCaptureSession({
     videoWidth: 100,

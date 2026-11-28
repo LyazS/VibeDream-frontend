@@ -1,84 +1,67 @@
 import { markRaw } from 'vue'
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
 import type { UnifiedMediaItemData } from '@/core/mediaitem/types'
-import { BunnyClip } from '@/core/mediabunny/bunny-clip'
+import { createTimelineClipRuntime } from '@/core/timelineitem/runtime/createTimelineClipRuntime'
 
 /**
- * 为时间轴项目设置对应的 Bunny 对象（会自动清理旧的对象）
- *
- * 根据不同的媒体类型，为 timelineItem 创建相应的 bunny 对象并存储到 runtime 中
- *
- * @param timelineItem 时间轴项目
- * @param mediaItem 关联的媒体项目（音视频类型需要）
- * @returns Promise<void>
+ * 为时间轴项目创建对应的媒体读取运行时。
+ * 运行时资源与时间轴项目绑定，导出和截帧会在自己的项目副本上重新创建。
  */
 export async function setupTimelineItemBunny(
   timelineItem: UnifiedTimelineItemData,
   mediaItem?: UnifiedMediaItemData,
 ): Promise<void> {
-  // console.log(`🔄 [timelineItemSetup] 开始为 timelineItem 创建 bunny 对象:`, {
-  //   id: timelineItem.id,
-  //   mediaType: timelineItem.mediaType,
-  // })
-
   try {
-    // 检查并清理已存在的旧资源
-    if (timelineItem.runtime.bunnyClip) {
-      // console.log(`🧹 [timelineItemSetup] 检测到已存在的 bunny 对象，先清理旧资源`)
-      await cleanupTimelineItemBunny(timelineItem)
-    }
+    await cleanupTimelineItemBunny(timelineItem)
 
     switch (timelineItem.mediaType) {
       case 'video':
       case 'audio': {
-        // 音视频类型：创建 BunnyClip
         if (!mediaItem || !mediaItem.runtime.bunny?.bunnyMedia) {
-          throw new Error(`音视频类型需要 mediaItem 且 mediaItem.runtime.bunny.bunnyMedia 存在`)
+          throw new Error('音视频类型需要 mediaItem.runtime.bunny.bunnyMedia 存在')
         }
-        await mediaItem.runtime.bunny?.bunnyMedia.ready
-        const bunnyclip = new BunnyClip(mediaItem.runtime.bunny.bunnyMedia)
-        bunnyclip.setTimeRange({
-          clipStart: BigInt(timelineItem.timeRange.clipStartTime),
-          clipEnd: BigInt(timelineItem.timeRange.clipEndTime),
-          timelineStart: BigInt(timelineItem.timeRange.timelineStartTime),
-          timelineEnd: BigInt(timelineItem.timeRange.timelineEndTime),
+
+        const bunnyMedia = mediaItem.runtime.bunny.bunnyMedia
+        await bunnyMedia.ready
+        const clipRuntime = createTimelineClipRuntime({
+          mediaType: timelineItem.mediaType,
+          bunnyMedia,
+          timeRange: timelineItem.timeRange,
         })
-        timelineItem.runtime.bunnyClip = markRaw(bunnyclip)
-        // console.log(`✅ [timelineItemSetup] 音视频 bunny 对象创建完成`)
+        timelineItem.runtime.clipRuntime = markRaw(clipRuntime)
         break
       }
 
       case 'image': {
-        // 图片类型：创建 BunnyClip（使用 imageClip）
-        if (!mediaItem || !mediaItem.runtime.bunny?.imageClip) {
-          throw new Error(`图片类型需要 mediaItem 且 mediaItem.runtime.bunny.imageClip 存在`)
+        const imageBitmap = mediaItem?.runtime.bunny?.imageClip
+        if (!imageBitmap) {
+          throw new Error('图片类型需要 mediaItem.runtime.bunny.imageClip 存在')
         }
+
+        timelineItem.runtime.clipRuntime = markRaw(
+          createTimelineClipRuntime({
+            mediaType: 'image',
+            imageBitmap,
+            timeRange: timelineItem.timeRange,
+          }),
+        )
         break
       }
 
-      default: {
+      default:
         throw new Error(`不支持的媒体类型: ${timelineItem.mediaType}`)
-      }
     }
   } catch (error) {
-    console.error(`❌ [timelineItemSetup] 创建 bunny 对象失败:`, error)
+    console.error('❌ [timelineItemSetup] 创建时间轴片段运行时失败:', error)
     throw error
   }
 }
 
-/**
- * 清理时间轴项目的 Bunny 对象
- *
- * 释放 timelineItem runtime 中的 bunny 相关资源
- *
- * @param timelineItem 时间轴项目
- * @returns Promise<void>
- */
+/** 清理时间轴项目的媒体读取运行时。 */
 export async function cleanupTimelineItemBunny(
   timelineItem: UnifiedTimelineItemData,
 ): Promise<void> {
-  // 清理 BunnyClip（音视频类型）
-  await timelineItem.runtime.bunnyClip?.dispose()
-  timelineItem.runtime.bunnyClip = undefined
-
+  const clipRuntime = timelineItem.runtime.clipRuntime
+  timelineItem.runtime.clipRuntime = undefined
+  await clipRuntime?.dispose()
 }

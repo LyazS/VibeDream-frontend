@@ -12,7 +12,7 @@
 import type { Raw } from 'vue'
 import type { MediaType } from '@/core/mediaitem'
 import type { UnifiedTimeRange } from '@/core/types/timeRange'
-import type { BunnyClip } from '@/core/mediabunny/bunny-clip'
+import type { TimelineClipRuntime } from '../runtime/TimelineClipRuntime'
 import type { GetAnimation, TimelineBaseRenderConfig } from './render'
 
 export type {
@@ -79,8 +79,8 @@ export type AudioPropPatch = Partial<AudioProps>
  * - 与持久化数据完全分离
  */
 export interface UnifiedTimelineItemRuntime<T extends MediaType = MediaType> {
-  /** 与时间轴项目生命周期一致 */
-  bunnyClip?: Raw<BunnyClip>
+  /** 与时间轴项目生命周期一致的媒体读取运行时。 */
+  clipRuntime?: Raw<TimelineClipRuntime>
   /** 动画插值后的临时配置（运行时数据，不持久化） */
   renderConfig?: TimelineBaseRenderConfig<T>
   /**

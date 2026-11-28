@@ -29,6 +29,7 @@ vi.mock('@/core/mediabunny/TimelineItemsBufferManager', () => ({
     }
     shouldUpdateBuffer = () => false
     getBufferedItemIds = () => new Set()
+    getRetainedItemIds = () => null
     clearBuffers = () => {}
   },
 }))
@@ -95,13 +96,77 @@ async function setUp(endFrameN: number, timelineItems: unknown[] = []) {
   return { audioContext, playback }
 }
 
-function clipWithDecoder(tickN: ReturnType<typeof vi.fn>, endFrameN: number) {
+function clipWithDecoder(
+  tickN: ReturnType<typeof vi.fn>,
+  endFrameN: number,
+  options: { visual?: boolean } = {},
+) {
+  const visual = options.visual ?? true
+  const timeRange = {
+    timelineStartTime: 0,
+    timelineEndTime: endFrameN,
+    clipStartTime: 0,
+    clipEndTime: endFrameN,
+  }
+  let cachedVisualFrame: unknown = null
+  const visualTasks = new Map<number, Promise<unknown>>()
+  const readVisualFrame = (frameNumber: number) => {
+    if (!visual) return Promise.resolve(null)
+    if ((cachedVisualFrame as { frameNumber?: number } | null)?.frameNumber === frameNumber) {
+      return Promise.resolve(cachedVisualFrame)
+    }
+    const existing = visualTasks.get(frameNumber)
+    if (existing) return existing
+
+    const task = tickN(BigInt(frameNumber), false, true).then(
+      (result: { video?: { close: () => void } | null }) => {
+        if (!result.video) return null
+        cachedVisualFrame = {
+          timeRange,
+          frameNumber,
+          videoSample: result.video,
+          clockwiseRotation: 0,
+        }
+        return cachedVisualFrame
+      },
+    )
+    visualTasks.set(frameNumber, task)
+    void task.then(
+      () => visualTasks.delete(frameNumber),
+      () => visualTasks.delete(frameNumber),
+    )
+    return task
+  }
+  const clipRuntime = {
+    mediaType: 'video',
+    capabilities: { visual, audio: true, exact: true },
+    timeRange,
+    prepare: async () => {},
+    peekVisualFrame: (frameNumber: number) => {
+      void readVisualFrame(frameNumber)
+      return cachedVisualFrame
+    },
+    waitVisualFrame: async (frameNumber: number) => await readVisualFrame(frameNumber),
+    requestAudioFrames: async (frameNumber: number, onChunk: (chunk: unknown) => void) => {
+      const result = await tickN(BigInt(frameNumber), true, false)
+      for (const chunk of result.audio ?? []) onChunk(chunk)
+    },
+    waitAudioFrames: async (frameNumber: number) => {
+      const result = await tickN(BigInt(frameNumber), true, false)
+      return result.audio ?? []
+    },
+    setTimeRange: () => {},
+    releasePreviewResources: vi.fn(),
+    getPlaybackRate: () => 1,
+    clone: () => clipRuntime,
+    dispose: async () => {},
+  }
   return {
     id: 'clip',
     mediaType: 'video',
     trackId: 'track',
-    timeRange: { timelineStartTime: 0, timelineEndTime: endFrameN },
-    runtime: { bunnyClip: { tickN, clockwiseRotation: 0, getPlaybackRate: () => 1 } },
+    timeRange,
+    runtime: { clipRuntime },
   }
 }
 
@@ -179,7 +244,9 @@ it.each(['natural end', 'manual pause'] as const)(
       .mockResolvedValueOnce(decodedAudio)
       .mockReturnValueOnce(pendingDecode.promise)
       .mockResolvedValue({ state: 'outofrange' })
-    const { audioContext, playback } = await setUp(60, [clipWithDecoder(tickN, 60)])
+    const { audioContext, playback } = await setUp(60, [
+      clipWithDecoder(tickN, 60, { visual: false }),
+    ])
 
     await playback.play()
     audioContext.currentTime = 0.25
@@ -208,6 +275,40 @@ it.each(['natural end', 'manual pause'] as const)(
     expect(preview.render.mock.lastCall?.[1]).toBe(playback.currentFrame.value)
   },
 )
+
+it('restarts preview audio after pausing and keeps the new request registered', async () => {
+  const decodedAudio = { state: 'success', audio: [{ buffer: {}, timestamp: 0.25 }] }
+  const firstRequest = deferred<typeof decodedAudio>()
+  const secondRequest = deferred<typeof decodedAudio>()
+  const tickN = vi
+    .fn()
+    .mockReturnValueOnce(firstRequest.promise)
+    .mockReturnValueOnce(secondRequest.promise)
+  const { audioContext, playback } = await setUp(60, [
+    clipWithDecoder(tickN, 60, { visual: false }),
+  ])
+
+  await playback.play()
+  audioContext.currentTime = 0.25
+  await tickPreview()
+  expect(tickN).toHaveBeenCalledTimes(1)
+
+  await playback.pause()
+  await playback.play()
+  await tickPreview()
+  expect(tickN).toHaveBeenCalledTimes(2)
+
+  // 请求 A 已失效，返回结果不能排队，也不能清掉请求 B 的登记。
+  firstRequest.resolve(decodedAudio)
+  audioContext.currentTime = 0.5
+  await tickPreview()
+  expect(audioContext.createBufferSource).not.toHaveBeenCalled()
+  expect(tickN).toHaveBeenCalledTimes(2)
+
+  secondRequest.resolve(decodedAudio)
+  await tickPreview()
+  expect(audioContext.createBufferSource).toHaveBeenCalledOnce()
+})
 
 it('cancels a pending start when the user pauses during audio resume', async () => {
   const { audioContext, playback } = await setUp(60)

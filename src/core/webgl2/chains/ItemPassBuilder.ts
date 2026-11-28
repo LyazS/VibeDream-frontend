@@ -1,5 +1,8 @@
 import type { UnifiedMediaItemData } from '@/core/mediaitem/types'
-import type { TimelineBaseRenderConfig, UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
+import type {
+  TimelineBaseRenderConfig,
+  UnifiedTimelineItemData,
+} from '@/core/timelineitem/model/timelineItem'
 import { ItemLocalRasterPass } from '@/core/webgl2/passes/ItemLocalRasterPass'
 import { RotateSourcePass } from '@/core/webgl2/passes/RotateSourcePass'
 import type { RenderPass } from '@/core/webgl2/renderchain/RenderPass'
@@ -70,11 +73,8 @@ export class ItemPassBuilder {
     if (item.mediaType !== 'video') {
       return 0
     }
-
     return (
-      this.params.getMediaItem(item.mediaItemId)?.runtime.bunny?.bunnyMedia?.clockwiseRotation ??
-      item.runtime.bunnyClip?.clockwiseRotation ??
-      0
+      this.params.getMediaItem(item.mediaItemId)?.runtime.bunny?.bunnyMedia?.clockwiseRotation ?? 0
     )
   }
 }

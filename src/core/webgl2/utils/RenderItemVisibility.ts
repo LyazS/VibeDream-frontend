@@ -2,7 +2,7 @@ import { TimelineItemQueries } from '@/core/timelineitem/queries'
 import { areUnifiedTimeRangesEqual } from '@/core/types/timeRange'
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
 import type { MediaType, UnifiedMediaItemData } from '@/core/mediaitem/types'
-import type { FrameData } from '@/core/webgl2/types'
+import type { VisualFrame } from '@/core/timelineitem/runtime/TimelineClipRuntime'
 
 /**
  * 当前第一阶段允许进入 WebGL 渲染链的 item 类型。
@@ -18,7 +18,7 @@ interface VisibilityContext {
   currentFrame: number
   canvasWidth: number
   canvasHeight: number
-  bunnyCurFrameMap: Map<string, FrameData>
+  visualFrames: ReadonlyMap<string, VisualFrame>
   getTrack: (trackId: string) => { isVisible: boolean } | undefined
   getMediaItem: (mediaItemId: string) => UnifiedMediaItemData | undefined
   trackIndexMap: Map<string, number>
@@ -100,26 +100,23 @@ export function getVisibleRenderableItems(
       }
 
       if (TimelineItemQueries.isVideoTimelineItem(item)) {
-        const frameData = context.bunnyCurFrameMap.get(item.id)
-        if (!frameData) return false
-        if (!areUnifiedTimeRangesEqual(frameData.timeRange, item.timeRange)) return false
-
+        const visualFrame = context.visualFrames.get(item.id)
+        if (!visualFrame?.videoSample) return false
+        if (!areUnifiedTimeRangesEqual(visualFrame.timeRange, item.timeRange)) return false
         if (isSelectedBoundaryItem) {
           const clipTailFrame = Math.max(
             item.timeRange.timelineStartTime,
             item.timeRange.timelineEndTime - 1,
           )
           if (
-            frameData.frameNumber !== context.currentFrame &&
-            frameData.frameNumber !== clipTailFrame
+            visualFrame.frameNumber !== context.currentFrame &&
+            visualFrame.frameNumber !== clipTailFrame
           ) {
             return false
           }
         }
       } else if (TimelineItemQueries.isImageTimelineItem(item)) {
-        if (!context.getMediaItem(item.mediaItemId)?.runtime.bunny?.imageClip) return false
-      } else {
-        return false
+        if (!context.visualFrames.get(item.id)?.imageBitmap) return false
       }
 
       return isInBounds(item, context.canvasWidth, context.canvasHeight)

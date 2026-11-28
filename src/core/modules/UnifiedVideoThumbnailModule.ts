@@ -146,17 +146,14 @@ export function createUnifiedVideoThumbnailModule(registry: ModuleRegistry) {
     const sortedLayout = [...thumbnailLayout].sort((a, b) => a.framePosition - b.framePosition)
 
     // ==================== 视频处理 ====================
-    if (MediaItemQueries.isVideo(mediaItem) && timelineItem.runtime.bunnyClip) {
-      const bunnyClip = timelineItem.runtime.bunnyClip
+    // 视频缩略图使用独立 runtime，避免批量读取改变预览 runtime 的读取游标和缓存。
+    const sourceClipRuntime = timelineItem.runtime.clipRuntime
+    if (MediaItemQueries.isVideo(mediaItem) && sourceClipRuntime?.capabilities.visual) {
+      const clipRuntime = sourceClipRuntime.clone()
       let sharedCanvas: HTMLCanvasElement | null = null
       let sharedCtx: CanvasRenderingContext2D | null = null
 
       try {
-        // ✅ 准备帧位置数组（直接转换为 bigint）
-        // framePosition 已经是 clip 内的帧位置，无需额外映射
-        const timeNs = sortedLayout.map(item => BigInt(item.framePosition))
-
-        // ✅ 计算缩略图尺寸（只需计算一次）
         const sizeInfo = calculateThumbnailSize(
           mediaItem.runtime.bunny?.originalWidth || 1920,
           mediaItem.runtime.bunny?.originalHeight || 1080,
@@ -164,63 +161,51 @@ export function createUnifiedVideoThumbnailModule(registry: ModuleRegistry) {
           THUMBNAIL_CONSTANTS.HEIGHT,
           ThumbnailMode.FILL,
         )
-
-        // ✅ 创建共享 Canvas（只创建一次）
-        const canvasResult = createCanvasWithSize(
-          sizeInfo.containerWidth,
-          sizeInfo.containerHeight
-        )
+        const canvasResult = createCanvasWithSize(sizeInfo.containerWidth, sizeInfo.containerHeight)
         sharedCanvas = canvasResult.canvas
         sharedCtx = canvasResult.ctx
 
-        // ✅ 使用 thumbnailIter 批量获取帧
+        const clipFrames = sortedLayout.map((item) => item.framePosition)
         let index = 0
-        for await (const { frame, state } of bunnyClip.thumbnailIter(timeNs)) {
-          if (!state || !frame) {
+        for await (const visualFrame of clipRuntime.iterateVisualFrames(clipFrames)) {
+          const item = sortedLayout[index]
+          if (!item) break
+
+          const frame = visualFrame.videoFrame
+          if (!frame) {
             console.warn(`⚠️ 无法获取视频帧 ${index}`)
             index++
             continue
           }
 
-          const item = sortedLayout[index]
-          if (!item) {
-            frame.close()
-            break
-          }
-
-          try {
-            // ✅ 在共享 Canvas 上绘制（包含旋转处理）
-            drawImageOnCanvas(sharedCtx, frame, sizeInfo, '#000000', bunnyClip.clockwiseRotation)
-
-            // ✅ 异步转换并缓存（渐进式显示）
-            canvasToBlob(sharedCanvas)
-              .then((thumbnailUrl) => {
-                cacheThumbnail({
-                  blobUrl: thumbnailUrl,
-                  timestamp: Date.now(),
-                  timelineItemId: timelineItem.id,
-                  framePosition: item.framePosition,
-                  clipStartTime: timelineItem.timeRange.clipStartTime || 0,
-                  clipEndTime: timelineItem.timeRange.clipEndTime || 0,
-                })
+          drawImageOnCanvas(sharedCtx!, frame, sizeInfo, '#000000', visualFrame.clockwiseRotation)
+          canvasToBlob(sharedCanvas!)
+            .then((thumbnailUrl) => {
+              cacheThumbnail({
+                blobUrl: thumbnailUrl,
+                timestamp: Date.now(),
+                timelineItemId: timelineItem.id,
+                framePosition: item.framePosition,
+                clipStartTime: timelineItem.timeRange.clipStartTime || 0,
+                clipEndTime: timelineItem.timeRange.clipEndTime || 0,
               })
-              .catch((error) => {
-                console.error('❌ canvas转换失败:', error)
-              })
-          } finally {
-            // ✅ 清理 VideoFrame 资源
-            frame.close()
-          }
+            })
+            .catch((error) => {
+              console.error('❌ canvas转换失败:', error)
+            })
 
           index++
+
         }
       } catch (error) {
         console.error('❌ 批量视频缩略图生成失败:', error)
+      } finally {
+        await clipRuntime.dispose()
       }
-      // 注意：不需要销毁 bunnyClip，因为它是时间轴项目的运行时对象
     }
-    
+
     // ==================== 图片处理 ====================
+
     else if (MediaItemQueries.isImage(mediaItem) && mediaItem.runtime.bunny?.imageClip) {
       try {
         const imageBitmap = mediaItem.runtime.bunny.imageClip

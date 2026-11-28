@@ -276,10 +276,7 @@ function findLocalMaxima(diffs: number[]): number[] {
  * @param config 配置参数
  * @returns 检测到的峰值信息数组
  */
-function detectPeaksWithProminence(
-  diffs: number[],
-  config: PeakDetectionConfig = {},
-): PeakInfo[] {
+function detectPeaksWithProminence(diffs: number[], config: PeakDetectionConfig = {}): PeakInfo[] {
   const minProminence = config.minProminence ?? 0.03
   const minHeight = config.minHeight ?? 0.02
   const minDistance = config.minDistance ?? 1
@@ -341,7 +338,7 @@ function detectPeaksWithProminence(
 /**
  * 检测时间轴项目中的场景分割点（增强版 - 基于 Prominence）
  *
- * @param itemData 时间轴项目数据（包含 timeRange 和 runtime.bunnyClip）
+ * @param itemData 时间轴项目数据（包含 timeRange 和 clipRuntime）
  * @param config 可选配置
  * @returns 分割点帧索引数组（相对于timeRange.timelineStart）
  *
@@ -364,13 +361,12 @@ export async function detectSceneAdv(
   itemData: UnifiedTimelineItemData,
   config: SceneDetectorAdvConfig = {},
 ): Promise<bigint[]> {
-  const bunnyClip = itemData.runtime.bunnyClip
-  if (!bunnyClip) {
-    throw new Error('BunnyClip不存在')
+  const clipRuntime = itemData.runtime.clipRuntime
+  if (!clipRuntime?.capabilities.visual) {
+    throw new Error('视觉运行时不存在')
   }
 
-  // 复制一份 bunnyClip 用于场景检测，避免影响原始实例
-  const clonedBunnyClip = bunnyClip.clone()
+  const clonedClipRuntime = clipRuntime.clone()
 
   const peakDetection = config.peakDetection ?? {}
   const minProminence = peakDetection.minProminence ?? 0.03
@@ -412,14 +408,14 @@ export async function detectSceneAdv(
       // 检查取消状态（循环顶部）
       if (config.signal?.aborted) {
         reportProgress(Number(frameOffset), totalFrames, '场景检测已取消')
-        return []  // 取消时返回空数组
+        return [] // 取消时返回空数组
       }
 
       const currentFrameN = startFrame + frameOffset
 
       // 获取当前帧
-      const result = await clonedBunnyClip.tickN(currentFrameN, false, true)
-      const videoSample = result.video
+      const visualFrame = await clonedClipRuntime.waitVisualFrame(Number(currentFrameN))
+      const videoSample = visualFrame?.videoSample ?? null
 
       if (!videoSample) {
         reportProgress(Number(frameOffset), totalFrames, `跳过帧 ${currentFrameN}`)
@@ -452,8 +448,6 @@ export async function detectSceneAdv(
           reportProgress(Number(frameOffset), totalFrames, `${frameOffset}/${totalFrames}`)
         }
       } finally {
-        // 及时释放资源：videoSample、frame
-        videoSample.close()
         frame?.close()
       }
     }
@@ -488,8 +482,7 @@ export async function detectSceneAdv(
 
     return boundaries
   } finally {
-    // 释放复制的 bunnyClip 资源
-    await clonedBunnyClip.dispose()
+    await clonedClipRuntime.dispose()
   }
 
   /**

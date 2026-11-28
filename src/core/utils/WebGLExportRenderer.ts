@@ -1,5 +1,5 @@
 import type { UnifiedMediaItemData } from '@/core/mediaitem/types'
-import type { FrameData } from '@/core/webgl2/types'
+import type { VisualFrame } from '@/core/timelineitem/runtime/TimelineClipRuntime'
 import { TimelineWebGLRenderer } from '@/core/webgl2/renderer/TimelineWebGLRenderer'
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
 import type { MediaType } from '@/core/mediaitem/types'
@@ -40,9 +40,9 @@ export class WebGLExportRenderer {
   render(
     timelineItems: UnifiedTimelineItemData<MediaType>[],
     currentFrame: number,
-    bunnyCurFrameMap: Map<string, FrameData>,
+    visualFrames: ReadonlyMap<string, VisualFrame>,
   ): void {
-    this.renderer.render(timelineItems, currentFrame, bunnyCurFrameMap)
+    this.renderer.render(timelineItems, currentFrame, visualFrames)
   }
 
   dispose(): void {

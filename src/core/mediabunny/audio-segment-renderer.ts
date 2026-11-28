@@ -1,6 +1,6 @@
 import type { WrappedAudioBuffer, AudioSampleSource } from 'mediabunny'
 import { AudioSample } from 'mediabunny'
-import type { IClip } from './IClip'
+import type { TimelineClipRuntime } from '@/core/timelineitem/runtime/TimelineClipRuntime'
 import { PerClipAudioBuffer } from './per-clip-audio-buffer'
 import { AUDIO_DEFAULT_SAMPLE_RATE } from './constant'
 
@@ -8,7 +8,7 @@ import { AUDIO_DEFAULT_SAMPLE_RATE } from './constant'
  * 音频分段渲染器配置
  */
 export interface AudioSegmentRendererConfig {
-  clips: Map<string, IClip>
+  clips: Map<string, Pick<TimelineClipRuntime, 'getPlaybackRate'>>
   segmentDuration?: number // 分段时长（秒），默认 1.0
   overlapDuration?: number // 重叠时长（秒），默认 0.1
   sampleRate?: number // 采样率，默认 48000
@@ -28,7 +28,7 @@ export class AudioSegmentRenderer {
 
   // 状态
   private clipBuffers: Map<string, PerClipAudioBuffer>
-  private clips: Map<string, IClip>
+  private clips: Map<string, Pick<TimelineClipRuntime, 'getPlaybackRate'>>
   private audioSource: AudioSampleSource | null = null
 
   constructor(config: AudioSegmentRendererConfig) {
@@ -51,7 +51,11 @@ export class AudioSegmentRenderer {
    * @param itemId TimelineItem 的 ID
    * @param volume 音量值 (0-1)，默认为 1.0
    */
-  async collectAudioBuffers(wrappedBuffers: WrappedAudioBuffer[], itemId: string, volume: number = 1.0): Promise<void> {
+  async collectAudioBuffers(
+    wrappedBuffers: WrappedAudioBuffer[],
+    itemId: string,
+    volume: number = 1.0,
+  ): Promise<void> {
     const buffer = this.clipBuffers.get(itemId)
     if (!buffer) {
       console.warn(`未找到 item ${itemId} 的缓冲管理器`)
@@ -98,7 +102,7 @@ export class AudioSegmentRenderer {
       // 添加缓冲到 OfflineAudioContext
       for (const bufferWithVolume of buffers) {
         const sourceNode = offlineContext.createBufferSource()
-        sourceNode.buffer = bufferWithVolume.wrapped.buffer  // 直接使用 AudioBuffer
+        sourceNode.buffer = bufferWithVolume.wrapped.buffer // 直接使用 AudioBuffer
 
         // 设置播放速率
         const clip = this.clips.get(itemId)
@@ -175,7 +179,7 @@ export class AudioSegmentRenderer {
 
     // 检查是否还有未处理的样本
     const hasRemainingSamples = Array.from(this.clipBuffers.values()).some(
-      buffer => !buffer.isEmpty()
+      (buffer) => !buffer.isEmpty(),
     )
 
     if (hasRemainingSamples) {

@@ -75,11 +75,12 @@ export function setTimeRange(item: UnifiedTimelineItemData, timerange: Partial<U
     item.timeRange.clipStartTime = timerange.clipStartTime
   if (timerange.clipEndTime !== undefined && timerange.clipEndTime !== null)
     item.timeRange.clipEndTime = timerange.clipEndTime
-  item.runtime.bunnyClip?.setTimeRange({
-    clipStart: BigInt(item.timeRange.clipStartTime),
-    clipEnd: BigInt(item.timeRange.clipEndTime),
-    timelineStart: BigInt(item.timeRange.timelineStartTime),
-    timelineEnd: BigInt(item.timeRange.timelineEndTime),
+  // 数据时间范围更新后立即同步到底层 runtime，避免后续读取使用旧范围。
+  item.runtime.clipRuntime?.setTimeRange({
+    timelineStartTime: item.timeRange.timelineStartTime,
+    timelineEndTime: item.timeRange.timelineEndTime,
+    clipStartTime: item.timeRange.clipStartTime,
+    clipEndTime: item.timeRange.clipEndTime,
   })
 }
 

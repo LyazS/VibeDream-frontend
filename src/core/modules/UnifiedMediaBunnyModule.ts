@@ -22,10 +22,8 @@ import type { MediaType } from '@/core/mediaitem/types'
 import type { WrappedAudioBuffer } from 'mediabunny'
 import { applyAnimationToConfig } from '@/core/utils/animationInterpolation'
 import { TimelineItemQueries } from '@/core/timelineitem/queries'
-import { areUnifiedTimeRangesEqual } from '@/core/types/timeRange'
-import { type FrameData } from '@/core/webgl2/types'
-import { VideoFrameMap } from '@/core/mediabunny/VideoFrameMap'
 import { TimelineItemsBufferManager } from '@/core/mediabunny/TimelineItemsBufferManager'
+import type { VisualFrame } from '@/core/timelineitem/runtime/TimelineClipRuntime'
 import { TimelineWebGLRenderer } from '@/core/webgl2/renderer/TimelineWebGLRenderer'
 import {
   downloadBlob,
@@ -44,6 +42,11 @@ interface PreviewPlaybackBinding {
   readonly isPlaying: Readonly<Ref<boolean>>
   onFrame(frameN: number): void
   onEnded(endFrameN: number): void
+}
+
+interface AudioRequestToken {
+  requestId: number
+  generation: number
 }
 
 export function createUnifiedMediaBunnyModule(
@@ -95,8 +98,9 @@ export function createUnifiedMediaBunnyModule(
   // 项目时长（帧数）
   let mTimelineDurationN: number = 0
 
-  // bunnyCurFrame 映射表（key: timelineItemId, value: FrameData）
-  const mBunnyCurFrameMap = new VideoFrameMap()
+  // 播放预览音频请求按片段去重，旧请求由调度代次统一失效。
+  const mAudioRequestInFlight = new Map<string, AudioRequestToken>()
+  let mNextAudioRequestId = 0
 
   // ==================== 画布管理 ====================
 
@@ -171,14 +175,12 @@ export function createUnifiedMediaBunnyModule(
     mAudioContext = null
     mAudioContextStartTimeS = null
 
-    // 清理 bunnyCurFrameMap 中的所有 VideoSample
-    mBunnyCurFrameMap.clear()
-
     // ✨ 清理缓冲管理器
     if (mBufferManager) {
       mBufferManager.clearBuffers()
       mBufferManager = null
     }
+    releaseAllPreviewResources(timelineModule.timelineItems.value)
 
     // 清理引用（不删除 canvas 元素，由 Vue 组件管理）
     mWebGLRenderer?.dispose()
@@ -223,10 +225,10 @@ export function createUnifiedMediaBunnyModule(
       }
 
       // 不断更新clip帧数据,如果是播放则需要解码音频
-      updateClips(timelineModule.timelineItems.value, currentTimeN, isPlaying)
+      scheduleFrameWork(timelineModule.timelineItems.value, currentTimeN, isPlaying)
       if (isPlaying) playback.onFrame(currentTimeN)
 
-      // 渲染到 Canvas（使用 bunnyCurFrameMap 和 runtime 中的数据）
+      // 渲染到 Canvas，视觉缓存由各时间轴片段 runtime 持有。
       renderToCanvasWrapper(timelineModule.timelineItems.value, currentTimeN)
 
       renderRunCntN++
@@ -258,265 +260,189 @@ export function createUnifiedMediaBunnyModule(
     return mAudioContext.currentTime - mAudioContextStartTimeS + mPlaybackTimeAtStartS
   }
 
-  function removeCurrentVideoFrame(itemId: string): void {
-    mBunnyCurFrameMap.delete(itemId)
-  }
-
-  function storeCurrentVideoFrame(
-    itemId: string,
-    frameNumberN: number,
-    timeRange: FrameData['timeRange'],
-    clockwiseRotation: number,
-    videoSample: FrameData['videoSample'],
-  ): void {
-    mBunnyCurFrameMap.set(itemId, {
-      timeRange: { ...timeRange },
-      frameNumber: frameNumberN,
-      clockwiseRotation,
-      videoSample,
-    })
-  }
-
-  async function warmPreparedClipStartFrames(
-    items: UnifiedTimelineItemData<MediaType>[],
+  /** 收集本次预览渲染要使用的视觉帧快照，不在渲染循环中等待解码。 */
+  function collectPreviewFrames(
+    timelineItems: UnifiedTimelineItemData<MediaType>[],
     currentFrameN: number,
-  ): Promise<void> {
-    const warmTasks: Promise<void>[] = []
+  ): Map<string, VisualFrame> {
+    const visualFrames = new Map<string, VisualFrame>()
+    const selectedTimelineItemId = selectionModule.selectedClipTimelineItemId.value
 
-    for (const item of items) {
-      // 这里只为视频首帧做预热落图；音频仍走正常播放时钟调度。
-      if (!TimelineItemQueries.isVideoTimelineItem(item)) {
+    for (const item of timelineItems) {
+      const runtime = item.runtime.clipRuntime
+      if (!runtime?.capabilities.visual) {
         continue
       }
 
-      // 只预热未来 clip。当前或过去的 clip 继续走常规 updateClipFrame，
-      // 避免和正在推进的解码状态互相覆盖。
-      if (item.timeRange.timelineStartTime <= currentFrameN) {
+      const isSelectedBoundaryFrame =
+        selectedTimelineItemId === item.id &&
+        TimelineItemQueries.hasVisualProperties(item) &&
+        currentFrameN === item.timeRange.timelineEndTime
+      if (
+        !isSelectedBoundaryFrame &&
+        (currentFrameN < item.timeRange.timelineStartTime ||
+          currentFrameN >= item.timeRange.timelineEndTime)
+      ) {
         continue
       }
 
-      const bunnyClip = item.runtime.bunnyClip
-      if (!bunnyClip) {
-        continue
+      const sampleFrameN = isSelectedBoundaryFrame
+        ? Math.max(item.timeRange.timelineStartTime, item.timeRange.timelineEndTime - 1)
+        : currentFrameN
+      const visualFrame = runtime.peekVisualFrame(sampleFrameN)
+      if (visualFrame) {
+        visualFrames.set(item.id, visualFrame)
       }
-
-      const frameTimeRange = { ...item.timeRange }
-
-      const warmTask = bunnyClip
-        .tickN(BigInt(frameTimeRange.timelineStartTime), false, true)
-        .then(({ video, state }) => {
-          if (state !== 'success' || !video) {
-            return
-          }
-
-          // prepare() 只是把首帧留在 BunnyClip 内部 ready 状态；
-          // 这里显式取出 timelineStart 对应的视频帧，提前放进渲染 map，
-          // 这样播放头真正走到 clip 首帧时，render 不会先看到一个空洞。
-          storeCurrentVideoFrame(
-            item.id,
-            frameTimeRange.timelineStartTime,
-            frameTimeRange,
-            bunnyClip.clockwiseRotation,
-            video,
-          )
-        })
-        .catch((error) => {
-          console.error(`❌ 预热 clip 首帧失败: ${item.id}`, error)
-        })
-
-      warmTasks.push(warmTask)
     }
 
-    if (warmTasks.length > 0) {
-      await Promise.all(warmTasks)
+    return visualFrames
+  }
+
+  /** 释放已经离开前后台播放窗口的预览解码资源。 */
+  function releaseOutOfWindowPreviewResources(
+    timelineItems: UnifiedTimelineItemData<MediaType>[],
+    currentFrameN: number,
+  ): void {
+    const retainedItemIds = mBufferManager?.getRetainedItemIds(currentFrameN)
+    if (!retainedItemIds) return
+
+    const selectedTimelineItemId = selectionModule.selectedClipTimelineItemId.value
+    const releasedItemIds = new Set<string>()
+    for (const item of timelineItems) {
+      const isSelectedBoundaryFrame =
+        selectedTimelineItemId === item.id &&
+        TimelineItemQueries.hasVisualProperties(item) &&
+        currentFrameN === item.timeRange.timelineEndTime
+      if (retainedItemIds.has(item.id) || isSelectedBoundaryFrame) continue
+
+      releasedItemIds.add(item.id)
+      item.runtime.clipRuntime?.releasePreviewResources()
+    }
+
+    mBufferManager?.invalidatePreparedClips(releasedItemIds)
+  }
+
+  /** 在 seek 或停止时释放所有时间轴项目的预览解码资源。 */
+  function releaseAllPreviewResources(
+    timelineItems: UnifiedTimelineItemData<MediaType>[],
+  ): void {
+    for (const item of timelineItems) {
+      item.runtime.clipRuntime?.releasePreviewResources()
     }
   }
 
-  function cleanupBufferedPlaybackFrames(currentFrameN: number): void {
-    if (!mBufferManager) {
-      return
-    }
-
-    // 预热首帧可能会让 future clip 在进入可见区前就占住一个 VideoSample，
-    // 播放窗口滑走后需要主动清掉，避免 map 里长期残留旧帧。
-    const bufferedItemIds = mBufferManager.getBufferedItemIds(currentFrameN)
-    if (bufferedItemIds.size === 0) {
-      return
-    }
-
-    mBunnyCurFrameMap.retain(bufferedItemIds)
-  }
-
-  /**
-   * 更新单个 clip 的帧数据
-   * 异步调用 bunnyClip.tickN() 更新 bunnyCurFrameMap 和处理音频
-   * @param item 时间轴项目
-   * @param currentTimeN 当前时间（帧数）
-   * @param shouldPlayAudio 是否应该播放音频（考虑轨道和项目静音状态）
-   */
-  async function updateClipFrame(
+  /** 请求一个片段的预览音频，并用调度代次丢弃过期结果。 */
+  function requestClipAudio(
     item: UnifiedTimelineItemData<MediaType>,
-    currentTimeN: number,
-    shouldPlayAudio: boolean,
+    currentFrameN: number,
     volume: number,
-    // sampleFrameN 允许预览层在不改变播放头位置的前提下，采样相邻帧。
-    // 当前主要用于“选中 clip 且停在 timelineEndTime”时回退显示尾帧。
-    sampleFrameN: number = currentTimeN,
-  ): Promise<void> {
-    const bunnyClip = item.runtime.bunnyClip
-    if (!bunnyClip) return
-
-    const frameTimeRange = { ...item.timeRange }
-
-    // 检查当前帧数是否需要更新
-    const frameData = mBunnyCurFrameMap.get(item.id)
+  ): void {
+    const runtime = item.runtime.clipRuntime
     if (
-      frameData?.frameNumber === currentTimeN &&
-      areUnifiedTimeRangesEqual(frameData.timeRange, frameTimeRange)
+      !runtime?.capabilities.audio ||
+      mAudioRequestInFlight.has(item.id) ||
+      !playback.isPlaying.value
     ) {
-      // 帧数相同，跳过更新
       return
     }
 
-    // 异步更新帧数据
-    // tickN 内部限制必须解码完才能解码下一个
-    // 未解码完就再次执行 tickN 会返回 ‘skip’
-    // 这是第二层频率限制
-    // 记录发起解码时的音频调度序号，返回后用它判断这批音频是否仍有效。
-    const audioGenerationN = mAudioScheduleGenerationN
-    const { audio, video, state } = await bunnyClip.tickN(
-      BigInt(sampleFrameN),
-      shouldPlayAudio, //根据轨道和项目静音状态决定是否请求音频
-      true, //总是请求视频帧
-    )
-    if (state === 'skip') {
-      // 什么都不做，调用 tickN 太频繁了
-    } else if (state === 'success') {
-      // 更新 bunnyCurFrameMap
-      if (video) {
-        storeCurrentVideoFrame(
-          item.id,
-          currentTimeN,
-          frameTimeRange,
-          bunnyClip.clockwiseRotation,
-          video,
-        )
-      }
-
-      // 调度音频（只在需要播放音频时）
-      if (shouldPlayAudio && audio && audioGenerationN === mAudioScheduleGenerationN) {
-        scheduleAudioBuffers(audio, bunnyClip.getPlaybackRate(), volume)
-      }
-    } else {
-      // 清理无效帧
-      removeCurrentVideoFrame(item.id)
+    const requestToken: AudioRequestToken = {
+      requestId: ++mNextAudioRequestId,
+      generation: mAudioScheduleGenerationN,
     }
+    mAudioRequestInFlight.set(item.id, requestToken)
+    const scheduleChunk = (chunk: WrappedAudioBuffer): void => {
+      if (requestToken.generation === mAudioScheduleGenerationN) {
+        scheduleAudioBuffers([chunk], runtime.getPlaybackRate(), volume)
+      }
+    }
+    const audioRequest = runtime.requestAudioFrames(currentFrameN, scheduleChunk)
+    void audioRequest
+      .catch((error) => {
+        if (requestToken.generation === mAudioScheduleGenerationN) {
+          console.error(`❌ 预览音频读取失败: ${item.id}`, error)
+        }
+      })
+      .finally(() => {
+        if (mAudioRequestInFlight.get(item.id)?.requestId === requestToken.requestId) {
+          mAudioRequestInFlight.delete(item.id)
+        }
+      })
   }
 
-  /**
-   * 更新所有 clips
-   * 调用 bunnyClip.tickN() 更新 bunnyCurFrameMap 和处理音频
-   */
-  function updateClips(
+  /** 调度当前播放帧的缓冲、动画配置和音频请求。 */
+  function scheduleFrameWork(
     timelineItems: UnifiedTimelineItemData<MediaType>[],
     currentTimeN: number,
     isPlaying: boolean,
   ): void {
-    // mUpdatingClip 可以防止过度更新
-    // 这是第一层防御，第二层在clip内部来限制过度更新
     if (mUpdatingClip) return
     mUpdatingClip = true
 
-    // ✨ 使用缓冲管理器获取要处理的 items
-    const itemsToProcess =
-      mBufferManager && isPlaying
-        ? mBufferManager.getItemsForRendering(timelineItems, currentTimeN)
-        : timelineItems
+    try {
+      const itemsToProcess =
+        mBufferManager && isPlaying
+          ? mBufferManager.getItemsForRendering(timelineItems, currentTimeN)
+          : timelineItems
 
-    // ✨ 检查是否需要更新后台缓冲
-    if (isPlaying && mBufferManager && mBufferManager.shouldUpdateBuffer(currentTimeN)) {
-      // 异步更新后台缓冲，不阻塞当前渲染。
-      // 这里先预热 render chain 和转场边界帧，减少进入播放窗口后的首次准备成本。
-      void mBufferManager
-        .updateBackBuffer(timelineItems, currentTimeN)
-        .then(({ bufferedItems, newlyPreparedItems }) => {
-          mWebGLRenderer?.prepareRenderChains(bufferedItems)
-          void warmPreparedClipStartFrames(newlyPreparedItems, currentTimeN)
-        })
-    }
+      if (isPlaying && mBufferManager) {
+        releaseOutOfWindowPreviewResources(timelineItems, currentTimeN)
+      }
 
-    if (isPlaying) {
-      cleanupBufferedPlaybackFrames(currentTimeN)
-    }
+      if (isPlaying && mBufferManager && mBufferManager.shouldUpdateBuffer(currentTimeN)) {
+        void mBufferManager
+          .updateBackBuffer(timelineItems, currentTimeN)
+          .then(({ bufferedItems }) => {
+            mWebGLRenderer?.prepareRenderChains(bufferedItems)
+          })
+      }
 
-    const selectedTimelineItemId = selectionModule.selectedClipTimelineItemId.value
+      const selectedTimelineItemId = selectionModule.selectedClipTimelineItemId.value
+      for (const item of itemsToProcess) {
+        const runtime = item.runtime.clipRuntime
+        if (!runtime) continue
 
-    for (const item of itemsToProcess) {
-      const shouldPreviewSelectedBoundaryFrame =
-        selectedTimelineItemId === item.id &&
-        TimelineItemQueries.hasVisualProperties(item) &&
-        currentTimeN === item.timeRange.timelineEndTime
-      const boundarySampleFrameN = shouldPreviewSelectedBoundaryFrame
-        ? Math.max(item.timeRange.timelineStartTime, item.timeRange.timelineEndTime - 1)
-        : currentTimeN
-
-      // 属性动画允许在选中 clip 的尾部边界帧操作，视频采样仍取最后一个可解码帧。
-      applyAnimationToConfig(item, currentTimeN)
-
-      // 处理视频/音频
-      if (
-        TimelineItemQueries.isVideoTimelineItem(item) ||
-        TimelineItemQueries.isAudioTimelineItem(item)
-      ) {
-        // future item 如果继续走常规 tickN(currentTimeN)，会得到 outofrange，
-        // 从而把刚才预热写入的首帧立刻删掉，所以播放态下要先跳过。
+        const shouldPreviewSelectedBoundaryFrame =
+          selectedTimelineItemId === item.id &&
+          TimelineItemQueries.hasVisualProperties(item) &&
+          currentTimeN === item.timeRange.timelineEndTime
         if (isPlaying && currentTimeN < item.timeRange.timelineStartTime) {
           continue
         }
 
+        applyAnimationToConfig(item, currentTimeN)
+
         const track = trackModule.getTrack(item.trackId)
         const isTrackMuted = track?.isMuted ?? false
-
-        // ✅ 使用辅助函数获取渲染配置（包含动画插值后的音量）
-        const config = TimelineItemQueries.getResolvedRenderConfig(item)
-        const isItemMuted = config.audio.isMuted ?? false
-        const itemVolume = config.audio.volume ?? 1.0
-        const shouldRenderSelectedVideoBoundaryFrame =
-          shouldPreviewSelectedBoundaryFrame && TimelineItemQueries.isVideoTimelineItem(item)
+        const audioConfig = (
+          TimelineItemQueries.getResolvedRenderConfig(item) as {
+            audio?: { isMuted?: boolean; volume?: number }
+          }
+        ).audio
+        const isItemMuted = audioConfig?.isMuted ?? false
+        const itemVolume = audioConfig?.volume ?? 1
         const shouldPlayAudioForItem =
-          !shouldRenderSelectedVideoBoundaryFrame && isPlaying && !isTrackMuted && !isItemMuted
-        const sampleFrameN = shouldRenderSelectedVideoBoundaryFrame
-          ? boundarySampleFrameN
-          : currentTimeN
+          !shouldPreviewSelectedBoundaryFrame && !isTrackMuted && !isItemMuted && isPlaying
 
-        // 更新 clip 帧数据（不等待完成，使用 void）
-        // 这里不等待，因此会后台执行，飞快地跳过这里，导致整个 updateClips 都会快速执行一遍
-        // 按照 workerTimer 频率来执行，可能会在解码慢跟不上的时候多次重复执行
-        // 因此内部也需要一些策略来限制频率
-        void updateClipFrame(item, currentTimeN, shouldPlayAudioForItem, itemVolume, sampleFrameN)
+        if (shouldPlayAudioForItem) {
+          requestClipAudio(item, currentTimeN, itemVolume)
+        }
       }
-    }
 
-    mCurrentBunnyFrameN.value = currentTimeN
-    mUpdatingClip = false
+      mCurrentBunnyFrameN.value = currentTimeN
+    } finally {
+      mUpdatingClip = false
+    }
   }
 
-  /**
-   * 渲染到 Canvas 的包装函数
-   * 调用独立的 renderToCanvas 工具函数
-   *
-   * @param timelineItems 时间轴项目列表
-   * @param currentTimeN 当前播放时间（帧数）
-   */
+  /** 将本次渲染需要的视觉帧快照传给 WebGL。 */
   function renderToCanvasWrapper(
     timelineItems: UnifiedTimelineItemData<MediaType>[],
     currentTimeN: number,
   ): void {
-    // 上游仍然沿用 MediaBunny 的解码与时间推进；这里只把“最终如何画到 canvas”
-    // 切换为 WebGL2 RenderChain 后端。
-    // 这里保留一次直接准备路径，覆盖暂停、seek、首帧渲染和缓冲未命中时的即时渲染。
     if (!mCanvas || !mWebGLRenderer) return
-    mWebGLRenderer.render(timelineItems, currentTimeN, mBunnyCurFrameMap)
+    const visualFrames = collectPreviewFrames(timelineItems, currentTimeN)
+    mWebGLRenderer.render(timelineItems, currentTimeN, visualFrames)
   }
 
   // ==================== 音频系统 ====================
@@ -576,6 +502,7 @@ export function createUnifiedMediaBunnyModule(
   function stopAllAudioNodes(): void {
     // 已在解码的音频也会失效，避免暂停后重新排入音频节点。
     mAudioScheduleGenerationN++
+    mAudioRequestInFlight.clear()
     for (const node of mQueuedAudioNodes) {
       try {
         node.stop()
@@ -611,11 +538,12 @@ export function createUnifiedMediaBunnyModule(
 
     console.log('▶️ MediaBunny 开始播放')
   }
-
-  /** 停止音频推进，渲染循环继续显示指定帧的预览。 */
   function stopPlayback(frameN: number, clearBuffers = false): void {
     stopAllAudioNodes()
-    if (clearBuffers) mBufferManager?.clearBuffers()
+    if (clearBuffers) {
+      mBufferManager?.clearBuffers()
+      releaseAllPreviewResources(timelineModule.timelineItems.value)
+    }
     mAudioContextStartTimeS = null
     mPlaybackTimeAtStartS = frameN / RENDERER_FPS
   }
