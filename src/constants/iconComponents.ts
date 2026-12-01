@@ -99,6 +99,7 @@ import {
 
   // 媒体相关
   RiMusic2Fill,
+  RiLinkM,
 
   // AI 相关
   RiChatAiFill,
@@ -236,6 +237,7 @@ export const IconComponents = {
 
   // 媒体
   MUSIC: RiMusic2Fill,
+  LINK: RiLinkM,
 
   // 导航
   ARROW_UP: RiArrowUpLine,

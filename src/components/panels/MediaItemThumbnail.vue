@@ -1,6 +1,7 @@
 <template>
   <div
     class="media-thumbnail"
+    :class="{ 'is-compact': compact }"
     @dragstart="handleDragStart"
     @dragend="handleDragEnd"
   >
@@ -23,10 +24,7 @@
     <template v-else-if="item?.mediaStatus === 'asyncprocessing'">
       <div class="async-processing-display">
         <div class="processing-status processing">
-          <div
-            class="progress-circle"
-            :style="{ '--progress': item.source.progress }"
-          >
+          <div class="progress-circle" :style="{ '--progress': item.source.progress }">
             <div class="progress-text">{{ item.source.progress.toFixed(2) }}%</div>
           </div>
         </div>
@@ -78,7 +76,9 @@
       <div
         class="thumbnail-placeholder"
         :title="
-          item.source.issue ? t(`media.linked.issue.${item.source.issue}`) : item.source.errorMessage
+          item.source.issue
+            ? t(`media.linked.issue.${item.source.issue}`)
+            : item.source.errorMessage
         "
       >
         <component :is="IconComponents.WARNING" size="20px" />
@@ -105,7 +105,9 @@
       <!-- 右上角时长标签（视频和音频显示） -->
       <div v-if="item.mediaType === 'video' || item.mediaType === 'audio'" class="duration-badge">
         {{
-          item.mediaStatus === 'ready' && item.duration ? formatDuration(item.duration) : t('media.badge.processing')
+          item.mediaStatus === 'ready' && item.duration
+            ? formatDuration(item.duration)
+            : t('media.badge.processing')
         }}
       </div>
     </template>
@@ -116,6 +118,10 @@
         <component :is="IconComponents.QUESTION" size="20px" />
       </div>
     </template>
+    <!-- 引入素材角标 -->
+    <div v-if="isLinkedMedia" class="linked-media-corner-badge" aria-hidden="true">
+      <component :is="IconComponents.LINK" :size="compact ? '8px' : '10px'" />
+    </div>
   </div>
 </template>
 
@@ -128,14 +134,16 @@ import { IconComponents } from '@/constants/iconComponents'
 
 interface Props {
   mediaId: string
+  compact?: boolean
 }
 
-const props = defineProps<Props>()
+const props = withDefaults(defineProps<Props>(), { compact: false })
 const unifiedStore = useUnifiedStore()
 const { t } = useAppI18n()
 
 // 获取媒体项
 const item = computed(() => unifiedStore.getMediaItem(props.mediaId))
+const isLinkedMedia = computed(() => item.value?.source.type === 'linked-file')
 
 // 拖拽开始处理
 function handleDragStart() {
@@ -317,5 +325,27 @@ function formatDuration(frames: number): string {
   align-items: center;
   justify-content: center;
   color: var(--color-status-error);
+}
+
+.linked-media-corner-badge {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  z-index: 2;
+  width: 16px;
+  height: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.65));
+  pointer-events: none;
+}
+
+.media-thumbnail.is-compact .linked-media-corner-badge {
+  right: 2px;
+  bottom: 2px;
+  width: 12px;
+  height: 12px;
 }
 </style>

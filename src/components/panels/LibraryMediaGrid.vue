@@ -150,7 +150,7 @@
                   <FolderIcon size="20px" :is-list-view="true" />
                 </template>
                 <template v-else>
-                  <MediaItemThumbnail :media-id="item.id" />
+                  <MediaItemThumbnail :media-id="item.id" compact />
                 </template>
               </div>
 
