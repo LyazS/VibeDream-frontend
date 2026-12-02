@@ -113,7 +113,6 @@ export function createUnifiedProjectModule(registry: ModuleRegistry) {
     ensureMediaIndexingForProjectLoad = ensurer
   }
 
-
   function setTimelineItemResolvedEnsurer(
     ensurer: (timelineItemId: string) => Promise<unknown>,
   ): void {
@@ -213,27 +212,39 @@ export function createUnifiedProjectModule(registry: ModuleRegistry) {
         }
       }
 
+      const buildDirectoryConfig = (): UnifiedDirectoryConfig => ({
+        directories: Array.from(directoryModule.directories.value.values()),
+        openTabs: directoryModule.openTabs.value,
+        activeTabId: directoryModule.activeTabId.value,
+        viewMode: directoryModule.viewMode.value,
+        sortBy: directoryModule.sortBy.value,
+        sortOrder: directoryModule.sortOrder.value,
+      })
+
       // 构建目录配置
-      let updatedDirectoryConfig: UnifiedDirectoryConfig | undefined
-      if (directoryChanged) {
-        updatedDirectoryConfig = {
-          directories: Array.from(directoryModule.directories.value.values()),
-          openTabs: directoryModule.openTabs.value,
-          activeTabId: directoryModule.activeTabId.value,
-          viewMode: directoryModule.viewMode.value,
-          sortBy: directoryModule.sortBy.value,
-          sortOrder: directoryModule.sortOrder.value,
-        }
-      }
+      let updatedDirectoryConfig: UnifiedDirectoryConfig | undefined = directoryChanged
+        ? buildDirectoryConfig()
+        : undefined
+      let saveOptions = options
 
       // 调用项目文件操作工具进行智能保存（包含目录配置）
-      await ProjectFileOps.saveProject(
-        configModule.projectId.value,
-        updatedProjectConfig,
-        updatedProjectTimeline,
-        updatedDirectoryConfig, // 🆕 将目录配置也传入
-        options,
-      )
+      for (let attempt = 0; ; attempt += 1) {
+        await ProjectFileOps.saveProject(
+          configModule.projectId.value,
+          updatedProjectConfig,
+          updatedProjectTimeline,
+          updatedDirectoryConfig, // 🆕 将目录配置也传入
+          saveOptions,
+        )
+
+        if (!directoryChanged || !updatedDirectoryConfig || attempt >= 2) break
+
+        const latestDirectoryConfig = buildDirectoryConfig()
+        if (JSON.stringify(latestDirectoryConfig) === JSON.stringify(updatedDirectoryConfig)) break
+
+        updatedDirectoryConfig = latestDirectoryConfig
+        saveOptions = { ...options, directoryChanged: true }
+      }
 
       console.log(`✅ 项目保存成功: ${configModule.projectName.value}`)
 

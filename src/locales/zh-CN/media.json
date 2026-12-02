@@ -150,6 +150,7 @@
     "folderRenameFailed": "文件夹重命名失败",
     "mediaRenameSuccess": "素材重命名成功",
     "renameFailed": "重命名失败",
+    "duplicateName": "当前目录下已存在同名项目",
     "folderNameCannotBeEmpty": "文件夹名称不能为空",
     "selectDirectoryFirst": "请先选择一个目录",
     "folderCreateSuccess": "文件夹创建成功",

@@ -70,11 +70,13 @@ export interface DirectoryImportProgress {
 export interface DirectoryImportOperations {
   getDirectory(directoryId: string): VirtualDirectory | undefined
   getAllDirectories(): VirtualDirectory[]
+  getSiblingItemNames(parentDirectoryId: string): string[]
+  withLibraryLock<T>(run: () => Promise<T>): Promise<T>
   createDirectory(
     name: string,
     parentDirectoryId: string,
   ): { success: true; directory: VirtualDirectory } | { success: false; error: string }
-  importMedia(file: File, parentDirectoryId: string): Promise<void>
+  importMedia(file: File, parentDirectoryId: string, allocatedName?: string): Promise<void>
 }
 
 export interface ExternalMediaImportOptions {

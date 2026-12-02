@@ -33,7 +33,7 @@ Returns
 before、after 只提供重命名前后的名称；后续操作沿用输入的 itemId。
 details.current 仅在 state_mismatch 时提供，用于说明项目当前状态。
 itemId 不存在返回 item_not_found；ID 同时对应文件夹和素材时返回 ambiguous_item_id。
-名称非法返回 invalid_name，文件夹同级重名返回 duplicate_name，名称不变返回 no_change。
+名称非法返回 invalid_name，同级项目重名返回 duplicate_name，名称不变返回 no_change。
 state_mismatch 后重新读取并判断，不自动覆盖 match 并机械重试。
 
 Examples
@@ -45,7 +45,7 @@ Limitations
 -----------
 根目录不能重命名，效果模板等未支持对象返回 unsupported_item_kind。
 match.name 必须与最近读取的名称完全一致；项目或祖先目录移动不影响校验。
-同级文件夹名称区分大小写且不能重复；媒体允许同名，也可以与文件夹同名。`,
+同级项目名称不区分大小写且不能重复；媒体与文件夹共享同一名称空间。仅大小写变化的重命名允许执行。`,
   parameters: {
     type: 'object',
     properties: {
@@ -71,7 +71,7 @@ match.name 必须与最近读取的名称完全一致；项目或祖先目录移
         type: 'string',
         minLength: 1,
         description:
-          '新名称，不能为空。文件夹名称不能为 . 或 ..，不能含斜杠、反斜杠或控制字符，且不能与同级文件夹同名。',
+          '新名称，不能为空。文件夹名称不能为 . 或 ..，不能含斜杠、反斜杠或控制字符，且不能与同级文件夹或素材同名。',
       },
     },
     required: ['itemId', 'match', 'newName'],

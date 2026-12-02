@@ -1,4 +1,5 @@
 import { generateCommandId } from '@/core/utils/idGenerator'
+import { normalizeLibraryName } from '@/core/directory/libraryName'
 import type { DisplayItem, VirtualDirectory } from '@/core/directory/types'
 import type { SimpleCommand } from './types'
 import { HistoryPreconditionError } from './HistoryPreconditionError'
@@ -24,6 +25,10 @@ interface DirectoryOperations {
     folderId: string,
     targetFolderId: string,
     targetIndex?: number,
+  ): { success: boolean; error?: string; code?: string }
+  validateMoveItems(
+    items: DisplayItem[],
+    targetFolderId: string,
   ): { success: boolean; error?: string; code?: string }
   getAssetDirectoryId(assetId: string): string | null
   moveAssetsAtomically(
@@ -84,7 +89,7 @@ export class CreateDirectoryCommand extends LibraryCommandBase {
     private readonly directoryModule: DirectoryOperations,
     historyLabel?: HistoryLabel,
   ) {
-    super(historyLabel ?? historyLabels.createDirectory(name.trim()))
+    super(historyLabel ?? historyLabels.createDirectory(normalizeLibraryName(name)))
   }
 
   get createdDirectory(): VirtualDirectory | null {
@@ -139,7 +144,7 @@ export class RenameDirectoryCommand extends LibraryCommandBase {
     private readonly directoryModule: DirectoryOperations,
     historyLabel?: HistoryLabel,
   ) {
-    super(historyLabel ?? historyLabels.renameDirectory(newName.trim()))
+    super(historyLabel ?? historyLabels.renameDirectory(normalizeLibraryName(newName)))
   }
 
   async execute(): Promise<void> {
@@ -161,7 +166,7 @@ export class RenameDirectoryCommand extends LibraryCommandBase {
 
   async undo(): Promise<void> {
     const directory = this.directoryModule.getDirectory(this.directoryId)
-    if (!directory || this.oldName === null || directory.name !== this.newName.trim()) {
+    if (!directory || this.oldName === null || directory.name !== normalizeLibraryName(this.newName)) {
       throw new HistoryPreconditionError('文件夹已被修改或删除，无法撤销重命名')
     }
 
@@ -299,7 +304,7 @@ export class RenameAssetCommand extends LibraryCommandBase {
     private readonly mediaModule: MediaOperations,
     historyLabel?: HistoryLabel,
   ) {
-    super(historyLabel ?? historyLabels.renameAsset(newName.trim()))
+    super(historyLabel ?? historyLabels.renameAsset(normalizeLibraryName(newName)))
   }
 
   async execute(): Promise<void> {
@@ -318,7 +323,7 @@ export class RenameAssetCommand extends LibraryCommandBase {
 
   async undo(): Promise<void> {
     const asset = this.mediaModule.getAsset(this.assetId)
-    if (!asset || this.oldName === null || asset.name !== this.newName.trim()) {
+    if (!asset || this.oldName === null || asset.name !== normalizeLibraryName(this.newName)) {
       throw new HistoryPreconditionError('素材已被修改或删除，无法撤销重命名')
     }
 
@@ -496,6 +501,10 @@ export class MoveLibraryItemsCommand extends LibraryCommandBase {
     } else {
       this.assertAtSource()
     }
+    requireSuccess(
+      this.directoryModule.validateMoveItems(this.items, this.targetDirectoryId),
+      '无法移动素材库项目',
+    )
 
     const directoryDescriptors = this.descriptors.filter(
       (descriptor): descriptor is Extract<MoveDescriptor, { type: 'directory' }> =>
@@ -552,11 +561,28 @@ export class MoveLibraryItemsCommand extends LibraryCommandBase {
     }
   }
 
+  private validateUndoMoves(): void {
+    const itemsByTarget = new Map<string, DisplayItem[]>()
+    for (const descriptor of this.descriptors || []) {
+      const items = itemsByTarget.get(descriptor.sourceParentId) ?? []
+      items.push({ id: descriptor.id, type: descriptor.type })
+      itemsByTarget.set(descriptor.sourceParentId, items)
+    }
+
+    for (const [targetParentId, items] of itemsByTarget) {
+      requireSuccess(
+        this.directoryModule.validateMoveItems(items, targetParentId),
+        '无法预检撤销移动',
+      )
+    }
+  }
+
   async undo(): Promise<void> {
     if (!this.descriptors) {
       throw new HistoryPreconditionError('移动项目的历史数据不存在')
     }
     this.assertAtTarget()
+    this.validateUndoMoves()
 
     const directoryDescriptors = this.descriptors.filter(
       (descriptor): descriptor is Extract<MoveDescriptor, { type: 'directory' }> =>

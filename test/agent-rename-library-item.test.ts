@@ -280,7 +280,7 @@ describe('rename_library_item ID contract', () => {
     directories.renameDirectory(parentId, '新视频')
     directories.moveDirectoryToParent(parentId, target.id)
     expect((await rename()).result.success).toBe(true)
-    expect((await rename(request(mediaId, '镜头01.mp4'))).result.success).toBe(true)
+    expect((await rename(request(mediaId, '镜头01.mp4', '片段'))).result.success).toBe(true)
   })
 
   it('compares match.name verbatim while normalizing only newName', async () => {
@@ -310,9 +310,9 @@ describe('rename_library_item ID contract', () => {
     const unusualMediaId = 'dir_is_a_media'
     addMedia(unusualMediaId)
     expect((await rename(request(unusualDirId))).result.success).toBe(true)
-    expect((await rename(request(unusualMediaId, '镜头01.mp4'))).result.success).toBe(true)
+    expect((await rename(request(unusualMediaId, '镜头01.mp4', '独立素材'))).result.success).toBe(true)
     expect(store.renameDirectoryWithHistory).toHaveBeenCalledWith(unusualDirId, '精选镜头')
-    expect(store.renameAssetWithHistory).toHaveBeenCalledWith(unusualMediaId, '精选镜头')
+    expect(store.renameAssetWithHistory).toHaveBeenCalledWith(unusualMediaId, '独立素材')
   })
 
   it.each(['directory', 'media'])('rejects missing direct-parent records for %s', async (kind) => {
@@ -337,15 +337,25 @@ describe('rename_library_item ID contract', () => {
     expectNoHistory()
   })
 
-  it('distinguishes historical same-name directories and allows duplicate media names', async () => {
+  it('rejects legacy cross-type and media name conflicts', async () => {
     const other = folder('其他', parentId)
     directories.getDirectory(other.id)!.name = '镜头'
-    expect((await rename(request(other.id))).result.success).toBe(true)
-    expect(directories.getDirectory(folderId)!.name).toBe('镜头')
+    expect((await rename(request(other.id, '镜头', '其他2'))).result.success).toBe(true)
+
     const otherMedia = addMedia('media_other')
-    expect((await rename(request(mediaId, '镜头01.mp4', '镜头'))).result.success).toBe(true)
-    expect(otherMedia.name).toBe('镜头01.mp4')
-    expect((await rename(request(mediaId, '镜头', otherMedia.name))).result.success).toBe(true)
+    expect((await rename(request(mediaId, '镜头01.mp4', '镜头'))).output.code).toBe('duplicate_name')
+    expect((await rename(request(mediaId, '镜头01.mp4', '临时'))).result.success).toBe(true)
+    expect((await rename(request(mediaId, '临时', otherMedia.name))).output.code).toBe(
+      'duplicate_name',
+    )
+  })
+
+  it('allows a case-only rename while rejecting a case-insensitive sibling conflict', async () => {
+    const shots = folder('Shots', parentId)
+    expect((await rename(request(shots.id, 'Shots', 'shots'))).result.success).toBe(true)
+
+    const other = folder('Other', parentId)
+    expect((await rename(request(other.id, 'Other', 'SHOTS'))).output.code).toBe('duplicate_name')
   })
 
   it.each(['   ', '.', '..', 'a/b', 'a\\b', 'a\u0000b', 'a\nb', 'a\u007fb'])(
@@ -360,12 +370,19 @@ describe('rename_library_item ID contract', () => {
   it('propagates sibling name conflicts and preserves the directory on failure', async () => {
     folder('已有', parentId)
     expect((await rename({ ...request(), newName: '已有' })).output.code).toBe('duplicate_name')
+
     expect(directories.getDirectory(folderId)!.name).toBe('镜头')
     expect(history.getHistorySummary().totalCommands).toBe(0)
   })
 
   it('returns no_change without dispatching history commands', async () => {
     expect((await rename({ ...request(), newName: ' 镜头 ' })).output.code).toBe('no_change')
+    expectNoHistory()
+  })
+
+  it('treats canonically equivalent names as no_change', async () => {
+    media.getMediaItem(mediaId)!.name = 'é'
+    expect((await rename(request(mediaId, 'é', 'e\u0301'))).output.code).toBe('no_change')
     expectNoHistory()
   })
 

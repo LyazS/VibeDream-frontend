@@ -165,10 +165,15 @@ export function createUnifiedHistoryModule(registry: ModuleRegistry) {
     return formatHistoryLabel(command.historyLabel)
   }
 
-  function formatExecutionError(): string {
+  function formatExecutionError(error: unknown): string {
+    const toolCode =
+      error && typeof error === 'object' && 'toolCode' in error
+        ? (error as { toolCode?: string }).toolCode
+        : undefined
+    if (toolCode === 'duplicate_name') return String(t('media.duplicateName'))
+    if (error instanceof Error && error.message) return error.message
     return String(t('notification.history.executionError'))
   }
-
   // ==================== 内部方法 ====================
 
   /**
@@ -266,7 +271,7 @@ export function createUnifiedHistoryModule(registry: ModuleRegistry) {
       useNaiveUIModule.messageError(
         t('notification.executeFailed', {
           description: formatCommandLabel(command),
-          error: formatExecutionError(),
+          error: formatExecutionError(error),
         }),
       )
 
@@ -455,7 +460,7 @@ export function createUnifiedHistoryModule(registry: ModuleRegistry) {
       useNaiveUIModule.messageError(
         t('notification.batchFailed', {
           description: formatCommandLabel(batchCommand),
-          error: formatExecutionError(),
+          error: formatExecutionError(error),
         }),
       )
 

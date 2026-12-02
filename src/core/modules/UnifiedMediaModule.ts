@@ -2,8 +2,8 @@ import { disposeBunnyObjects } from '@/core/bunnyUtils/BunnyProcessor'
 import { ref, watch } from 'vue'
 import {
   type UnifiedMediaItemData,
-  type MediaType,
   type UnifiedMediaItemMetadata,
+  type MediaType,
   createUnifiedMediaItemData,
   MediaItemQueries,
   UnifiedMediaItemActions,
@@ -17,6 +17,7 @@ import { getDataSourceRegistry } from '@/core/datasource/registry'
 import type { PreparedMediaFile } from '@/core/datasource/core/BaseDataSourceProcessor'
 import { globalMetaFileManager } from '@/core/managers/media/globalMetaFileManager'
 import type { MediaLibraryAssetData, UnifiedLibraryAssetData } from '@/core/asset/types'
+import { getLibraryNameKey, normalizeLibraryName } from '@/core/directory/libraryName'
 
 // ==================== 统一媒体项目调试工具 ====================
 
@@ -74,6 +75,41 @@ function printUnifiedDebugInfo(
  * 负责管理素材库中的统一媒体项目
  */
 export function createUnifiedMediaModule(registry: ModuleRegistry) {
+  type AssetNameValidationResult =
+    | { ok: true; normalizedName: string }
+    | { ok: false; error: string; code: string }
+  let assetNameValidator:
+    | ((assetId: string, newName: string) => AssetNameValidationResult)
+    | null = null
+
+  function setAssetNameValidator(
+    validator: (assetId: string, newName: string) => AssetNameValidationResult,
+  ): void {
+    assetNameValidator = validator
+  }
+
+  function validateMediaName(assetId: string, newName: string): AssetNameValidationResult {
+    const asset = getMediaAsset(assetId)
+    if (!asset) return { ok: false, error: '素材不存在', code: 'item_not_found' }
+
+    const normalizedName = normalizeLibraryName(newName)
+    if (!normalizedName) {
+      return { ok: false, error: '素材名称不能为空', code: 'invalid_name' }
+    }
+
+    const duplicate = mediaItems.value.find(
+      (item) =>
+        item.id !== assetId &&
+        item.parentDirectoryId === asset.parentDirectoryId &&
+        getLibraryNameKey(item.name) === getLibraryNameKey(normalizedName),
+    )
+    if (duplicate) {
+      return { ok: false, error: `当前目录下已存在同名项目“${normalizedName}”`, code: 'duplicate_name' }
+    }
+
+    return { ok: true, normalizedName }
+  }
+
   // ==================== 状态定义 ====================
 
   // 统一媒体项目列表
@@ -204,19 +240,29 @@ export function createUnifiedMediaModule(registry: ModuleRegistry) {
    * @param newName 新名称
    */
   function updateMediaItemName(mediaItemId: string, newName: string) {
+    const validation = assetNameValidator
+      ? assetNameValidator(mediaItemId, newName)
+      : validateMediaName(mediaItemId, newName)
+    if (!validation.ok) return validation
+
     const mediaItem = getMediaItem(mediaItemId)
-    if (mediaItem) {
-      UnifiedMediaItemActions.updateName(mediaItem, newName)
-      void globalMetaFileManager.saveMetaFile(mediaItem)
-    }
+    if (!mediaItem) return { ok: false, error: '素材不存在', code: 'item_not_found' }
+    UnifiedMediaItemActions.updateName(mediaItem, validation.normalizedName)
+    void globalMetaFileManager.saveMetaFile(mediaItem)
+    return { ok: true }
   }
 
   function updateAssetName(assetId: string, newName: string) {
-    const asset = getAsset(assetId)
-    if (!asset) return
+    const validation = assetNameValidator
+      ? assetNameValidator(assetId, newName)
+      : validateMediaName(assetId, newName)
+    if (!validation.ok) return validation
 
-    asset.name = newName.trim()
+    const asset = getAsset(assetId)
+    if (!asset) return { ok: false, error: '素材不存在', code: 'item_not_found' }
+    asset.name = validation.normalizedName
     void globalMetaFileManager.saveMetaFile(asset)
+    return { ok: true }
   }
 
   /**
@@ -231,10 +277,14 @@ export function createUnifiedMediaModule(registry: ModuleRegistry) {
       return { success: false, error: '素材不存在', code: 'item_not_found' }
     }
 
-    const normalizedName = newName.trim()
-    if (!normalizedName) {
-      return { success: false, error: '素材名称不能为空', code: 'invalid_name' }
+    const validation = assetNameValidator
+      ? assetNameValidator(assetId, newName)
+      : validateMediaName(assetId, newName)
+    if (!validation.ok) {
+      return { success: false, error: validation.error, code: validation.code }
     }
+
+    const normalizedName = validation.normalizedName
 
     const previousName = asset.name
     asset.name = normalizedName
@@ -562,6 +612,7 @@ export function createUnifiedMediaModule(registry: ModuleRegistry) {
     removeMediaItem,
     getMediaItem,
     getMediaAsset,
+    setAssetNameValidator,
     updateMediaItemName,
     updateMediaItem,
     updateMediaItemMetadata,

@@ -1,5 +1,8 @@
 import { indexedDBService } from '@/core/storage/IndexedDBService'
-import { withStorageLock } from '@/core/storage/withStorageLock'
+import { withProjectLibraryLock } from '@/core/directory/libraryLock'
+
+export { withProjectLibraryLock } from '@/core/directory/libraryLock'
+export type { ProjectLibraryScope } from '@/core/directory/libraryLock'
 
 export interface LinkedProjectScope {
   workspaceKey: string
@@ -20,7 +23,7 @@ function bindingRange(scope: LinkedProjectScope) {
 
 /** Serialize commits, unlinks, and metadata scans within the current page. */
 export function withLinkedProjectLock<T>(scope: LinkedProjectScope, run: () => Promise<T>) {
-  return withStorageLock(`linked-media:${JSON.stringify(bindingKey(scope, ''))}`, run)
+  return withProjectLibraryLock(scope, run)
 }
 
 export function getLinkedHandle(

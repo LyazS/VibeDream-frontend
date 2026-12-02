@@ -376,6 +376,22 @@ describe('move_library_items ID contract', () => {
     expectNoMutation()
   })
 
+  it('rejects moving a directory with an immediate child item', () => {
+    addMedia('nested', 'nested.mp4', folderId)
+
+    expect(
+      directories.validateMoveItems(
+        [
+          { id: folderId, type: 'directory' },
+          { id: 'nested', type: 'asset' },
+        ],
+        targetId,
+      ),
+    ).toMatchObject({ success: false, code: 'invalid_move' })
+    expect(directories.getDirectory(folderId)!.parentId).toBe(parentId)
+    expect(media.getMediaItem('nested')!.parentDirectoryId).toBe(folderId)
+  })
+
   it.each(['folder', 'nested-media'])(
     'rejects a selected folder and its contained %s',
     async (kind) => {
@@ -399,13 +415,23 @@ describe('move_library_items ID contract', () => {
     expectNoMutation()
   })
 
-  it('allows duplicate media names, folder/media collisions and case-distinct folder names', async () => {
+  it('rejects duplicate media names and folder/media collisions', async () => {
     media.getMediaItem(mediaId)!.name = '镜头'
     addMedia('media_second', '镜头')
     folder('镜头', targetId)
+    expect((await move(request([mediaId]))).output.code).toBe('duplicate_name')
+    expect((await move(request([mediaId, 'media_second']))).output.code).toBe('duplicate_name')
+    expectNoMutation()
+  })
+
+  it('compares names case-insensitively and keeps different extensions distinct', async () => {
     const upper = folder('Shots').id
     folder('shots', targetId)
-    expect((await move(request([mediaId, 'media_second', upper]))).result.success).toBe(true)
+    expect((await move(request([upper]))).output.code).toBe('duplicate_name')
+
+    media.getMediaItem(mediaId)!.name = 'clip.mp4'
+    addMedia('media_second', 'clip.mov')
+    expect((await move(request([mediaId, 'media_second']))).result.success).toBe(true)
   })
 
   it.each(['source-cycle', 'source-missing', 'target-cycle', 'target-missing', 'source-index'])(
@@ -474,7 +500,7 @@ describe('move_library_items persistence and concurrency', () => {
   )
 
   it('restores earlier media after a later media save fails', async () => {
-    addMedia('second')
+    addMedia('second', '第二.mp4')
     const writes: Array<{ id: string; parentDirectoryId: string }> = []
     mocks.save.mockImplementation(async (asset) => {
       writes.push({ id: asset.id, parentDirectoryId: asset.parentDirectoryId })
@@ -504,7 +530,7 @@ describe('move_library_items persistence and concurrency', () => {
   })
 
   it('reports a failed rollback of earlier media and keeps its index consistent', async () => {
-    addMedia('second')
+    addMedia('second', '第二.mp4')
     mocks.save
       .mockResolvedValueOnce(true)
       .mockResolvedValueOnce(false)
@@ -521,7 +547,7 @@ describe('move_library_items persistence and concurrency', () => {
   it.each(['rename', 'move', 'delete'])(
     'rechecks later media after an awaited save: %s',
     async (change) => {
-      const second = addMedia('second')
+      const second = addMedia('second', '第二.mp4')
       mocks.save.mockImplementationOnce(async () => {
         if (change === 'rename') second.name = '用户改名'
         if (change === 'move') await directories.moveAssetToDirectory(second.id, rootId)

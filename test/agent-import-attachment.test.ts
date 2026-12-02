@@ -256,6 +256,8 @@ describe('import_attachment integration', () => {
       return payload(result).mediaId as string
     })
     expect(new Set(ids).size).toBe(3)
+    const names = ids.map((id) => active.store.getAsset(id)!.name).sort()
+    expect(names).toEqual(['source (2).png', 'source (3).png', 'source.png'])
     expect(active.store.getAssetIdsInDirectory(target.directory.id).sort()).toEqual(ids.sort())
     for (const id of ids) expect(agentFiles.has(`projects/p1/media/${id}.meta`)).toBe(true)
   })

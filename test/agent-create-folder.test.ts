@@ -204,7 +204,7 @@ describe('create_folder ID contract', () => {
     },
   )
 
-  it('reports same-parent duplicates and allows the same name in another parent', async () => {
+  it('rejects same-parent project duplicates and allows the same name in another parent', async () => {
     createDirectory('精选', parentId)
     const { result, output } = await create({ parentDirId: parentId, name: ' 精选 ' })
     expect(result.success).toBe(false)
@@ -212,7 +212,9 @@ describe('create_folder ID contract', () => {
     expect(history.getHistorySummary().totalCommands).toBe(0)
     expect((await create({ parentDirId: rootId, name: '精选' })).result.success).toBe(true)
     expect((await create({ parentDirId: parentId, name: 'selected' })).result.success).toBe(true)
-    expect((await create({ parentDirId: parentId, name: 'Selected' })).result.success).toBe(true)
+    expect((await create({ parentDirId: parentId, name: 'Selected' })).output.code).toBe(
+      'duplicate_name',
+    )
   })
 
   it('reports parent deletion at command execution without adding history', async () => {

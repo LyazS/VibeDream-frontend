@@ -19,29 +19,35 @@ import {
 import { fileSystemService } from '@/core/managers/filesystem/fileSystemService'
 import { globalMetaFileManager } from '@/core/managers/media/globalMetaFileManager'
 import { createUnifiedMediaItemData } from '@/core/mediaitem/types'
+import { allocateCopyName, allocateDirectoryCopyName } from '@/core/directory/libraryName'
+import { withLibraryNameReservation } from '@/core/directory/libraryLock'
 import { hashFile } from '@/core/utils/hashFile'
 import { generateMediaId } from '@/core/utils/idGenerator'
 import { extractExtension } from '@/core/utils/mediaPathUtils'
 import { validateFile, type FileValidationFailure } from '@/core/utils/mediaTypeDetector'
-import { allocateCopyName } from './DirectoryImportExecutor'
 import type { ImportMediaType } from './types'
 
 type LinkedImportStore = Pick<
   ReturnType<typeof useUnifiedStore>,
   | 'projectId'
   | 'getDirectory'
-  | 'getAllDirectories'
+  | 'getSiblingItemNames'
   | 'createDirectory'
   | 'saveCurrentProject'
   | 'addMediaItem'
   | 'registerAssetLocation'
 >
-
 interface Candidate {
   handle: FileSystemFileHandle
   root: LinkedHandle
   rootId: string
   path: string[]
+}
+
+type AcceptedCandidate = {
+  entry: Candidate
+  file: File
+  mediaType: ImportMediaType
 }
 
 export interface LinkedImportProgress {
@@ -160,7 +166,7 @@ export async function importLinkedMedia(
   }
 
   // getFile obtains a snapshot and its metadata. Byte reads and decode use the same snapshot.
-  const accepted: { entry: Candidate; file: File; mediaType: ImportMediaType }[] = []
+  const accepted: AcceptedCandidate[] = []
   let screened = 0
   onProgress({ phase: 'screening', current: 0, total: candidates.length })
   const attempted = await forEachConcurrent(candidates, stopped, async (entry) => {
@@ -188,7 +194,12 @@ export async function importLinkedMedia(
     }
   })
 
+  accepted.sort((left, right) => {
+    const rootOrder = left.entry.rootId.localeCompare(right.entry.rootId)
+    return rootOrder || left.entry.path.join('/').localeCompare(right.entry.path.join('/'))
+  })
   const directoryIds = new Map<string, string>()
+
   let completed = 0
   let succeeded = 0
   onProgress({ phase: 'processing', current: 0, total: accepted.length })
@@ -230,41 +241,47 @@ export async function importLinkedMedia(
         if (entry.root !== entry.handle) await assertExternalEntry(managedRoot, entry.handle)
         assertActive()
         item.parentDirectoryId = ensureDirectories(entry)
-        // Always await the directory snapshot, including when a preceding attempt failed to save it.
-        await store.saveCurrentProject({ directoryChanged: true })
-        assertActive()
-        if (!(await getLinkedHandle(scope, entry.rootId))) {
-          assertActive()
-          await registerLinkedHandle(scope, entry.rootId, entry.root)
-        }
-        const assertCommitActive = () => {
-          assertActive()
-          if (!store.getDirectory(item.parentDirectoryId)) throw new Error('素材目录已删除')
-        }
-        const persisted = await globalMetaFileManager.saveMetaFile(
-          item,
-          { ...context, assertActive: assertCommitActive },
-          { source, initial: true },
+        item.name = allocateCopyName(
+          file.name,
+          new Set(store.getSiblingItemNames(item.parentDirectoryId)),
         )
-        if (!persisted) {
-          await globalMetaFileManager.reconcileLinkedHandles(scope, context).catch(() => {})
-          throw new Error('链接素材记录保存失败')
-        }
-        await assertProjectExists()
-        assertActive()
-        if (!store.getDirectory(item.parentDirectoryId)) {
-          await fileSystemService.deleteFile(
-            fileSystemService.paths.getMetaPath(projectId, item.id),
-            { workspaceKey, assertActive },
+        await withLibraryNameReservation(projectId, item.parentDirectoryId, item.name, async () => {
+          // Always await the directory snapshot, including when a preceding attempt failed to save it.
+          await store.saveCurrentProject({ directoryChanged: true })
+          assertActive()
+          if (!(await getLinkedHandle(scope, entry.rootId))) {
+            assertActive()
+            await registerLinkedHandle(scope, entry.rootId, entry.root)
+          }
+          const assertCommitActive = () => {
+            assertActive()
+            if (!store.getDirectory(item.parentDirectoryId)) throw new Error('素材目录已删除')
+          }
+          const persisted = await globalMetaFileManager.saveMetaFile(
+            item,
+            { ...context, assertActive: assertCommitActive },
+            { source, initial: true },
           )
-          await globalMetaFileManager.reconcileLinkedHandles(scope, context).catch(() => {})
-          throw new Error('素材目录已删除')
-        }
-        store.addMediaItem(item)
-        published = true
-        const location = store.registerAssetLocation(item.id)
-        if (!location.success) throw new Error(location.error ?? '无法登记素材目录')
-        succeeded++
+          if (!persisted) {
+            await globalMetaFileManager.reconcileLinkedHandles(scope, context).catch(() => {})
+            throw new Error('链接素材记录保存失败')
+          }
+          await assertProjectExists()
+          assertActive()
+          if (!store.getDirectory(item.parentDirectoryId)) {
+            await fileSystemService.deleteFile(
+              fileSystemService.paths.getMetaPath(projectId, item.id),
+              { workspaceKey, assertActive },
+            )
+            await globalMetaFileManager.reconcileLinkedHandles(scope, context).catch(() => {})
+            throw new Error('素材目录已删除')
+          }
+          store.addMediaItem(item)
+          published = true
+          const location = store.registerAssetLocation(item.id)
+          if (!location.success) throw new Error(location.error ?? '无法登记素材目录')
+          succeeded++
+        })
       })
     } catch (error) {
       problems.push({ path, reason: 'failed', message: describe(error) })
@@ -285,13 +302,11 @@ export async function importLinkedMedia(
         parentId = existing
         continue
       }
-      const siblings = new Set(
-        store
-          .getAllDirectories()
-          .filter((dir) => dir.parentId === parentId)
-          .map((dir) => dir.name),
+      const allocatedName = allocateDirectoryCopyName(
+        name,
+        new Set(store.getSiblingItemNames(parentId)),
       )
-      const result = store.createDirectory(allocateCopyName(name.trim(), siblings), parentId)
+      const result = store.createDirectory(allocatedName, parentId)
       if (!result.success) throw new Error(result.error)
       parentId = result.directory.id
       directoryIds.set(key, parentId)

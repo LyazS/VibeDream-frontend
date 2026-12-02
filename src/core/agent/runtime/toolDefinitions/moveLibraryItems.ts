@@ -33,11 +33,11 @@ Returns
 before、after 与输入 items 顺序一一对应，仅返回直接父目录 ID；项目 ID 和名称沿用输入值。
 details.current 仅在 state_mismatch 时提供，说明校验失败项目的当前状态。
 来源不存在返回 item_not_found，目标不存在返回 directory_not_found，ID 同时对应文件夹和素材返回 ambiguous_item_id。
-重复来源返回 duplicate_item，同名文件夹冲突返回 duplicate_name，不合法移动返回 invalid_move。
+重复来源返回 duplicate_item，同级名称冲突返回 duplicate_name，不合法移动返回 invalid_move。
 保存失败并恢复原位置返回 persistence_failed；恢复失败返回 rollback_failed，应重新读取实际状态。
 state_mismatch 后重新读取并判断，不自动覆盖 match 并机械重试。
 itemId、targetDirId 必须来自实际读取结果、写工具结果或本轮工程上下文，不自行构造、缩写或补全。
-用户只给出路径时，从根目录逐层读取并选择目录 ID，必要时继续分页。同名项目按 ID 区分。
+用户只给出路径时，从根目录逐层读取并选择目录 ID，必要时继续分页。同名项目必须按 ID 区分。
 
 Examples
 --------
@@ -47,7 +47,7 @@ Limitations
 -----------
 match.name 和 match.parentDirId 必须与最近读取的值完全一致；祖先目录改名或移动不影响校验，目标目录按 ID 定位。
 不能移动根目录、移动到当前父目录、移动到自身/后代，或同时移动文件夹及其内部文件夹或媒体。
-目标同名文件夹或批次内同名文件夹会被拒绝，不自动合并或编号。媒体允许同名，也可以与文件夹同名。
+目标目录中已有同名文件夹或素材，或批次内存在同名项目时会被拒绝，不自动合并或编号。名称比较不区分大小写。
 效果模板等未支持对象返回 unsupported_item_kind。`,
   parameters: {
     type: 'object',

@@ -36,7 +36,7 @@ Returns
 
 after.itemId 可直接作为 list_media 的 dirId，继续浏览新文件夹。
 父目录改名或移动后，parentDirId 仍指向同一个目录；ID 不存在时返回 directory_not_found。
-名称非法返回 invalid_name，同级文件夹重名返回 duplicate_name，不自动编号或合并。
+名称非法返回 invalid_name，同级项目重名返回 duplicate_name，不自动编号或合并。
 
 Examples
 --------
@@ -58,7 +58,7 @@ Limitations
         type: 'string',
         minLength: 1,
         description:
-          '新文件夹名称，不能为空、. 或 ..，不能含斜杠、反斜杠或控制字符，且不能与同级文件夹同名。',
+          '新文件夹名称，不能为空、. 或 ..，不能含斜杠、反斜杠或控制字符，且不能与同级文件夹或素材同名。',
       },
     },
     required: ['parentDirId', 'name'],

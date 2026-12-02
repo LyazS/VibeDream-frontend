@@ -1,4 +1,5 @@
 import { useUnifiedStore } from '@/core/unifiedStore'
+import { getLibraryNameKey } from '@/core/directory/libraryName'
 import type { ToolDefinition } from './types'
 import { buildToolSuccess } from './utils/result'
 import {
@@ -19,11 +20,19 @@ function assertMovableItems(
   const selectedDirectoryIds = new Set(
     items.filter((item) => item.displayItem.type === 'directory').map((item) => item.state.itemId),
   )
-  const occupiedNames = new Set(
-    Array.from(store.directories.values())
-      .filter((directory) => directory.parentId === targetDirId)
-      .map((directory) => directory.name),
-  )
+  const existingNames =
+    typeof store.getSiblingItemNames === 'function'
+      ? store.getSiblingItemNames(targetDirId)
+      : [
+          ...Array.from(store.directories.values())
+            .filter((directory) => directory.parentId === targetDirId)
+            .map((directory) => directory.name),
+          ...store
+            .getAllAssets()
+            .filter((asset) => asset.parentDirectoryId === targetDirId)
+            .map((asset) => asset.name),
+        ]
+  const occupiedNames = new Set(existingNames)
 
   for (const item of items) {
     if (seenItemIds.has(item.displayItem.id)) {
@@ -49,13 +58,15 @@ function assertMovableItems(
       if (!store.getDirectory(item.state.parentDirId)?.childDirIds.includes(item.state.itemId)) {
         throw new LibraryToolError('invalid_directory_structure', '来源文件夹目录结构不完整。')
       }
-      if (occupiedNames.has(item.state.name)) {
-        throw new LibraryToolError('duplicate_name', '目标目录或批次中存在同名文件夹。')
-      }
-      occupiedNames.add(item.state.name)
     } else if (!store.getAssetIdsInDirectory(item.state.parentDirId).includes(item.state.itemId)) {
       throw new LibraryToolError('invalid_location', '来源素材的目录索引无效。')
     }
+
+    const nameKey = getLibraryNameKey(item.state.name)
+    if ([...occupiedNames].some((name) => getLibraryNameKey(name) === nameKey)) {
+      throw new LibraryToolError('duplicate_name', '目标目录或批次中存在同名项目。')
+    }
+    occupiedNames.add(item.state.name)
   }
 }
 

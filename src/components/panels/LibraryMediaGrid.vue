@@ -337,7 +337,10 @@ import {
 } from '@/core/media-import'
 
 import type { LinkedFileSourceData } from '@/core/datasource/providers/linked-file/LinkedFileSource'
-import type { LinkedHandle } from '@/core/datasource/providers/linked-file/LinkedMediaBindings'
+import {
+  withProjectLibraryLock,
+  type LinkedHandle,
+} from '@/core/datasource/providers/linked-file/LinkedMediaBindings'
 import {
   importLinkedMedia,
   type LinkedImportProgress,
@@ -490,6 +493,12 @@ const currentDir = computed(() => unifiedStore.currentDir)
 const externalMediaImportService = createExternalMediaImportService({
   getDirectory: (directoryId) => unifiedStore.getDirectory(directoryId),
   getAllDirectories: () => unifiedStore.getAllDirectories(),
+  getSiblingItemNames: (parentDirectoryId) => unifiedStore.getSiblingItemNames(parentDirectoryId),
+  withLibraryLock: (run) =>
+    withProjectLibraryLock(
+      { projectId: unifiedStore.projectId, workspaceKey: fileSystemService.workspaceKey },
+      run,
+    ),
   createDirectory: (name, parentDirectoryId) =>
     unifiedStore.createDirectory(name, parentDirectoryId),
   importMedia: addMediaItem,
@@ -1467,10 +1476,19 @@ async function handleRenameConfirm(newName: string): Promise<void> {
     handleRenameClose()
   } catch (error) {
     console.error('重命名失败:', error)
-    unifiedStore.messageError(t('media.renameFailed'))
+    const toolCode =
+      error && typeof error === 'object' && 'toolCode' in error
+        ? (error as { toolCode?: string }).toolCode
+        : undefined
+    unifiedStore.messageError(
+      toolCode === 'duplicate_name'
+        ? t('media.duplicateName')
+        : error instanceof Error && error.message
+          ? error.message
+          : t('media.renameFailed'),
+    )
   }
 }
-
 // 处理创建文件夹
 async function handleCreateFolder(folderName: string): Promise<void> {
   if (!currentDir.value) {
@@ -1484,7 +1502,17 @@ async function handleCreateFolder(folderName: string): Promise<void> {
     unifiedStore.messageSuccess(t('media.folderCreateSuccess'))
   } catch (error) {
     console.error('创建文件夹失败:', error)
-    unifiedStore.messageError(t('media.folderCreateFailed'))
+    const toolCode =
+      error && typeof error === 'object' && 'toolCode' in error
+        ? (error as { toolCode?: string }).toolCode
+        : undefined
+    unifiedStore.messageError(
+      toolCode === 'duplicate_name'
+        ? t('media.duplicateName')
+        : error instanceof Error && error.message
+          ? error.message
+          : t('media.folderCreateFailed'),
+    )
   }
 }
 
@@ -1943,9 +1971,14 @@ async function handlePasteFromClipboard(): Promise<void> {
 }
 
 // 添加媒体项
-async function addMediaItem(file: File, targetDirectoryId: string): Promise<void> {
+async function addMediaItem(
+  file: File,
+  targetDirectoryId: string,
+  allocatedName?: string,
+): Promise<void> {
   try {
     await mediaFileImportService.importFile(file, targetDirectoryId, {
+      allocatedName,
       onBackgroundError: (error) =>
         console.error(t('media.fileProcessFailed', { name: file.name }), error),
     })

@@ -187,6 +187,18 @@ test('detects changed originals and protects a relink from a pending save', asyn
   expect(await call(page, 'getClip')).toEqual(clip)
 })
 
+test('allocates unique names for concurrent links with the same source name', async ({ page }) => {
+  await project(page)
+  await call(page, 'seedMedia', 'same.webm')
+  await linkFiles(page, ['same.webm', 'same.webm'])
+
+  await expect.poll(() => call(page, 'getMedia')).toHaveLength(2)
+  expect((await call(page, 'getMedia')).map((item) => item.name).sort()).toEqual([
+    'same (2).webm',
+    'same.webm',
+  ])
+})
+
 test('relinks matching items under a new root and reports missing and changed items separately', async ({
   page,
 }) => {

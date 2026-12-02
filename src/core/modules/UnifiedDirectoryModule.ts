@@ -15,6 +15,8 @@ import type {
 } from '@/core/directory/types'
 import { BASE_DIRECTORY_TYPE } from '@/core/directory/types'
 import { isMediaAsset } from '@/core/asset/types'
+import { getLibraryNameKey, normalizeLibraryName } from '@/core/directory/libraryName'
+import { getReservedLibraryNames } from '@/core/directory/libraryLock'
 import { AssetLocationIndex } from '@/core/directory/AssetLocationIndex'
 import { ModuleRegistry, MODULE_NAMES } from './ModuleRegistry'
 import type { UnifiedMediaModule } from './UnifiedMediaModule'
@@ -88,20 +90,84 @@ export function createUnifiedDirectoryModule(registry: ModuleRegistry) {
   type DirectoryMutationResult =
     | { success: true; directory: VirtualDirectory }
     | { success: false; error: string; code: DirectoryMutationErrorCode }
+  type NameValidationResult =
+    | { ok: true; normalizedName: string }
+    | { ok: false; error: string; code: 'invalid_name' | 'duplicate_name' }
 
   function normalizeDirectoryName(name: string): string {
-    return name.trim()
+    return normalizeLibraryName(name)
   }
 
   function getSiblingDirectories(parentId: string | null): VirtualDirectory[] {
     return Array.from(directories.value.values()).filter((dir) => dir.parentId === parentId)
   }
 
+  function getSiblingItemNames(parentId: string | null, excludeId?: string): string[] {
+    const directoryNames = getSiblingDirectories(parentId)
+      .filter((dir) => dir.id !== excludeId)
+      .map((dir) => dir.name)
+    const assetNames = mediaModule
+      .getAllAssets()
+      .filter((asset) => asset.parentDirectoryId === parentId && asset.id !== excludeId)
+      .map((asset) => asset.name)
+    const reservedNames = parentId
+      ? getReservedLibraryNames(globalMetaFileManager.currentProjectId, parentId)
+      : []
+    return [...directoryNames, ...assetNames, ...reservedNames]
+  }
+  function getDirectoryAncestorIds(dirId: string): Set<string> {
+    const ancestors = new Set<string>()
+    const visited = new Set<string>()
+    let current = directories.value.get(dirId)
+    while (current?.parentId && !visited.has(current.id)) {
+      visited.add(current.id)
+      ancestors.add(current.parentId)
+      current = directories.value.get(current.parentId)
+    }
+    return ancestors
+  }
+
+  function hasValidDirectoryChain(dirId: string): boolean {
+    const visited = new Set<string>()
+    let current = directories.value.get(dirId)
+    while (current) {
+      if (visited.has(current.id)) return false
+      visited.add(current.id)
+      if (!current.parentId) return true
+      current = directories.value.get(current.parentId)
+    }
+    return false
+  }
+
+  function validateLibraryItemName(
+    name: string,
+    parentId: string | null,
+    excludeId?: string,
+  ): NameValidationResult {
+    const normalizedName = normalizeLibraryName(name)
+    if (!normalizedName) {
+      return { ok: false, error: '名称不能为空', code: 'invalid_name' }
+    }
+
+    const duplicate = getSiblingItemNames(parentId, excludeId).find(
+      (siblingName) => getLibraryNameKey(siblingName) === getLibraryNameKey(normalizedName),
+    )
+    if (duplicate) {
+      return {
+        ok: false,
+        error: `当前目录下已存在同名项目“${normalizedName}”`,
+        code: 'duplicate_name',
+      }
+    }
+
+    return { ok: true, normalizedName }
+  }
+
   function validateDirectoryName(
     name: string,
     parentId: string | null,
     excludeDirId?: string,
-  ): { ok: true; normalizedName: string } | { ok: false; error: string; code: DirectoryMutationErrorCode } {
+  ): NameValidationResult {
     const normalizedName = normalizeDirectoryName(name)
 
     if (!normalizedName) {
@@ -120,16 +186,16 @@ export function createUnifiedDirectoryModule(registry: ModuleRegistry) {
       return { ok: false, error: '目录名称不能包含控制字符', code: 'invalid_name' }
     }
 
-    const duplicate = getSiblingDirectories(parentId).find(
-      (dir) => dir.id !== excludeDirId && dir.name === normalizedName,
-    )
-    if (duplicate) {
-      return { ok: false, error: `当前目录下已存在同名文件夹“${normalizedName}”`, code: 'duplicate_name' }
-    }
-
-    return { ok: true, normalizedName }
+    return validateLibraryItemName(normalizedName, parentId, excludeDirId)
   }
 
+  if (typeof mediaModule.setAssetNameValidator === 'function') {
+    mediaModule.setAssetNameValidator((assetId, newName) => {
+      const asset = mediaModule.getMediaAsset(assetId)
+      if (!asset) return { ok: false, error: '素材不存在', code: 'item_not_found' }
+      return validateLibraryItemName(newName, asset.parentDirectoryId, assetId)
+    })
+  }
   function createDirectoryRecord(
     name: string,
     parentId: string | null = null,
@@ -268,12 +334,12 @@ export function createUnifiedDirectoryModule(registry: ModuleRegistry) {
     const dir = directories.value.get(dirId)
     return Boolean(
       dir &&
-      dir.childDirIds.length === 0 &&
-      getAssetIdsInDirectory(dirId).length === 0 &&
-      getSiblingDirectories(dirId).length === 0 &&
-      !mediaModule
-        .getAllAssets()
-        .some((asset) => isMediaAsset(asset) && asset.parentDirectoryId === dirId),
+        dir.childDirIds.length === 0 &&
+        getAssetIdsInDirectory(dirId).length === 0 &&
+        getSiblingDirectories(dirId).length === 0 &&
+        !mediaModule
+          .getAllAssets()
+          .some((asset) => isMediaAsset(asset) && asset.parentDirectoryId === dirId),
     )
   }
 
@@ -287,7 +353,10 @@ export function createUnifiedDirectoryModule(registry: ModuleRegistry) {
       throw new Error('父目录不存在')
     }
 
-    const insertionIndex = Math.min(Math.max(index ?? parent.childDirIds.length, 0), parent.childDirIds.length)
+    const insertionIndex = Math.min(
+      Math.max(index ?? parent.childDirIds.length, 0),
+      parent.childDirIds.length,
+    )
     parent.childDirIds.splice(insertionIndex, 0, directoryId)
   }
 
@@ -393,6 +462,10 @@ export function createUnifiedDirectoryModule(registry: ModuleRegistry) {
     if (sourceDirectoryId === targetDirectoryId) {
       return { success: true }
     }
+    const nameValidation = validateLibraryItemName(asset.name, targetDirectoryId, asset.id)
+    if (!nameValidation.ok) {
+      return { success: false, error: nameValidation.error, code: nameValidation.code }
+    }
 
     const originalName = asset.name
     asset.parentDirectoryId = targetDirectoryId
@@ -450,12 +523,112 @@ export function createUnifiedDirectoryModule(registry: ModuleRegistry) {
     }
   }
 
+  function validateMoveItems(items: DisplayItem[], targetDirectoryId: string): MoveMutationResult {
+    if (!directories.value.has(targetDirectoryId)) {
+      return { success: false, error: '目标文件夹不存在', code: 'directory_not_found' }
+    }
+
+    const seenIds = new Set<string>()
+    const selectedDirectoryIds = new Set(
+      items.filter((item) => item.type === 'directory').map((item) => item.id),
+    )
+    const occupiedNames = new Set(getSiblingItemNames(targetDirectoryId))
+
+    for (const item of items) {
+      if (seenIds.has(item.id)) {
+        return { success: false, error: '移动项目中存在重复项', code: 'duplicate_item' }
+      }
+      seenIds.add(item.id)
+
+      const name =
+        item.type === 'directory'
+          ? getDirectory(item.id)?.name
+          : mediaModule.getMediaAsset(item.id)?.name
+      const sourceParentId =
+        item.type === 'directory' ? getDirectory(item.id)?.parentId : getAssetDirectoryId(item.id)
+      if (!name || !sourceParentId) {
+        return {
+          success: false,
+          error: '移动项目不存在或所属文件夹无效',
+          code: 'item_not_found',
+        }
+      }
+      if (
+        (item.type === 'directory' && !hasValidDirectoryChain(item.id)) ||
+        (item.type === 'asset' && !hasValidDirectoryChain(sourceParentId))
+      ) {
+        return { success: false, error: '目录结构不完整', code: 'invalid_directory_structure' }
+      }
+      if (sourceParentId === targetDirectoryId) {
+        return { success: false, error: '不能移动到当前文件夹', code: 'invalid_move' }
+      }
+      if (
+        selectedDirectoryIds.has(sourceParentId) ||
+        [...getDirectoryAncestorIds(sourceParentId)].some((id) => selectedDirectoryIds.has(id))
+      ) {
+        return { success: false, error: '不能同时移动文件夹及其内部项目', code: 'invalid_move' }
+      }
+
+      if (item.type === 'directory') {
+        const directory = getDirectory(item.id)
+        if (!directory || !directory.parentId) {
+          return { success: false, error: '不能移动根目录', code: 'root_directory_protected' }
+        }
+        if (isDescendantOf(targetDirectoryId, item.id)) {
+          return { success: false, error: '不能将文件夹移动到自身或后代目录', code: 'invalid_move' }
+        }
+        if (!getDirectory(directory.parentId)?.childDirIds.includes(directory.id)) {
+          return {
+            success: false,
+            error: '来源文件夹目录结构不完整',
+            code: 'invalid_directory_structure',
+          }
+        }
+      } else if (
+        !getAssetIdsInDirectory(sourceParentId).includes(item.id) ||
+        assetLocationIndex.value.getDirectoryId(item.id) !== sourceParentId
+      ) {
+        return { success: false, error: '来源素材的目录索引无效', code: 'invalid_location' }
+      }
+
+      const nameKey = getLibraryNameKey(name)
+      if ([...occupiedNames].some((occupiedName) => getLibraryNameKey(occupiedName) === nameKey)) {
+        return {
+          success: false,
+          error: `目标目录下已存在同名项目“${name}”`,
+          code: 'duplicate_name',
+        }
+      }
+      occupiedNames.add(name)
+    }
+
+    return { success: true }
+  }
+
   /**
    * 批量移动素材。失败时尝试恢复已移动项目，不提供跨文件事务隔离。
    */
   async function moveAssetsAtomically(
     moves: Array<{ assetId: string; targetDirectoryId: string }>,
   ): Promise<MoveMutationResult> {
+    const targetDirectoryIds = new Set(moves.map((move) => move.targetDirectoryId))
+    if (targetDirectoryIds.size === 1) {
+      const validation = validateMoveItems(
+        moves.map((move) => ({ id: move.assetId, type: 'asset' as const })),
+        moves[0]!.targetDirectoryId,
+      )
+      if (!validation.success) return validation
+    } else {
+      for (const move of moves) {
+        const validation = validateMoveItems(
+          [{ id: move.assetId, type: 'asset' }],
+          move.targetDirectoryId,
+        )
+        if (!validation.success) return validation
+      }
+    }
+
+    if (moves.length === 0) return { success: true }
     const uniqueAssetIds = new Set<string>()
     const originalDirectoryIds = new Map<string, string>()
     const originalAssets = new Map<
@@ -657,10 +830,7 @@ export function createUnifiedDirectoryModule(registry: ModuleRegistry) {
       if (mediaItem?.assetKind === 'media' && mediaItem.mediaStatus === 'pending') {
         if (ensureMediaReadyForLazyLoad) {
           void ensureMediaReadyForLazyLoad(mediaItem.id).catch((error) => {
-            console.error(
-              `❌ [DirectoryModule] 懒加载媒体失败，已跳过: ${mediaItem.name}`,
-              error,
-            )
+            console.error(`❌ [DirectoryModule] 懒加载媒体失败，已跳过: ${mediaItem.name}`, error)
           })
         } else {
           console.warn(
@@ -671,7 +841,6 @@ export function createUnifiedDirectoryModule(registry: ModuleRegistry) {
         return
       }
     }
-
 
     // 处理当前目录的资产项
     getAssetIdsInDirectory(dirId).forEach(startAssetIfNeeded)
@@ -945,34 +1114,14 @@ export function createUnifiedDirectoryModule(registry: ModuleRegistry) {
    */
   async function moveItem(item: ClipboardItem, targetDirId: string): Promise<void> {
     if (item.type === 'directory') {
-      // 移动目录
-      const dir = getDirectory(item.id)
-      if (!dir) throw new Error('目录不存在')
+      const result = moveDirectoryToParent(item.id, targetDirId)
+      if (!result.success) throw new Error(result.error)
+      return
+    }
 
-      // 从原父目录移除
-      if (dir.parentId) {
-        const parentDir = getDirectory(dir.parentId)
-        if (parentDir) {
-          const index = parentDir.childDirIds.indexOf(item.id)
-          if (index > -1) {
-            parentDir.childDirIds.splice(index, 1)
-          }
-        }
-      }
-
-      // 更新目录的父目录
-      dir.parentId = targetDirId
-
-      // 添加到目标目录
-      const targetDir = getDirectory(targetDirId)
-      if (targetDir) {
-        targetDir.childDirIds.push(item.id)
-      }
-    } else {
-      const result = await moveAssetToDirectory(item.id, targetDirId)
-      if (!result.success) {
-        throw new Error(result.error)
-      }
+    const result = await moveAssetToDirectory(item.id, targetDirId)
+    if (!result.success) {
+      throw new Error(result.error)
     }
   }
 
@@ -1009,6 +1158,13 @@ export function createUnifiedDirectoryModule(registry: ModuleRegistry) {
         itemId: targetDirId,
         error: '目标目录不存在',
       })
+      return result
+    }
+    const validation = validateMoveItems(clipboardState.value.items, targetDirId)
+    if (!validation.success) {
+      result.success = false
+      result.failedCount = clipboardState.value.items.length
+      result.errors.push({ itemId: '', error: validation.error || '无法粘贴到此位置' })
       return result
     }
 
@@ -1323,6 +1479,9 @@ export function createUnifiedDirectoryModule(registry: ModuleRegistry) {
     createDirectory,
     renameDirectory,
     getDirectory,
+    getSiblingItemNames,
+    validateLibraryItemName,
+    validateMoveItems,
     setMediaReadyEnsurer,
     registerAssetLocation,
     moveAssetToDirectory,

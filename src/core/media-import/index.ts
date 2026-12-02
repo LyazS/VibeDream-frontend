@@ -1,6 +1,7 @@
 export { buildDirectoryImportPlan, getDirectoryPlanKey } from './DirectoryImportPlanBuilder'
 export { captureDroppedLinkedRoots, discoverExternalImportEntries } from './ExternalEntryDiscovery'
-export { allocateCopyName, executeDirectoryImportPlan } from './DirectoryImportExecutor'
+export { executeDirectoryImportPlan } from './DirectoryImportExecutor'
+export { allocateCopyName, allocateDirectoryCopyName } from '@/core/directory/libraryName'
 export { createExternalMediaImportService } from './ExternalMediaImportService'
 export { createMediaFileImportService } from './MediaFileImportService'
 export type {

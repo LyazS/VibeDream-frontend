@@ -1,4 +1,5 @@
 import { useUnifiedStore } from '@/core/unifiedStore'
+import { normalizeLibraryName } from '@/core/directory/libraryName'
 import type { ToolDefinition } from './types'
 import { buildToolSuccess } from './utils/result'
 import {
@@ -15,7 +16,7 @@ export async function executeRenameLibraryItem(args: Record<string, unknown>) {
     if (typeof args.newName !== 'string') {
       throw new LibraryToolError('invalid_arguments', 'newName 必须是字符串。')
     }
-    const newName = args.newName.trim()
+    const newName = normalizeLibraryName(args.newName)
     if (!newName) {
       throw new LibraryToolError('invalid_name', '新名称不能为空。')
     }

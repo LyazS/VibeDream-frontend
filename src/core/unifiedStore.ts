@@ -855,6 +855,9 @@ export const useUnifiedStore = defineStore('unified', () => {
     deleteAssetItem: unifiedDirectoryModule.deleteAssetItem,
     deleteMediaItem: unifiedDirectoryModule.deleteMediaItem, // 🆕 新增删除媒体项方法
     getDirectory: unifiedDirectoryModule.getDirectory,
+    getSiblingItemNames: unifiedDirectoryModule.getSiblingItemNames,
+    validateLibraryItemName: unifiedDirectoryModule.validateLibraryItemName,
+    validateMoveItems: unifiedDirectoryModule.validateMoveItems,
     registerAssetLocation: unifiedDirectoryModule.registerAssetLocation,
     moveAssetToDirectory: unifiedDirectoryModule.moveAssetToDirectory,
     moveAssetsAtomically: unifiedDirectoryModule.moveAssetsAtomically,

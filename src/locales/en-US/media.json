@@ -150,6 +150,7 @@
     "folderRenameFailed": "Failed to rename folder",
     "mediaRenameSuccess": "Media renamed successfully",
     "renameFailed": "Rename failed",
+    "duplicateName": "An item with the same name already exists in this folder",
     "folderNameCannotBeEmpty": "Folder name cannot be empty",
     "selectDirectoryFirst": "Please select a directory first",
     "folderCreateSuccess": "Folder created successfully",
