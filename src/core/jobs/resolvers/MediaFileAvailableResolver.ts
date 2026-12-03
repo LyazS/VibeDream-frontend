@@ -14,7 +14,10 @@ export interface MediaFileAvailableResult {
   mediaType: MediaType | 'unknown'
 }
 
-type MediaFileAvailableModule = Pick<UnifiedMediaModule, 'getMediaItem' | 'prepareMediaFileDirectly'>
+type MediaFileAvailableModule = Pick<
+  UnifiedMediaModule,
+  'getMediaItem' | 'prepareMediaFileDirectly'
+>
 
 /**
  * 准备媒体文件资源。

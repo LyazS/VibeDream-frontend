@@ -10,7 +10,7 @@ Use When
 ---------
 - 需要查看素材库、文件夹或某个目录下有什么
 - 需要按目录逐层浏览素材
-- 需要先取得素材 mediaId，再读取素材详情或插入时间轴
+- 需要先取得素材 mediaId（媒体）或 textAssetId（文本），再读取详情、移动、改名或插入时间轴
 
 Do NOT Use When
 ---------------
@@ -33,12 +33,18 @@ Returns
       "name": "<directoryName>"           // 目录名
     },
     {
-      "type": "media",                    // 素材条目
+      "type": "media",                    // 媒体素材条目
       "mediaId": "<mediaId>",             // 完整素材 ID
       "name": "<mediaName>",              // 用户定义的素材名
       "mediaType": "<mediaType>",         // 素材类型
       "title": "<title>",                 // 可选；视觉识别生成的标题
       "shots": "<shotCount>"              // 可选；视频分镜数量
+    },
+    {
+      "type": "text",                     // 文本素材条目
+      "textAssetId": "<textAssetId>",     // 完整文本资产 ID
+      "name": "<textAssetName>",          // 用户定义的名称，包含扩展名
+      "ext": "<ext>"                      // .json、.md 或 .txt
     }
   ],
   "page": {

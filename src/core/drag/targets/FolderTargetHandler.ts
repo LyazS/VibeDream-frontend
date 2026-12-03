@@ -23,7 +23,10 @@ export class FolderTargetHandler implements DropTargetHandler {
   constructor(
     private directoryModule: UnifiedDirectoryModule,
     private libraryHistory: {
-      moveLibraryItemsWithHistory: (items: DisplayItem[], targetDirectoryId: string) => Promise<void>
+      moveLibraryItemsWithHistory: (
+        items: DisplayItem[],
+        targetDirectoryId: string,
+      ) => Promise<void>
     },
   ) {}
 
@@ -41,18 +44,15 @@ export class FolderTargetHandler implements DropTargetHandler {
     if (targetInfo.targetType !== TargetType.FOLDER) {
       return false
     }
-    
+
     // 类型断言：现在可以安全访问 targetId
     const folderTargetInfo = targetInfo as FolderOrTabDropTargetInfo
-    
+
     // 根据拖拽源类型设置不同的拖拽效果
     switch (dragData.sourceType) {
       case DragSourceType.ASSET:
       case DragSourceType.MEDIA_ITEM: {
         const mediaData = dragData as MediaItemDragData
-        if (mediaData.assetKind !== 'media') {
-          return false
-        }
 
         // 检查是否拖拽到同一个文件夹
         if (mediaData.sourceFolderId === folderTargetInfo.targetId) {
@@ -86,9 +86,6 @@ export class FolderTargetHandler implements DropTargetHandler {
     switch (dragData.sourceType) {
       case DragSourceType.ASSET:
       case DragSourceType.MEDIA_ITEM:
-        if ((dragData as MediaItemDragData).assetKind !== 'media') {
-          return { success: false }
-        }
         return this.handleMediaItemDrop(dragData as MediaItemDragData, targetInfo)
 
       case DragSourceType.FOLDER:
@@ -107,9 +104,9 @@ export class FolderTargetHandler implements DropTargetHandler {
     if (targetInfo.targetType !== TargetType.FOLDER) {
       return { success: false }
     }
-    
+
     const folderTargetInfo = targetInfo as FolderOrTabDropTargetInfo
-    
+
     try {
       console.log(`📦 [FolderTargetHandler] 移动素材项到文件夹:`, {
         assetIds: dragData.assetIds,
@@ -138,9 +135,9 @@ export class FolderTargetHandler implements DropTargetHandler {
     if (targetInfo.targetType !== TargetType.FOLDER) {
       return { success: false }
     }
-    
+
     const folderTargetInfo = targetInfo as FolderOrTabDropTargetInfo
-    
+
     try {
       console.log(`📁 [FolderTargetHandler] 移动文件夹:`, {
         folderId: dragData.folderId,

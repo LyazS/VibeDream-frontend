@@ -90,7 +90,7 @@ function createMediaItem(): UnifiedMediaItemData {
 function createRegistry(item: UnifiedTimelineItemData<'video'>): ModuleRegistry {
   const modules = new Map<string, unknown>([
     [MODULE_NAMES.TIMELINE, { getTimelineItem: () => item }],
-    [MODULE_NAMES.MEDIA, { getMediaItem: () => createMediaItem() }],
+    [MODULE_NAMES.MEDIA_ASSET, { getMediaItem: () => createMediaItem() }],
   ])
 
   return {

@@ -74,7 +74,11 @@ function create(args: Record<string, unknown>) {
 
 beforeEach(() => {
   const registry = new ModuleRegistry()
-  registry.register(MODULE_NAMES.MEDIA, { getAllAssets: () => [] })
+  registry.register(MODULE_NAMES.ASSET, {
+    getAllAssets: () => [],
+    setAssetNameValidator: vi.fn(),
+    registerAssetLifecycleListener: vi.fn(),
+  })
   registry.register(MODULE_NAMES.USENAIVEUI, {
     messageError: vi.fn(),
     messageWarning: vi.fn(),

@@ -6,8 +6,14 @@
 // ==================== 统一轨道模块 ====================
 export { createUnifiedTrackModule, type UnifiedTrackModule } from './UnifiedTrackModule'
 
+// ==================== 统一资产模块 ====================
+export { createAssetModule, type AssetModule } from './AssetModule'
+
 // ==================== 统一媒体模块 ====================
 export { createUnifiedMediaModule, type UnifiedMediaModule } from './UnifiedMediaModule'
+
+// ==================== 统一文本资产模块 ====================
+export { createUnifiedTextAssetModule, type UnifiedTextAssetModule } from './UnifiedTextAssetModule'
 
 // ==================== 统一时间轴模块 ====================
 export { createUnifiedTimelineModule, type UnifiedTimelineModule } from './UnifiedTimelineModule'

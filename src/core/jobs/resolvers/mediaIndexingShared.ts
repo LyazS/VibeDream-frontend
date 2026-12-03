@@ -441,7 +441,7 @@ export function createTemporaryVideoTimelineItem(
     },
     baseRenderConfig,
     runtime: {
-        isInitialized: true,
+      isInitialized: true,
     },
   }
 }

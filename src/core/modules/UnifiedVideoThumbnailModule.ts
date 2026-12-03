@@ -28,7 +28,7 @@ import type { UnifiedMediaModule } from './UnifiedMediaModule'
 export function createUnifiedVideoThumbnailModule(registry: ModuleRegistry) {
   // 通过注册中心获取依赖模块
   const timelineModule = registry.get<UnifiedTimelineModule>(MODULE_NAMES.TIMELINE)
-  const mediaModule = registry.get<UnifiedMediaModule>(MODULE_NAMES.MEDIA)
+  const mediaModule = registry.get<UnifiedMediaModule>(MODULE_NAMES.MEDIA_ASSET)
   // 状态定义
   const pendingRequests = ref(
     new Map<string, Array<{ framePosition: number; timestamp: number }>>(),
@@ -195,7 +195,6 @@ export function createUnifiedVideoThumbnailModule(registry: ModuleRegistry) {
             })
 
           index++
-
         }
       } catch (error) {
         console.error('❌ 批量视频缩略图生成失败:', error)
@@ -205,7 +204,6 @@ export function createUnifiedVideoThumbnailModule(registry: ModuleRegistry) {
     }
 
     // ==================== 图片处理 ====================
-
     else if (MediaItemQueries.isImage(mediaItem) && mediaItem.runtime.bunny?.imageClip) {
       try {
         const imageBitmap = mediaItem.runtime.bunny.imageClip

@@ -10,16 +10,24 @@ import type {
   UnifiedVideoIndexSegmentSummary,
   UnifiedMediaItemMetadata,
 } from '@/core/mediaitem/types'
+import {
+  isTextFileExtension,
+  TEXT_FILE_DEFINITIONS,
+  type TextFileExtension,
+} from '@/core/text-assets/textFileDefinitions'
+import type { TextAssetMetaFile } from '@/core/text-assets/types'
+export type { TextAssetMetaFile } from '@/core/text-assets/types'
 
 export interface BaseLibraryAssetMetaFile {
   version: string
   id: string
   name: string
   createdAt: string
-  assetKind: 'media'
+  assetKind: 'media' | 'text'
 }
 
 export const MEDIA_META_VERSION = '4.0.0'
+export const TEXT_META_VERSION = '1.0.0'
 
 export interface MediaLibraryAssetMetaFile extends BaseLibraryAssetMetaFile {
   version: typeof MEDIA_META_VERSION
@@ -33,7 +41,7 @@ export interface MediaLibraryAssetMetaFile extends BaseLibraryAssetMetaFile {
   metadata?: UnifiedMediaItemMetadata
 }
 
-export type LibraryAssetMetaFile = MediaLibraryAssetMetaFile
+export type LibraryAssetMetaFile = MediaLibraryAssetMetaFile | TextAssetMetaFile
 export type MediaMetaFile = LibraryAssetMetaFile
 
 export function isMediaLibraryAssetMetaFile(
@@ -42,6 +50,11 @@ export function isMediaLibraryAssetMetaFile(
   return metaFile?.assetKind === 'media'
 }
 
+export function isTextLibraryAssetMetaFile(
+  metaFile: LibraryAssetMetaFile | null | undefined,
+): metaFile is TextAssetMetaFile {
+  return metaFile?.assetKind === 'text'
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
@@ -247,7 +260,6 @@ function isMediaStatus(value: unknown): value is MediaStatus {
   ].includes(String(value))
 }
 
-
 function isUnifiedMediaItemMetadata(value: unknown): value is UnifiedMediaItemMetadata {
   if (!isRecord(value)) {
     return false
@@ -258,7 +270,6 @@ function isUnifiedMediaItemMetadata(value: unknown): value is UnifiedMediaItemMe
     (value.musicAnalysis === undefined || isMusicAnalysisMetadata(value.musicAnalysis))
   )
 }
-
 
 function isMediaPersistedSourceData(value: unknown): value is BaseDataSourcePersistedData {
   if (!isRecord(value) || typeof value.type !== 'string') {
@@ -285,7 +296,7 @@ function isBaseLibraryAssetMetaFile(value: unknown): value is BaseLibraryAssetMe
     typeof value.id === 'string' &&
     typeof value.name === 'string' &&
     typeof value.createdAt === 'string' &&
-    value.assetKind === 'media'
+    (value.assetKind === 'media' || value.assetKind === 'text')
   )
 }
 
@@ -310,12 +321,34 @@ export function isMediaLibraryAssetMetaFileValue(
   )
 }
 
-
-export function parseLibraryAssetMetaFile(value: unknown): LibraryAssetMetaFile {
-  if (isMediaLibraryAssetMetaFileValue(value)) {
-    return value
+export function isTextLibraryAssetMetaFileValue(value: unknown): value is TextAssetMetaFile {
+  if (!isBaseLibraryAssetMetaFile(value) || value.assetKind !== 'text') {
+    return false
   }
 
+  const candidate = value as unknown as Record<string, unknown>
+  if (
+    candidate.version !== TEXT_META_VERSION ||
+    !isTextFileExtension(candidate.ext) ||
+    typeof candidate.parentDirectoryId !== 'string' ||
+    typeof candidate.updatedAt !== 'string' ||
+    candidate.encoding !== 'utf-8'
+  ) {
+    return false
+  }
+
+  const ext = candidate.ext as TextFileExtension
+  return (
+    candidate.language === TEXT_FILE_DEFINITIONS[ext].language &&
+    typeof candidate.name === 'string' &&
+    candidate.name.toLowerCase().endsWith(ext)
+  )
+}
+
+export function parseLibraryAssetMetaFile(value: unknown): LibraryAssetMetaFile {
+  if (isMediaLibraryAssetMetaFileValue(value) || isTextLibraryAssetMetaFileValue(value)) {
+    return value
+  }
 
   console.error('[MediaIdentity] meta:invalid', {
     version: isRecord(value) ? value.version : undefined,
@@ -323,6 +356,7 @@ export function parseLibraryAssetMetaFile(value: unknown): LibraryAssetMetaFile 
     ext: isRecord(value) ? value.ext : undefined,
     assetKind: isRecord(value) ? value.assetKind : undefined,
     expectedMediaVersion: MEDIA_META_VERSION,
+    expectedTextVersion: TEXT_META_VERSION,
   })
   throw new Error('Invalid library asset meta file')
 }

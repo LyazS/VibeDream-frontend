@@ -36,7 +36,7 @@ interface DirectoryOperations {
   ): Promise<{ success: boolean; error?: string; code?: string }>
 }
 
-interface MediaOperations {
+interface AssetOperations {
   getAsset(assetId: string): { id: string; name: string } | undefined
   renameAsset(
     assetId: string,
@@ -166,7 +166,11 @@ export class RenameDirectoryCommand extends LibraryCommandBase {
 
   async undo(): Promise<void> {
     const directory = this.directoryModule.getDirectory(this.directoryId)
-    if (!directory || this.oldName === null || directory.name !== normalizeLibraryName(this.newName)) {
+    if (
+      !directory ||
+      this.oldName === null ||
+      directory.name !== normalizeLibraryName(this.newName)
+    ) {
       throw new HistoryPreconditionError('文件夹已被修改或删除，无法撤销重命名')
     }
 
@@ -301,14 +305,14 @@ export class RenameAssetCommand extends LibraryCommandBase {
   constructor(
     private readonly assetId: string,
     private readonly newName: string,
-    private readonly mediaModule: MediaOperations,
+    private readonly assetModule: AssetOperations,
     historyLabel?: HistoryLabel,
   ) {
     super(historyLabel ?? historyLabels.renameAsset(normalizeLibraryName(newName)))
   }
 
   async execute(): Promise<void> {
-    const asset = this.mediaModule.getAsset(this.assetId)
+    const asset = this.assetModule.getAsset(this.assetId)
     if (!asset) {
       throw new HistoryPreconditionError('素材不存在，无法重命名')
     }
@@ -318,17 +322,17 @@ export class RenameAssetCommand extends LibraryCommandBase {
       throw new HistoryPreconditionError('素材名称已被修改，无法重做')
     }
 
-    requireSuccess(await this.mediaModule.renameAsset(this.assetId, this.newName), '无法重命名素材')
+    requireSuccess(await this.assetModule.renameAsset(this.assetId, this.newName), '无法重命名素材')
   }
 
   async undo(): Promise<void> {
-    const asset = this.mediaModule.getAsset(this.assetId)
+    const asset = this.assetModule.getAsset(this.assetId)
     if (!asset || this.oldName === null || asset.name !== normalizeLibraryName(this.newName)) {
       throw new HistoryPreconditionError('素材已被修改或删除，无法撤销重命名')
     }
 
     requireSuccess(
-      await this.mediaModule.renameAsset(this.assetId, this.oldName),
+      await this.assetModule.renameAsset(this.assetId, this.oldName),
       '无法撤销素材重命名',
     )
   }

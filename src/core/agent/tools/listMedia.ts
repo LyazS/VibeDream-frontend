@@ -4,7 +4,8 @@
  */
 
 import { useUnifiedStore } from '@/core/unifiedStore'
-import type { UnifiedMediaItemData, UnifiedMediaIndexMetadata } from '@/core/mediaitem/types'
+import type { MediaLibraryAssetData, UnifiedLibraryAssetData } from '@/core/asset/types'
+import type { UnifiedMediaIndexMetadata } from '@/core/mediaitem/types'
 import type { ToolDefinition, ToolResult } from './types'
 import { buildToolError, buildToolSuccess } from './utils/result'
 import { buildCanonicalDirectoryPath } from './libraryPath'
@@ -13,13 +14,13 @@ interface VirtualEntry {
   id: string
   name: string
   type: 'directory' | 'asset'
-  mediaItem?: UnifiedMediaItemData
+  asset?: UnifiedLibraryAssetData
 }
 
 const FALLBACK_MEDIA_TAG = 'media'
 
 function getCompletedIndexingMetadata(
-  mediaItem?: UnifiedMediaItemData,
+  mediaItem?: MediaLibraryAssetData,
 ): UnifiedMediaIndexMetadata | undefined {
   const indexing = mediaItem?.metadata?.indexing
   if (!indexing || indexing.indexStatus !== 'completed') {
@@ -29,16 +30,18 @@ function getCompletedIndexingMetadata(
   return indexing
 }
 
-function isUnifiedMediaItemData(value: unknown): value is UnifiedMediaItemData {
-  if (!value || typeof value !== 'object') {
-    return false
+function formatAssetEntry(entry: VirtualEntry): Record<string, unknown> {
+  const asset = entry.asset
+  if (asset?.assetKind === 'text') {
+    return {
+      type: 'text',
+      textAssetId: asset.id,
+      name: asset.name,
+      ext: asset.ext,
+    }
   }
 
-  return 'id' in value && 'name' in value && 'mediaType' in value
-}
-
-function formatMediaEntry(entry: VirtualEntry): Record<string, unknown> {
-  const mediaItem = entry.mediaItem
+  const mediaItem = asset?.assetKind === 'media' ? asset : undefined
   const indexing = getCompletedIndexingMetadata(mediaItem)
   const baseEntry = {
     type: 'media',
@@ -70,9 +73,8 @@ function formatMediaEntry(entry: VirtualEntry): Record<string, unknown> {
 function getDirectoryEntries(dirId: string): VirtualEntry[] {
   const store = useUnifiedStore()
   const directoriesMap = store.directories || new Map()
-  const mediaItemsArray = store.getAllAssets ? store.getAllAssets() : store.mediaItems || []
-  const mediaItemsMap = new Map<string, UnifiedMediaItemData>(
-    mediaItemsArray.filter(isUnifiedMediaItemData).map((item) => [item.id, item]),
+  const assetsMap = new Map<string, UnifiedLibraryAssetData>(
+    store.getAllAssets().map((asset) => [asset.id, asset]),
   )
 
   const dir = directoriesMap.get(dirId)
@@ -93,14 +95,14 @@ function getDirectoryEntries(dirId: string): VirtualEntry[] {
     }
   }
 
-  for (const mediaId of store.getAssetIdsInDirectory(dirId)) {
-    const media = mediaItemsMap.get(mediaId)
-    if (media) {
+  for (const assetId of store.getAssetIdsInDirectory(dirId)) {
+    const asset = assetsMap.get(assetId)
+    if (asset) {
       entries.push({
-        id: mediaId,
-        name: media.name,
+        id: assetId,
+        name: asset.name,
         type: 'asset',
-        mediaItem: media,
+        asset,
       })
     }
   }
@@ -196,7 +198,7 @@ export async function executeListMedia(args: Record<string, unknown>): Promise<T
             dirId: entry.id,
             name: entry.name,
           }
-        : formatMediaEntry(entry),
+        : formatAssetEntry(entry),
     )
 
     const nextOffset = endIdx < totalEntries ? endIdx + 1 : null

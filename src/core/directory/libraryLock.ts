@@ -10,12 +10,40 @@ function projectLibraryKey(scope: ProjectLibraryScope): string {
   return JSON.stringify([scope.workspaceKey ?? '', scope.projectId])
 }
 
+export interface ProjectLibraryLockContext {
+  scope: ProjectLibraryScope
+  token: symbol
+}
+
+const activeLockTokens = new Map<string, symbol>()
+
 /** Serialize library mutations within the current page and project. */
 export function withProjectLibraryLock<T>(
   scope: ProjectLibraryScope,
-  run: () => Promise<T>,
+  run: (context: ProjectLibraryLockContext) => Promise<T>,
 ): Promise<T> {
-  return withStorageLock(`project-library:${projectLibraryKey(scope)}`, run)
+  const key = projectLibraryKey(scope)
+  return withStorageLock(`project-library:${key}`, async () => {
+    const context: ProjectLibraryLockContext = {
+      scope: { projectId: scope.projectId, workspaceKey: scope.workspaceKey ?? null },
+      token: Symbol('project-library-lock'),
+    }
+    activeLockTokens.set(key, context.token)
+    try {
+      return await run(context)
+    } finally {
+      if (activeLockTokens.get(key) === context.token) activeLockTokens.delete(key)
+    }
+  })
+}
+
+/** Validate that a context is the currently executing holder of the project library lock. */
+export function isHoldingProjectLibraryLock(
+  context: ProjectLibraryLockContext | null | undefined,
+): boolean {
+  return Boolean(
+    context && activeLockTokens.get(projectLibraryKey(context.scope)) === context.token,
+  )
 }
 
 type ReservedName = {

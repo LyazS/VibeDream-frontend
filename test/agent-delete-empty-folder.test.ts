@@ -8,10 +8,7 @@ import { DeleteEmptyDirectoryCommand } from '../src/core/modules/commands/Librar
 import { ModuleRegistry, MODULE_NAMES } from '../src/core/modules/ModuleRegistry'
 import { createUnifiedMediaItemData } from '../src/core/mediaitem/types'
 import { UserSelectedFileSourceFactory } from '../src/core/datasource/providers/user-selected/UserSelectedFileSource'
-import {
-  isMediaAsset,
-  type UnifiedLibraryAssetData,
-} from '../src/core/asset/types'
+import type { UnifiedLibraryAssetData } from '../src/core/asset/types'
 
 vi.mock('../src/core/managers/media/globalMetaFileManager', () => ({ globalMetaFileManager: {} }))
 vi.mock('../src/core/composables/useI18n', () => ({
@@ -97,12 +94,11 @@ function expectNoDeletion() {
 beforeEach(() => {
   assets = new Map()
   const registry = new ModuleRegistry()
-  registry.register(MODULE_NAMES.MEDIA, {
+  registry.register(MODULE_NAMES.ASSET, {
     getAllAssets: () => [...assets.values()],
-    getMediaAsset: (id: string) => {
-      const asset = assets.get(id)
-      return isMediaAsset(asset) ? asset : undefined
-    },
+    getAsset: (id: string) => assets.get(id),
+    setAssetNameValidator: vi.fn(),
+    registerAssetLifecycleListener: vi.fn(),
   })
   registry.register(MODULE_NAMES.USENAIVEUI, {
     messageError: vi.fn(),
@@ -205,7 +201,9 @@ describe('delete_empty_folder ID contract', () => {
 
   it('only resolves directories even when an asset has the supplied ID', async () => {
     const asset = addMedia(parentId)
-    expect((await remove({ ...request(), dirId: asset.id })).output.code).toBe('directory_not_found')
+    expect((await remove({ ...request(), dirId: asset.id })).output.code).toBe(
+      'directory_not_found',
+    )
     expect(assets.has(asset.id)).toBe(true)
     expectNoDeletion()
   })

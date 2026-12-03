@@ -67,6 +67,11 @@ export function generateMediaId(): string {
   return `media_${nanoid(12)}`
 }
 
+/** 生成文本资产 ID。正文存储路径使用该 ID，因此改名不会改变文件引用。 */
+export function generateTextAssetId(): string {
+  return `text_${nanoid(12)}`
+}
+
 /**
  * 生成通用资产 ID
  */

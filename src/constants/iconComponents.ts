@@ -135,6 +135,13 @@ import {
   RiRefreshLine,
   RiLayoutGridLine,
   RiToolsLine,
+
+  // 文本文件
+  RiFileTextLine,
+  RiFileCodeLine,
+  RiMarkdownLine,
+  RiExpandDiagonalLine,
+  RiSaveLine,
 } from '@remixicon/vue'
 
 /**
@@ -276,6 +283,13 @@ export const IconComponents = {
   TOOLS: RiToolsLine,
   SETTINGS: RiToolsLine,
   SAVE: RiDownloadLine,
+
+  // 文本文件
+  TEXT_FILE: RiFileTextLine,
+  JSON_FILE: RiFileCodeLine,
+  MARKDOWN_FILE: RiMarkdownLine,
+  EXPAND: RiExpandDiagonalLine,
+  SAVE_LINE: RiSaveLine,
 } as const
 
 /**

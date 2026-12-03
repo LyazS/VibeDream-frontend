@@ -149,10 +149,22 @@ export {
 } from './modules/UnifiedTrackModule'
 
 export {
+  // 统一资产模块
+  createAssetModule,
+  type AssetModule,
+} from './modules/AssetModule'
+
+export {
   // 统一媒体模块
   createUnifiedMediaModule,
   type UnifiedMediaModule,
 } from './modules/UnifiedMediaModule'
+
+export {
+  // 统一文本资产模块
+  createUnifiedTextAssetModule,
+  type UnifiedTextAssetModule,
+} from './modules/UnifiedTextAssetModule'
 
 export {
   // 统一时间轴模块

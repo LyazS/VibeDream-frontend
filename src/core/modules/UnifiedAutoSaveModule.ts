@@ -5,7 +5,7 @@ import { MODULE_NAMES } from './ModuleRegistry'
 import type { UnifiedProjectModule } from './UnifiedProjectModule'
 import type { UnifiedTimelineModule } from './UnifiedTimelineModule'
 import type { UnifiedTrackModule } from './UnifiedTrackModule'
-import type { UnifiedMediaModule } from './UnifiedMediaModule'
+import type { AssetModule } from './AssetModule'
 import type { UnifiedConfigModule } from './UnifiedConfigModule'
 import type { UnifiedDirectoryModule } from './UnifiedDirectoryModule'
 import { globalMetaFileManager } from '@/core/managers/media/globalMetaFileManager'
@@ -48,7 +48,7 @@ export function createUnifiedAutoSaveModule(
   const projectModule = registry.get<UnifiedProjectModule>(MODULE_NAMES.PROJECT)
   const timelineModule = registry.get<UnifiedTimelineModule>(MODULE_NAMES.TIMELINE)
   const trackModule = registry.get<UnifiedTrackModule>(MODULE_NAMES.TRACK)
-  const mediaModule = registry.get<UnifiedMediaModule>(MODULE_NAMES.MEDIA)
+  const assetModule = registry.get<AssetModule>(MODULE_NAMES.ASSET)
   const configModule = registry.get<UnifiedConfigModule>(MODULE_NAMES.CONFIG)
   const directoryModule = registry.get<UnifiedDirectoryModule>(MODULE_NAMES.DIRECTORY)
 
@@ -56,7 +56,6 @@ export function createUnifiedAutoSaveModule(
   const dataWatchers = {
     timelineItems: timelineModule.timelineItems,
     tracks: trackModule.tracks,
-    mediaItems: mediaModule.mediaItems,
     projectConfig: computed(() => ({
       videoResolution: configModule.videoResolution.value,
       timelineDurationFrames: configModule.timelineDurationFrames.value,
@@ -106,122 +105,97 @@ export function createUnifiedAutoSaveModule(
   // 监听器清理函数数组
   const unwatchFunctions: (() => void)[] = []
 
-  // ==================== MediaItem Watch 管理 ====================
+  // ==================== 资产 Watch 管理 ====================
+
+  /** key: assetId, value: unwatch 函数 */
+  const assetWatchers = new Map<string, () => void>()
+
+  /** key: assetId, value: 防抖保存函数 */
+  const assetSaveDebouncers = new Map<string, ReturnType<typeof debounce>>()
 
   /**
-   * MediaItem Watch 管理器
-   * key: mediaItemId, value: unwatch 函数
+   * 为单个资产设置 watch
+   * @param asset 素材库资产（媒体或文本）
    */
-  const mediaItemWatchers = new Map<string, () => void>()
-
-  /**
-   * 防抖保存函数
-   * key: mediaItemId, value: 防抖函数
-   */
-  const mediaItemSaveDebouncers = new Map<string, ReturnType<typeof debounce>>()
-
-  /**
-   * 为单个 mediaItem 设置 watch
-   * @param mediaItem 媒体项目
-   */
-  function setupMediaItemWatcher(mediaItem: UnifiedLibraryAssetData): void {
-    // 如果已经存在 watcher，先清理
-    const existingUnwatch = mediaItemWatchers.get(mediaItem.id)
+  function setupAssetWatcher(asset: UnifiedLibraryAssetData): void {
+    const existingUnwatch = assetWatchers.get(asset.id)
     if (existingUnwatch) {
       existingUnwatch()
     }
 
-    // 创建防抖保存函数
     const debouncedSave = debounce(async () => {
       try {
-        console.log(`💾 [AutoSave] 保存 metafile: ${mediaItem.name}`)
-        const success = await globalMetaFileManager.saveMetaFile(mediaItem)
+        const success = await globalMetaFileManager.saveMetaFile(asset)
         if (success) {
-          console.log(`✅ [AutoSave] metafile 保存成功: ${mediaItem.name}`)
+          console.log(`✅ [AutoSave] metafile 保存成功: ${asset.name}`)
         } else {
-          console.warn(`⚠️ [AutoSave] metafile 保存失败: ${mediaItem.name}`)
+          console.warn(`⚠️ [AutoSave] metafile 保存失败: ${asset.name}`)
         }
       } catch (error) {
-        console.error(`❌ [AutoSave] metafile 保存失败: ${mediaItem.name}`, error)
+        console.error(`❌ [AutoSave] metafile 保存失败: ${asset.name}`, error)
       }
-    }, 1000) // 1秒防抖
+    }, 1000)
 
-    // 保存防抖函数
-    mediaItemSaveDebouncers.set(mediaItem.id, debouncedSave)
+    assetSaveDebouncers.set(asset.id, debouncedSave)
 
-    // 创建 watch
     const unwatch = watch(
       () => ({
-        name: mediaItem.name,
-        parentDirectoryId: isMediaAsset(mediaItem) ? mediaItem.parentDirectoryId : undefined,
-        metadata: mediaItem.metadata,
+        name: asset.name,
+        parentDirectoryId: asset.parentDirectoryId,
+        metadata: isMediaAsset(asset) ? asset.metadata : undefined,
       }),
       (newValues, oldValues) => {
-        // 检查是否有变化
         const nameChanged = newValues.name !== oldValues.name
         const parentDirectoryChanged = newValues.parentDirectoryId !== oldValues.parentDirectoryId
         const metadataChanged =
           JSON.stringify(newValues.metadata) !== JSON.stringify(oldValues.metadata)
         if (nameChanged || parentDirectoryChanged || metadataChanged) {
-          console.log(`📝 [AutoSave] 检测到 mediaItem 变化: ${mediaItem.id}`, {
+          console.log(`📝 [AutoSave] 检测到资产变化: ${asset.id}`, {
             nameChanged,
             parentDirectoryChanged,
             metadataChanged,
             oldName: oldValues.name,
             newName: newValues.name,
           })
-          // 触发防抖保存
           debouncedSave()
         }
       },
       { deep: true },
     )
 
-    // 保存 unwatch 函数
-    mediaItemWatchers.set(mediaItem.id, unwatch)
-    console.log(`👀 [AutoSave] 已设置 mediaItem watcher: ${mediaItem.id}`)
+    assetWatchers.set(asset.id, unwatch)
   }
 
   /**
-   * 清理单个 mediaItem 的 watch
-   * @param mediaItemId 媒体项目ID
+   * 清理单个资产的 watch
    */
-  function cleanupMediaItemWatcher(mediaItemId: string): void {
-    // 清理 watch
-    const unwatch = mediaItemWatchers.get(mediaItemId)
+  function cleanupAssetWatcher(assetId: string): void {
+    const unwatch = assetWatchers.get(assetId)
     if (unwatch) {
       unwatch()
-      mediaItemWatchers.delete(mediaItemId)
-      console.log(`🧹 [AutoSave] 已清理 mediaItem watcher: ${mediaItemId}`)
+      assetWatchers.delete(assetId)
     }
 
-    // 清理防抖函数
-    const debouncedSave = mediaItemSaveDebouncers.get(mediaItemId)
+    const debouncedSave = assetSaveDebouncers.get(assetId)
     if (debouncedSave) {
       debouncedSave.cancel()
-      mediaItemSaveDebouncers.delete(mediaItemId)
+      assetSaveDebouncers.delete(assetId)
     }
   }
 
   /**
-   * 清理所有 mediaItem 的 watch
+   * 清理所有资产的 watch
    */
-  function cleanupAllMediaItemWatchers(): void {
-    console.log(`🧹 [AutoSave] 清理所有 mediaItem watchers，共 ${mediaItemWatchers.size} 个`)
-
-    // 清理所有 watch
-    mediaItemWatchers.forEach((unwatch) => {
+  function cleanupAllAssetWatchers(): void {
+    assetWatchers.forEach((unwatch) => {
       unwatch()
     })
-    mediaItemWatchers.clear()
+    assetWatchers.clear()
 
-    // 清理所有防抖函数
-    mediaItemSaveDebouncers.forEach((debouncedSave) => {
+    assetSaveDebouncers.forEach((debouncedSave) => {
       debouncedSave.cancel()
     })
-    mediaItemSaveDebouncers.clear()
-
-    console.log(`✅ [AutoSave] 所有 mediaItem watchers 已清理`)
+    assetSaveDebouncers.clear()
   }
 
   // ==================== 内部方法 ====================
@@ -425,8 +399,7 @@ export function createUnifiedAutoSaveModule(
     clearTimers()
     clearWatchers()
 
-    // 🌟 清理所有 mediaItem watchers
-    cleanupAllMediaItemWatchers()
+    cleanupAllAssetWatchers()
 
     console.log('🧹 [AutoSave] 模块已销毁')
   }
@@ -488,29 +461,6 @@ export function createUnifiedAutoSaveModule(
     )
     unwatchFunctions.push(unwatchTracks)
 
-    // ❌ 移除旧的 mediaItems 监听器（第481-502行）
-    // 现在使用新的 MediaItem Watch 机制来监听单个 mediaItem 的 name 和 metadata 变化
-    // const unwatchMediaItems = watch(
-    //   () => dataWatchers.mediaItems.value?.map(item => ({
-    //     id: item.id,
-    //     name: item.name,
-    //     createdAt: item.createdAt,
-    //     mediaStatus: item.mediaStatus,
-    //     mediaType: item.mediaType,
-    //     source: item.source,
-    //     duration: item.duration,
-    //     // ❌ 不监听 runtime（包括 runtime.bunny.waveformLOD）
-    //   })),
-    //   () => {
-    //     if (autoSaveState.value.isEnabled) {
-    //       // console.log('🔄 [AutoSave] 检测到媒体项目变化')
-    //       triggerAutoSave({ contentChanged: true })
-    //     }
-    //   },
-    //   { deep: true },
-    // )
-    // unwatchFunctions.push(unwatchMediaItems)
-
     // 监听项目配置变化 - 配置变化
     const unwatchProjectConfig = watch(
       () => dataWatchers.projectConfig.value,
@@ -558,6 +508,12 @@ export function createUnifiedAutoSaveModule(
 
   // ==================== 导出接口 ====================
 
+  assetModule.registerAssetLifecycleListener({
+    onAssetAdded: setupAssetWatcher,
+    onAssetRemoving: (asset) => cleanupAssetWatcher(asset.id),
+    onAssetRemoveFailed: setupAssetWatcher,
+  })
+
   return {
     // 状态
     autoSaveState,
@@ -572,11 +528,7 @@ export function createUnifiedAutoSaveModule(
     triggerAutoSave,
     resetAutoSaveState,
     destroy,
-
-    // 🌟 新增：MediaItem Watch 管理方法
-    setupMediaItemWatcher,
-    cleanupMediaItemWatcher,
-    cleanupAllMediaItemWatchers,
+    cleanupAllAssetWatchers,
   }
 }
 

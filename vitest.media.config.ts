@@ -12,6 +12,8 @@ export default defineConfig({
     environment: 'node',
     globals: true,
     include: [
+      'test/asset-module.test.ts',
+      'test/text-asset.test.ts',
       'test/media-analysis.test.ts',
       'test/preview-playback.test.ts',
       'test/source-texture-uploader.test.ts',

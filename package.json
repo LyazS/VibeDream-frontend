@@ -44,6 +44,7 @@
     "big.js": "^7.0.1",
     "dexie": "^4.2.0",
     "github-markdown-css": "^5.8.1",
+    "highlight.js": "^11.12.0",
     "lodash": "^4.17.21",
     "markdown-it": "^14.1.0",
     "mediabunny": "^1.55.7",

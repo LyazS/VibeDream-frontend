@@ -154,7 +154,7 @@ function mountAgent() {
     getDirectory: (id: string) => directories.value.get(id),
     getAssetDirectoryId: (id: string) => (id === 'media1' ? 'dir_video' : null),
   })
-  registry.register('media', {
+  registry.register('asset', {
     getAsset: (id: string) =>
       id === 'media1' ? { id, name: 'Video', assetKind: 'media' } : undefined,
   })
@@ -2755,7 +2755,11 @@ describe('text Agent orchestration', () => {
       }),
     ).not.toThrow()
     expect(() =>
-      runtime.validate({ id: '3', name: 'add_track', args: { trackType: 'unsupported', position: '0' } }),
+      runtime.validate({
+        id: '3',
+        name: 'add_track',
+        args: { trackType: 'unsupported', position: '0' },
+      }),
     ).toThrow('TOOL_ARGUMENTS_INVALID')
     expect(toolExecution).not.toHaveBeenCalled()
   })
@@ -3111,7 +3115,9 @@ describe('text Agent orchestration', () => {
           message: {
             role: 'assistant',
             content: 'model completed',
-            tool_calls: [{ id: 'not-started', name: 'add_track', args: { trackType: 'unsupported' } }],
+            tool_calls: [
+              { id: 'not-started', name: 'add_track', args: { trackType: 'unsupported' } },
+            ],
           },
         }),
       ),

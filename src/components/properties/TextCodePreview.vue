@@ -1,0 +1,173 @@
+<template>
+  <div class="text-code-preview">
+    <div v-if="status === 'idle' || status === 'loading'" class="preview-state">
+      <component :is="IconComponents.LOADING" size="18px" class="spin" />
+      <span>{{ t('media.textFile.loading') }}</span>
+    </div>
+
+    <div v-else-if="status === 'missing'" class="preview-state is-error">
+      <component :is="IconComponents.WARNING" size="18px" />
+      <span>{{ t('media.textFile.missing') }}</span>
+      <n-button size="tiny" secondary @click="retry">{{ t('media.textFile.retry') }}</n-button>
+    </div>
+
+    <div v-else-if="status === 'error'" class="preview-state is-error">
+      <component :is="IconComponents.WARNING" size="18px" />
+      <span>{{ asset.runtime.errorMessage || t('media.textFile.loadFailed') }}</span>
+      <n-button size="tiny" secondary @click="retry">{{ t('media.textFile.retry') }}</n-button>
+    </div>
+
+    <template v-else>
+      <div v-if="status === 'saving'" class="saving-hint">
+        <component :is="IconComponents.LOADING" size="14px" class="spin" />
+        <span>{{ t('media.textFile.saving') }}</span>
+      </div>
+      <div class="code-surface">
+        <pre class="code-block"><code class="hljs" v-html="highlightedContent"></code></pre>
+      </div>
+      <div v-if="isEmpty" class="empty-hint">{{ t('media.textFile.empty') }}</div>
+    </template>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, watch } from 'vue'
+import { NButton } from 'naive-ui'
+import hljs from 'highlight.js/lib/core'
+import jsonLanguage from 'highlight.js/lib/languages/json'
+import markdownLanguage from 'highlight.js/lib/languages/markdown'
+import { useAppI18n } from '@/core/composables/useI18n'
+import { useUnifiedStore } from '@/core/unifiedStore'
+import { IconComponents } from '@/constants/iconComponents'
+import { TEXT_FILE_DEFINITIONS } from '@/core/text-assets/textFileDefinitions'
+import type { TextLibraryAssetData } from '@/core/text-assets/types'
+import 'highlight.js/styles/github-dark.css'
+
+hljs.registerLanguage('json', jsonLanguage)
+hljs.registerLanguage('markdown', markdownLanguage)
+
+interface Props {
+  asset: TextLibraryAssetData
+}
+
+const props = defineProps<Props>()
+const { t } = useAppI18n()
+const unifiedStore = useUnifiedStore()
+
+const status = computed(() => props.asset.runtime.contentStatus)
+const isEmpty = computed(() => status.value === 'ready' && props.asset.runtime.content === '')
+
+const highlightedContent = computed(() => {
+  const content = props.asset.runtime.content ?? ''
+  if (props.asset.ext === '.txt') return escapeHtml(content)
+
+  const language = TEXT_FILE_DEFINITIONS[props.asset.ext].language
+  if (!hljs.getLanguage(language)) return escapeHtml(content)
+  return hljs.highlight(content, { language, ignoreIllegals: true }).value
+})
+
+function escapeHtml(value: string): string {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;')
+}
+
+function load(force = false): void {
+  void unifiedStore.ensureTextContent(props.asset.id, force)
+}
+
+function retry(): void {
+  load(true)
+}
+
+watch(
+  () => props.asset.id,
+  () => load(),
+  { immediate: true },
+)
+</script>
+
+<style scoped>
+.text-code-preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+}
+
+.preview-state {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  min-height: 72px;
+  padding: var(--spacing-md);
+  border: 1px solid var(--color-border-primary);
+  border-radius: var(--border-radius-small);
+  background-color: var(--color-bg-quaternary);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.preview-state.is-error {
+  color: var(--color-text-secondary);
+}
+
+.preview-state.is-error svg {
+  color: var(--color-warning);
+}
+
+.saving-hint {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  color: var(--color-text-hint);
+  font-size: var(--font-size-xs);
+}
+
+.code-surface {
+  max-height: 360px;
+  overflow: auto;
+  border: 1px solid var(--color-border-primary);
+  border-radius: var(--border-radius-small);
+  background-color: var(--color-bg-quaternary);
+}
+
+.code-block {
+  margin: 0;
+  padding: var(--spacing-md);
+  font-family: 'Courier New', monospace;
+  font-size: var(--font-size-sm);
+  line-height: 1.55;
+  color: var(--color-text-primary);
+  white-space: pre;
+  tab-size: 2;
+}
+
+.code-block code {
+  font: inherit;
+}
+
+.empty-hint {
+  color: var(--color-text-hint);
+  font-size: var(--font-size-xs);
+  font-style: italic;
+}
+
+.spin {
+  animation: text-preview-spin 1s linear infinite;
+}
+
+@keyframes text-preview-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spin {
+    animation: none;
+  }
+}
+</style>

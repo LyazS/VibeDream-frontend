@@ -11,14 +11,15 @@ import type {
   UnifiedDragData,
 } from '@/core/types/drag'
 import { DragSourceType as SourceType } from '@/core/types/drag'
-import type { UnifiedMediaModule } from '@/core/modules/UnifiedMediaModule'
+import type { AssetModule } from '@/core/modules/AssetModule'
 import type { UnifiedDirectoryModule } from '@/core/modules/UnifiedDirectoryModule'
+import { isMediaAsset } from '@/core/asset/types'
 
 export class MediaItemSourceHandler implements DragSourceHandler {
   readonly sourceType: DragSourceType = SourceType.ASSET
 
   constructor(
-    private mediaModule: UnifiedMediaModule,
+    private assetModule: AssetModule,
     private directoryModule: UnifiedDirectoryModule,
   ) {}
 
@@ -30,11 +31,9 @@ export class MediaItemSourceHandler implements DragSourceHandler {
     const assetParams = params as AssetDragParams
     const assetId = assetParams.assetId
     const selectedAssetIds =
-      'selectedAssetIds' in assetParams
-        ? assetParams.selectedAssetIds
-        : undefined
+      'selectedAssetIds' in assetParams ? assetParams.selectedAssetIds : undefined
 
-    const asset = this.mediaModule.getAsset(assetId)
+    const asset = this.assetModule.getAsset(assetId)
 
     if (!asset) {
       throw new Error(`Asset not found: ${assetId}`)
@@ -50,9 +49,8 @@ export class MediaItemSourceHandler implements DragSourceHandler {
       assetId,
       name: asset.name,
       assetKind: asset.assetKind,
-      duration: asset.duration || 0,
-      mediaType: asset.mediaType,
       sourceFolderId,
+      ...(isMediaAsset(asset) ? { duration: asset.duration || 0, mediaType: asset.mediaType } : {}),
     }
 
     console.log(`📦 [MediaItemSourceHandler] 创建拖拽数据:`, dragData)

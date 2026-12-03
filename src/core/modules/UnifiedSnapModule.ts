@@ -53,7 +53,7 @@ export function createUnifiedSnapModule(registry: ModuleRegistry) {
   // 通过注册中心获取依赖模块
   const timelineModule = registry.get<UnifiedTimelineModule>(MODULE_NAMES.TIMELINE)
   const playbackModule = registry.get<UnifiedPlaybackModule>(MODULE_NAMES.PLAYBACK)
-  const mediaModule = registry.get<UnifiedMediaModule>(MODULE_NAMES.MEDIA)
+  const mediaModule = registry.get<UnifiedMediaModule>(MODULE_NAMES.MEDIA_ASSET)
 
   const timelineItems = timelineModule.timelineItems
   const currentFrame = playbackModule.currentFrame
@@ -149,7 +149,6 @@ export function createUnifiedSnapModule(registry: ModuleRegistry) {
             clipName,
           }
           targets.push(endPoint)
-
         })
       }
 

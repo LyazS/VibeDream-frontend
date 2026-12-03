@@ -55,7 +55,7 @@ export function createUnifiedMediaBunnyModule(
   playback: PreviewPlaybackBinding,
 ) {
   const timelineModule = registry.get<UnifiedTimelineModule>(MODULE_NAMES.TIMELINE)
-  const mediaModule = registry.get<UnifiedMediaModule>(MODULE_NAMES.MEDIA)
+  const mediaModule = registry.get<UnifiedMediaModule>(MODULE_NAMES.MEDIA_ASSET)
   const configModule = registry.get<UnifiedConfigModule>(MODULE_NAMES.CONFIG)
   const trackModule = registry.get<UnifiedTrackModule>(MODULE_NAMES.TRACK)
   const selectionModule = registry.get<UnifiedSelectionModule>(MODULE_NAMES.SELECTION)
@@ -323,9 +323,7 @@ export function createUnifiedMediaBunnyModule(
   }
 
   /** 在 seek 或停止时释放所有时间轴项目的预览解码资源。 */
-  function releaseAllPreviewResources(
-    timelineItems: UnifiedTimelineItemData<MediaType>[],
-  ): void {
+  function releaseAllPreviewResources(timelineItems: UnifiedTimelineItemData<MediaType>[]): void {
     for (const item of timelineItems) {
       item.runtime.clipRuntime?.releasePreviewResources()
     }

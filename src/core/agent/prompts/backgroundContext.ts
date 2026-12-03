@@ -10,7 +10,7 @@ export function captureBackgroundContext(registry: ModuleRegistry): BackgroundCo
   const config = registry.get<ModuleMap['config']>(MODULE_NAMES.CONFIG)
   const selection = registry.get<ModuleMap['selection']>(MODULE_NAMES.SELECTION)
   const directory = registry.get<ModuleMap['directory']>(MODULE_NAMES.DIRECTORY)
-  const media = registry.get<ModuleMap['media']>(MODULE_NAMES.MEDIA)
+  const assetModule = registry.get<ModuleMap['asset']>(MODULE_NAMES.ASSET)
   const playback = registry.get<ModuleMap['playback']>(MODULE_NAMES.PLAYBACK)
   const viewport = registry.get<ModuleMap['viewport']>(MODULE_NAMES.VIEWPORT)
   const directories = directory.directories.value
@@ -21,7 +21,7 @@ export function captureBackgroundContext(registry: ModuleRegistry): BackgroundCo
   const currentDirectory = directory.currentDir.value
   const selectedLibraryItems = [...selection.selectedLibraryAssetIds.value].map((id) => {
     const folder = directory.getDirectory(id)
-    const asset = folder ? undefined : media.getAsset(id)
+    const asset = folder ? undefined : assetModule.getAsset(id)
     const parentId = folder ? folder.parentId : directory.getAssetDirectoryId(id)
     return {
       type: folder ? 'directory' : asset ? asset.assetKind : 'unknown',

@@ -1,7 +1,7 @@
 import { useUnifiedStore } from '@/core/unifiedStore'
 import type { DisplayItem, VirtualDirectory } from '@/core/directory/types'
 import type { UnifiedMediaItemData } from '@/core/mediaitem/types'
-import { isMediaAsset } from '@/core/asset/types'
+
 import type { ToolResult } from './types'
 import { buildToolError, buildToolException } from './utils/result'
 import {
@@ -81,18 +81,11 @@ export function resolveLibraryItemById(itemIdValue: unknown): {
   if (!item) {
     throw new LibraryToolError('item_not_found', '未找到项目：' + itemIdValue)
   }
-  if (asset && !isMediaAsset(asset)) {
-    throw new LibraryToolError('unsupported_item_kind', '不支持操作此类素材：' + itemIdValue)
-  }
   if (directory?.parentId === null) {
     throw new LibraryToolError('root_directory_protected', '不能操作根目录。')
   }
 
-  const parentDirId = directory
-    ? directory.parentId
-    : isMediaAsset(asset)
-      ? asset.parentDirectoryId
-      : null
+  const parentDirId = directory ? directory.parentId : (asset?.parentDirectoryId ?? null)
   if (typeof parentDirId !== 'string' || !parentDirId.trim() || !store.getDirectory(parentDirId)) {
     throw new LibraryToolError('invalid_location', '项目没有有效的直接父目录：' + itemIdValue)
   }

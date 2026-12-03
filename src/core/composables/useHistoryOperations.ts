@@ -12,6 +12,7 @@ import type {
   UnifiedHistoryModule,
   UnifiedTimelineModule,
   UnifiedMediaModule,
+  AssetModule,
   UnifiedConfigModule,
   UnifiedTrackModule,
   UnifiedSelectionModule,
@@ -72,6 +73,7 @@ export function useHistoryOperations(
   unifiedHistoryModule: UnifiedHistoryModule,
   unifiedTimelineModule: UnifiedTimelineModule,
   unifiedMediaModule: UnifiedMediaModule,
+  assetModule: AssetModule,
   unifiedConfigModule: UnifiedConfigModule,
   unifiedTrackModule: UnifiedTrackModule,
   unifiedSelectionModule: UnifiedSelectionModule,
@@ -134,9 +136,7 @@ export function useHistoryOperations(
   }
 
   async function renameAssetWithHistory(assetId: string, newName: string): Promise<void> {
-    await unifiedHistoryModule.executeCommand(
-      new RenameAssetCommand(assetId, newName, unifiedMediaModule),
-    )
+    await unifiedHistoryModule.executeCommand(new RenameAssetCommand(assetId, newName, assetModule))
   }
 
   async function moveLibraryItemsWithHistory(

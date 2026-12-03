@@ -1,12 +1,14 @@
 import { fileSystemService } from '@/core/managers/filesystem/fileSystemService'
 import { globalMetaFileManager } from '@/core/managers/media/globalMetaFileManager'
-import { createUnifiedMediaItemData, type UnifiedMediaItemData } from '@/core/mediaitem/types'
+import { createUnifiedMediaItemData } from '@/core/mediaitem/types'
 import {
   DataSourceFactory,
   type UnifiedDataSourceData,
 } from '@/core/datasource/core/DataSourceTypes'
+import { createTextLibraryAssetData } from '@/core/text-assets/types'
 import type { UnifiedLibraryAssetData } from '@/core/asset/types'
 import type { MediaLibraryAssetMetaFile } from '@/core/project/metaTypes'
+import { isTextLibraryAssetMetaFile } from '@/core/project/metaTypes'
 import { createLinkedFileSource } from '@/core/datasource/providers/linked-file/LinkedFileSource'
 import { withLinkedProjectLock } from '@/core/datasource/providers/linked-file/LinkedMediaBindings'
 import {
@@ -35,9 +37,17 @@ export class MediaItemLoader {
       : await scan()
     context.assertActive?.()
     const linkedReader = scope ? createLinkedMediaReader(scope, fileSystemService) : undefined
-    const items: UnifiedMediaItemData[] = []
+    const items: UnifiedLibraryAssetData[] = []
     for (const meta of result.metaFiles) {
-      if (meta.assetKind !== 'media') continue
+      if (isTextLibraryAssetMetaFile(meta)) {
+        items.push(
+          createTextLibraryAssetData(meta.id, meta.name, meta.ext, meta.parentDirectoryId, {
+            createdAt: meta.createdAt,
+            updatedAt: meta.updatedAt,
+          }),
+        )
+        continue
+      }
       const source =
         meta.source.type === 'linked-file'
           ? createLinkedFileSource(meta.source)

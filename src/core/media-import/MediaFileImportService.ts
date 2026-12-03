@@ -13,10 +13,9 @@ type MediaImportStore = Pick<
   | 'directories'
   | 'getDirectory'
   | 'getSiblingItemNames'
-  | 'addMediaItem'
+  | 'addAsset'
   | 'getMediaItem'
-  | 'removeMediaItem'
-  | 'registerAssetLocation'
+  | 'removeAssetInLock'
   | 'ensureMediaReady'
 >
 
@@ -87,30 +86,29 @@ export function createMediaFileImportService(store: MediaImportStore) {
       }
     }
 
-    await withProjectLibraryLock({ projectId, workspaceKey: context.workspaceKey }, async () => {
-      assertCurrent()
-      if (!store.getDirectory(directoryId)) {
-        throw new MediaFileImportError('directory_not_found', '目标素材目录不存在。')
-      }
+    await withProjectLibraryLock(
+      { projectId, workspaceKey: context.workspaceKey },
+      async (lockContext) => {
+        assertCurrent()
+        if (!store.getDirectory(directoryId)) {
+          throw new MediaFileImportError('directory_not_found', '目标素材目录不存在。')
+        }
 
-      const occupiedNames = new Set(store.getSiblingItemNames(directoryId))
-      const mediaName = allocateCopyName(options.allocatedName ?? file.name, occupiedNames)
-      mediaItem = createUnifiedMediaItemData(generateMediaId(), mediaName, source, {
-        ext: extractExtension(file.name),
-        parentDirectoryId: directoryId,
-      })
-      source.importContext = { ...context, projectId, assertActive }
-      store.addMediaItem(mediaItem)
-      const location = store.registerAssetLocation(mediaItem.id)
-      if (!location.success) {
-        delete source.importContext
-        await store.removeMediaItem(mediaItem.id)
-        throw new MediaFileImportError(
-          'import_failed',
-          location.error ?? '登记素材目录归属失败。',
-        )
-      }
-    })
+        const occupiedNames = new Set(store.getSiblingItemNames(directoryId))
+        const mediaName = allocateCopyName(options.allocatedName ?? file.name, occupiedNames)
+        mediaItem = createUnifiedMediaItemData(generateMediaId(), mediaName, source, {
+          ext: extractExtension(file.name),
+          parentDirectoryId: directoryId,
+        })
+        source.importContext = { ...context, projectId, assertActive }
+        store.addAsset(mediaItem)
+        if (!store.getDirectory(mediaItem.parentDirectoryId)) {
+          delete source.importContext
+          await store.removeAssetInLock(mediaItem.id, lockContext)
+          throw new MediaFileImportError('import_failed', '登记素材目录归属失败。')
+        }
+      },
+    )
 
     if (!mediaItem) {
       throw new MediaFileImportError('import_failed', '素材登记失败。')

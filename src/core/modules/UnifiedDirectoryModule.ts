@@ -1,4 +1,6 @@
 import { ref, computed, shallowRef, triggerRef } from 'vue'
+import { isMediaAsset, type UnifiedLibraryAssetData } from '@/core/asset/types'
+import { withProjectLibraryLock } from '@/core/directory/libraryLock'
 import { generateDirectoryId, generateTabId } from '@/core/utils/idGenerator'
 import type {
   VirtualDirectory,
@@ -14,12 +16,11 @@ import type {
   DirectoryCreateOptions,
 } from '@/core/directory/types'
 import { BASE_DIRECTORY_TYPE } from '@/core/directory/types'
-import { isMediaAsset } from '@/core/asset/types'
+import type { AssetModule } from './AssetModule'
 import { getLibraryNameKey, normalizeLibraryName } from '@/core/directory/libraryName'
 import { getReservedLibraryNames } from '@/core/directory/libraryLock'
 import { AssetLocationIndex } from '@/core/directory/AssetLocationIndex'
 import { ModuleRegistry, MODULE_NAMES } from './ModuleRegistry'
-import type { UnifiedMediaModule } from './UnifiedMediaModule'
 import { globalMetaFileManager } from '@/core/managers/media/globalMetaFileManager'
 
 type MoveMutationResult = { success: boolean; error?: string; code?: string }
@@ -31,7 +32,7 @@ type MoveMutationResult = { success: boolean; error?: string; code?: string }
  */
 export function createUnifiedDirectoryModule(registry: ModuleRegistry) {
   // 通过注册中心获取依赖模块
-  const mediaModule = registry.get<UnifiedMediaModule>(MODULE_NAMES.MEDIA)
+  const assetModule = registry.get<AssetModule>(MODULE_NAMES.ASSET)
   let ensureMediaReadyForLazyLoad: ((mediaId: string) => Promise<unknown>) | null = null
 
   // ==================== 状态定义 ====================
@@ -106,7 +107,7 @@ export function createUnifiedDirectoryModule(registry: ModuleRegistry) {
     const directoryNames = getSiblingDirectories(parentId)
       .filter((dir) => dir.id !== excludeId)
       .map((dir) => dir.name)
-    const assetNames = mediaModule
+    const assetNames = assetModule
       .getAllAssets()
       .filter((asset) => asset.parentDirectoryId === parentId && asset.id !== excludeId)
       .map((asset) => asset.name)
@@ -189,13 +190,12 @@ export function createUnifiedDirectoryModule(registry: ModuleRegistry) {
     return validateLibraryItemName(normalizedName, parentId, excludeDirId)
   }
 
-  if (typeof mediaModule.setAssetNameValidator === 'function') {
-    mediaModule.setAssetNameValidator((assetId, newName) => {
-      const asset = mediaModule.getMediaAsset(assetId)
-      if (!asset) return { ok: false, error: '素材不存在', code: 'item_not_found' }
-      return validateLibraryItemName(newName, asset.parentDirectoryId, assetId)
-    })
-  }
+  assetModule.setAssetNameValidator((assetId, newName) => {
+    const asset = getDirectoryAsset(assetId)
+    if (!asset) return { ok: false, error: '素材不存在', code: 'item_not_found' }
+    return validateLibraryItemName(newName, asset.parentDirectoryId, assetId)
+  })
+
   function createDirectoryRecord(
     name: string,
     parentId: string | null = null,
@@ -292,7 +292,7 @@ export function createUnifiedDirectoryModule(registry: ModuleRegistry) {
    * 媒体对象必须已经带有有效的 parentDirectoryId，不能在这里自动补齐。
    */
   function registerAssetLocation(assetId: string): { success: boolean; error?: string } {
-    const asset = mediaModule.getMediaAsset(assetId)
+    const asset = getDirectoryAsset(assetId)
     if (!asset) {
       return { success: false, error: '素材不存在' }
     }
@@ -316,7 +316,7 @@ export function createUnifiedDirectoryModule(registry: ModuleRegistry) {
    * 返回素材持久化的所属目录。目录不存在时视为无效归属。
    */
   function getAssetDirectoryId(assetId: string): string | null {
-    const asset = mediaModule.getMediaAsset(assetId)
+    const asset = getDirectoryAsset(assetId)
     if (!asset || !directories.value.has(asset.parentDirectoryId)) {
       return null
     }
@@ -337,9 +337,7 @@ export function createUnifiedDirectoryModule(registry: ModuleRegistry) {
         dir.childDirIds.length === 0 &&
         getAssetIdsInDirectory(dirId).length === 0 &&
         getSiblingDirectories(dirId).length === 0 &&
-        !mediaModule
-          .getAllAssets()
-          .some((asset) => isMediaAsset(asset) && asset.parentDirectoryId === dirId),
+        !assetModule.getAllAssets().some((asset) => asset.parentDirectoryId === dirId),
     )
   }
 
@@ -437,6 +435,18 @@ export function createUnifiedDirectoryModule(registry: ModuleRegistry) {
     return { success: true, directory: dir }
   }
 
+  function getLibraryLockScope(): { projectId: string; workspaceKey: string | null } {
+    const manager = globalMetaFileManager as unknown as {
+      captureContext?: () => { projectId: string; workspaceKey?: string | null }
+      currentProjectId?: string
+    }
+    const context = manager.captureContext?.()
+    return {
+      projectId: context?.projectId ?? manager.currentProjectId ?? '',
+      workspaceKey: context?.workspaceKey ?? null,
+    }
+  }
+
   /**
    * 移动素材。保存失败时补写原归属，恢复成功后才报告已回滚。
    */
@@ -444,7 +454,16 @@ export function createUnifiedDirectoryModule(registry: ModuleRegistry) {
     assetId: string,
     targetDirectoryId: string,
   ): Promise<MoveMutationResult> {
-    const asset = mediaModule.getMediaAsset(assetId)
+    return withProjectLibraryLock(getLibraryLockScope(), () =>
+      moveAssetToDirectoryInLock(assetId, targetDirectoryId),
+    )
+  }
+
+  async function moveAssetToDirectoryInLock(
+    assetId: string,
+    targetDirectoryId: string,
+  ): Promise<MoveMutationResult> {
+    const asset = getDirectoryAsset(assetId)
     if (!asset) {
       return { success: false, error: '素材不存在', code: 'item_not_found' }
     }
@@ -470,10 +489,7 @@ export function createUnifiedDirectoryModule(registry: ModuleRegistry) {
     const originalName = asset.name
     asset.parentDirectoryId = targetDirectoryId
     const persisted = await globalMetaFileManager.saveMetaFile(asset).catch(() => false)
-    if (
-      mediaModule.getMediaAsset(assetId) !== asset ||
-      asset.parentDirectoryId !== targetDirectoryId
-    ) {
+    if (getDirectoryAsset(assetId) !== asset || asset.parentDirectoryId !== targetDirectoryId) {
       return {
         success: false,
         error: '保存期间素材被删除或移动，无法恢复原位置',
@@ -487,7 +503,7 @@ export function createUnifiedDirectoryModule(registry: ModuleRegistry) {
       const saved = await globalMetaFileManager.saveMetaFile(asset).catch(() => false)
       return (
         saved &&
-        mediaModule.getMediaAsset(assetId) === asset &&
+        getDirectoryAsset(assetId) === asset &&
         asset.parentDirectoryId === sourceDirectoryId &&
         directories.value.has(sourceDirectoryId)
       )
@@ -541,9 +557,7 @@ export function createUnifiedDirectoryModule(registry: ModuleRegistry) {
       seenIds.add(item.id)
 
       const name =
-        item.type === 'directory'
-          ? getDirectory(item.id)?.name
-          : mediaModule.getMediaAsset(item.id)?.name
+        item.type === 'directory' ? getDirectory(item.id)?.name : getDirectoryAsset(item.id)?.name
       const sourceParentId =
         item.type === 'directory' ? getDirectory(item.id)?.parentId : getAssetDirectoryId(item.id)
       if (!name || !sourceParentId) {
@@ -606,9 +620,15 @@ export function createUnifiedDirectoryModule(registry: ModuleRegistry) {
   }
 
   /**
-   * 批量移动素材。失败时尝试恢复已移动项目，不提供跨文件事务隔离。
+   * 批量移动素材。整批进入工程素材库锁，内部复用无锁移动实现。
    */
   async function moveAssetsAtomically(
+    moves: Array<{ assetId: string; targetDirectoryId: string }>,
+  ): Promise<MoveMutationResult> {
+    return withProjectLibraryLock(getLibraryLockScope(), () => moveAssetsAtomicallyInLock(moves))
+  }
+
+  async function moveAssetsAtomicallyInLock(
     moves: Array<{ assetId: string; targetDirectoryId: string }>,
   ): Promise<MoveMutationResult> {
     const targetDirectoryIds = new Set(moves.map((move) => move.targetDirectoryId))
@@ -631,10 +651,7 @@ export function createUnifiedDirectoryModule(registry: ModuleRegistry) {
     if (moves.length === 0) return { success: true }
     const uniqueAssetIds = new Set<string>()
     const originalDirectoryIds = new Map<string, string>()
-    const originalAssets = new Map<
-      string,
-      NonNullable<ReturnType<typeof mediaModule.getMediaAsset>>
-    >()
+    const originalAssets = new Map<string, NonNullable<ReturnType<typeof getDirectoryAsset>>>()
     const originalNames = new Map<string, string>()
 
     for (const move of moves) {
@@ -648,7 +665,7 @@ export function createUnifiedDirectoryModule(registry: ModuleRegistry) {
       }
 
       const sourceDirectoryId = getAssetDirectoryId(move.assetId)
-      const asset = mediaModule.getMediaAsset(move.assetId)
+      const asset = getDirectoryAsset(move.assetId)
       if (!asset) {
         return { success: false, error: '素材不存在', code: 'item_not_found' }
       }
@@ -670,7 +687,7 @@ export function createUnifiedDirectoryModule(registry: ModuleRegistry) {
     for (const move of moves) {
       const unchanged = () =>
         moves.every((entry) => {
-          const asset = mediaModule.getMediaAsset(entry.assetId)
+          const asset = getDirectoryAsset(entry.assetId)
           return (
             asset === originalAssets.get(entry.assetId) &&
             asset?.name === originalNames.get(entry.assetId) &&
@@ -681,7 +698,7 @@ export function createUnifiedDirectoryModule(registry: ModuleRegistry) {
           )
         })
       let result: MoveMutationResult = unchanged()
-        ? await moveAssetToDirectory(move.assetId, move.targetDirectoryId)
+        ? await moveAssetToDirectoryInLock(move.assetId, move.targetDirectoryId)
         : { success: false, error: '保存期间批次项目状态发生变化', code: 'state_mismatch' }
       if (result.success) {
         movedAssetIds.push(move.assetId)
@@ -695,13 +712,13 @@ export function createUnifiedDirectoryModule(registry: ModuleRegistry) {
           (entry) => entry.assetId === movedAssetId,
         )!.targetDirectoryId
         if (
-          mediaModule.getMediaAsset(movedAssetId) !== originalAssets.get(movedAssetId) ||
+          getDirectoryAsset(movedAssetId) !== originalAssets.get(movedAssetId) ||
           getAssetDirectoryId(movedAssetId) !== expectedTarget
         ) {
           rollbackErrors.push('素材被删除或移动：' + movedAssetId)
           continue
         }
-        const rollbackResult = await moveAssetToDirectory(
+        const rollbackResult = await moveAssetToDirectoryInLock(
           movedAssetId,
           originalDirectoryIds.get(movedAssetId)!,
         )
@@ -821,13 +838,13 @@ export function createUnifiedDirectoryModule(registry: ModuleRegistry) {
    */
   function startPendingAssetsInDirectory(dirId: string): void {
     const dir = directories.value.get(dirId)
-    if (!dir || !mediaModule) return
+    if (!dir) return
 
     let startedCount = 0
 
     const startAssetIfNeeded = (assetId: string) => {
-      const mediaItem = mediaModule.getMediaItem(assetId)
-      if (mediaItem?.assetKind === 'media' && mediaItem.mediaStatus === 'pending') {
+      const mediaItem = assetModule.getAsset(assetId)
+      if (isMediaAsset(mediaItem) && mediaItem.mediaStatus === 'pending') {
         if (ensureMediaReadyForLazyLoad) {
           void ensureMediaReadyForLazyLoad(mediaItem.id).catch((error) => {
             console.error(`❌ [DirectoryModule] 懒加载媒体失败，已跳过: ${mediaItem.name}`, error)
@@ -1418,7 +1435,7 @@ export function createUnifiedDirectoryModule(registry: ModuleRegistry) {
       return { success: false, deletedFile: false, error: '目录不存在' }
     }
 
-    const mediaItem = mediaModule.getMediaAsset(mediaId)
+    const mediaItem = getDirectoryAsset(mediaId)
 
     try {
       if (!mediaItem) {
@@ -1434,7 +1451,7 @@ export function createUnifiedDirectoryModule(registry: ModuleRegistry) {
 
       // removeAsset 会删除关联时间线片段、媒体文件和 Meta 文件。
       try {
-        await mediaModule.removeAsset(mediaId)
+        await assetModule.removeAsset(mediaId)
       } catch (error) {
         return {
           success: false,
@@ -1462,6 +1479,25 @@ export function createUnifiedDirectoryModule(registry: ModuleRegistry) {
   async function deleteMediaItem(mediaId: string, dirId: string) {
     return deleteAssetItem(mediaId, dirId)
   }
+
+  /** 通过统一资产集合查询目录归属。 */
+  function getDirectoryAsset(assetId: string): UnifiedLibraryAssetData | undefined {
+    return assetModule.getAsset(assetId)
+  }
+
+  // 目录索引跟随统一资产生命周期同步，所有删除入口共享同一套清理流程。
+  assetModule.registerAssetLifecycleListener({
+    onAssetAdded: (asset) => {
+      const result = registerAssetLocation(asset.id)
+      if (!result.success) {
+        console.warn(`⚠️ [DirectoryModule] 素材目录归属无效: ${asset.name} (${result.error})`)
+      }
+    },
+    onAssetRemoved: (asset) => {
+      assetLocationIndex.value.remove(asset.id)
+      notifyAssetLocationChanged()
+    },
+  })
 
   // ==================== 返回接口 ====================
 

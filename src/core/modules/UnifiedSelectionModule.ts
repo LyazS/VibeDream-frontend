@@ -4,8 +4,9 @@ import type { ModuleRegistry } from './ModuleRegistry'
 import { MODULE_NAMES } from './ModuleRegistry'
 import type { UnifiedTimelineModule } from './UnifiedTimelineModule'
 import type { UnifiedDirectoryModule } from './UnifiedDirectoryModule'
-import type { UnifiedMediaModule } from './UnifiedMediaModule'
+import type { AssetModule } from './AssetModule'
 import type { DisplayItem } from '@/core/directory/types'
+import { isTextAsset } from '@/core/asset/types'
 import {
   buildClipSelectionId,
   parseTimelineSelectionId,
@@ -18,7 +19,7 @@ export type SelectionMode = 'replace' | 'toggle' | 'range'
 export function createUnifiedSelectionModule(registry: ModuleRegistry) {
   const timelineModule = registry.get<UnifiedTimelineModule>(MODULE_NAMES.TIMELINE)
   const directoryModule = registry.get<UnifiedDirectoryModule>(MODULE_NAMES.DIRECTORY)
-  const mediaModule = registry.get<UnifiedMediaModule>(MODULE_NAMES.MEDIA)
+  const assetModule = registry.get<AssetModule>(MODULE_NAMES.ASSET)
   const getTimelineItem = (id: string) => timelineModule.getTimelineItem(id)
 
   const selectedTimelineSelectionIds = ref<Set<TimelineSelectionId>>(new Set())
@@ -46,9 +47,7 @@ export function createUnifiedSelectionModule(registry: ModuleRegistry) {
     return parsed?.sourceId ?? null
   })
   const selectedLibraryAssetId = computed(() =>
-    selectedLibraryAssetIds.value.size === 1
-      ? Array.from(selectedLibraryAssetIds.value)[0]
-      : null,
+    selectedLibraryAssetIds.value.size === 1 ? Array.from(selectedLibraryAssetIds.value)[0] : null,
   )
   const isLibraryAssetMultiSelectMode = computed(() => selectedLibraryAssetIds.value.size > 1)
   const hasLibraryAssetSelection = computed(() => selectedLibraryAssetIds.value.size > 0)
@@ -147,14 +146,16 @@ export function createUnifiedSelectionModule(registry: ModuleRegistry) {
         const dirB = directoryModule.getDirectory(b.id)
         comparison = (dirA?.name || '').localeCompare(dirB?.name || '', 'zh-CN')
       } else if (a.type === 'asset' && b.type === 'asset') {
-        const mediaA = mediaModule.getAsset(a.id)
-        const mediaB = mediaModule.getAsset(b.id)
+        const mediaA = assetModule.getAsset(a.id)
+        const mediaB = assetModule.getAsset(b.id)
         if (!mediaA || !mediaB) return 0
 
         if (sortBy === 'name') comparison = mediaA.name.localeCompare(mediaB.name, 'zh-CN')
         if (sortBy === 'date') comparison = mediaA.createdAt.localeCompare(mediaB.createdAt)
         if (sortBy === 'type') {
-          comparison = `media-${mediaA.mediaType}`.localeCompare(`media-${mediaB.mediaType}`)
+          const typeKey = (asset: NonNullable<ReturnType<typeof assetModule.getAsset>>) =>
+            isTextAsset(asset) ? `text-${asset.ext}` : `media-${asset.mediaType}`
+          comparison = typeKey(mediaA).localeCompare(typeKey(mediaB))
           if (comparison === 0) comparison = mediaA.name.localeCompare(mediaB.name, 'zh-CN')
         }
       }

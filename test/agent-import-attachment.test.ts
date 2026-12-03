@@ -7,9 +7,10 @@ import { executeImportAttachment } from '@/core/agent/tools/importAttachment'
 import { executeInsertClip } from '@/core/agent/tools/insertClip'
 import { createToolRuntime } from '@/core/agent/runtime/ToolRuntime'
 import { createMediaFileImportService } from '@/core/media-import/MediaFileImportService'
+import { createAssetModule } from '@/core/modules/AssetModule'
 import { createUnifiedMediaModule } from '@/core/modules/UnifiedMediaModule'
 import { createUnifiedDirectoryModule } from '@/core/modules/UnifiedDirectoryModule'
-import { ModuleRegistry } from '@/core/modules/ModuleRegistry'
+import { ModuleRegistry, MODULE_NAMES } from '@/core/modules/ModuleRegistry'
 import { JobRuntime } from '@/core/jobs/JobRuntime'
 import {
   createMediaReadyRequest,
@@ -73,12 +74,10 @@ vi.mock('@/core/managers/filesystem/fileSystemService', async () => {
 
 function makeStore() {
   const registry = new ModuleRegistry()
-  registry.register('autosave', {
-    setupMediaItemWatcher: vi.fn(),
-    cleanupMediaItemWatcher: vi.fn(),
-  })
+  const assetModule = createAssetModule(registry)
+  registry.register(MODULE_NAMES.ASSET, assetModule)
   const media = createUnifiedMediaModule(registry)
-  registry.register('media', media)
+  registry.register(MODULE_NAMES.MEDIA_ASSET, media)
   const directory = createUnifiedDirectoryModule(registry)
   const root = directory.initializeRootDirectory()
   const timelineItems = reactive<UnifiedTimelineItemData[]>([])
@@ -95,6 +94,7 @@ function makeStore() {
   const commands: SimpleCommand[] = []
   return {
     ...media,
+    ...assetModule,
     ...directory,
     directories: directory.directories.value,
     projectId: 'p1',

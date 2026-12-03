@@ -4,11 +4,14 @@ import { executeMoveLibraryItems } from '../src/core/agent/tools/moveLibraryItem
 import { executeListMedia } from '../src/core/agent/tools/listMedia'
 import { createUnifiedDirectoryModule } from '../src/core/modules/UnifiedDirectoryModule'
 import { createUnifiedHistoryModule } from '../src/core/modules/UnifiedHistoryModule'
+import { createAssetModule } from '../src/core/modules/AssetModule'
 import { createUnifiedMediaModule } from '../src/core/modules/UnifiedMediaModule'
 import { MoveLibraryItemsCommand } from '../src/core/modules/commands/LibraryCommands'
 import { ModuleRegistry, MODULE_NAMES } from '../src/core/modules/ModuleRegistry'
 import { createUnifiedMediaItemData } from '../src/core/mediaitem/types'
+import { createTextLibraryAssetData } from '../src/core/text-assets/types'
 import { UserSelectedFileSourceFactory } from '../src/core/datasource/providers/user-selected/UserSelectedFileSource'
+import { withProjectLibraryLock } from '../src/core/directory/libraryLock'
 import type { DisplayItem } from '../src/core/directory/types'
 
 const mocks = vi.hoisted(() => ({
@@ -17,7 +20,13 @@ const mocks = vi.hoisted(() => ({
   >(),
 }))
 vi.mock('../src/core/managers/media/globalMetaFileManager', () => ({
-  globalMetaFileManager: { saveMetaFile: mocks.save },
+  globalMetaFileManager: {
+    saveMetaFile: mocks.save,
+    bindAsset: vi.fn(),
+    currentProjectId: 'p1',
+    captureContext: () => ({ projectId: 'p1', workspaceKey: null }),
+    contextForAsset: () => ({ projectId: 'p1', workspaceKey: null }),
+  },
 }))
 vi.mock('../src/core/composables/useI18n', () => ({
   useAppI18n: () => ({ t: (key: string) => key }),
@@ -39,6 +48,7 @@ vi.mock('../src/core/agent/tools', () => ({
 
 let directories: ReturnType<typeof createUnifiedDirectoryModule>
 let media: ReturnType<typeof createUnifiedMediaModule>
+let assetModule: ReturnType<typeof createAssetModule>
 let history: ReturnType<typeof createUnifiedHistoryModule>
 let store: ReturnType<typeof createTestStore>
 let rootId: string
@@ -53,8 +63,8 @@ function createTestStore() {
       return directories.directories.value
     },
     getDirectory: directories.getDirectory,
-    getAsset: media.getAsset,
-    getAllAssets: media.getAllAssets,
+    getAsset: assetModule.getAsset,
+    getAllAssets: assetModule.getAllAssets,
     getAssetIdsInDirectory: directories.getAssetIdsInDirectory,
     moveLibraryItemsWithHistory: vi.fn(async (items: DisplayItem[], target: string) => {
       await history.executeCommand(new MoveLibraryItemsCommand(items, target, directories))
@@ -70,15 +80,20 @@ function folder(name: string, parent: string | null = parentId) {
 
 function addMedia(id = mediaId, name = '镜头01.mp4', parent = parentId) {
   const source = UserSelectedFileSourceFactory.createFromBaseData({ type: 'user-selected' })
-  media.mediaItems.value.push(
+  assetModule.addAsset(
     createUnifiedMediaItemData(id, name, source, {
       ext: '.mp4',
       parentDirectoryId: parent,
       mediaType: 'video',
     }),
   )
-  expect(directories.registerAssetLocation(id).success).toBe(true)
   return media.getMediaItem(id)!
+}
+
+function addText(id = 'text_notes', name = 'notes.md', parent = parentId) {
+  const asset = createTextLibraryAssetData(id, name, '.md', parent)
+  assetModule.addAsset(asset)
+  return asset
 }
 
 function item(itemId = folderId) {
@@ -127,8 +142,10 @@ beforeEach(() => {
     messageWarning: vi.fn(),
     messageSuccess: vi.fn(),
   })
+  assetModule = createAssetModule(registry)
+  registry.register(MODULE_NAMES.ASSET, assetModule)
   media = createUnifiedMediaModule(registry)
-  registry.register(MODULE_NAMES.MEDIA, media)
+  registry.register(MODULE_NAMES.MEDIA_ASSET, media)
   directories = createUnifiedDirectoryModule(registry)
   history = createUnifiedHistoryModule(registry)
   store = createTestStore()
@@ -456,12 +473,12 @@ describe('move_library_items ID contract', () => {
   })
 
   it('preflights an unregistered media index before moving any folders', async () => {
-    media.mediaItems.value.push(
+    assetModule.addAsset(
       createUnifiedMediaItemData(
         'unregistered',
         '未登记.mp4',
         UserSelectedFileSourceFactory.createFromBaseData({ type: 'user-selected' }),
-        { ext: '.mp4', parentDirectoryId: parentId, mediaType: 'video' },
+        { ext: '.mp4', parentDirectoryId: 'missing', mediaType: 'video' },
       ),
     )
     expect((await move(request([folderId, 'unregistered']))).output.code).toBe('invalid_location')
@@ -550,9 +567,9 @@ describe('move_library_items persistence and concurrency', () => {
       const second = addMedia('second', '第二.mp4')
       mocks.save.mockImplementationOnce(async () => {
         if (change === 'rename') second.name = '用户改名'
-        if (change === 'move') await directories.moveAssetToDirectory(second.id, rootId)
+        if (change === 'move') second.parentDirectoryId = rootId
         if (change === 'delete')
-          media.mediaItems.value.splice(media.mediaItems.value.indexOf(second), 1)
+          assetModule.assets.value.splice(assetModule.assets.value.indexOf(second), 1)
         return true
       })
       expect((await move(request([folderId, mediaId, second.id]))).output.code).toBe(
@@ -595,7 +612,7 @@ describe('move_library_items persistence and concurrency', () => {
 
   it('does not recreate media deleted during a save', async () => {
     mocks.save.mockImplementationOnce(async () => {
-      media.mediaItems.value.splice(0, 1)
+      assetModule.assets.value.splice(0, 1)
       return true
     })
     expect((await move()).output.code).toBe('rollback_failed')
@@ -659,5 +676,51 @@ describe('move_library_items persistence and concurrency', () => {
     expect(directories.getDirectory(second)!.parentId).toBe(targetId)
     expect(media.getMediaItem(mediaId)!.parentDirectoryId).toBe(targetId)
     expect(history.getHistorySummary().totalCommands).toBe(0)
+  })
+
+  it('lists and moves text assets through the unified asset entry points', async () => {
+    const text = addText()
+    const listing = JSON.parse((await executeListMedia({ dirId: parentId })).output)
+    expect(listing.entries).toContainEqual({
+      type: 'text',
+      textAssetId: text.id,
+      name: 'notes.md',
+      ext: '.md',
+    })
+
+    const { result } = await move({
+      items: [{ itemId: text.id, match: { name: 'notes.md', parentDirId: parentId } }],
+      targetDirId: targetId,
+    })
+    expect(result.success).toBe(true)
+    expect(text.parentDirectoryId).toBe(targetId)
+    expect(directories.getAssetIdsInDirectory(targetId)).toContain(text.id)
+  })
+
+  it('waits for the project library lock before moving assets', async () => {
+    let releaseLock!: () => void
+    let notifyAcquired!: () => void
+    const acquired = new Promise<void>((resolve) => {
+      notifyAcquired = resolve
+    })
+    const gate = new Promise<void>((resolve) => {
+      releaseLock = resolve
+    })
+    const holder = withProjectLibraryLock({ projectId: 'p1', workspaceKey: null }, async () => {
+      notifyAcquired()
+      await gate
+    })
+    await acquired
+
+    const moving = directories.moveAssetsAtomically([
+      { assetId: mediaId, targetDirectoryId: rootId },
+    ])
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(media.getMediaItem(mediaId)!.parentDirectoryId).toBe(parentId)
+
+    releaseLock()
+    await holder
+    await expect(moving).resolves.toMatchObject({ success: true })
+    expect(media.getMediaItem(mediaId)!.parentDirectoryId).toBe(rootId)
   })
 })

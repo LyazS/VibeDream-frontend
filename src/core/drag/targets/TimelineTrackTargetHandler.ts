@@ -3,7 +3,16 @@
  * 接受：素材项目、时间轴项目
  */
 
-import type { DropTargetHandler, DropTargetType, UnifiedDragData, DropTargetInfo, TimelineTrackDropTargetInfo, MediaItemDragData, TimelineItemDragData, DropResult } from '@/core/types/drag'
+import type {
+  DropTargetHandler,
+  DropTargetType,
+  UnifiedDragData,
+  DropTargetInfo,
+  TimelineTrackDropTargetInfo,
+  MediaItemDragData,
+  TimelineItemDragData,
+  DropResult,
+} from '@/core/types/drag'
 import { DropTargetType as TargetType, DragSourceType } from '@/core/types/drag'
 import type { UnifiedTimelineModule } from '@/core/modules/UnifiedTimelineModule'
 import type { UnifiedSelectionModule } from '@/core/modules/UnifiedSelectionModule'
@@ -37,9 +46,9 @@ export class TimelineTrackTargetHandler implements DropTargetHandler {
     if (targetInfo.targetType !== TargetType.TIMELINE_TRACK) {
       return false
     }
-    
+
     const trackTargetInfo = targetInfo as TimelineTrackDropTargetInfo
-    
+
     // 1. 获取目标轨道
     const targetTrack = this.trackModule.getTrack(trackTargetInfo.targetId)
     if (!targetTrack) {
@@ -47,11 +56,20 @@ export class TimelineTrackTargetHandler implements DropTargetHandler {
     }
 
     // 2. 根据拖拽源类型处理
-    if (dragData.sourceType === DragSourceType.ASSET || dragData.sourceType === DragSourceType.MEDIA_ITEM) {
+    if (
+      dragData.sourceType === DragSourceType.ASSET ||
+      dragData.sourceType === DragSourceType.MEDIA_ITEM
+    ) {
       const mediaData = dragData as MediaItemDragData
+      if (mediaData.assetKind !== 'media') {
+        return false
+      }
 
       // 检查轨道兼容性
-      const isCompatible = this.isMediaCompatibleWithTrack(mediaData.mediaType || 'unknown', targetTrack.type)
+      const isCompatible = this.isMediaCompatibleWithTrack(
+        mediaData.mediaType || 'unknown',
+        targetTrack.type,
+      )
 
       if (!isCompatible) {
         return false
@@ -92,7 +110,7 @@ export class TimelineTrackTargetHandler implements DropTargetHandler {
     }
 
     const trackTargetInfo = targetInfo as TimelineTrackDropTargetInfo
-    
+
     // 2. 获取目标轨道
     const targetTrack = this.trackModule.getTrack(trackTargetInfo.targetId)
     if (!targetTrack) {
@@ -101,8 +119,16 @@ export class TimelineTrackTargetHandler implements DropTargetHandler {
     }
 
     // 3. 根据拖拽源类型处理
-    if (dragData.sourceType === DragSourceType.ASSET || dragData.sourceType === DragSourceType.MEDIA_ITEM) {
-      return this.handleMediaItemDrop(dragData as MediaItemDragData, trackTargetInfo, targetTrack)
+    if (
+      dragData.sourceType === DragSourceType.ASSET ||
+      dragData.sourceType === DragSourceType.MEDIA_ITEM
+    ) {
+      const mediaData = dragData as MediaItemDragData
+      if (mediaData.assetKind !== 'media') {
+        console.warn('文本资产不能放置到时间轴')
+        return { success: false }
+      }
+      return this.handleMediaItemDrop(mediaData, trackTargetInfo, targetTrack)
     } else if (dragData.sourceType === DragSourceType.TIMELINE_ITEM) {
       return this.handleTimelineItemDrop(dragData, trackTargetInfo, targetTrack)
     }
@@ -120,7 +146,10 @@ export class TimelineTrackTargetHandler implements DropTargetHandler {
     targetTrack: UnifiedTrackData,
   ): Promise<DropResult> {
     // 1. 检查兼容性
-    const isCompatible = this.isMediaCompatibleWithTrack(mediaData.mediaType || 'unknown', targetTrack.type)
+    const isCompatible = this.isMediaCompatibleWithTrack(
+      mediaData.mediaType || 'unknown',
+      targetTrack.type,
+    )
 
     if (!isCompatible) {
       console.error(`${mediaData.mediaType} 类型的素材不能放置到 ${targetTrack.type} 轨道`)
@@ -225,5 +254,4 @@ export class TimelineTrackTargetHandler implements DropTargetHandler {
 
     return false
   }
-
 }

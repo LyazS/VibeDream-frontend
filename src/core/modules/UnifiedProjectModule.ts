@@ -20,6 +20,7 @@ import type { UnifiedConfigModule } from './UnifiedConfigModule'
 import type { UnifiedTimelineModule } from './UnifiedTimelineModule'
 import type { UnifiedTrackModule } from './UnifiedTrackModule'
 import type { UnifiedMediaModule } from './UnifiedMediaModule'
+import type { AssetModule } from './AssetModule'
 import type { UnifiedPlaybackModule } from './UnifiedPlaybackModule'
 import type { UnifiedDirectoryModule } from './UnifiedDirectoryModule'
 import type { UnifiedAutoSaveModule } from './UnifiedAutoSaveModule'
@@ -33,7 +34,8 @@ export function createUnifiedProjectModule(registry: ModuleRegistry) {
   const configModule = registry.get<UnifiedConfigModule>(MODULE_NAMES.CONFIG)
   const timelineModule = registry.get<UnifiedTimelineModule>(MODULE_NAMES.TIMELINE)
   const trackModule = registry.get<UnifiedTrackModule>(MODULE_NAMES.TRACK)
-  const mediaModule = registry.get<UnifiedMediaModule>(MODULE_NAMES.MEDIA)
+  const mediaModule = registry.get<UnifiedMediaModule>(MODULE_NAMES.MEDIA_ASSET)
+  const assetModule = registry.get<AssetModule>(MODULE_NAMES.ASSET)
   const directoryModule = registry.get<UnifiedDirectoryModule>(MODULE_NAMES.DIRECTORY)
   const thumbnailService = useProjectThumbnailService()
 
@@ -373,20 +375,9 @@ export function createUnifiedProjectModule(registry: ModuleRegistry) {
       }
 
       console.log(`📄 [rebuildMediaItems] 从 Meta 文件加载了 ${metaMediaItems.length} 个媒体项目`)
-
-      // 先恢复媒体对象，再从其 parentDirectoryId 建立目录运行时索引。
-      for (const mediaItem of metaMediaItems) {
-        mediaModule.addAsset(mediaItem)
-        if (isMediaAsset(mediaItem)) {
-          const locationResult = directoryModule.registerAssetLocation(mediaItem.id)
-          if (!locationResult.success) {
-            // 不兼容旧 Meta，也不会尝试修复归属。素材保留在内存中以便诊断，
-            // 但不会出现在任何文件夹中。
-            console.warn(
-              `⚠️ [rebuildMediaItems] 素材目录归属无效: ${mediaItem.name} (${locationResult.error})`,
-            )
-          }
-        }
+      // 所有资产登记到统一集合，目录索引由 DirectoryModule 的生命周期回调建立。
+      for (const asset of metaMediaItems) {
+        assetModule.addAsset(asset)
       }
 
       // 收集需要立即启动的媒体ID
@@ -420,7 +411,7 @@ export function createUnifiedProjectModule(registry: ModuleRegistry) {
       let deferredCount = 0
 
       for (const mediaItem of metaMediaItems) {
-        if (isMediaAsset(mediaItem) && !directoryModule.getAssetDirectoryId(mediaItem.id)) {
+        if (!directoryModule.getAssetDirectoryId(mediaItem.id)) {
           console.warn(
             `⚠️ [rebuildMediaItems] 跳过目录归属无效的素材处理: ${mediaItem.name} (ID: ${mediaItem.id})`,
           )
@@ -654,9 +645,8 @@ export function createUnifiedProjectModule(registry: ModuleRegistry) {
   function clearCurrentProject(): void {
     console.log('🧹 已清除当前项目')
 
-    // 🌟 清理所有 mediaItem watchers
     const autoSaveModule = registry.get<UnifiedAutoSaveModule>(MODULE_NAMES.AUTOSAVE)
-    autoSaveModule.cleanupAllMediaItemWatchers()
+    autoSaveModule.cleanupAllAssetWatchers()
   }
 
   /**

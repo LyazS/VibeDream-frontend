@@ -1,3 +1,4 @@
+import { TEXT_FILE_DEFINITIONS } from '@/core/text-assets/textFileDefinitions'
 import { toRaw } from 'vue'
 import {
   pruneLinkedHandles,
@@ -14,8 +15,10 @@ import {
   MEDIA_META_VERSION,
   parseLibraryAssetMetaFile,
   readDamagedLinkedMediaMeta,
-  type MediaMetaFile,
+  TEXT_META_VERSION,
+  type LibraryAssetMetaFile,
   type MediaLibraryAssetMetaFile,
+  type TextAssetMetaFile,
 } from '@/core/project/metaTypes'
 import type { UnifiedMediaItemData, MediaStatus } from '@/core/mediaitem/types'
 import {
@@ -25,7 +28,7 @@ import {
 } from '@/core/utils/mediaPathUtils'
 import { extractSourceData } from '@/core/datasource/core/DataSourceTypes'
 import type { UnifiedLibraryAssetData } from '@/core/asset/types'
-import { isMediaAsset } from '@/core/asset/types'
+import { isMediaAsset, isTextAsset } from '@/core/asset/types'
 
 /**
  * 媒体保存结果接口
@@ -294,27 +297,41 @@ class GlobalMetaFileManager {
       assertActive()
       console.log(`💾 [globalMetaFileManager] 保存 Meta 文件: ${asset.id}`)
 
-      // 定义终态列表
-      const terminalStatuses: MediaStatus[] = ['error', 'cancelled', 'missing']
-
-      const metaData: MediaMetaFile = {
-        version: MEDIA_META_VERSION,
-        id: asset.id,
-        ext: asset.ext,
-        name: asset.name,
-        createdAt: asset.createdAt,
-        assetKind: 'media',
-        parentDirectoryId: asset.parentDirectoryId,
-        mediaType: asset.mediaType,
-        source: extractSourceData(linkedCommit?.source ?? asset.source),
-        duration: asset.duration,
-        ...(terminalStatuses.includes(asset.mediaStatus) && {
-          mediaStatus: asset.mediaStatus as 'error' | 'cancelled' | 'missing',
-        }),
-        ...(asset.metadata && {
-          metadata: JSON.parse(JSON.stringify(asset.metadata)),
-        }),
-      }
+      // 正文文件的扩展名和语言来自文本资产定义，Meta 不再重复保存正文。
+      const metaData: LibraryAssetMetaFile = isTextAsset(asset)
+        ? ({
+            version: TEXT_META_VERSION,
+            id: asset.id,
+            assetKind: 'text',
+            name: asset.name,
+            ext: asset.ext,
+            createdAt: asset.createdAt,
+            updatedAt: asset.updatedAt,
+            parentDirectoryId: asset.parentDirectoryId,
+            encoding: 'utf-8',
+            language: TEXT_FILE_DEFINITIONS[asset.ext].language,
+          } satisfies TextAssetMetaFile)
+        : (() => {
+            const terminalStatuses: MediaStatus[] = ['error', 'cancelled', 'missing']
+            return {
+              version: MEDIA_META_VERSION,
+              id: asset.id,
+              ext: asset.ext,
+              name: asset.name,
+              createdAt: asset.createdAt,
+              assetKind: 'media',
+              parentDirectoryId: asset.parentDirectoryId,
+              mediaType: asset.mediaType,
+              source: extractSourceData(linkedCommit?.source ?? asset.source),
+              duration: asset.duration,
+              ...(terminalStatuses.includes(asset.mediaStatus) && {
+                mediaStatus: asset.mediaStatus as 'error' | 'cancelled' | 'missing',
+              }),
+              ...(asset.metadata && {
+                metadata: JSON.parse(JSON.stringify(asset.metadata)),
+              }),
+            } satisfies MediaLibraryAssetMetaFile
+          })()
 
       const permissionResult = await fileSystemService.checkPermission()
       assertActive()
@@ -356,7 +373,7 @@ class GlobalMetaFileManager {
    * @param id 素材 ID（不含扩展名）
    * @returns Meta 文件数据
    */
-  async readMetaFile(id: string): Promise<MediaMetaFile | null> {
+  async readMetaFile(id: string): Promise<LibraryAssetMetaFile | null> {
     try {
       const metaPath = fileSystemService.paths.getMetaPath(this.projectId, id)
       const content = await fileSystemService.readFile(metaPath)
@@ -372,7 +389,7 @@ class GlobalMetaFileManager {
    * @returns Meta 文件数组
    */
   async scanProjectMeta(context: MediaPersistenceContext) {
-    const metaFiles: MediaMetaFile[] = []
+    const metaFiles: LibraryAssetMetaFile[] = []
     const damaged: Omit<MediaLibraryAssetMetaFile, 'source'>[] = []
     let complete = true
     try {
@@ -583,42 +600,58 @@ class GlobalMetaFileManager {
     }
   }
 
-  async deleteAssetFiles(asset: UnifiedLibraryAssetData): Promise<{
+  async deleteAssetFiles(
+    asset: UnifiedLibraryAssetData,
+    options: { linkedLockHeld?: boolean } = {},
+  ): Promise<{
     success: boolean
     deletedMedia: boolean
     deletedMeta: boolean
     error?: string
   }> {
-      const context = this.contextForAsset(asset)
-      const workspaceKey = context.workspaceKey ?? fileSystemService.workspaceKey
-      this.assertAssetActive(asset)
-      this.deletingAssets.add(toRaw(asset))
+    const context = this.contextForAsset(asset)
+    const workspaceKey = context.workspaceKey ?? fileSystemService.workspaceKey
+    this.assertAssetActive(asset)
+    this.deletingAssets.add(toRaw(asset))
+    try {
+      if (isTextAsset(asset)) {
+        return await this.deleteMediaFiles(asset, context)
+      }
       if (asset.source.type !== 'linked-file') {
-        const result = await this.deleteMediaFiles(asset, context)
-        if (!result.success) this.deletingAssets.delete(toRaw(asset))
-        return result
+        return await this.deleteMediaFiles(asset, context)
       }
-      try {
-        if (!workspaceKey) throw new Error('工作区不可用')
-        const scope = { projectId: context.projectId, workspaceKey }
-        await withLinkedProjectLock(scope, async () => {
-          context.assertActive?.()
-          const path = fileSystemService.paths.getMetaPath(scope.projectId, asset.id)
-          if (await fileSystemService.fileExists(path)) {
-            await fileSystemService.deleteFile(path, {
-              workspaceKey,
-              assertActive: context.assertActive,
-            })
-          }
-          await this.reconcileLinkedHandles(scope, context).catch((error) => {
-            console.warn('链接句柄回收将延后到下次打开工程', error)
-          })
-        })
-        return { success: true, deletedMedia: false, deletedMeta: true }
-      } catch (error) {
-        this.deletingAssets.delete(toRaw(asset))
-        return { success: false, deletedMedia: false, deletedMeta: false, error: String(error) }
-      }
+
+      if (!workspaceKey) throw new Error('工作区不可用')
+      const scope = { projectId: context.projectId, workspaceKey }
+      const deleteLinkedFiles = () => this.deleteLinkedAssetFilesInLock(scope, asset, context)
+      if (options.linkedLockHeld) await deleteLinkedFiles()
+      else await withLinkedProjectLock(scope, deleteLinkedFiles)
+      return { success: true, deletedMedia: false, deletedMeta: true }
+    } catch (error) {
+      return { success: false, deletedMedia: false, deletedMeta: false, error: String(error) }
+    } finally {
+      // 删除成功或失败后都释放标记，避免资产对象残留“正在删除”状态。
+      this.deletingAssets.delete(toRaw(asset))
+    }
+  }
+
+  /** 调用方必须已持有该工程的素材库锁，内部不得再次获取同一把锁。 */
+  private async deleteLinkedAssetFilesInLock(
+    scope: LinkedProjectScope,
+    asset: UnifiedLibraryAssetData,
+    context: MediaPersistenceContext,
+  ): Promise<void> {
+    context.assertActive?.()
+    const path = fileSystemService.paths.getMetaPath(scope.projectId, asset.id)
+    if (await fileSystemService.fileExists(path)) {
+      await fileSystemService.deleteFile(path, {
+        workspaceKey: scope.workspaceKey,
+        assertActive: context.assertActive,
+      })
+    }
+    await this.reconcileLinkedHandles(scope, context).catch((error) => {
+      console.warn('链接句柄回收将延后到下次打开工程', error)
+    })
   }
 
   // ==================== 辅助方法 ====================

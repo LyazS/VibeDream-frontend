@@ -233,6 +233,7 @@
       "video": "Video",
       "image": "Image",
       "audio": "Audio",
+      "text": "Text",
       "unknown": "Unknown"
     },
     "panelTitle": "Properties",

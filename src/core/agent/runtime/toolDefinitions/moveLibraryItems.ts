@@ -48,7 +48,7 @@ Limitations
 match.name 和 match.parentDirId 必须与最近读取的值完全一致；祖先目录改名或移动不影响校验，目标目录按 ID 定位。
 不能移动根目录、移动到当前父目录、移动到自身/后代，或同时移动文件夹及其内部文件夹或媒体。
 目标目录中已有同名文件夹或素材，或批次内存在同名项目时会被拒绝，不自动合并或编号。名称比较不区分大小写。
-效果模板等未支持对象返回 unsupported_item_kind。`,
+文件夹、媒体和文本资产均可移动。`,
   parameters: {
     type: 'object',
     properties: {
@@ -62,7 +62,8 @@ match.name 和 match.parentDirId 必须与最近读取的值完全一致；祖�
             itemId: {
               type: 'string',
               minLength: 1,
-              description: '待移动项目的完整原始 ID；文件夹填 dirId 的值，媒体填 mediaId 的值。',
+              description:
+                '待移动项目的完整原始 ID；文件夹填 dirId，媒体填 mediaId，文本资产填 textAssetId。',
             },
             match: {
               type: 'object',

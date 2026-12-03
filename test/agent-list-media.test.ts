@@ -143,6 +143,7 @@ describe('list_media ID contract', () => {
       ext: '.mp4',
       name: '同名',
       mediaType: 'video',
+      assetKind: 'media',
     }))
     mocks.getAssetIdsInDirectory.mockReturnValue(['media_b', 'media_a'])
     const first = (await list({ limit: 2 })).output
@@ -168,6 +169,7 @@ describe('list_media ID contract', () => {
         ext: '.mp4',
         name: 'A.mp4',
         mediaType: 'video',
+        assetKind: 'media',
         metadata: {
           indexing: {
             indexStatus: 'completed',
@@ -182,6 +184,7 @@ describe('list_media ID contract', () => {
         ext: '.png',
         name: 'B.png',
         mediaType: 'image',
+        assetKind: 'media',
         metadata: {
           indexing: {
             indexStatus: 'completed',
@@ -195,6 +198,7 @@ describe('list_media ID contract', () => {
         ext: '.mp4',
         name: 'C.mp4',
         mediaType: 'video',
+        assetKind: 'media',
         metadata: { indexing: { indexStatus: 'processing', segmentCount: 9 } },
       },
     ]

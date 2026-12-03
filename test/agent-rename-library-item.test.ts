@@ -4,18 +4,28 @@ import { executeRenameLibraryItem } from '../src/core/agent/tools/renameLibraryI
 import { executeListMedia } from '../src/core/agent/tools/listMedia'
 import { createUnifiedDirectoryModule } from '../src/core/modules/UnifiedDirectoryModule'
 import { createUnifiedHistoryModule } from '../src/core/modules/UnifiedHistoryModule'
+import { createAssetModule } from '../src/core/modules/AssetModule'
 import { createUnifiedMediaModule } from '../src/core/modules/UnifiedMediaModule'
 import {
   RenameDirectoryCommand,
   RenameAssetCommand,
 } from '../src/core/modules/commands/LibraryCommands'
+import { withProjectLibraryLock } from '../src/core/directory/libraryLock'
 import { ModuleRegistry, MODULE_NAMES } from '../src/core/modules/ModuleRegistry'
 import { createUnifiedMediaItemData } from '../src/core/mediaitem/types'
+import { createTextLibraryAssetData } from '../src/core/text-assets/types'
 import { UserSelectedFileSourceFactory } from '../src/core/datasource/providers/user-selected/UserSelectedFileSource'
+import { validateTextAssetFileName } from '../src/core/text-assets/textFileDefinitions'
 
 const mocks = vi.hoisted(() => ({ save: vi.fn<(asset: { name: string }) => Promise<boolean>>() }))
 vi.mock('../src/core/managers/media/globalMetaFileManager', () => ({
-  globalMetaFileManager: { saveMetaFile: mocks.save },
+  globalMetaFileManager: {
+    saveMetaFile: mocks.save,
+    bindAsset: vi.fn(),
+    currentProjectId: 'p1',
+    captureContext: () => ({ projectId: 'p1', workspaceKey: null }),
+    contextForAsset: () => ({ projectId: 'p1', workspaceKey: null }),
+  },
 }))
 vi.mock('../src/core/composables/useI18n', () => ({
   useAppI18n: () => ({ t: (key: string) => key }),
@@ -38,6 +48,7 @@ vi.mock('../src/core/agent/tools', () => ({
 let directories: ReturnType<typeof createUnifiedDirectoryModule>
 let history: ReturnType<typeof createUnifiedHistoryModule>
 let media: ReturnType<typeof createUnifiedMediaModule>
+let assetModule: ReturnType<typeof createAssetModule>
 let store: ReturnType<typeof createTestStore>
 let rootId: string
 let parentId: string
@@ -50,15 +61,15 @@ function createTestStore() {
       return directories.directories.value
     },
     getDirectory: directories.getDirectory,
-    getAsset: media.getAsset,
-    getAllAssets: media.getAllAssets,
+    getAsset: assetModule.getAsset,
+    getAllAssets: assetModule.getAllAssets,
     getAssetIdsInDirectory: directories.getAssetIdsInDirectory,
     getHistorySummary: history.getHistorySummary,
     renameDirectoryWithHistory: vi.fn(async (id: string, name: string) => {
       await history.executeCommand(new RenameDirectoryCommand(id, name, directories))
     }),
     renameAssetWithHistory: vi.fn(async (id: string, name: string) => {
-      await history.executeCommand(new RenameAssetCommand(id, name, media))
+      await history.executeCommand(new RenameAssetCommand(id, name, assetModule))
     }),
   }
 }
@@ -71,15 +82,20 @@ function folder(name: string, parent: string | null) {
 
 function addMedia(id = mediaId, name = '镜头01.mp4', parent = parentId) {
   const source = UserSelectedFileSourceFactory.createFromBaseData({ type: 'user-selected' })
-  media.mediaItems.value.push(
+  assetModule.addAsset(
     createUnifiedMediaItemData(id, name, source, {
       ext: '.mp4',
       parentDirectoryId: parent,
       mediaType: 'video',
     }),
   )
-  expect(directories.registerAssetLocation(id).success).toBe(true)
   return media.getMediaItem(id)!
+}
+
+function addText(id = 'text_notes', name = 'notes.md', parent = parentId) {
+  const asset = createTextLibraryAssetData(id, name, '.md', parent)
+  assetModule.addAsset(asset)
+  return asset
 }
 
 function request(itemId = folderId, name = '镜头', newName = '精选镜头') {
@@ -116,9 +132,22 @@ beforeEach(() => {
     messageWarning: vi.fn(),
     messageSuccess: vi.fn(),
   })
+  assetModule = createAssetModule(registry)
+  registry.register(MODULE_NAMES.ASSET, assetModule)
   media = createUnifiedMediaModule(registry)
-  registry.register(MODULE_NAMES.MEDIA, media)
+  registry.register(MODULE_NAMES.MEDIA_ASSET, media)
   directories = createUnifiedDirectoryModule(registry)
+  assetModule.registerAssetKindHandler('text', {
+    normalizeName: (asset, input) => {
+      if (asset.assetKind !== 'text') {
+        return { ok: false, error: '文本资产类型无效', code: 'invalid_asset_kind' }
+      }
+      const resolved = validateTextAssetFileName(input, asset.ext)
+      return resolved.ok
+        ? { ok: true, normalizedName: resolved.name }
+        : { ok: false, error: resolved.error, code: resolved.code }
+    },
+  })
   history = createUnifiedHistoryModule(registry)
   store = createTestStore()
   rootId = folder('素材库', null).id
@@ -310,7 +339,9 @@ describe('rename_library_item ID contract', () => {
     const unusualMediaId = 'dir_is_a_media'
     addMedia(unusualMediaId)
     expect((await rename(request(unusualDirId))).result.success).toBe(true)
-    expect((await rename(request(unusualMediaId, '镜头01.mp4', '独立素材'))).result.success).toBe(true)
+    expect((await rename(request(unusualMediaId, '镜头01.mp4', '独立素材'))).result.success).toBe(
+      true,
+    )
     expect(store.renameDirectoryWithHistory).toHaveBeenCalledWith(unusualDirId, '精选镜头')
     expect(store.renameAssetWithHistory).toHaveBeenCalledWith(unusualMediaId, '独立素材')
   })
@@ -343,7 +374,9 @@ describe('rename_library_item ID contract', () => {
     expect((await rename(request(other.id, '镜头', '其他2'))).result.success).toBe(true)
 
     const otherMedia = addMedia('media_other')
-    expect((await rename(request(mediaId, '镜头01.mp4', '镜头'))).output.code).toBe('duplicate_name')
+    expect((await rename(request(mediaId, '镜头01.mp4', '镜头'))).output.code).toBe(
+      'duplicate_name',
+    )
     expect((await rename(request(mediaId, '镜头01.mp4', '临时'))).result.success).toBe(true)
     expect((await rename(request(mediaId, '临时', otherMedia.name))).output.code).toBe(
       'duplicate_name',
@@ -422,7 +455,7 @@ describe('rename_library_item ID contract', () => {
     async (change) => {
       mocks.save.mockImplementationOnce(async () => {
         if (change === 'rename') media.getMediaItem(mediaId)!.name = '用户的新名称'
-        else media.mediaItems.value.splice(0, 1)
+        else assetModule.assets.value.splice(0, 1)
         return false
       })
       expect((await rename(request(mediaId, '镜头01.mp4'))).output.code).toBe('rollback_failed')
@@ -432,4 +465,58 @@ describe('rename_library_item ID contract', () => {
       expect(history.getHistorySummary().totalCommands).toBe(0)
     },
   )
+
+  it('renames and undoes text assets through the unified asset entry point', async () => {
+    const text = addText()
+    const { result, output } = await rename({
+      itemId: text.id,
+      match: { name: 'notes.md' },
+      newName: 'drafts.md',
+    })
+    expect(result.success).toBe(true)
+    expect(output.after).toEqual({ name: 'drafts.md' })
+    expect(assetModule.getAsset(text.id)?.name).toBe('drafts.md')
+
+    expect(history.getHistorySummary().totalCommands).toBe(1)
+    expect(await history.undo()).toBe(true)
+    expect(assetModule.getAsset(text.id)?.name).toBe('notes.md')
+  })
+
+  it('rejects a text rename that omits the extension', async () => {
+    const text = addText()
+    const { result, output } = await rename({
+      itemId: text.id,
+      match: { name: 'notes.md' },
+      newName: 'drafts',
+    })
+    expect(result.success).toBe(false)
+    expect(output.code).toBe('missing_extension')
+    expect(assetModule.getAsset(text.id)?.name).toBe('notes.md')
+    expect(history.getHistorySummary().totalCommands).toBe(0)
+  })
+
+  it('waits for the project library lock before writing rename meta', async () => {
+    let releaseLock!: () => void
+    let notifyAcquired!: () => void
+    const acquired = new Promise<void>((resolve) => {
+      notifyAcquired = resolve
+    })
+    const gate = new Promise<void>((resolve) => {
+      releaseLock = resolve
+    })
+    const holder = withProjectLibraryLock({ projectId: 'p1', workspaceKey: null }, async () => {
+      notifyAcquired()
+      await gate
+    })
+    await acquired
+
+    const renaming = assetModule.renameAsset(mediaId, '改名.mp4')
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(media.getMediaItem(mediaId)!.name).toBe('镜头01.mp4')
+
+    releaseLock()
+    await holder
+    await expect(renaming).resolves.toEqual({ success: true })
+    expect(media.getMediaItem(mediaId)!.name).toBe('改名.mp4')
+  })
 })

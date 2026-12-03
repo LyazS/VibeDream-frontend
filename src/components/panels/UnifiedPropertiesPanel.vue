@@ -21,7 +21,13 @@
       </div>
     </n-scrollbar>
 
-    <!-- 媒体单选状态 -->
+    <!-- 文本资产单选状态 -->
+    <n-scrollbar v-else-if="selectedTextAsset" class="properties-scroll-area">
+      <div class="media-properties-content">
+        <TextAssetProperties :asset="selectedTextAsset" />
+      </div>
+    </n-scrollbar>
+
     <n-scrollbar v-else-if="selectedMediaItem" class="properties-scroll-area">
       <div class="media-properties-content">
         <MediaItemProperties :media-item="selectedMediaItem" />
@@ -112,6 +118,7 @@
 import { computed, watch } from 'vue'
 import { useUnifiedStore } from '@/core/unifiedStore'
 import { useAppI18n } from '@/core/composables/useI18n'
+import { getTextFileTypeLabelKey } from '@/core/text-assets/textFileDefinitions'
 import { NScrollbar, NTab, NTabs } from 'naive-ui'
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
 import { getStatusText } from '@/core/timelineitem/queries'
@@ -120,8 +127,10 @@ import type { PropertyTabKey } from '@/core/modules/UnifiedUIModule'
 
 import UnifiedClipProperties from '@/components/properties/unified/UnifiedClipProperties.vue'
 import MediaItemProperties from '@/components/properties/MediaItemProperties.vue'
+import TextAssetProperties from '@/components/properties/TextAssetProperties.vue'
 import { parseTimelineSelectionId } from '@/core/types/timelineSelection'
-import type { UnifiedMediaItemData } from '@/core/mediaitem/types'
+import type { UnifiedLibraryAssetData } from '@/core/asset/types'
+import { isMediaAsset, isTextAsset } from '@/core/asset/types'
 
 const unifiedStore = useUnifiedStore()
 const { t } = useAppI18n()
@@ -145,18 +154,24 @@ const selectedTimelineItem = computed(() => {
   return unifiedStore.getTimelineItem(unifiedStore.selectedClipTimelineItemId) || null
 })
 
-// 选中的媒体项目
-const selectedLibraryAsset = computed<UnifiedMediaItemData | null>(() => {
+// 选中的素材库资产（媒体或文本）
+const selectedLibraryAsset = computed<UnifiedLibraryAssetData | null>(() => {
   if (unifiedStore.isLibraryAssetMultiSelectMode) return null
 
   const selectedId = unifiedStore.selectedLibraryAssetId
   if (!selectedId) return null
 
-  return unifiedStore.getMediaItem(selectedId) || null
+  return unifiedStore.getAsset(selectedId) ?? null
 })
 
 const selectedMediaItem = computed(() => {
-  return selectedLibraryAsset.value
+  const asset = selectedLibraryAsset.value
+  return isMediaAsset(asset) ? asset : null
+})
+
+const selectedTextAsset = computed(() => {
+  const asset = selectedLibraryAsset.value
+  return isTextAsset(asset) ? asset : null
 })
 
 // 当前播放帧数
@@ -204,7 +219,7 @@ const mediaMultiSelectInfo = computed(() => {
   return {
     count: selectedIds.size,
     items: Array.from(selectedIds)
-      .map((id) => unifiedStore.getMediaItem(id))
+      .map((id) => unifiedStore.getAsset(id))
       .filter(Boolean),
   }
 })
@@ -216,7 +231,8 @@ const getItemDisplayName = (item: UnifiedTimelineItemData) => {
   return unifiedStore.getMediaItem(item.mediaItemId)?.name || '未知素材'
 }
 
-function getLibraryAssetTypeLabel(asset: UnifiedMediaItemData): string {
+function getLibraryAssetTypeLabel(asset: UnifiedLibraryAssetData): string {
+  if (isTextAsset(asset)) return t(getTextFileTypeLabelKey(asset.ext))
   return t('properties.mediaTypes.' + (asset.mediaType || 'unknown'))
 }
 

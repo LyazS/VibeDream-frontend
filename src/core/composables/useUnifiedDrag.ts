@@ -13,7 +13,7 @@ import type {
   DropResult,
 } from '@/core/types/drag'
 import type { UnifiedDirectoryModule } from '@/core/modules/UnifiedDirectoryModule'
-import type { UnifiedMediaModule } from '@/core/modules/UnifiedMediaModule'
+import type { AssetModule } from '@/core/modules/AssetModule'
 import type { UnifiedTimelineModule } from '@/core/modules/UnifiedTimelineModule'
 import type { UnifiedSelectionModule } from '@/core/modules/UnifiedSelectionModule'
 import type { UnifiedTrackModule } from '@/core/modules/UnifiedTrackModule'
@@ -34,14 +34,14 @@ import {
 /**
  * 统一拖拽管理器 Composable
  * @param directoryModule - 目录模块实例，用于处理文件夹和标签页相关的拖拽操作
- * @param mediaModule - 媒体模块实例，用于查询素材项目信息
+ * @param assetModule - 统一资产模块实例，用于查询素材项目信息
  * @param timelineModule - 时间轴模块实例，用于查询时间轴项目信息
  * @param selectionModule - 选择模块实例，用于获取选中的时间轴项目
  * @param trackModule - 轨道模块实例，用于查询轨道信息
  */
 export function useUnifiedDrag(
   directoryModule: UnifiedDirectoryModule,
-  mediaModule: UnifiedMediaModule,
+  assetModule: AssetModule,
   timelineModule: UnifiedTimelineModule,
   selectionModule: UnifiedSelectionModule,
   trackModule: UnifiedTrackModule,
@@ -210,7 +210,7 @@ export function useUnifiedDrag(
   console.log(`🎯 [UnifiedDrag] 开始自动注册所有处理器`)
 
   // 注册源处理器
-  const assetSourceHandler = new MediaItemSourceHandler(mediaModule, directoryModule)
+  const assetSourceHandler = new MediaItemSourceHandler(assetModule, directoryModule)
   registerSourceHandler(assetSourceHandler)
   sourceHandlers.set(DragSourceType.MEDIA_ITEM, assetSourceHandler)
   registerSourceHandler(new FolderSourceHandler(directoryModule))

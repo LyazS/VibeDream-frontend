@@ -17,7 +17,10 @@ export interface MediaDecodedResult {
 
 type MediaDecodedModule = Pick<
   UnifiedMediaModule,
-  'getMediaItem' | 'hasPreparedMediaFile' | 'decodePreparedMediaFileDirectly' | 'waitForMediaItemReady'
+  | 'getMediaItem'
+  | 'hasPreparedMediaFile'
+  | 'decodePreparedMediaFileDirectly'
+  | 'waitForMediaItemReady'
 >
 
 /**

@@ -34,8 +34,7 @@ type LinkedImportStore = Pick<
   | 'getSiblingItemNames'
   | 'createDirectory'
   | 'saveCurrentProject'
-  | 'addMediaItem'
-  | 'registerAssetLocation'
+  | 'addAsset'
 >
 interface Candidate {
   handle: FileSystemFileHandle
@@ -276,10 +275,8 @@ export async function importLinkedMedia(
             await globalMetaFileManager.reconcileLinkedHandles(scope, context).catch(() => {})
             throw new Error('素材目录已删除')
           }
-          store.addMediaItem(item)
+          store.addAsset(item)
           published = true
-          const location = store.registerAssetLocation(item.id)
-          if (!location.success) throw new Error(location.error ?? '无法登记素材目录')
           succeeded++
         })
       })

@@ -84,7 +84,8 @@
                 <!-- 资产项目 -->
                 <template v-else>
                   <div class="item-icon media-icon">
-                    <MediaItemThumbnail :media-id="item.id" />
+                    <TextAssetThumbnail v-if="isTextAssetItem(item.id)" :asset-id="item.id" />
+                    <MediaItemThumbnail v-else :media-id="item.id" />
                   </div>
                 </template>
               </div>
@@ -150,17 +151,14 @@
                   <FolderIcon size="20px" :is-list-view="true" />
                 </template>
                 <template v-else>
-                  <MediaItemThumbnail :media-id="item.id" compact />
+                  <TextAssetThumbnail v-if="isTextAssetItem(item.id)" :asset-id="item.id" compact />
+                  <MediaItemThumbnail v-else :media-id="item.id" compact />
                 </template>
               </div>
 
               <!-- 名称列 -->
               <div class="list-item-name">
-                {{
-                  item.type === 'directory'
-                    ? getDirectory(item.id)?.name || ''
-                    : getMediaItem(item.id)?.name || ''
-                }}
+                {{ getItemName(item) }}
               </div>
 
               <!-- 类型列 -->
@@ -243,6 +241,21 @@
           @confirm="handleCreateFolder"
         />
 
+        <!-- 创建文本文件对话框 -->
+        <CreateTextFileModal
+          :show="showCreateTextModal"
+          :current-directory-id="currentDir?.id || ''"
+          @close="showCreateTextModal = false"
+          @confirm="handleCreateTextFile"
+        />
+
+        <!-- 文本编辑器 -->
+        <TextAssetEditorModal
+          :show="Boolean(textEditorAssetId)"
+          :asset-id="textEditorAssetId"
+          @close="unifiedStore.closeTextEditor()"
+        />
+
         <!-- 重命名对话框 -->
         <RenameModal
           :show="showRenameModal"
@@ -310,6 +323,8 @@ import {
   type DropTargetInfo,
 } from '@/core/types/drag'
 import type { UnifiedMediaItemData } from '@/core'
+import type { UnifiedLibraryAssetData } from '@/core/asset/types'
+import { isTextAsset } from '@/core/asset/types'
 import { IconComponents } from '@/constants/iconComponents'
 import {
   ContextMenu,
@@ -319,9 +334,12 @@ import {
 } from '@imengyu/vue3-context-menu'
 import LinkedMediaImportProgressModal from '@/components/modals/LinkedMediaImportProgressModal.vue'
 import CreateFolderModal from '@/components/modals/CreateFolderModal.vue'
+import CreateTextFileModal from '@/components/modals/CreateTextFileModal.vue'
+import TextAssetEditorModal from '@/components/modals/TextAssetEditorModal.vue'
 import RenameModal from '@/components/modals/RenameModal.vue'
 import MediaItemThumbnail from '@/components/panels/MediaItemThumbnail.vue'
 import MediaPreviewModal from '@/components/modals/MediaPreviewModal.vue'
+import TextAssetThumbnail from '@/components/panels/TextAssetThumbnail.vue'
 import FolderIcon from '@/components/utils/FolderIcon.vue'
 import LibraryBreadcrumb from './LibraryBreadcrumb.vue'
 import {
@@ -355,6 +373,11 @@ import {
   toLinkedMediaError,
 } from '@/core/datasource/providers/linked-file/LinkedMediaReader'
 import { fileSystemService } from '@/core/managers/filesystem/fileSystemService'
+import {
+  getTextFileTypeLabelKey,
+  validateTextAssetFileName,
+  type TextFileExtension,
+} from '@/core/text-assets/textFileDefinitions'
 
 const unifiedStore = useUnifiedStore()
 const mediaFileImportService = createMediaFileImportService(unifiedStore)
@@ -429,6 +452,8 @@ watch(
 )
 
 const showCreateDirModal = ref(false)
+const showCreateTextModal = ref(false)
+const textEditorAssetId = computed(() => unifiedStore.textEditorAssetId)
 const libraryScrollbar = ref<ScrollbarInst | null>(null)
 const mediaGridScrollViewport = ref<HTMLElement>()
 const librarySelectionSurface = ref<HTMLElement>()
@@ -603,11 +628,11 @@ function sortItems(items: DisplayItem[]): DisplayItem[] {
         const nameA =
           a.type === 'directory'
             ? (getDirectory(a.id)?.name || '').toLowerCase()
-            : (getMediaItem(a.id)?.name || '').toLowerCase()
+            : (getAsset(a.id)?.name || '').toLowerCase()
         const nameB =
           b.type === 'directory'
             ? (getDirectory(b.id)?.name || '').toLowerCase()
-            : (getMediaItem(b.id)?.name || '').toLowerCase()
+            : (getAsset(b.id)?.name || '').toLowerCase()
         comparison = nameA.localeCompare(nameB, 'zh-CN')
         break
       }
@@ -616,11 +641,11 @@ function sortItems(items: DisplayItem[]): DisplayItem[] {
         const dateA =
           a.type === 'directory'
             ? getDirectory(a.id)?.createdAt || ''
-            : getMediaItem(a.id)?.createdAt || ''
+            : getAsset(a.id)?.createdAt || ''
         const dateB =
           b.type === 'directory'
             ? getDirectory(b.id)?.createdAt || ''
-            : getMediaItem(b.id)?.createdAt || ''
+            : getAsset(b.id)?.createdAt || ''
         comparison = dateA.localeCompare(dateB)
         break
       }
@@ -637,8 +662,8 @@ function sortItems(items: DisplayItem[]): DisplayItem[] {
           comparison = typeA.localeCompare(typeB)
           // 如果类型相同，按名称排序
           if (comparison === 0) {
-            const nameA = (getMediaItem(a.id)?.name || '').toLowerCase()
-            const nameB = (getMediaItem(b.id)?.name || '').toLowerCase()
+            const nameA = (getAsset(a.id)?.name || '').toLowerCase()
+            const nameB = (getAsset(b.id)?.name || '').toLowerCase()
             comparison = nameA.localeCompare(nameB, 'zh-CN')
           }
         }
@@ -670,6 +695,14 @@ const currentMenuItems = computed((): MenuItem[] => {
         icon: IconComponents.FOLDER_ADD,
         onClick: () => {
           showCreateDirModal.value = true
+          showContextMenu.value = false
+        },
+      },
+      {
+        label: t('media.textFile.new'),
+        icon: IconComponents.TEXT_FILE,
+        onClick: () => {
+          showCreateTextModal.value = true
           showContextMenu.value = false
         },
       },
@@ -877,6 +910,43 @@ const currentMenuItems = computed((): MenuItem[] => {
     ]
   } else {
     // 资产菜单
+    const targetAsset = getAsset(target.id)
+    if (isTextAsset(targetAsset)) {
+      return [
+        {
+          label: t('media.textFile.edit'),
+          icon: IconComponents.EDIT,
+          onClick: () => {
+            unifiedStore.openTextEditor(target.id)
+            showContextMenu.value = false
+          },
+        },
+        { type: 'separator' },
+        {
+          label: t('media.cut'),
+          icon: IconComponents.CUT,
+          onClick: handleCut,
+        },
+        {
+          label: t('media.rename'),
+          icon: IconComponents.EDIT,
+          onClick: () => {
+            startRename(target)
+            showContextMenu.value = false
+          },
+        },
+        { type: 'separator' },
+        {
+          label: t('media.delete'),
+          icon: IconComponents.DELETE,
+          onClick: () => {
+            removeAssetItem(target.id)
+            showContextMenu.value = false
+          },
+        },
+      ]
+    }
+
     const linked = getMediaItem(target.id)?.source
     return [
       ...(linked?.type === 'linked-file' && linked.record
@@ -957,10 +1027,23 @@ function getMediaItem(id: string): UnifiedMediaItemData | undefined {
   return unifiedStore.getMediaItem(id)
 }
 
+function getAsset(id: string): UnifiedLibraryAssetData | undefined {
+  return unifiedStore.getAsset(id)
+}
+
+function getTextAsset(id: string) {
+  const asset = getAsset(id)
+  return isTextAsset(asset) ? asset : undefined
+}
+
+function isTextAssetItem(id: string): boolean {
+  return Boolean(getTextAsset(id))
+}
+
 function getItemName(item: DisplayItem): string {
   return item.type === 'directory'
     ? getDirectory(item.id)?.name || ''
-    : getMediaItem(item.id)?.name || ''
+    : getAsset(item.id)?.name || ''
 }
 
 function showFileNameTooltip(item: DisplayItem, event: MouseEvent): void {
@@ -1001,8 +1084,9 @@ function getIconSize() {
 }
 
 function getAssetTypeLabel(assetId: string): string {
-  const asset = getMediaItem(assetId)
+  const asset = getAsset(assetId)
   if (!asset) return t('media.unknown')
+  if (isTextAsset(asset)) return t(getTextFileTypeLabelKey(asset.ext))
 
   switch (asset.mediaType) {
     case 'video':
@@ -1017,9 +1101,9 @@ function getAssetTypeLabel(assetId: string): string {
 }
 
 function getAssetSortKey(assetId: string): string {
-  const asset = getMediaItem(assetId)
+  const asset = getAsset(assetId)
   if (!asset) return 'unknown'
-  return `media-${asset.mediaType}`
+  return isTextAsset(asset) ? `text-${asset.ext}` : `media-${asset.mediaType}`
 }
 
 // 检查媒体项是否可拖拽
@@ -1029,15 +1113,10 @@ function isMediaItemDraggable(mediaId: string): boolean {
   return mediaItem.mediaType !== 'unknown' && (mediaItem.duration || 0) > 0
 }
 
-// 检查项目是否可拖拽（统一方法）
 function isDraggable(item: DisplayItem): boolean {
-  if (item.type === 'directory') {
-    // 文件夹始终可拖拽
-    return true
-  } else {
-    // 媒体项需要检查状态
-    return isMediaItemDraggable(item.id)
-  }
+  if (item.type === 'directory') return true
+  if (isTextAssetItem(item.id)) return true
+  return isMediaItemDraggable(item.id)
 }
 
 // 检查项目是否被选中
@@ -1051,6 +1130,8 @@ function isItemSelected(item: DisplayItem): boolean {
 function onItemDoubleClick(item: DisplayItem): void {
   if (item.type === 'directory') {
     unifiedStore.navigateToDir(item.id)
+  } else if (isTextAssetItem(item.id)) {
+    unifiedStore.openTextEditor(item.id)
   } else {
     const asset = getMediaItem(item.id)
     if (!asset) {
@@ -1214,15 +1295,15 @@ function handleContainerClick(event: MouseEvent): void {
 function handleItemDragStart(event: DragEvent, item: DisplayItem): void {
   // 根据项目类型选择不同的处理器
   if (item.type === 'asset') {
-    handleMediaItemDrag(event, item)
+    handleAssetDrag(event, item)
   } else if (item.type === 'directory') {
     handleFolderDrag(event, item)
   }
 }
 
-// 处理媒体项拖拽
-function handleMediaItemDrag(event: DragEvent, item: DisplayItem): void {
-  const asset = getMediaItem(item.id)
+// 处理素材项拖拽（媒体与文本统一携带 assetKind）
+function handleAssetDrag(event: DragEvent, item: DisplayItem): void {
+  const asset = getAsset(item.id)
   if (!asset) return
 
   // 获取源处理器
@@ -1233,7 +1314,7 @@ function handleMediaItemDrag(event: DragEvent, item: DisplayItem): void {
   }
 
   const selectedAssetIds = isItemSelected(item)
-    ? Array.from(unifiedStore.selectedLibraryAssetIds).filter((id) => Boolean(getMediaItem(id)))
+    ? Array.from(unifiedStore.selectedLibraryAssetIds).filter((id) => Boolean(getAsset(id)))
     : undefined
 
   // 准备拖拽参数
@@ -1441,8 +1522,12 @@ function startRename(item: DisplayItem): void {
     const dir = getDirectory(item.id)
     renameCurrentName.value = dir?.name || ''
   } else {
-    const asset = getMediaItem(item.id)
-    renameCurrentName.value = asset?.name || ''
+    const textAsset = getTextAsset(item.id)
+    if (textAsset) {
+      renameCurrentName.value = textAsset.name
+    } else {
+      renameCurrentName.value = getMediaItem(item.id)?.name || ''
+    }
   }
 
   showRenameModal.value = true
@@ -1469,8 +1554,29 @@ async function handleRenameConfirm(newName: string): Promise<void> {
       await unifiedStore.renameDirectoryWithHistory(target.id, newName)
       unifiedStore.messageSuccess(t('media.folderRenameSuccess'))
     } else {
-      await unifiedStore.renameAssetWithHistory(target.id, newName)
-      unifiedStore.messageSuccess(t('media.mediaRenameSuccess'))
+      const textAsset = getTextAsset(target.id)
+      let nameToApply = newName
+      if (textAsset) {
+        const validation = validateTextAssetFileName(newName, textAsset.ext)
+        if (!validation.ok) {
+          unifiedStore.messageError(
+            validation.code === 'missing_extension'
+              ? t('media.textFile.missingExtension', { ext: textAsset.ext })
+              : validation.code === 'extension_mismatch'
+                ? t('media.textFile.extensionMismatch')
+                : t('media.textFile.invalidName'),
+          )
+          return
+        }
+        nameToApply = validation.name
+      }
+
+      await unifiedStore.renameAssetWithHistory(target.id, nameToApply)
+      unifiedStore.messageSuccess(
+        textAsset
+          ? t('media.textFile.renamed', { name: nameToApply })
+          : t('media.mediaRenameSuccess'),
+      )
     }
 
     handleRenameClose()
@@ -1514,6 +1620,31 @@ async function handleCreateFolder(folderName: string): Promise<void> {
           : t('media.folderCreateFailed'),
     )
   }
+}
+
+// 处理创建文本文件
+async function handleCreateTextFile(value: {
+  name: string
+  ext: TextFileExtension
+}): Promise<void> {
+  if (!currentDir.value) return
+
+  const result = await unifiedStore.createTextFile({
+    name: value.name,
+    ext: value.ext,
+    parentDirectoryId: currentDir.value.id,
+  })
+  if (!result.success) {
+    unifiedStore.messageError(
+      result.code === 'duplicate_name'
+        ? t('media.duplicateName')
+        : t('media.textFile.createFailed', { error: result.error }),
+    )
+    return
+  }
+
+  showCreateTextModal.value = false
+  unifiedStore.messageSuccess(t('media.textFile.createSuccess', { name: result.asset.name }))
 }
 
 // ==================== 文件导入 ====================
@@ -2150,10 +2281,10 @@ async function handleCancelMusicStructureAnalysis(): Promise<void> {
 function removeAssetItem(mediaId: string): void {
   if (!currentDir.value) return
 
-  const mediaItem = getMediaItem(mediaId)
+  const asset = getAsset(mediaId)
 
   // 如果资产不存在，直接移除无效引用
-  if (!mediaItem) {
+  if (!asset) {
     unifiedStore.dialogWarning({
       title: t('media.deleteMedia'),
       content: t('media.deleteInvalidMedia', { id: mediaId }),
@@ -2177,15 +2308,20 @@ function removeAssetItem(mediaId: string): void {
     return
   }
 
+  const isText = isTextAsset(asset)
+  const isLinked = !isText && asset.source.type === 'linked-file'
+  const confirmContent = isText
+    ? t('media.textFile.deleteConfirm', { name: asset.name })
+    : isLinked
+      ? t('media.linked.deleteConfirm', {
+          name: asset.name,
+          count: unifiedStore.timelineItems.filter((clip) => clip.mediaItemId === mediaId).length,
+        })
+      : t('media.deleteMediaSingleRef', { name: asset.name })
+
   unifiedStore.dialogWarning({
-    title: t('media.deleteMedia'),
-    content:
-      mediaItem.source.type === 'linked-file'
-        ? t('media.linked.deleteConfirm', {
-            name: mediaItem.name,
-            count: unifiedStore.timelineItems.filter((clip) => clip.mediaItemId === mediaId).length,
-          })
-        : t('media.deleteMediaSingleRef', { name: mediaItem.name }),
+    title: isText ? t('media.textFile.delete') : t('media.deleteMedia'),
+    content: confirmContent,
     positiveText: t('media.confirm'),
     negativeText: t('media.cancel'),
     draggable: true,
@@ -2194,19 +2330,21 @@ function removeAssetItem(mediaId: string): void {
         const result = await unifiedStore.deleteAssetItem(mediaId, currentDir.value!.id)
 
         if (result.success) {
-          if (mediaItem.source.type === 'linked-file') {
-            unifiedStore.messageSuccess(t('media.linked.deleted', { name: mediaItem.name }))
+          if (isText) {
+            unifiedStore.messageSuccess(t('media.textFile.deleted', { name: asset.name }))
+          } else if (isLinked) {
+            unifiedStore.messageSuccess(t('media.linked.deleted', { name: asset.name }))
           } else if (result.deletedFile) {
-            unifiedStore.messageSuccess(t('media.mediaDeletedWithFile', { name: mediaItem.name }))
+            unifiedStore.messageSuccess(t('media.mediaDeletedWithFile', { name: asset.name }))
           } else {
-            unifiedStore.messageSuccess(t('media.mediaRemovedFromFolder', { name: mediaItem.name }))
+            unifiedStore.messageSuccess(t('media.mediaRemovedFromFolder', { name: asset.name }))
           }
         } else {
-          unifiedStore.messageError(t('media.deleteFailed', { name: mediaItem.name }))
+          unifiedStore.messageError(t('media.deleteFailed', { name: asset.name }))
         }
       } catch (error) {
-        console.error(`❌ 删除媒体失败: ${mediaItem.name}`, error)
-        unifiedStore.messageError(t('media.deleteFailed', { name: mediaItem.name }))
+        console.error(`❌ 删除素材失败: ${asset.name}`, error)
+        unifiedStore.messageError(t('media.deleteFailed', { name: asset.name }))
       }
     },
   })

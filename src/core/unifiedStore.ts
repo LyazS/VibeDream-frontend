@@ -4,6 +4,7 @@ import { globalMetaFileManager } from '@/core/managers/media/globalMetaFileManag
 import { markLinkedMediaReadable } from '@/core/datasource/providers/linked-file/LinkedMediaReader'
 import type { UnifiedMediaItemData } from '@/core/mediaitem/types'
 import { defineStore } from 'pinia'
+import { createAssetModule } from '@/core/modules/AssetModule'
 import { createUnifiedMediaModule } from '@/core/modules/UnifiedMediaModule'
 import { createUnifiedTrackModule } from '@/core/modules/UnifiedTrackModule'
 import { createUnifiedTimelineModule } from '@/core/modules/UnifiedTimelineModule'
@@ -19,6 +20,10 @@ import { createUnifiedVideoThumbnailModule } from '@/core/modules/UnifiedVideoTh
 import { createUnifiedSnapModule } from '@/core/modules/UnifiedSnapModule'
 import { createUnifiedUserModule } from '@/core/modules/UnifiedUserModule'
 import { createUnifiedDirectoryModule } from '@/core/modules/UnifiedDirectoryModule'
+import {
+  createUnifiedTextAssetModule,
+  type CreateTextAssetRequest,
+} from '@/core/modules/UnifiedTextAssetModule'
 import { createUnifiedMediaBunnyModule } from '@/core/modules/UnifiedMediaBunnyModule'
 import { createUnifiedUIModule } from '@/core/modules/UnifiedUIModule'
 import { createUnifiedAgentModule } from '@/core/modules/UnifiedAgentModule'
@@ -86,11 +91,14 @@ export const useUnifiedStore = defineStore('unified', () => {
   const unifiedConfigModule = createUnifiedConfigModule()
   registry.register(MODULE_NAMES.CONFIG, unifiedConfigModule)
 
-  const unifiedPlaybackModule = createUnifiedPlaybackModule(registry)
-  registry.register(MODULE_NAMES.PLAYBACK, unifiedPlaybackModule)
+  const assetModule = createAssetModule(registry)
+  registry.register(MODULE_NAMES.ASSET, assetModule)
 
   const unifiedMediaModule = createUnifiedMediaModule(registry)
-  registry.register(MODULE_NAMES.MEDIA, unifiedMediaModule)
+  registry.register(MODULE_NAMES.MEDIA_ASSET, unifiedMediaModule)
+
+  const unifiedPlaybackModule = createUnifiedPlaybackModule(registry)
+  registry.register(MODULE_NAMES.PLAYBACK, unifiedPlaybackModule)
 
   const unifiedTrackModule = createUnifiedTrackModule(registry)
   registry.register(MODULE_NAMES.TRACK, unifiedTrackModule)
@@ -100,6 +108,9 @@ export const useUnifiedStore = defineStore('unified', () => {
 
   const unifiedDirectoryModule = createUnifiedDirectoryModule(registry)
   registry.register(MODULE_NAMES.DIRECTORY, unifiedDirectoryModule)
+
+  const unifiedTextAssetModule = createUnifiedTextAssetModule(registry)
+  registry.register(MODULE_NAMES.TEXT_ASSET, unifiedTextAssetModule)
 
   // 阶段2: 创建需要依赖的模块
   const unifiedTimelineModule = createUnifiedTimelineModule(registry)
@@ -318,6 +329,7 @@ export const useUnifiedStore = defineStore('unified', () => {
     unifiedHistoryModule,
     unifiedTimelineModule,
     unifiedMediaModule,
+    assetModule,
     unifiedConfigModule,
     unifiedTrackModule,
     unifiedSelectionModule,
@@ -360,10 +372,17 @@ export const useUnifiedStore = defineStore('unified', () => {
     }
   }
 
+  /** 创建文本文件后由素材库负责选中并显示属性区预览。 */
+  async function createTextFile(request: CreateTextAssetRequest) {
+    const result = await unifiedTextAssetModule.createTextAsset(request)
+    if (result.success) unifiedSelectionModule.selectLibraryAsset(result.asset.id)
+    return result
+  }
+
   // 创建统一拖拽管理器（已自动注册所有处理器）
   const dragManager = useUnifiedDrag(
     unifiedDirectoryModule,
-    unifiedMediaModule,
+    assetModule,
     unifiedTimelineModule,
     unifiedSelectionModule,
     unifiedTrackModule,
@@ -466,9 +485,20 @@ export const useUnifiedStore = defineStore('unified', () => {
     renameAssetWithHistory: historyOperations.renameAssetWithHistory,
     moveLibraryItemsWithHistory: historyOperations.moveLibraryItemsWithHistory,
 
-    // ==================== 统一媒体模块状态和方法 ====================
+    // ==================== 统一资产模块状态和方法 ====================
 
-    // 媒体项目状态
+    assets: assetModule.assets,
+    addAsset: assetModule.addAsset,
+    removeAsset: assetModule.removeAsset,
+    removeAssetInLock: assetModule.removeAssetInLock,
+    getAsset: assetModule.getAsset,
+    getAllAssets: assetModule.getAllAssets,
+    getAssetsByKind: assetModule.getAssetsByKind,
+    updateAssetName: assetModule.updateAssetName,
+    renameAsset: assetModule.renameAsset,
+
+    // ==================== 媒体资产模块状态和方法 ====================
+
     mediaItems: unifiedMediaModule.mediaItems,
     jobRuntime,
     jobTaskViews: jobTaskCenter.taskViews,
@@ -483,21 +513,16 @@ export const useUnifiedStore = defineStore('unified', () => {
     ensureTimelineItemReady,
     ensureTimelineItemResolved,
 
-    // 媒体项目管理方法
-    addMediaItem: unifiedMediaModule.addMediaItem,
-    removeMediaItem: unifiedMediaModule.removeMediaItem,
     getMediaItem: unifiedMediaModule.getMediaItem,
-    getMediaAsset: unifiedMediaModule.getMediaAsset,
-    addAsset: unifiedMediaModule.addAsset,
-    removeAsset: unifiedMediaModule.removeAsset,
-    getAsset: unifiedMediaModule.getAsset,
-    getAllAssets: unifiedMediaModule.getAllAssets,
-    updateAssetName: unifiedMediaModule.updateAssetName,
-    renameAsset: unifiedMediaModule.renameAsset,
-    updateMediaItemName: unifiedMediaModule.updateMediaItemName,
-    updateMediaItem: unifiedMediaModule.updateMediaItem,
     updateMediaItemMetadata: unifiedMediaModule.updateMediaItemMetadata,
     getAllMediaItems: unifiedMediaModule.getAllMediaItems,
+    getTextAsset: unifiedTextAssetModule.getTextAsset,
+    createTextFile,
+    ensureTextContent: unifiedTextAssetModule.ensureTextContent,
+    saveTextContent: unifiedTextAssetModule.saveTextContent,
+    textEditorAssetId: unifiedTextAssetModule.editorAssetId,
+    openTextEditor: unifiedTextAssetModule.openTextEditor,
+    closeTextEditor: unifiedTextAssetModule.closeTextEditor,
 
     // 分辨率管理方法
     getVideoOriginalResolution: unifiedMediaModule.getVideoOriginalResolution,

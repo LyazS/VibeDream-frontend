@@ -80,7 +80,7 @@ async function setUp(endFrameN: number, timelineItems: unknown[] = []) {
 
   const registry = new ModuleRegistry()
   registry.register(MODULE_NAMES.TIMELINE, { timelineItems: ref(timelineItems) })
-  registry.register(MODULE_NAMES.MEDIA, {})
+  registry.register(MODULE_NAMES.MEDIA_ASSET, {})
   registry.register(MODULE_NAMES.CONFIG, {})
   registry.register(MODULE_NAMES.TRACK, { getTrack: () => undefined })
   registry.register(MODULE_NAMES.SELECTION, { selectedClipTimelineItemId: ref(null) })
