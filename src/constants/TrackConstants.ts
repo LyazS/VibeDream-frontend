@@ -10,15 +10,19 @@ import type { UnifiedTrackType } from '@/core/track/TrackTypes'
 export const DEFAULT_TRACK_NAMES: Record<UnifiedTrackType, string> = {
   video: '默认视频轨道',
   audio: '默认音频轨道',
+  effect: '效果轨道',
 }
 
 /**
  * 默认轨道高度映射
- * 视频轨道: 70px, 音频轨道: 60px
+ * 视频轨道: 70px，音频/效果轨道: 60px
  */
+const AUDIO_TRACK_HEIGHT = 60
+
 export const DEFAULT_TRACK_HEIGHTS: Record<UnifiedTrackType, number> = {
   video: 70,
-  audio: 60,
+  audio: AUDIO_TRACK_HEIGHT,
+  effect: AUDIO_TRACK_HEIGHT,
 }
 
 /**

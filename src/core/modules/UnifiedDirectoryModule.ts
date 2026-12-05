@@ -60,6 +60,16 @@ export function createUnifiedDirectoryModule(registry: ModuleRegistry) {
     timestamp: 0,
   })
 
+  const directoryDeletedListeners = new Set<(directoryIds: string[]) => void>()
+
+  /** 注册目录树删除完成回调，供时间轴清理引用了已删除目录的效果项。 */
+  function registerDirectoryDeletedListener(
+    listener: (directoryIds: string[]) => void,
+  ): () => void {
+    directoryDeletedListeners.add(listener)
+    return () => directoryDeletedListeners.delete(listener)
+  }
+
   // 视图模式状态
   const viewMode = ref<ViewMode>('medium-icon')
 
@@ -1402,6 +1412,14 @@ export function createUnifiedDirectoryModule(registry: ModuleRegistry) {
         directories.value.delete(dirsToDelete[i])
       }
 
+      for (const listener of directoryDeletedListeners) {
+        try {
+          listener([...dirsToDelete])
+        } catch (error) {
+          console.warn('目录删除监听器执行失败', error)
+        }
+      }
+
       console.log(`✅ [deleteDirectory] 文件夹删除成功: ${dir.name}`, {
         deletedDirCount: dirsToDelete.length,
         deletedMediaCount: deletedMediaIds.length,
@@ -1520,6 +1538,7 @@ export function createUnifiedDirectoryModule(registry: ModuleRegistry) {
     validateMoveItems,
     setMediaReadyEnsurer,
     registerAssetLocation,
+    registerDirectoryDeletedListener,
     moveAssetToDirectory,
     moveAssetsAtomically,
     getAssetDirectoryId,

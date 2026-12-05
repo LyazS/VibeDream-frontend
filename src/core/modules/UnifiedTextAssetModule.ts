@@ -24,6 +24,8 @@ export interface CreateTextAssetRequest {
   name: string
   ext: TextFileExtension
   parentDirectoryId: string
+  /** 初始正文。省略时使用扩展名对应的空模板。 */
+  content?: string
 }
 
 export type CreateTextAssetResult =
@@ -142,7 +144,7 @@ export function createUnifiedTextAssetModule(registry: ModuleRegistry) {
               await textAssetRepository.writeContent(
                 projectId,
                 createdAsset,
-                TEXT_FILE_DEFINITIONS[request.ext].defaultContent,
+                request.content ?? TEXT_FILE_DEFINITIONS[request.ext].defaultContent,
                 options,
               )
               contentWritten = true

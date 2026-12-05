@@ -55,6 +55,7 @@ export function createUnifiedAutoSaveModule(
   // 数据监听器配置
   const dataWatchers = {
     timelineItems: timelineModule.timelineItems,
+    customEffectItems: timelineModule.customEffectItems,
     tracks: trackModule.tracks,
     projectConfig: computed(() => ({
       videoResolution: configModule.videoResolution.value,
@@ -447,6 +448,25 @@ export function createUnifiedAutoSaveModule(
       { deep: true },
     )
     unwatchFunctions.push(unwatchTimelineItems)
+
+    const unwatchCustomEffectItems = watch(
+      () =>
+        dataWatchers.customEffectItems.value?.map((item) => ({
+          id: item.id,
+          itemKind: item.itemKind,
+          effectDirectoryId: item.effectDirectoryId,
+          trackId: item.trackId,
+          timeRange: item.timeRange,
+          effectParams: item.effectParams,
+        })),
+      () => {
+        if (autoSaveState.value.isEnabled) {
+          triggerAutoSave({ contentChanged: true })
+        }
+      },
+      { deep: true },
+    )
+    unwatchFunctions.push(unwatchCustomEffectItems)
 
     // 监听轨道变化 - 内容变化
     const unwatchTracks = watch(

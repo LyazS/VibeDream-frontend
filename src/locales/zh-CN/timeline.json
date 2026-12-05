@@ -21,6 +21,7 @@
     "clips": "片段",
     "audioTrack": "音频轨道",
     "videoTrack": "视频轨道",
+    "effectTrack": "效果轨道",
     "tracks": "轨道",
     "addNewTrack": "添加新轨道",
     "muteTrack": "静音/取消静音轨道",
@@ -30,7 +31,8 @@
     "contextMenu": {
       "emptyArea": {
         "addVideoTrack": "添加视频轨道",
-        "addAudioTrack": "添加音频轨道"
+        "addAudioTrack": "添加音频轨道",
+        "addEffectTrack": "添加效果轨道"
       },
       "clip": {
         "smartSceneDetection": "智能分镜头",
@@ -41,6 +43,7 @@
         "showBeat1234": "显示节拍 1 2 3 4",
         "clearAIMarks": "清除自动节拍",
         "duplicateClip": "复制片段",
+        "duplicateClipFailed": "复制片段失败：{error}",
         "clearAllMarkers": "清除所有标记",
         "clearManualMarkers": "清除手动标记",
         "revealInLibrary": "在素材库中显示",
@@ -60,6 +63,7 @@
         "addNewTrack": "添加新轨道",
         "addVideoTrack": "视频轨道",
         "addAudioTrack": "音频轨道",
+        "addEffectTrack": "效果轨道",
         "deleteTrack": "删除轨道"
       }
     },

@@ -2,7 +2,10 @@ import { useUnifiedStore } from '@/core/unifiedStore'
 import { MediaItemQueries } from '@/core/mediaitem'
 import { generateTimelineItemId } from '@/core/utils/idGenerator'
 import type { MediaType } from '@/core/mediaitem/types'
-import type { UnifiedTimelineItemData, TimelineItemStatus } from '@/core/timelineitem/model/timelineItem'
+import type {
+  UnifiedTimelineItemData,
+  TimelineItemStatus,
+} from '@/core/timelineitem/model/timelineItem'
 import type {
   VideoMediaConfig,
   ImageMediaConfig,
@@ -79,6 +82,7 @@ export function useTimelineItemOperations() {
       // 创建时间轴项目数据
       const timelineItemData: UnifiedTimelineItemData = {
         id: generateTimelineItemId(),
+        itemKind: 'media',
         mediaItemId: storeMediaItem.id,
         trackId: trackId,
         mediaType: storeMediaItem.mediaType,

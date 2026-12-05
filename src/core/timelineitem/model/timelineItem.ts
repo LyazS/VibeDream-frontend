@@ -154,6 +154,8 @@ export interface MusicStructureOverlay {
 export interface UnifiedTimelineItemData<T extends MediaType = MediaType> {
   // ==================== 核心属性 ====================
   readonly id: string
+  /** 联合时间轴格式中的媒体分支标识。 */
+  readonly itemKind: 'media'
   mediaItemId: MediaItemIdType
   trackId: string
   // ==================== 状态管理 ====================

@@ -111,6 +111,39 @@
     "type": "Type",
     "new": "New",
     "newFolder": "New Folder",
+    "newCustomEffect": "New Custom Effect",
+    "customEffectNameLabel": "Effect name",
+    "customEffectNamePlaceholder": "e.g. Film Grain",
+    "customEffectCreateSuccess": "Custom effect created",
+    "customEffectCreateFailed": "Failed to create custom effect: {error}",
+    "customEffect": "Custom Effect",
+    "customEffectPresetLabel": "Preset",
+    "customEffectPresets": {
+      "neonPulse": {
+        "name": "Neon Pulse",
+        "description": "Animated neon edge glow for intros and highlight shots."
+      },
+      "glitchSlice": {
+        "name": "Glitch Slice",
+        "description": "Horizontal slice displacement and chromatic split."
+      },
+      "vintageVhs": {
+        "name": "Vintage VHS",
+        "description": "Scanlines, noise and a warm tape color shift."
+      },
+      "tealOrange": {
+        "name": "Teal & Orange",
+        "description": "Cinematic teal shadows and orange highlights."
+      },
+      "parameterDemo": {
+        "name": "Parameter Demo",
+        "description": "A moving ring demo for number, angle, boolean, enum and text effect parameters."
+      },
+      "blank": {
+        "name": "Blank Template",
+        "description": "Passthrough output for writing a shader from scratch."
+      }
+    },
     "import": "Import",
     "paste": "Paste",
     "pasteImport": "Paste Import Images",
@@ -295,7 +328,11 @@
       "empty": "(Empty file)",
       "typeJson": "JSON",
       "typeMarkdown": "Markdown",
-      "typeText": "Text"
+      "typeText": "Text",
+      "typeLua": "Lua",
+      "typeGlsl": "GLSL",
+      "typeVertexShader": "Vertex Shader",
+      "typeFragmentShader": "Fragment Shader"
     },
     "mediaNotFound": "Media not found",
     "previewNotReady": "Media \"{name}\" is not ready yet and cannot be previewed",

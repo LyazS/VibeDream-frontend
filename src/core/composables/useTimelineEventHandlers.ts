@@ -1,7 +1,7 @@
 import { useUnifiedStore } from '@/core/unifiedStore'
 import type { Ref } from 'vue'
 import { useTimelineWheelHandler, TimelineWheelSource } from './useTimelineWheelHandler'
-import { buildClipSelectionId } from '@/core/types/timelineSelection'
+import { buildClipSelectionId, parseTimelineSelectionId } from '@/core/types/timelineSelection'
 
 /**
  * 时间轴事件处理模块
@@ -117,10 +117,11 @@ export function useTimelineEventHandlers(
 
     // 按 Delete 键删除选中的项目
     if (event.key === 'Delete') {
-      const selectedItems = unifiedStore.selectedClipTimelineItemIds
-      if (selectedItems.length > 0) {
-        for (const itemId of selectedItems) {
-          await handleTimelineItemRemove(itemId)
+      const selectedIds = Array.from(unifiedStore.selectedTimelineSelectionIds)
+      if (selectedIds.length > 0) {
+        for (const selectionId of selectedIds) {
+          const parsed = parseTimelineSelectionId(selectionId)
+          if (parsed) await handleTimelineItemRemove(parsed.sourceId)
         }
       }
     }

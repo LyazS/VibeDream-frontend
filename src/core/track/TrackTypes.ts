@@ -12,7 +12,7 @@ import { generateTrackId } from '@/core/utils/idGenerator'
 /**
  * 轨道类型枚举
  */
-export type UnifiedTrackType = 'video' | 'audio'
+export type UnifiedTrackType = 'video' | 'audio' | 'effect'
 
 /**
  * 轨道状态枚举
@@ -81,6 +81,11 @@ export function isVideoTrack(track: UnifiedTrackData): boolean {
  */
 export function isAudioTrack(track: UnifiedTrackData): boolean {
   return track.type === 'audio'
+}
+
+/** 检查是否为自定义效果轨道 */
+export function isEffectTrack(track: UnifiedTrackData): boolean {
+  return track.type === 'effect'
 }
 
 // ==================== 工厂函数 ====================

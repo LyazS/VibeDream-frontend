@@ -132,6 +132,7 @@ export class UnifiedProjectManager {
     const projectTimeline: UnifiedProjectTimeline = {
       tracks: defaultTracks,
       timelineItems: [],
+      customEffectItems: [],
     }
 
     try {

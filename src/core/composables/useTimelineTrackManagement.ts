@@ -47,6 +47,8 @@ export function useTimelineTrackManagement() {
         unifiedStore.messageSuccess('音频轨道创建成功！现在可以拖拽音频文件到轨道中。')
       } else if (type === 'video') {
         unifiedStore.messageSuccess('视频轨道创建成功！现在可以拖拽视频文件到轨道中。')
+      } else if (type === 'effect') {
+        unifiedStore.messageSuccess('效果轨道创建成功！现在可以拖入自定义效果。')
       }
     } catch (error) {
       console.error('❌ 添加轨道时出错:', error)

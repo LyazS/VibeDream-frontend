@@ -32,11 +32,13 @@ export function createUnifiedViewportModule(registry: ModuleRegistry) {
   const configModule = registry.get<UnifiedConfigModule>(MODULE_NAMES.CONFIG)
 
   const timelineItems = timelineModule.timelineItems
+  const customEffectItems = timelineModule.customEffectItems
   const timelineDurationFrames = configModule.timelineDurationFrames
+  const allTimelineRangeItems = computed(() => [...timelineItems.value, ...customEffectItems.value])
 
   // 计算总时长
   const totalDurationFrames = computed(() => {
-    return calculateTotalDurationFrames(timelineItems.value, timelineDurationFrames.value)
+    return calculateTotalDurationFrames(allTimelineRangeItems.value, timelineDurationFrames.value)
   })
   // ==================== 状态定义 ====================
 
@@ -51,7 +53,7 @@ export function createUnifiedViewportModule(registry: ModuleRegistry) {
 
   // 帧数版本的内容结束时间
   const contentEndTimeFrames = computed(() => {
-    return calculateContentEndTimeFrames(timelineItems.value)
+    return calculateContentEndTimeFrames(allTimelineRangeItems.value)
   })
 
   // 帧数版本的最大可见时长
@@ -110,7 +112,11 @@ export function createUnifiedViewportModule(registry: ModuleRegistry) {
    * @param timelineWidth 时间轴宽度（像素）
    * @param frameRate 帧率
    */
-  function setZoomLevel(newZoomLevel: number, timelineWidth: number = 800, _frameRate: number = 30) {
+  function setZoomLevel(
+    newZoomLevel: number,
+    timelineWidth: number = 800,
+    _frameRate: number = 30,
+  ) {
     const maxZoom = getMaxZoomLevelForTimeline(timelineWidth)
     const minZoom = minZoomLevel.value
     const clampedZoom = Math.max(minZoom, Math.min(newZoomLevel, maxZoom))

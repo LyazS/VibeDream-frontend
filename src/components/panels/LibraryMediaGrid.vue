@@ -77,7 +77,12 @@
                 <!-- 文件夹项目 -->
                 <template v-if="item.type === 'directory'">
                   <div class="item-icon directory-icon">
-                    <FolderIcon :size="getIconSize()" :is-list-view="false" />
+                    <component
+                      v-if="isCustomEffectDirectory(item.id)"
+                      :is="IconComponents.MAGIC"
+                      :size="getIconSize()"
+                    />
+                    <FolderIcon v-else :size="getIconSize()" :is-list-view="false" />
                   </div>
                 </template>
 
@@ -148,7 +153,12 @@
               <!-- 图标列 -->
               <div class="list-item-icon">
                 <template v-if="item.type === 'directory'">
-                  <FolderIcon size="20px" :is-list-view="true" />
+                  <component
+                    v-if="isCustomEffectDirectory(item.id)"
+                    :is="IconComponents.MAGIC"
+                    size="20px"
+                  />
+                  <FolderIcon v-else size="20px" :is-list-view="true" />
                 </template>
                 <template v-else>
                   <TextAssetThumbnail v-if="isTextAssetItem(item.id)" :asset-id="item.id" compact />
@@ -175,7 +185,11 @@
                   {{ getLinkedIssue(item.id) }}
                 </button>
                 <template v-else>{{
-                  item.type === 'directory' ? t('media.folder') : getAssetTypeLabel(item.id)
+                  item.type === 'directory'
+                    ? isCustomEffectDirectory(item.id)
+                      ? t('media.customEffect')
+                      : t('media.folder')
+                    : getAssetTypeLabel(item.id)
                 }}</template>
               </div>
             </div>
@@ -239,6 +253,12 @@
           :show="showCreateDirModal"
           @close="showCreateDirModal = false"
           @confirm="handleCreateFolder"
+        />
+
+        <CreateCustomEffectModal
+          :show="showCreateCustomEffectModal"
+          @close="showCreateCustomEffectModal = false"
+          @confirm="handleCreateCustomEffect"
         />
 
         <!-- 创建文本文件对话框 -->
@@ -315,6 +335,7 @@ import { useMarqueeSelection } from '@/core/composables/useMarqueeSelection'
 import { useMusicStructureAnalysis } from '@/core/composables/useMusicStructureAnalysis'
 import { useUnifiedStore } from '@/core/unifiedStore'
 import type { DisplayItem, VirtualDirectory, ClipboardItem, SortBy } from '@/core/directory/types'
+import { CUSTOM_EFFECT_DIRECTORY_TYPE } from '@/core/custom-effects/types'
 import {
   DragSourceType,
   DropTargetType,
@@ -334,6 +355,7 @@ import {
 } from '@imengyu/vue3-context-menu'
 import LinkedMediaImportProgressModal from '@/components/modals/LinkedMediaImportProgressModal.vue'
 import CreateFolderModal from '@/components/modals/CreateFolderModal.vue'
+import CreateCustomEffectModal from '@/components/modals/CreateCustomEffectModal.vue'
 import CreateTextFileModal from '@/components/modals/CreateTextFileModal.vue'
 import TextAssetEditorModal from '@/components/modals/TextAssetEditorModal.vue'
 import RenameModal from '@/components/modals/RenameModal.vue'
@@ -453,6 +475,7 @@ watch(
 
 const showCreateDirModal = ref(false)
 const showCreateTextModal = ref(false)
+const showCreateCustomEffectModal = ref(false)
 const textEditorAssetId = computed(() => unifiedStore.textEditorAssetId)
 const libraryScrollbar = ref<ScrollbarInst | null>(null)
 const mediaGridScrollViewport = ref<HTMLElement>()
@@ -695,6 +718,14 @@ const currentMenuItems = computed((): MenuItem[] => {
         icon: IconComponents.FOLDER_ADD,
         onClick: () => {
           showCreateDirModal.value = true
+          showContextMenu.value = false
+        },
+      },
+      {
+        label: t('media.newCustomEffect'),
+        icon: IconComponents.MAGIC,
+        onClick: () => {
+          showCreateCustomEffectModal.value = true
           showContextMenu.value = false
         },
       },
@@ -1117,6 +1148,10 @@ function isDraggable(item: DisplayItem): boolean {
   if (item.type === 'directory') return true
   if (isTextAssetItem(item.id)) return true
   return isMediaItemDraggable(item.id)
+}
+
+function isCustomEffectDirectory(directoryId: string): boolean {
+  return getDirectory(directoryId)?.type === CUSTOM_EFFECT_DIRECTORY_TYPE
 }
 
 // 检查项目是否被选中
@@ -1620,6 +1655,30 @@ async function handleCreateFolder(folderName: string): Promise<void> {
           : t('media.folderCreateFailed'),
     )
   }
+}
+
+async function handleCreateCustomEffect(value: { name: string; presetId: string }): Promise<void> {
+  if (!currentDir.value) {
+    unifiedStore.messageError(t('media.selectDirectoryFirst'))
+    return
+  }
+
+  const result = await unifiedStore.createCustomEffect(
+    value.name,
+    currentDir.value.id,
+    value.presetId,
+  )
+  if (!result.success) {
+    unifiedStore.messageError(
+      result.code === 'duplicate_name'
+        ? t('media.duplicateName')
+        : t('media.customEffectCreateFailed', { error: result.error }),
+    )
+    return
+  }
+
+  showCreateCustomEffectModal.value = false
+  unifiedStore.messageSuccess(t('media.customEffectCreateSuccess'))
 }
 
 // 处理创建文本文件

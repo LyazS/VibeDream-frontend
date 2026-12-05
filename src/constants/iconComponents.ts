@@ -295,10 +295,11 @@ export const IconComponents = {
 /**
  * 轨道类型图标映射
  */
-export function getTrackTypeIcon(type: 'video' | 'audio') {
+export function getTrackTypeIcon(type: 'video' | 'audio' | 'effect') {
   const map = {
     video: IconComponents.TRACK_VIDEO,
     audio: IconComponents.TRACK_AUDIO,
+    effect: IconComponents.MAGIC,
   }
   return map[type] || IconComponents.TRACK_VIDEO
 }

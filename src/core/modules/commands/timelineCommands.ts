@@ -30,6 +30,13 @@ export { UpdateAIMarksCommand } from './UpdateAIMarksCommand'
 export { UpdateTimelineAnchorSourceCommand } from './UpdateTimelineAnchorSourceCommand'
 export { UpdateMusicStructureOverlayCommand } from './UpdateMusicStructureOverlayCommand'
 export { SelectTimelineSelectionsCommand } from './SelectTimelineItemsCommand' // ok
+export { AddCustomEffectTimelineItemCommand } from './AddCustomEffectTimelineItemCommand'
+export { RemoveCustomEffectTimelineItemCommand } from './RemoveCustomEffectTimelineItemCommand'
+export { MoveCustomEffectTimelineItemCommand } from './MoveCustomEffectTimelineItemCommand'
+export { SplitCustomEffectTimelineItemCommand } from './SplitCustomEffectTimelineItemCommand'
+export { SetCustomEffectParamsCommand } from './SetCustomEffectParamsCommand'
+export { areCustomEffectParamsEqual, getCustomEffectRange } from './CustomEffectCommandBase'
+export type { CustomEffectTimelineOperations } from './CustomEffectCommandBase'
 export {
   CreateDirectoryCommand,
   RenameDirectoryCommand,

@@ -9,6 +9,7 @@ import {
   type TimelineItemDragData,
 } from '@/core/types/drag'
 import type { SnapPositionInput, SnapPositionResult } from './useTimelineSnap'
+import { CUSTOM_EFFECT_DEFAULT_DURATION_FRAMES } from '@/core/custom-effects/types'
 
 interface TimelineSnapFunctions {
   calculateSnapPosition: (input: SnapPositionInput) => SnapPositionResult
@@ -22,11 +23,7 @@ interface TimelineSnapFunctions {
 }
 
 interface TimelineDragPreviewFunctions {
-  handleDragPreview: (
-    event: DragEvent,
-    targetTrackId: string,
-    dropTime: number,
-  ) => void
+  handleDragPreview: (event: DragEvent, targetTrackId: string, dropTime: number) => void
   hidePreview: () => void
 }
 
@@ -133,7 +130,10 @@ export function useTimelineDragHandlers(
     let adjustedMouseX = mouseX // 用于存储考虑拖拽偏移后的鼠标位置
 
     if (canDrop) {
-      if (dragData.sourceType === DragSourceType.ASSET || dragData.sourceType === DragSourceType.MEDIA_ITEM) {
+      if (
+        dragData.sourceType === DragSourceType.ASSET ||
+        dragData.sourceType === DragSourceType.MEDIA_ITEM
+      ) {
         // MediaItemDragData 处理
         const mediaData = dragData as MediaItemDragData
 
@@ -146,11 +146,13 @@ export function useTimelineDragHandlers(
         // 素材库拖拽不需要排除任何片段
         excludeClipIds = []
       } else if (dragData.sourceType === DragSourceType.TIMELINE_ITEM) {
-        // TimelineItemDragData 处理
+        // TimelineItemDragData 处理（媒体项或自定义效果项）
         const timelineData = dragData as TimelineItemDragData
 
         // 获取时间轴项目信息
-        const timelineItem = unifiedStore.getTimelineItem(timelineData.timelineItemId)
+        const timelineItem =
+          unifiedStore.getTimelineItem(timelineData.timelineItemId) ??
+          unifiedStore.getCustomEffectItem(timelineData.timelineItemId)
         if (timelineItem) {
           // 使用时间轴项目的时长
           clipDuration =
@@ -233,7 +235,10 @@ export function useTimelineDragHandlers(
     let excludeClipIds: string[] = []
     let adjustedMouseX = mouseX // 用于存储考虑拖拽偏移后的鼠标位置
 
-    if (dragData.sourceType === DragSourceType.ASSET || dragData.sourceType === DragSourceType.MEDIA_ITEM) {
+    if (
+      dragData.sourceType === DragSourceType.ASSET ||
+      dragData.sourceType === DragSourceType.MEDIA_ITEM
+    ) {
       // MediaItemDragData 处理
       const mediaData = dragData as MediaItemDragData
 
@@ -246,11 +251,13 @@ export function useTimelineDragHandlers(
       // 素材库拖拽不需要排除任何片段
       excludeClipIds = []
     } else if (dragData.sourceType === DragSourceType.TIMELINE_ITEM) {
-      // TimelineItemDragData 处理
+      // TimelineItemDragData 处理（媒体项或自定义效果项）
       const timelineData = dragData as TimelineItemDragData
 
       // 获取时间轴项目信息
-      const timelineItem = unifiedStore.getTimelineItem(timelineData.timelineItemId)
+      const timelineItem =
+        unifiedStore.getTimelineItem(timelineData.timelineItemId) ??
+        unifiedStore.getCustomEffectItem(timelineData.timelineItemId)
       if (timelineItem) {
         // 使用时间轴项目的时长
         clipDuration =
@@ -270,6 +277,8 @@ export function useTimelineDragHandlers(
           adjustedMouseX = mouseX - timelineData.dragOffset.x
         }
       }
+    } else if (dragData.sourceType === DragSourceType.FOLDER) {
+      clipDuration = CUSTOM_EFFECT_DEFAULT_DURATION_FRAMES
     }
 
     // 5. 计算吸附位置（支持头部和尾部吸附）

@@ -3,6 +3,7 @@ import type { VisualFrame } from '@/core/timelineitem/runtime/TimelineClipRuntim
 import { TimelineWebGLRenderer } from '@/core/webgl2/renderer/TimelineWebGLRenderer'
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
 import type { MediaType } from '@/core/mediaitem/types'
+import type { CustomEffectTimelineItemData } from '@/core/custom-effects/types'
 
 interface WebGLExportRendererOptions {
   width: number
@@ -37,12 +38,20 @@ export class WebGLExportRenderer {
     })
   }
 
-  render(
+  async render(
     timelineItems: UnifiedTimelineItemData<MediaType>[],
     currentFrame: number,
     visualFrames: ReadonlyMap<string, VisualFrame>,
+    customEffectItems: CustomEffectTimelineItemData[] = [],
+  ): Promise<void> {
+    await this.renderer.render(timelineItems, currentFrame, visualFrames, customEffectItems)
+  }
+
+  prepareRenderChains(
+    timelineItems: UnifiedTimelineItemData<MediaType>[],
+    customEffectItems: CustomEffectTimelineItemData[],
   ): void {
-    this.renderer.render(timelineItems, currentFrame, visualFrames)
+    this.renderer.prepareRenderChains(timelineItems, customEffectItems)
   }
 
   dispose(): void {

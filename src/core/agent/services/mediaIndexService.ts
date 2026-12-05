@@ -283,6 +283,7 @@ function createVideoSegmentTimelineItem(
 
   return {
     id: `rerank-${mediaItem.id}-${startFrame}`,
+    itemKind: 'media',
     mediaType: 'video',
     mediaItemId: mediaItem.id,
     trackId: '__rerank__',
@@ -295,7 +296,7 @@ function createVideoSegmentTimelineItem(
     },
     baseRenderConfig,
     runtime: {
-        isInitialized: true,
+      isInitialized: true,
     },
   }
 }
@@ -820,8 +821,8 @@ export async function searchMedia({
         const mapped = mediaItems.find(
           (item) =>
             result.asset_id &&
-              item.metadata?.indexing?.assetId === result.asset_id &&
-              item.metadata?.indexing?.manifestId === result.manifest_id,
+            item.metadata?.indexing?.assetId === result.asset_id &&
+            item.metadata?.indexing?.manifestId === result.manifest_id,
         )
         return mapped ? { ...result, localMediaId: mapped.id } : null
       })

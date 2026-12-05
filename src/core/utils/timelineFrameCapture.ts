@@ -12,11 +12,15 @@ import type {
 } from '@/core/timelineitem/runtime/TimelineClipRuntime'
 import { applyAnimationToConfig } from '@/core/utils/animationInterpolation'
 import { WebGLExportRenderer } from '@/core/utils/WebGLExportRenderer'
+import type { CustomEffectTimelineItemData } from '@/core/custom-effects/types'
+import { cloneCustomEffectTimelineItem } from '@/core/custom-effects/timelineItem'
 
 export interface TimelineFrameCaptureOptions {
   videoWidth: number
   videoHeight: number
   timelineItems: UnifiedTimelineItemData<MediaType>[]
+  customEffectItems?: CustomEffectTimelineItemData[]
+  projectId?: string
   tracks: { id: string; isVisible: boolean; isMuted: boolean }[]
   getMediaItem: (id: string) => UnifiedMediaItemData | undefined
   signal?: AbortSignal
@@ -39,6 +43,7 @@ export class TimelineFrameCaptureSession {
   private canvas: HTMLCanvasElement | null = null
   private webglRenderer: WebGLExportRenderer | null = null
   private clonedTimelineItems: UnifiedTimelineItemData<MediaType>[] = []
+  private customEffectItems: CustomEffectTimelineItemData[] = []
   /** 当前截帧会话独占的 runtime，连续截帧期间复用这些缓存。 */
   private readonly clipRuntimes = new Map<string, TimelineClipRuntime>()
   private frameRate: number
@@ -70,6 +75,7 @@ export class TimelineFrameCaptureSession {
       const original = config.getMediaItem(item.mediaItemId)
       if (original) snapshotMedia(item.mediaItemId, original)
     }
+    this.customEffectItems = (config.customEffectItems ?? []).map(cloneCustomEffectTimelineItem)
     this.config = {
       ...config,
       timelineItems: items,
@@ -284,7 +290,12 @@ export class TimelineFrameCaptureSession {
       throw new Error('离屏渲染器未初始化')
     }
 
-    this.webglRenderer.render(this.clonedTimelineItems, frameIn30fps, visualFrames)
+    await this.webglRenderer.render(
+      this.clonedTimelineItems,
+      frameIn30fps,
+      visualFrames,
+      this.customEffectItems,
+    )
   }
 }
 

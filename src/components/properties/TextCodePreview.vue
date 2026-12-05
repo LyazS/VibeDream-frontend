@@ -34,7 +34,9 @@
 import { computed, watch } from 'vue'
 import { NButton } from 'naive-ui'
 import hljs from 'highlight.js/lib/core'
+import glslLanguage from 'highlight.js/lib/languages/glsl'
 import jsonLanguage from 'highlight.js/lib/languages/json'
+import luaLanguage from 'highlight.js/lib/languages/lua'
 import markdownLanguage from 'highlight.js/lib/languages/markdown'
 import { useAppI18n } from '@/core/composables/useI18n'
 import { useUnifiedStore } from '@/core/unifiedStore'
@@ -45,6 +47,8 @@ import 'highlight.js/styles/github-dark.css'
 
 hljs.registerLanguage('json', jsonLanguage)
 hljs.registerLanguage('markdown', markdownLanguage)
+hljs.registerLanguage('lua', luaLanguage)
+hljs.registerLanguage('glsl', glslLanguage)
 
 interface Props {
   asset: TextLibraryAssetData

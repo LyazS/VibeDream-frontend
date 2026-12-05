@@ -19,6 +19,7 @@ import type { UnifiedTrackModule } from './UnifiedTrackModule'
 import type { UnifiedSelectionModule } from './UnifiedSelectionModule'
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
 import type { MediaType } from '@/core/mediaitem/types'
+import type { CustomEffectTimelineItemData } from '@/core/custom-effects/types'
 import type { WrappedAudioBuffer } from 'mediabunny'
 import { applyAnimationToConfig } from '@/core/utils/animationInterpolation'
 import { TimelineItemQueries } from '@/core/timelineitem/queries'
@@ -75,6 +76,12 @@ export function createUnifiedMediaBunnyModule(
   let mPlaybackListenersCleanup: (() => void) | null = null
   const mExpectFrameTimeMs: number = 1000 / RENDERER_FPS
   let mUpdatingClip: boolean = false
+  let mCanvasRenderInFlight = false
+  let mPendingCanvasRender: {
+    timelineItems: UnifiedTimelineItemData<MediaType>[]
+    customEffectItems: CustomEffectTimelineItemData[]
+    frame: number
+  } | null = null
 
   // ✨ 双缓冲管理器
   let mBufferManager: TimelineItemsBufferManager | null = null
@@ -123,6 +130,13 @@ export function createUnifiedMediaBunnyModule(
         trackIndexMap: () => trackModule.trackIndexMap.value,
         getSelectedTimelineItemId: () => selectionModule.selectedClipTimelineItemId.value,
       })
+      timelineModule.setCustomEffectItemRemovedHandler?.((itemId) => {
+        mWebGLRenderer?.disposeCustomEffectItem(itemId)
+      })
+      watch(
+        () => configModule.projectId?.value,
+        () => mWebGLRenderer?.resetCustomEffects(),
+      )
       console.log('✅ Canvas 元素已设置', {
         width: mCanvas.width,
         height: mCanvas.height,
@@ -229,7 +243,7 @@ export function createUnifiedMediaBunnyModule(
       if (isPlaying) playback.onFrame(currentTimeN)
 
       // 渲染到 Canvas，视觉缓存由各时间轴片段 runtime 持有。
-      renderToCanvasWrapper(timelineModule.timelineItems.value, currentTimeN)
+      requestCanvasRender(currentTimeN)
 
       renderRunCntN++
     }, mExpectFrameTimeMs)
@@ -391,7 +405,10 @@ export function createUnifiedMediaBunnyModule(
         void mBufferManager
           .updateBackBuffer(timelineItems, currentTimeN)
           .then(({ bufferedItems }) => {
-            mWebGLRenderer?.prepareRenderChains(bufferedItems)
+            mWebGLRenderer?.prepareRenderChains(
+              bufferedItems,
+              timelineModule.customEffectItems?.value ?? [],
+            )
           })
       }
 
@@ -433,14 +450,40 @@ export function createUnifiedMediaBunnyModule(
     }
   }
 
-  /** 将本次渲染需要的视觉帧快照传给 WebGL。 */
+  /** 将本次渲染需要的视觉帧快照传给 WebGL。渲染串行执行，过期帧直接丢弃。 */
   function renderToCanvasWrapper(
     timelineItems: UnifiedTimelineItemData<MediaType>[],
+    customEffectItems: CustomEffectTimelineItemData[],
     currentTimeN: number,
-  ): void {
-    if (!mCanvas || !mWebGLRenderer) return
+  ): Promise<void> {
+    if (!mCanvas || !mWebGLRenderer) return Promise.resolve()
     const visualFrames = collectPreviewFrames(timelineItems, currentTimeN)
-    mWebGLRenderer.render(timelineItems, currentTimeN, visualFrames)
+    return mWebGLRenderer.render(timelineItems, currentTimeN, visualFrames, customEffectItems)
+  }
+
+  function requestCanvasRender(currentTimeN: number): void {
+    if (!mCanvas || !mWebGLRenderer) return
+    mPendingCanvasRender = {
+      timelineItems: timelineModule.timelineItems.value,
+      customEffectItems: timelineModule.customEffectItems.value,
+      frame: currentTimeN,
+    }
+    if (!mCanvasRenderInFlight) void drainCanvasRender()
+  }
+
+  async function drainCanvasRender(): Promise<void> {
+    mCanvasRenderInFlight = true
+    try {
+      while (mPendingCanvasRender) {
+        const task = mPendingCanvasRender
+        mPendingCanvasRender = null
+        await renderToCanvasWrapper(task.timelineItems, task.customEffectItems, task.frame)
+      }
+    } catch (error) {
+      console.error('❌ 预览 WebGL 渲染失败:', error)
+    } finally {
+      mCanvasRenderInFlight = false
+    }
   }
 
   // ==================== 音频系统 ====================
@@ -631,6 +674,8 @@ export function createUnifiedMediaBunnyModule(
       videoWidth: configModule.videoResolution.value.width,
       videoHeight: configModule.videoResolution.value.height,
       timelineItems: timelineModule.timelineItems.value,
+      customEffectItems: timelineModule.customEffectItems.value,
+      projectId: configModule.projectId.value,
       signal: options.signal,
       timeoutMs: options.timeoutMs,
       prepareMedia: options.prepareMedia,

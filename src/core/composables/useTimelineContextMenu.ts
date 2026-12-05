@@ -103,6 +103,11 @@ export function useTimelineContextMenu(
         icon: getTrackTypeIcon('audio'),
         onClick: () => addNewTrack('audio'),
       },
+      {
+        label: t('timeline.contextMenu.emptyArea.addEffectTrack'),
+        icon: getTrackTypeIcon('effect'),
+        onClick: () => addNewTrack('effect'),
+      },
     ]
   }
 
@@ -114,12 +119,28 @@ export function useTimelineContextMenu(
     if (!clipId) return []
 
     const timelineItem = unifiedStore.getTimelineItem(clipId)
-    if (!timelineItem) return []
+    const customEffectItem = unifiedStore.getCustomEffectItem(clipId)
+    if (!timelineItem && !customEffectItem) return []
+
+    if (customEffectItem) {
+      return [
+        {
+          label: t('timeline.contextMenu.clip.duplicateClip'),
+          icon: IconComponents.COPY,
+          onClick: () => duplicateClip(),
+        },
+        {
+          label: t('timeline.contextMenu.clip.deleteClip'),
+          icon: IconComponents.DELETE,
+          onClick: () => removeClip(),
+        },
+      ]
+    }
 
     const menuItems: MenuItem[] = []
 
     // 定位不依赖片段是否就绪；只要它有真实源媒体即可反查所属文件夹。
-    if (canRevealTimelineSource(timelineItem)) {
+    if (timelineItem && canRevealTimelineSource(timelineItem)) {
       menuItems.push({
         label: t('timeline.contextMenu.clip.revealInLibrary'),
         icon: IconComponents.FOLDER_OPEN,
@@ -130,7 +151,7 @@ export function useTimelineContextMenu(
 
     // 只有 ready 状态的 timelineItem 才有各种右键选项
     // 非 ready 状态（loading 或 error）只有删除选项
-    if (timelineItem.timelineStatus === 'ready') {
+    if (timelineItem && timelineItem.timelineStatus === 'ready') {
       // 智能分镜头 - 仅视频类型支持
       if (timelineItem.mediaType === 'video') {
         menuItems.push({
@@ -228,26 +249,25 @@ export function useTimelineContextMenu(
     const track = tracks.value.find((t) => t.id === trackId)
     if (!track) return []
 
-    const hasClips = getClipsForTrack(trackId).length > 0
+    const hasClips =
+      getClipsForTrack(trackId).length > 0 ||
+      unifiedStore.getCustomEffectItemsByTrack(trackId).length > 0
     const canDelete = tracks.value.length > 1
 
     const menuItems: MenuItem[] = []
 
-    // 通用菜单项
-    menuItems.push(
-      {
-        label: hasClips
-          ? t('timeline.contextMenu.track.autoArrangeClips')
-          : t('timeline.contextMenu.track.autoArrangeClipsEmpty'),
-        icon: IconComponents.LAYOUT,
-        onClick: hasClips ? () => autoArrangeTrack(trackId) : () => {},
-      },
-      {
-        label: t('timeline.contextMenu.track.renameTrack'),
-        icon: IconComponents.EDIT,
-        onClick: () => renameTrack(),
-      },
-    )
+    menuItems.push({
+      label: hasClips
+        ? t('timeline.contextMenu.track.autoArrangeClips')
+        : t('timeline.contextMenu.track.autoArrangeClipsEmpty'),
+      icon: IconComponents.LAYOUT,
+      onClick: hasClips ? () => autoArrangeTrack(trackId) : () => {},
+    })
+    menuItems.push({
+      label: t('timeline.contextMenu.track.renameTrack'),
+      icon: IconComponents.EDIT,
+      onClick: () => renameTrack(),
+    })
 
     // 可见性控制 - 音频轨道不显示
     if (track.type !== 'audio') {
@@ -260,14 +280,16 @@ export function useTimelineContextMenu(
       })
     }
 
-    // 静音控制
-    menuItems.push({
-      label: track.isMuted
-        ? t('timeline.contextMenu.track.unmuteTrack')
-        : t('timeline.contextMenu.track.muteTrack'),
-      icon: getMuteIcon(track.isMuted),
-      onClick: () => toggleMute(trackId),
-    })
+    // 静音控制 - 效果轨道没有音频
+    if (track.type !== 'effect') {
+      menuItems.push({
+        label: track.isMuted
+          ? t('timeline.contextMenu.track.unmuteTrack')
+          : t('timeline.contextMenu.track.muteTrack'),
+        icon: getMuteIcon(track.isMuted),
+        onClick: () => toggleMute(trackId),
+      })
+    }
 
     // 添加新轨道子菜单
     menuItems.push({ type: 'separator' } as MenuItem, {
@@ -283,6 +305,11 @@ export function useTimelineContextMenu(
           label: t('timeline.contextMenu.track.addAudioTrack'),
           icon: getTrackTypeIcon('audio'),
           onClick: () => addNewTrack('audio', trackId),
+        },
+        {
+          label: t('timeline.contextMenu.track.addEffectTrack'),
+          icon: getTrackTypeIcon('effect'),
+          onClick: () => addNewTrack('effect', trackId),
         },
       ],
     })
@@ -389,15 +416,24 @@ export function useTimelineContextMenu(
    * 复制片段
    */
   async function duplicateClip() {
-    if (contextMenuTarget.value.clipId) {
-      try {
-        await unifiedStore.duplicateTimelineItemWithHistory(contextMenuTarget.value.clipId)
-        console.log('✅ 时间轴项目复制成功')
-      } catch (error) {
-        console.error('❌ 复制时间轴项目时出错:', error)
+    const clipId = contextMenuTarget.value.clipId
+    if (!clipId) return
+
+    try {
+      if (unifiedStore.getCustomEffectItem(clipId)) {
+        await unifiedStore.duplicateCustomEffectItem(clipId)
+      } else {
+        await unifiedStore.duplicateTimelineItemWithHistory(clipId)
       }
-      showContextMenu.value = false
+      console.log('✅ 时间轴项目复制成功')
+    } catch (error) {
+      console.error('❌ 复制时间轴项目时出错:', error)
+      const message = error instanceof Error ? error.message : String(error)
+      unifiedStore.messageError(
+        t('timeline.contextMenu.clip.duplicateClipFailed', { error: message }),
+      )
     }
+    showContextMenu.value = false
   }
 
   async function clearClipMarkers() {

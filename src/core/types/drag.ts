@@ -4,6 +4,7 @@
  */
 
 import type { AssetKind } from '@/core/asset/types'
+import type { DirectoryType } from '@/core/directory/types'
 import type { MediaTypeOrUnknown } from '@/core/mediaitem/types'
 
 // ==================== 拖拽源类型 ====================
@@ -90,6 +91,7 @@ export interface FolderDragData extends BaseDragData {
   sourceType: DragSourceType.FOLDER
   folderId: string
   folderName: string
+  folderType: DirectoryType
   sourceFolderId?: string // 父文件夹ID
 }
 
@@ -99,6 +101,8 @@ export interface FolderDragData extends BaseDragData {
 export interface TimelineItemDragData extends BaseDragData {
   sourceType: DragSourceType.TIMELINE_ITEM
   timelineItemId: string
+  /** 媒体项或自定义效果项。 */
+  itemKind?: 'media' | 'custom-effect'
   trackId: string
   startTime: number
   selectedItems: string[]
@@ -143,9 +147,7 @@ export interface FolderOrTabDropTargetInfo {
 /**
  * 拖拽目标信息联合类型
  */
-export type DropTargetInfo =
-  | TimelineTrackDropTargetInfo
-  | FolderOrTabDropTargetInfo
+export type DropTargetInfo = TimelineTrackDropTargetInfo | FolderOrTabDropTargetInfo
 
 // ==================== 拖拽预览数据（保留现有定义） ====================
 

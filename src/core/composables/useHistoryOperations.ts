@@ -42,14 +42,24 @@ import {
   UpdateTimelineAnchorSourceCommand,
   UpdateMusicStructureOverlayCommand,
   UpdateTimelineMarkersCommand,
+  AddCustomEffectTimelineItemCommand,
+  RemoveCustomEffectTimelineItemCommand,
+  MoveCustomEffectTimelineItemCommand,
+  SplitCustomEffectTimelineItemCommand,
+  SetCustomEffectParamsCommand,
+  areCustomEffectParamsEqual,
+  getCustomEffectRange,
 } from '@/core/modules/commands/timelineCommands'
 import { ApplyChangePlanCommand } from '@/core/modules/commands/ApplyChangePlanCommand'
-import { BatchAutoArrangeTrackCommand } from '@/core/modules/commands/batchCommands'
+import {
+  BatchAutoArrangeCustomEffectTrackCommand,
+  BatchAutoArrangeTrackCommand,
+} from '@/core/modules/commands/batchCommands'
 import { MoveTrackCommand } from '@/core/modules/commands/MoveTrackCommand'
 import { TimelineItemQueries } from '@/core/timelineitem/queries'
 import { duplicateTimelineItem } from '@/core/timelineitem/runtime/factory'
 import { ClearAllKeyframesCommand } from '@/core/modules/commands/keyframeCommands'
-import type { TimelineSelectionId } from '@/core/types/timelineSelection'
+import { buildClipSelectionId, type TimelineSelectionId } from '@/core/types/timelineSelection'
 import type { ChangePlan } from '@/core/property-system'
 import type { AnimationChannelKey } from '@/core/timelineitem/model/render'
 import type { TrimTimelineItemSide } from '@/core/modules/commands/timelineCommands'
@@ -60,7 +70,11 @@ import {
   timelineFrameToSourceFrame,
 } from '@/core/utils/timelineMarkerUtils'
 import { historyLabels } from '@/core/modules/historyLabel'
-
+import {
+  cloneCustomEffectTimelineItem,
+  createCustomEffectSplitRight,
+} from '@/core/custom-effects/timelineItem'
+import type { CustomEffectTimelineItemData } from '@/core/custom-effects/types'
 interface PlaybackRateUpdate {
   playbackRate: number
 }
@@ -184,6 +198,158 @@ export function useHistoryOperations(
       ensureTimelineItemResolved,
     )
     await unifiedHistoryModule.executeCommand(command)
+  }
+
+  async function addCustomEffectItemWithHistory(item: CustomEffectTimelineItemData): Promise<void> {
+    await unifiedHistoryModule.executeCommand(
+      new AddCustomEffectTimelineItemCommand(item, unifiedTimelineModule),
+    )
+  }
+
+  async function removeCustomEffectItemWithHistory(itemId: string): Promise<void> {
+    const item = unifiedTimelineModule.getCustomEffectItem(itemId)
+    if (!item) return
+
+    await unifiedHistoryModule.executeCommand(
+      new RemoveCustomEffectTimelineItemCommand(
+        cloneCustomEffectTimelineItem(item),
+        unifiedTimelineModule,
+      ),
+    )
+  }
+
+  async function moveCustomEffectItemWithHistory(
+    itemId: string,
+    newPositionFrames: number,
+    newTrackId?: string,
+  ): Promise<void> {
+    const item = unifiedTimelineModule.getCustomEffectItem(itemId)
+    if (!item) return
+
+    const oldRange = getCustomEffectRange(item)
+    const duration = oldRange.timelineEndTime - oldRange.timelineStartTime
+    const newStart = Math.max(0, Math.round(newPositionFrames))
+    const newRange = {
+      ...oldRange,
+      timelineStartTime: newStart,
+      timelineEndTime: newStart + duration,
+      clipStartTime: 0,
+      clipEndTime: duration,
+    }
+    const finalTrackId = newTrackId ?? item.trackId
+    if (finalTrackId !== item.trackId) {
+      const targetTrack = unifiedTrackModule.getTrack(finalTrackId)
+      if (!targetTrack) {
+        throw new Error(`目标轨道不存在: ${finalTrackId}`)
+      }
+      if (targetTrack.type !== 'effect') {
+        throw new Error('自定义效果只能移动到 effect 轨道')
+      }
+    }
+    if (newStart === oldRange.timelineStartTime && finalTrackId === item.trackId) return
+
+    await unifiedHistoryModule.executeCommand(
+      new MoveCustomEffectTimelineItemCommand(
+        itemId,
+        oldRange,
+        newRange,
+        item.trackId,
+        finalTrackId,
+        unifiedTimelineModule,
+      ),
+    )
+  }
+
+  async function trimCustomEffectItemWithHistory(
+    itemId: string,
+    side: 'left' | 'right',
+    timelineFrame: number,
+  ): Promise<void> {
+    const item = unifiedTimelineModule.getCustomEffectItem(itemId)
+    if (!item) return
+
+    const oldRange = getCustomEffectRange(item)
+    const frame = Math.max(0, Math.round(timelineFrame))
+    const newStart =
+      side === 'left' ? Math.min(frame, oldRange.timelineEndTime - 1) : oldRange.timelineStartTime
+    const newEnd =
+      side === 'right' ? Math.max(frame, oldRange.timelineStartTime + 1) : oldRange.timelineEndTime
+    const newRange = {
+      ...oldRange,
+      timelineStartTime: newStart,
+      timelineEndTime: newEnd,
+      clipStartTime: 0,
+      clipEndTime: newEnd - newStart,
+    }
+    if (
+      newRange.timelineStartTime === oldRange.timelineStartTime &&
+      newRange.timelineEndTime === oldRange.timelineEndTime
+    ) {
+      return
+    }
+
+    await unifiedHistoryModule.executeCommand(
+      new MoveCustomEffectTimelineItemCommand(
+        itemId,
+        oldRange,
+        newRange,
+        item.trackId,
+        item.trackId,
+        unifiedTimelineModule,
+      ),
+    )
+  }
+
+  async function splitCustomEffectItemWithHistory(
+    itemId: string,
+    splitFrame: number,
+  ): Promise<boolean> {
+    const item = unifiedTimelineModule.getCustomEffectItem(itemId)
+    if (!item) return false
+
+    const frame = Math.round(splitFrame)
+    if (frame <= item.timeRange.timelineStartTime || frame >= item.timeRange.timelineEndTime) {
+      return false
+    }
+
+    const leftBefore = cloneCustomEffectTimelineItem(item)
+    const leftAfter = {
+      ...item.timeRange,
+      timelineEndTime: frame,
+      clipStartTime: 0,
+      clipEndTime: frame - item.timeRange.timelineStartTime,
+    }
+
+    // The split helper generates a fresh ID and resets the right-hand runtime.
+    const rightItem = createCustomEffectSplitRight(item, frame)
+    await unifiedHistoryModule.executeCommand(
+      new SplitCustomEffectTimelineItemCommand(
+        itemId,
+        leftBefore,
+        leftAfter,
+        rightItem,
+        unifiedTimelineModule,
+      ),
+    )
+    unifiedSelectionModule.selectTimelineSelections([buildClipSelectionId(rightItem.id)], 'replace')
+    return true
+  }
+
+  async function setCustomEffectParamsWithHistory(
+    itemId: string,
+    nextParams: Record<string, unknown>,
+    beforeParams?: Record<string, unknown>,
+  ): Promise<void> {
+    const item = unifiedTimelineModule.getCustomEffectItem(itemId)
+    if (!item) return
+
+    const before = { ...(beforeParams ?? item.effectParams ?? {}) }
+    const after = { ...nextParams }
+    if (areCustomEffectParamsEqual(before, after)) return
+
+    await unifiedHistoryModule.executeCommand(
+      new SetCustomEffectParamsCommand(itemId, before, after, unifiedTimelineModule),
+    )
   }
 
   /**
@@ -639,6 +805,20 @@ export function useHistoryOperations(
    * @param trackId 要排列的轨道ID
    */
   async function autoArrangeTrackWithHistory(trackId: string) {
+    const track = unifiedTrackModule.getTrack(trackId)
+    if (!track) return
+
+    if (track.type === 'effect') {
+      const command = new BatchAutoArrangeCustomEffectTrackCommand(
+        trackId,
+        unifiedTimelineModule.customEffectItems.value.filter((item) => item.trackId === trackId),
+        unifiedTimelineModule,
+        unifiedTrackModule,
+      )
+      await unifiedHistoryModule.executeCommand(command)
+      return
+    }
+
     const command = new BatchAutoArrangeTrackCommand(
       trackId,
       unifiedTimelineModule.timelineItems.value.filter((item) => item.trackId === trackId),
@@ -843,6 +1023,12 @@ export function useHistoryOperations(
     moveLibraryItemsWithHistory,
     addTimelineItemWithHistory,
     removeTimelineItemWithHistory,
+    addCustomEffectItemWithHistory,
+    removeCustomEffectItemWithHistory,
+    moveCustomEffectItemWithHistory,
+    trimCustomEffectItemWithHistory,
+    splitCustomEffectItemWithHistory,
+    setCustomEffectParamsWithHistory,
     moveTimelineItemWithHistory,
     updatePlaybackRateWithHistory,
     splitTimelineItemAtTimeWithHistory,

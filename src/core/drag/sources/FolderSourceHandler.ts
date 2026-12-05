@@ -36,6 +36,7 @@ export class FolderSourceHandler implements DragSourceHandler {
       timestamp: Date.now(),
       folderId: folderParams.folderId,
       folderName: folder.name,
+      folderType: folder.type,
       sourceFolderId: folder.parentId || undefined,
     }
 

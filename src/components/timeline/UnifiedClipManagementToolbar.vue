@@ -23,8 +23,8 @@
       </HoverButton>
     </div>
 
-    <div v-if="timelineItems.length > 0" class="toolbar-section">
-      <template v-if="unifiedStore.selectedClipTimelineItemId">
+    <div v-if="hasTimelineContent" class="toolbar-section">
+      <template v-if="unifiedStore.selectedClipTimelineItemId && !isEffectSelection">
         <HoverButton
           :disabled="!canToggleMarker"
           @click="toggleSelectedClipMarker"
@@ -146,6 +146,16 @@ const { isAnalyzingMusicStructure, analyzeMusicStructure } = useMusicStructureAn
 
 const timelineItems = computed(() => unifiedStore.timelineItems)
 
+const customEffectItems = computed(() => unifiedStore.customEffectItems)
+const hasTimelineContent = computed(
+  () => timelineItems.value.length > 0 || customEffectItems.value.length > 0,
+)
+const selectedEffectItem = computed(() => {
+  const selectedId = unifiedStore.selectedClipTimelineItemId
+  return selectedId ? unifiedStore.getCustomEffectItem(selectedId) : undefined
+})
+const isEffectSelection = computed(() => Boolean(selectedEffectItem.value))
+
 // 缩放级别相关
 const zoomLevel = computed(() => unifiedStore.zoomLevel)
 const minZoomLevel = computed(() => unifiedStore.minZoomLevel)
@@ -218,12 +228,17 @@ function toggleEdgeEditMode() {
 
 // 计算重叠时间轴项目数量（只计算同轨道内的重叠）
 const overlappingCount = computed(() => {
-  // 使用统一的重叠检测工具
-  return countOverlappingItems(unifiedStore.timelineItems)
+  // 效果项和媒体项共享轨道/时间范围语义，统一参与重叠统计。
+  const allItems = [
+    ...unifiedStore.timelineItems,
+    ...unifiedStore.customEffectItems,
+  ] as unknown as typeof unifiedStore.timelineItems
+  return countOverlappingItems(allItems)
 })
 
 // 检查选中的项目是否支持裁剪（视频和音频支持，图片不支持）
 const selectedItemSupportsSplit = computed(() => {
+  if (selectedEffectItem.value) return true
   if (!unifiedStore.selectedClipTimelineItemId) return false
   const item = unifiedStore.getTimelineItem(unifiedStore.selectedClipTimelineItemId)
   if (!item) return false
@@ -406,6 +421,7 @@ async function toggleSelectedClipMarker() {
 
 // 检查选中的项目是否处于ready状态
 const isSelectedItemReady = computed(() => {
+  if (selectedEffectItem.value) return selectedEffectItem.value.timelineStatus === 'ready'
   if (!unifiedStore.selectedClipTimelineItemId) return false
   const item = unifiedStore.getTimelineItem(unifiedStore.selectedClipTimelineItemId)
   if (!item) return false
@@ -419,6 +435,15 @@ const isSelectedItemReady = computed(() => {
 
 // 裁剪按钮是否禁用
 const isSplitButtonDisabled = computed(() => {
+  if (selectedEffectItem.value) {
+    const frame = unifiedStore.currentFrame
+    const { timelineStartTime, timelineEndTime } = selectedEffectItem.value.timeRange
+    return (
+      selectedEffectItem.value.timelineStatus !== 'ready' ||
+      frame <= timelineStartTime ||
+      frame >= timelineEndTime
+    )
+  }
   return !selectedItemSupportsSplit.value || !isSelectedItemReady.value
 })
 
@@ -427,32 +452,38 @@ const deletableSelectionId = computed(() => unifiedStore.selectedClipTimelineIte
 const deleteButtonTooltip = computed(() => t('toolbar.clip.deleteTooltip'))
 
 async function splitSelectedClip() {
-  if (unifiedStore.selectedClipTimelineItemId) {
-    const item = unifiedStore.getTimelineItem(unifiedStore.selectedClipTimelineItemId)
-    const mediaItem = item ? unifiedStore.getMediaItem(item.mediaItemId) : null
-    console.log(
-      `🔪 开始裁剪时间轴项目: ${mediaItem?.name || '未知'} (ID: ${unifiedStore.selectedClipTimelineItemId})`,
-    )
-    console.log(
-      `📍 裁剪时间位置: ${unifiedStore.currentFrame}帧 (${unifiedStore.formattedCurrentTime})`,
-    )
+  const selectedId = unifiedStore.selectedClipTimelineItemId
+  if (!selectedId) return
 
-    // 使用带历史记录的分割方法（传入帧数数组）
-    await unifiedStore.splitTimelineItemAtTimeWithHistory(unifiedStore.selectedClipTimelineItemId, [
-      unifiedStore.currentFrame,
-    ])
-    console.log('✅ 时间轴项目分割成功')
+  if (selectedEffectItem.value) {
+    await unifiedStore.splitCustomEffectItem(selectedId, unifiedStore.currentFrame)
+    return
   }
+
+  const item = unifiedStore.getTimelineItem(selectedId)
+  const mediaItem = item ? unifiedStore.getMediaItem(item.mediaItemId) : null
+  console.log(`🔪 开始裁剪时间轴项目: ${mediaItem?.name || '未知'} (ID: ${selectedId})`)
+  console.log(
+    `📍 裁剪时间位置: ${unifiedStore.currentFrame}帧 (${unifiedStore.formattedCurrentTime})`,
+  )
+
+  // 使用带历史记录的分割方法（传入帧数数组）
+  await unifiedStore.splitTimelineItemAtTimeWithHistory(selectedId, [unifiedStore.currentFrame])
+  console.log('✅ 时间轴项目分割成功')
 }
 
 async function deleteSelectedSelection() {
-  if (!unifiedStore.selectedClipTimelineItemId) return
+  const selectedId = unifiedStore.selectedClipTimelineItemId
+  if (!selectedId) return
 
-  const item = unifiedStore.getTimelineItem(unifiedStore.selectedClipTimelineItemId)
+  if (selectedEffectItem.value) {
+    await unifiedStore.removeCustomEffectItem(selectedId)
+    return
+  }
+
+  const item = unifiedStore.getTimelineItem(selectedId)
   const mediaItem = item ? unifiedStore.getMediaItem(item.mediaItemId) : null
-  console.log(
-    `🗑️ 删除时间轴项目: ${mediaItem?.name || '未知'} (ID: ${unifiedStore.selectedClipTimelineItemId})`,
-  )
+  console.log(`🗑️ 删除时间轴项目: ${mediaItem?.name || '未知'} (ID: ${selectedId})`)
 
   if (item?.timelinePlaceholder) {
     const command = new DeleteTimelinePlaceholderCommand(item, {
@@ -464,7 +495,7 @@ async function deleteSelectedSelection() {
     batch.addCommand(command)
     await unifiedStore.executeBatchCommand(batch.build())
   } else {
-    await unifiedStore.removeTimelineItemWithHistory(unifiedStore.selectedClipTimelineItemId)
+    await unifiedStore.removeTimelineItemWithHistory(selectedId)
   }
   console.log('✅ 时间轴项目删除成功')
 }

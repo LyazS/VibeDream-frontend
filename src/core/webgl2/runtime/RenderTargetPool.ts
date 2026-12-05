@@ -70,7 +70,11 @@ export class RenderTargetPool {
    * - `swapMainTarget()` 后，最新结果会被提升到 `read`，并同步 copy 回 `write`
    */
   ensureMainTarget(width: number, height: number): MainRenderTarget {
-    if (this._mainTarget && this._mainTarget.read.width === width && this._mainTarget.read.height === height) {
+    if (
+      this._mainTarget &&
+      this._mainTarget.read.width === width &&
+      this._mainTarget.read.height === height
+    ) {
       return this._mainTarget
     }
 
@@ -95,6 +99,11 @@ export class RenderTargetPool {
     const currentRead = this.mainTarget.read
     this.mainTarget.read = this.mainTarget.write
     this.mainTarget.write = currentRead
+    this.copyRenderTarget(this.mainTarget.read, this.mainTarget.write)
+  }
+
+  /** 效果执行失败时把当前 read 重新复制到 write，保证输入主屏透传。 */
+  copyMainReadToWrite(): void {
     this.copyRenderTarget(this.mainTarget.read, this.mainTarget.write)
   }
 

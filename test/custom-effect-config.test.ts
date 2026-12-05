@@ -1,0 +1,197 @@
+import { describe, expect, it } from 'vitest'
+import {
+  coerceCustomEffectParamValue,
+  getCustomEffectParamDefaults,
+  parseCustomEffectConfig,
+  validateCustomEffectConfig,
+} from '@/core/custom-effects/config'
+import {
+  DEFAULT_CUSTOM_EFFECT_CONFIG,
+  createDefaultCustomEffectFiles,
+} from '@/core/custom-effects/templates'
+import { validatePackageHostIo } from '@/core/custom-effects/packageValidation'
+import { computeCustomEffectProgress } from '@/core/custom-effects/progress'
+import type { CustomEffectPackage } from '@/core/custom-effects/types'
+
+describe('custom effect config', () => {
+  it('accepts the version 1 config with a lua entry', () => {
+    expect(validateCustomEffectConfig({ schemaVersion: 1, entry: 'main.lua' })).toEqual({
+      schemaVersion: 1,
+      entry: 'main.lua',
+    })
+  })
+
+  it('normalizes windows separators in entry paths', () => {
+    expect(parseCustomEffectConfig('{"schemaVersion":1,"entry":"src\\\\main.lua"}')).toEqual({
+      schemaVersion: 1,
+      entry: 'src/main.lua',
+    })
+  })
+
+  it('rejects absolute and escaping entry paths', () => {
+    expect(() => validateCustomEffectConfig({ schemaVersion: 1, entry: '/main.lua' })).toThrow()
+    expect(() => validateCustomEffectConfig({ schemaVersion: 1, entry: '../main.lua' })).toThrow()
+  })
+
+  it('rejects unsupported schema versions and missing entry', () => {
+    expect(() => validateCustomEffectConfig({ schemaVersion: 2, entry: 'main.lua' })).toThrow()
+    expect(() => validateCustomEffectConfig({ schemaVersion: 1 })).toThrow()
+  })
+
+  it('accepts typed parameter definitions and normalizes angle units', () => {
+    const config = validateCustomEffectConfig({
+      schemaVersion: 1,
+      entry: 'main.lua',
+      params: {
+        intensity: {
+          type: 'number',
+          default: 1.25,
+          min: 0,
+          max: 2,
+          step: 0.05,
+          precision: 2,
+          label: '强度',
+        },
+        angle: { type: 'angle', default: 45 },
+        enabled: { type: 'boolean', default: true },
+        mode: {
+          type: 'enum',
+          default: 'a',
+          options: [{ value: 'a', label: 'A' }, 'b'],
+        },
+        label: { type: 'text', default: 'neon' },
+      },
+    })
+
+    expect(config.params).toEqual({
+      intensity: {
+        type: 'number',
+        default: 1.25,
+        min: 0,
+        max: 2,
+        step: 0.05,
+        precision: 2,
+        label: '强度',
+      },
+      angle: { type: 'angle', default: 45, unit: '°' },
+      enabled: { type: 'boolean', default: true },
+      mode: {
+        type: 'enum',
+        default: 'a',
+        options: [{ value: 'a', label: 'A' }, { value: 'b' }],
+      },
+      label: { type: 'text', default: 'neon' },
+    })
+    expect(getCustomEffectParamDefaults(config.params)).toEqual({
+      intensity: 1.25,
+      angle: 45,
+      enabled: true,
+      mode: 'a',
+      label: 'neon',
+    })
+  })
+
+  it('clamps editable values to the declared schema range', () => {
+    const definition = {
+      type: 'angle' as const,
+      default: 0,
+      min: -180,
+      max: 180,
+      precision: 0,
+    }
+    expect(coerceCustomEffectParamValue(definition, 270)).toBe(180)
+    expect(coerceCustomEffectParamValue(definition, -270)).toBe(-180)
+    expect(coerceCustomEffectParamValue(definition, Number.NaN)).toBeUndefined()
+  })
+
+  it('rejects primitive parameter values instead of treating them as defaults', () => {
+    expect(() =>
+      validateCustomEffectConfig({
+        schemaVersion: 1,
+        entry: 'main.lua',
+        params: { intensity: 1 },
+      }),
+    ).toThrow(/参数定义对象/)
+  })
+
+  it('rejects invalid parameter definitions', () => {
+    const validate = (params: unknown) =>
+      validateCustomEffectConfig({ schemaVersion: 1, entry: 'main.lua', params })
+
+    expect(() => validate({ opacity: { type: 'number', default: Number.NaN } })).toThrow(/有限数字/)
+    expect(() => validate({ enabled: { type: 'boolean', default: 1 } })).toThrow(/布尔值/)
+    expect(() => validate({ mode: { type: 'enum', default: 'c', options: ['a', 'b'] } })).toThrow(
+      /options/,
+    )
+    expect(() => validate({ opacity: { type: 'number', default: 1, min: 2, max: 1 } })).toThrow(
+      /min 不能大于 max/,
+    )
+    expect(() => validate({ opacity: { type: 'number', default: 1, step: 0 } })).toThrow(/step/)
+    expect(() => validate({ opacity: { type: 'number', default: 1, precision: 7 } })).toThrow(
+      /precision/,
+    )
+    expect(() => validate({ opacity: { type: 'number', default: 1, options: ['a'] } })).toThrow(
+      /options 仅适用于 enum/,
+    )
+  })
+
+  it('ships a default package that declares MAIN_INPUT and outputTarget', () => {
+    const files = createDefaultCustomEffectFiles()
+    expect(files['config.json']).toContain('"schemaVersion": 1')
+    const effectPackage: CustomEffectPackage = {
+      directoryId: 'dir_test',
+      config: DEFAULT_CUSTOM_EFFECT_CONFIG,
+      files,
+    }
+
+    expect(() => validatePackageHostIo(effectPackage)).not.toThrow()
+  })
+
+  it('rejects packages that do not use host main IO', () => {
+    const effectPackage: CustomEffectPackage = {
+      directoryId: 'dir_test',
+      config: DEFAULT_CUSTOM_EFFECT_CONFIG,
+      files: { ...createDefaultCustomEffectFiles(), 'main.lua': 'function setup() return {} end' },
+    }
+
+    expect(() => validatePackageHostIo(effectPackage)).toThrow(/MAIN_INPUT/)
+  })
+})
+
+describe('custom effect progress', () => {
+  const item = {
+    timeRange: {
+      timelineStartTime: 30,
+      timelineEndTime: 130,
+      clipStartTime: 0,
+      clipEndTime: 100,
+    },
+  }
+
+  it('maps the first valid frame to 0 and the last valid frame to 1', () => {
+    expect(computeCustomEffectProgress(item, 30)).toBe(0)
+    expect(computeCustomEffectProgress(item, 129)).toBe(1)
+  })
+
+  it('maps the middle of the item linearly', () => {
+    expect(computeCustomEffectProgress(item, 30 + 99 / 2)).toBeCloseTo(0.5, 6)
+  })
+
+  it('clamps frames outside the item and handles a one-frame item', () => {
+    expect(computeCustomEffectProgress(item, 0)).toBe(0)
+    expect(computeCustomEffectProgress(item, 500)).toBe(1)
+    expect(
+      computeCustomEffectProgress(
+        {
+          timeRange: {
+            timelineStartTime: 0,
+            timelineEndTime: 1,
+            clipStartTime: 0,
+            clipEndTime: 1,
+          },
+        },
+        0,
+      ),
+    ).toBe(1)
+  })
+})

@@ -13,11 +13,7 @@ export type {
 } from './TrackTypes'
 
 // ==================== 类型守卫函数导出 ====================
-export { isVideoTrack, isAudioTrack, createUnifiedTrackData } from './TrackTypes'
+export { isVideoTrack, isAudioTrack, isEffectTrack, createUnifiedTrackData } from './TrackTypes'
 
 // ==================== 工具函数导出 ====================
-export {
-  getDefaultTrackName,
-  getDefaultTrackHeight,
-  mapMediaTypeToTrackType,
-} from './TrackUtils'
+export { getDefaultTrackName, getDefaultTrackHeight, mapMediaTypeToTrackType } from './TrackUtils'

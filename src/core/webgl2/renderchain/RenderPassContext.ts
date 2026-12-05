@@ -16,6 +16,7 @@ export interface RenderPassContext {
   textures: TextureManager
   targets: RenderTargetPool
   frame: number
+  fps: number
   canvasWidth: number
   canvasHeight: number
   mainTarget: MainRenderTarget

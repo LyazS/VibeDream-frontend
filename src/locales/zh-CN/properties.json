@@ -140,6 +140,25 @@
       "placeholderTitle": "{tab} 功能暂未开放",
       "placeholderDescription": "{tab} 面板后续会接入，这里先保留占位。"
     },
+    "customEffect": {
+      "basicInfo": "效果信息",
+      "typeValue": "自定义效果",
+      "package": "效果包",
+      "track": "所在轨道",
+      "timeRange": "时间范围",
+      "duration": "持续时长",
+      "durationFrames": "{count} 帧",
+      "openDirectory": "打开效果目录",
+      "errorDetails": "错误详情",
+      "params": "效果参数",
+      "paramsEmpty": "当前效果没有可调参数。",
+      "paramsLoading": "正在读取参数定义...",
+      "status": {
+        "ready": "就绪",
+        "loading": "编译中",
+        "error": "错误"
+      }
+    },
     "mediaItem": {
       "basicInfo": "基本信息",
       "name": "名称",

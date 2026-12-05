@@ -429,6 +429,7 @@ export function createTemporaryVideoTimelineItem(
 
   return {
     id,
+    itemKind: 'media',
     mediaType: 'video',
     mediaItemId: mediaItem.id,
     trackId: '__media-indexing__',

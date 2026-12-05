@@ -136,13 +136,13 @@
                 <!-- 轨道类型图标和片段数量 -->
                 <div
                   class="track-type-info"
-                  :title="`${t('timeline.' + track.type + 'Track')}，${t('timeline.clips')} ${getClipsForTrack(track.id).length}`"
+                  :title="`${t('timeline.' + track.type + 'Track')}，${t('timeline.clips')} ${getClipCountForTrack(track.id)}`"
                 >
                   <div class="track-type-icon">
                     <component :is="getTrackTypeIcon(track.type)" size="14px" />
                   </div>
                   <div class="clip-count">
-                    {{ getClipsForTrack(track.id).length }}
+                    {{ getClipCountForTrack(track.id) }}
                   </div>
                 </div>
 
@@ -161,8 +161,9 @@
                     </template>
                   </HoverButton>
 
-                  <!-- 静音切换按钮 -->
+                  <!-- 静音切换按钮 - 效果轨道没有音频 -->
                   <HoverButton
+                    v-if="track.type !== 'effect'"
                     variant="small"
                     :class="!track.isMuted ? 'active' : ''"
                     :title="track.isMuted ? t('timeline.unmuteTrack') : t('timeline.muteTrack')"
@@ -194,6 +195,20 @@
                 v-for="item in getClipsForTrack(track.id)"
                 :key="item.id"
                 :is="renderTimelineItem(item, track)"
+              />
+
+              <CustomEffectClip
+                v-for="item in getEffectClipsForTrack(track.id)"
+                :key="item.id"
+                :item="item"
+                :track="track"
+                :timeline-width="unifiedStore.TimelineContentWidth"
+                :selected="unifiedStore.isTimelineSelectionSelected(buildClipSelectionId(item.id))"
+                :is-multi-selected="unifiedStore.isTimelineSelectionMultiSelectMode"
+                @contextmenu="handleEffectContextMenu"
+                @select="handleEffectSelect"
+                @trim="handleEffectTrim"
+                @update-snap-result="handleEffectSnapResult"
               />
             </div>
           </div>
@@ -286,6 +301,8 @@ import type { SnapResultState } from '@/core/composables/useTimelineSnap'
 
 import UnifiedPlayhead from '@/components/timeline/UnifiedPlayhead.vue'
 import UnifiedTimelineClip from '@/components/timeline/UnifiedTimelineClip.vue'
+import CustomEffectClip from '@/components/timeline/CustomEffectClip.vue'
+import type { CustomEffectTimelineItemData } from '@/core/custom-effects/types'
 import UnifiedSnapIndicator from '@/components/timeline/UnifiedSnapIndicator.vue'
 import HoverButton from '@/components/base/HoverButton.vue'
 import {
@@ -358,7 +375,7 @@ const {
 } = useTimelineTimeScale(scaleContainer)
 
 // 初始化项目操作模块
-const { handleTimelineItemRemove } = useTimelineItemOperations()
+const { handleTimelineItemRemove: handleMediaTimelineItemRemove } = useTimelineItemOperations()
 
 // 初始化轨道管理模块
 const {
@@ -400,7 +417,7 @@ const {
   autoArrangeTrack,
   startRename,
   removeTrack,
-  handleTimelineItemRemove,
+  handleAnyTimelineItemRemove,
   tracks,
   getClipsForTrack,
 )
@@ -414,7 +431,7 @@ const {
   handleTimelineItemDoubleClick,
   handleTimelineItemResizeStart,
   handleKeyDown,
-} = useTimelineEventHandlers(timelineBody, handleTimelineItemRemove)
+} = useTimelineEventHandlers(timelineBody, handleAnyTimelineItemRemove)
 
 const {
   marqueeRect,
@@ -458,7 +475,10 @@ const { handleDragPreview, hidePreview } = useTimelineDragPreview({
   getCurrentDragData: (event: DragEvent) => unifiedStore.getCurrentDragData(event),
   getMediaItem: (id: string) => unifiedStore.getMediaItem(id),
   getTimelineItemsByTrack: (trackId: string) => unifiedStore.getTimelineItemsByTrack(trackId),
+  getCustomEffectItemsByTrack: (trackId: string) =>
+    unifiedStore.getCustomEffectItemsByTrack(trackId),
   getTrack: (trackId: string) => unifiedStore.getTrack(trackId),
+  getDirectory: (directoryId: string) => unifiedStore.getDirectory(directoryId),
 })
 
 // 初始化吸附模块
@@ -513,6 +533,47 @@ function renderTimelineItem(item: UnifiedTimelineItemData, track: UnifiedTrackDa
 
   // 使用统一的 UnifiedTimelineClip 组件
   return h(UnifiedTimelineClip, commonProps)
+}
+
+function getEffectClipsForTrack(trackId: string): CustomEffectTimelineItemData[] {
+  return unifiedStore.getCustomEffectItemsByTrack(trackId)
+}
+
+function getClipCountForTrack(trackId: string): number {
+  return getClipsForTrack(trackId).length + getEffectClipsForTrack(trackId).length
+}
+
+function handleEffectSelect(itemId: string, event: MouseEvent): void {
+  const selectionId = buildClipSelectionId(itemId)
+  if (event.ctrlKey || event.metaKey) {
+    unifiedStore.selectTimelineSelections([selectionId], 'toggle')
+  } else {
+    unifiedStore.selectTimelineSelections([selectionId], 'replace')
+  }
+}
+
+function handleEffectContextMenu(itemId: string, event: MouseEvent): void {
+  handleTimelineItemContextMenu(event, itemId)
+}
+
+async function handleEffectTrim(
+  itemId: string,
+  side: 'left' | 'right',
+  frame: number,
+): Promise<void> {
+  await unifiedStore.trimCustomEffectItem(itemId, side, frame)
+}
+
+function handleEffectSnapResult(snapResult: SnapResultState | null): void {
+  currentSnapResult.value = snapResult
+}
+
+async function handleAnyTimelineItemRemove(itemId: string): Promise<void> {
+  if (unifiedStore.getCustomEffectItem(itemId)) {
+    await unifiedStore.removeCustomEffectItem(itemId)
+    return
+  }
+  await handleMediaTimelineItemRemove(itemId)
 }
 
 // ========== 轨道拖拽排序 ==========
@@ -843,6 +904,10 @@ onUnmounted(() => {
 
 .track-color-indicator.track-color-audio {
   background: linear-gradient(135deg, #5d905d, #4d804d);
+}
+
+.track-color-indicator.track-color-effect {
+  background: linear-gradient(135deg, #7c5a90, #634a80);
 }
 
 .track-color-indicator.track-color-text {

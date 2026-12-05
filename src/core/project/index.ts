@@ -6,6 +6,7 @@
 // 导出项目配置类型
 export {
   PROJECT_FORMAT_VERSION,
+  SUPPORTED_PROJECT_FORMAT_VERSIONS,
   isSupportedProjectFormatVersion,
   type UnifiedProjectConfig,
   type UnifiedProjectTimeline,

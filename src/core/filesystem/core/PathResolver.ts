@@ -113,7 +113,6 @@ export class PathResolver {
   getProjectDirectoriesPath(projectId: string): string {
     return this.join(this.getProjectPath(projectId), 'directories.json')
   }
-
   /**
    * 获取媒体目录路径
    */

@@ -140,6 +140,25 @@
       "placeholderTitle": "{tab} is not available yet",
       "placeholderDescription": "The {tab} panel will be added later. This is a placeholder for now."
     },
+    "customEffect": {
+      "basicInfo": "Effect Information",
+      "typeValue": "Custom Effect",
+      "package": "Effect Package",
+      "track": "Track",
+      "timeRange": "Time Range",
+      "duration": "Duration",
+      "durationFrames": "{count} frames",
+      "openDirectory": "Open Effect Folder",
+      "errorDetails": "Error Details",
+      "params": "Effect Parameters",
+      "paramsEmpty": "This effect has no adjustable parameters.",
+      "paramsLoading": "Loading parameter definitions...",
+      "status": {
+        "ready": "Ready",
+        "loading": "Compiling",
+        "error": "Error"
+      }
+    },
     "mediaItem": {
       "basicInfo": "Basic Information",
       "name": "Name",

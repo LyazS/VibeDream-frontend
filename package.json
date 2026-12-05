@@ -17,6 +17,7 @@
     "test:agent-socket": "vitest run --config vitest.agent.config.ts",
     "test:media": "vitest run --config vitest.media.config.ts",
     "test:type-safety": "vitest run --config vitest.type-safety.config.ts",
+    "test:custom-effects": "vitest run --config vitest.custom-effects.config.ts",
     "generate:model-manifest": "npm run download:music-analysis-models && npm run build:music-analysis-wasm && node scripts/generate-model-manifest.mjs",
     "assets:prepare": "node scripts/prepare-model-assets.mjs",
     "assets:verify": "node scripts/verify-model-assets.mjs",
@@ -30,7 +31,8 @@
     "lint": "eslint . --fix",
     "format": "prettier --write src/",
     "test:filesystem": "vitest run --config vitest.filesystem.config.ts",
-    "test:filesystem:browser": "playwright test --config playwright.filesystem.config.ts"
+    "test:filesystem:browser": "playwright test --config playwright.filesystem.config.ts",
+    "test:custom-effects:browser": "playwright test --config playwright.custom-effects.config.ts"
   },
   "dependencies": {
     "@imengyu/vue3-context-menu": "^1.5.2",
@@ -55,7 +57,8 @@
     "remixicon": "^4.6.0",
     "vue": "^3.5.18",
     "vue-i18n": "^11.1.12",
-    "vue-router": "^4.5.1"
+    "vue-router": "^4.5.1",
+    "wasmoon": "^1.16.0"
   },
   "devDependencies": {
     "@playwright/test": "^1.64.1",

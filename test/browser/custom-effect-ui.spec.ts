@@ -1,0 +1,250 @@
+import { expect, test, type Page } from '@playwright/test'
+
+async function openWorkspace(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    window.showDirectoryPicker = async () => {
+      throw new Error('Unexpected directory picker')
+    }
+    FileSystemHandle.prototype.requestPermission = async () => {
+      throw new Error('Unexpected permission request')
+    }
+    navigator.storage.persist = async () => {
+      throw new Error('Unexpected persistence request')
+    }
+  })
+  await page.goto('/')
+  await expect(page.locator('.workspace-name')).toHaveText('automation')
+}
+
+async function callHarness<T>(page: Page, method: string, args: unknown[] = []): Promise<T> {
+  return page.evaluate(
+    async ({ method, args }) => {
+      const entry = '/test/browser/customEffectUiHarness.ts'
+      const harness = await import(/* @vite-ignore */ entry)
+      return harness[method](...args)
+    },
+    { method, args },
+  )
+}
+
+test('selecting an effect clip shows properties without canvas box or in-clip buttons', async ({
+  page,
+}) => {
+  await openWorkspace(page)
+  await callHarness(page, 'createEffectProject')
+  await expect.poll(() => callHarness(page, 'projectReady')).toBe(true)
+
+  const fixture = await callHarness<{
+    itemId: string
+    trackId: string
+    directoryId: string
+  }>(page, 'createSelectedEffectItem')
+
+  const selected = await callHarness<{
+    selectedId: string | null
+    effectName: string | null
+    effectStatus: string | null
+  }>(page, 'selectedEffectState')
+  expect(selected).toMatchObject({
+    selectedId: fixture.itemId,
+    effectName: 'Smoke Effect',
+  })
+
+  const properties = page.locator('.custom-effect-properties')
+  await expect(properties).toBeVisible()
+  await expect(properties.getByText('Smoke Effect').first()).toBeVisible()
+  await expect(properties.getByText('Custom Effect')).toBeVisible()
+  await expect(properties.getByText('intensity')).toBeVisible()
+  await expect(properties.getByText('speed')).toBeVisible()
+  await expect(properties.getByText('angle')).toBeVisible()
+  await expect(properties.locator('.rotation-knob')).toHaveCount(1)
+  await expect(properties.locator('input[type="range"]')).toHaveCount(2)
+
+  // The angle parameter reuses the media rotation knob and commits through history.
+  const angleInput = properties.locator('input.rotation-input')
+  await angleInput.fill('45')
+  await angleInput.press('Enter')
+  await expect.poll(() => callHarness(page, 'effectParamValue', [fixture.itemId, 'angle'])).toBe(45)
+  await callHarness(page, 'undo')
+  await expect.poll(() => callHarness(page, 'effectParamValue', [fixture.itemId, 'angle'])).toBe(0)
+
+  // Effect clips must not draw the media transform box or their own action buttons.
+  await expect(page.locator('.selection-indicator-container')).toHaveCount(0)
+  await expect(page.locator('.custom-effect-clip__actions')).toHaveCount(0)
+
+  // The effect clip reuses the shared timeline clip shell and audio track height.
+  await expect(page.locator('.unified-timeline-clip.media-type-effect')).toHaveCount(1)
+  const effectContent = page.locator('.unified-timeline-clip.media-type-effect .clip-content')
+  await expect(effectContent).toHaveCSS('background-image', /linear-gradient/)
+  const effectTrack = page.locator(`.track-content[data-track-id="${fixture.trackId}"]`)
+  const audioTrack = page.locator('.track-content[data-track-type="audio"]').first()
+  const [effectTrackBox, audioTrackBox] = await Promise.all([
+    effectTrack.boundingBox(),
+    audioTrack.boundingBox(),
+  ])
+  expect(effectTrackBox?.height).toBe(audioTrackBox?.height)
+
+  // Trim handles depend on selection, not on whether the effect has compiled.
+  await callHarness(page, 'setEffectTimelineStatus', [fixture.itemId, 'loading'])
+  await expect(page.locator('.resize-handle-left')).toBeVisible()
+  await expect(page.locator('.resize-handle-right')).toBeVisible()
+
+  // Split/delete remain available in the existing toolbar.
+  await expect(page.getByTitle('Split selected clip at current time position')).toHaveCount(1)
+  await expect(page.getByTitle('Delete selected clip')).toHaveCount(1)
+})
+
+test('parameter demo exposes number, angle, boolean, enum and text controls', async ({ page }) => {
+  await openWorkspace(page)
+  await callHarness(page, 'createEffectProject')
+  await expect.poll(() => callHarness(page, 'projectReady')).toBe(true)
+
+  const fixture = await callHarness<{
+    itemId: string
+    trackId: string
+    directoryId: string
+  }>(page, 'createSelectedEffectItem', ['parameter-demo', 'Parameter Demo'])
+
+  const properties = page.locator('.custom-effect-properties')
+  await expect(properties).toBeVisible()
+  await expect(properties.getByText('Parameter Demo').first()).toBeVisible()
+  for (const label of ['intensity', 'angle', 'invert', 'palette', 'tint']) {
+    await expect(properties.getByText(label, { exact: true })).toBeVisible()
+  }
+
+  await expect(properties.locator('.rotation-knob')).toHaveCount(1)
+  await expect(properties.locator('input[type="range"]')).toHaveCount(1)
+  await expect(properties.locator('.n-switch')).toHaveCount(1)
+  await expect(properties.locator('.effect-param-select')).toHaveCount(1)
+  await expect(properties.locator('.effect-param-text input')).toHaveCount(1)
+
+  await properties.locator('.n-switch').click()
+  await expect
+    .poll(() => callHarness(page, 'effectParamValue', [fixture.itemId, 'invert']))
+    .toBe(true)
+
+  const tintInput = properties.locator('.effect-param-text input')
+  await tintInput.fill('#ff8800')
+  await tintInput.blur()
+  await expect
+    .poll(() => callHarness(page, 'effectParamValue', [fixture.itemId, 'tint']))
+    .toBe('#ff8800')
+
+  await properties.locator('.effect-param-select .select-trigger').click()
+  await page.locator('.select-dropdown .option-item').filter({ hasText: 'Sunset' }).click()
+  await expect
+    .poll(() => callHarness(page, 'effectParamValue', [fixture.itemId, 'palette']))
+    .toBe('sunset')
+})
+
+test('right-click duplicate creates a second effect clip with a fresh id', async ({ page }) => {
+  await openWorkspace(page)
+  await callHarness(page, 'createEffectProject')
+  await expect.poll(() => callHarness(page, 'projectReady')).toBe(true)
+
+  const fixture = await callHarness<{
+    itemId: string
+    trackId: string
+    directoryId: string
+  }>(page, 'createSelectedEffectItem')
+
+  const clip = page.locator(`.unified-timeline-clip[data-timeline-item-id="${fixture.itemId}"]`)
+  await clip.click({ button: 'right' })
+  await expect(page.getByText('Duplicate Clip', { exact: true })).toBeVisible()
+  await page.getByText('Duplicate Clip', { exact: true }).click()
+
+  const effectClips = page.locator('.unified-timeline-clip.media-type-effect')
+  await expect(effectClips).toHaveCount(2)
+  const ids = await effectClips.evaluateAll((elements) =>
+    elements.map((element) => element.getAttribute('data-timeline-item-id')),
+  )
+  expect(ids).toContain(fixture.itemId)
+  expect(new Set(ids).size).toBe(2)
+})
+
+test('dragging an effect clip moves it to another effect track', async ({ page }) => {
+  await openWorkspace(page)
+  await callHarness(page, 'createEffectProject')
+  await expect.poll(() => callHarness(page, 'projectReady')).toBe(true)
+
+  const fixture = await callHarness<{
+    itemId: string
+    trackId: string
+    directoryId: string
+  }>(page, 'createSelectedEffectItem')
+  const secondTrackId = await callHarness<string>(page, 'addSecondEffectTrack')
+
+  const clip = page.locator(`.unified-timeline-clip[data-timeline-item-id="${fixture.itemId}"]`)
+  const targetTrack = page.locator(`.track-content[data-track-id="${secondTrackId}"]`)
+  await expect(clip).toBeVisible()
+  await expect(targetTrack).toBeVisible()
+
+  const clipBox = await clip.boundingBox()
+  const targetTrackBox = await targetTrack.boundingBox()
+  if (!clipBox || !targetTrackBox) throw new Error('Effect clip or target track not visible')
+
+  await clip.dragTo(targetTrack, {
+    sourcePosition: { x: clipBox.width / 2, y: clipBox.height / 2 },
+    targetPosition: { x: 240, y: targetTrackBox.height / 2 },
+  })
+
+  await expect
+    .poll(() => callHarness(page, 'getEffectItemTrackId', [fixture.itemId]))
+    .toBe(secondTrackId)
+  await expect(targetTrack.locator(`[data-timeline-item-id="${fixture.itemId}"]`)).toHaveCount(1)
+})
+
+test('effect item cannot move to a non-effect track', async ({ page }) => {
+  await openWorkspace(page)
+  await callHarness(page, 'createEffectProject')
+  await expect.poll(() => callHarness(page, 'projectReady')).toBe(true)
+
+  const fixture = await callHarness<{
+    itemId: string
+    trackId: string
+    directoryId: string
+  }>(page, 'createSelectedEffectItem')
+  const videoTrackId = await callHarness<string>(page, 'addTrack', ['video'])
+
+  const error = await callHarness<string | null>(page, 'tryMoveEffectItem', [
+    fixture.itemId,
+    videoTrackId,
+  ])
+  expect(error).toContain('effect')
+  await expect
+    .poll(() => callHarness(page, 'getEffectItemTrackId', [fixture.itemId]))
+    .toBe(fixture.trackId)
+})
+
+test('effect track auto-arranges clips from the track context menu', async ({ page }) => {
+  await openWorkspace(page)
+  await callHarness(page, 'createEffectProject')
+  await expect.poll(() => callHarness(page, 'projectReady')).toBe(true)
+
+  const fixture = await callHarness<{
+    itemId: string
+    trackId: string
+    directoryId: string
+  }>(page, 'createSelectedEffectItem')
+  const secondItemId = await callHarness<string>(page, 'createEffectItem', [
+    fixture.directoryId,
+    fixture.trackId,
+    300,
+  ])
+
+  const trackControls = page.locator(`.track-controls[data-track-id="${fixture.trackId}"]`)
+  await trackControls.click({ button: 'right' })
+  await page.getByText('Auto Arrange Clips', { exact: true }).click()
+
+  await expect
+    .poll(() => callHarness(page, 'effectItemRange', [fixture.itemId]))
+    .toEqual({ start: 0, end: 90 })
+  await expect
+    .poll(() => callHarness(page, 'effectItemRange', [secondItemId]))
+    .toEqual({ start: 90, end: 180 })
+
+  await callHarness(page, 'undo')
+  await expect
+    .poll(() => callHarness(page, 'effectItemRange', [secondItemId]))
+    .toEqual({ start: 300, end: 390 })
+})

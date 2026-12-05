@@ -178,6 +178,7 @@ async function exportVideoMediaItem(
   }
   const tempTimelineItem: UnifiedTimelineItemData<'video'> = {
     id: 'temp-export-item',
+    itemKind: 'media',
     mediaType: 'video',
     mediaItemId: mediaItem.id,
     trackId: 'temp-track',
@@ -190,7 +191,7 @@ async function exportVideoMediaItem(
     },
     baseRenderConfig,
     runtime: {
-        isInitialized: true,
+      isInitialized: true,
     },
   }
 
@@ -254,6 +255,7 @@ async function createAudioExportTimelineItem(
   }
   return {
     id: 'temp-audio-export-item',
+    itemKind: 'media',
     mediaType: mediaItem.mediaType,
     mediaItemId: mediaItem.id,
     trackId: 'temp-audio-track',
@@ -281,7 +283,7 @@ async function createAudioExportTimelineItem(
           }
         : { audio: { volume: 1, isMuted: false } },
     runtime: {
-        isInitialized: true,
+      isInitialized: true,
     },
   }
 }
@@ -411,6 +413,7 @@ async function exportVideoTimelineItem(
   }
   const cleanTimelineItem: UnifiedTimelineItemData<'video'> = {
     id: 'temp-export-item',
+    itemKind: 'media',
     mediaType: 'video',
     mediaItemId: mediaItem.id,
     trackId: 'temp-track',
@@ -424,7 +427,7 @@ async function exportVideoTimelineItem(
     },
     baseRenderConfig,
     runtime: {
-        isInitialized: true,
+      isInitialized: true,
     },
   }
 
@@ -506,7 +509,7 @@ async function exportAudioTimelineItem(
     },
     baseRenderConfig,
     runtime: {
-        isInitialized: true,
+      isInitialized: true,
     },
   }
 

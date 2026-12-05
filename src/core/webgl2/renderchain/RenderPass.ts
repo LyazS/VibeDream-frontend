@@ -8,6 +8,6 @@ import type { RenderPassContext } from '@/core/webgl2/renderchain/RenderPassCont
  */
 export interface RenderPass {
   id: string
-  render(ctx: RenderPassContext): void
+  render(ctx: RenderPassContext): void | Promise<void>
   dispose(): void
 }

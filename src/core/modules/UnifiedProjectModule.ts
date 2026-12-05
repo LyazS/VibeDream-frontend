@@ -7,6 +7,9 @@ import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timeline
 import type { UnifiedTrackData } from '@/core/track/TrackTypes'
 import { createUnifiedTrackData } from '@/core/track/TrackTypes'
 import type { UnifiedMediaItemData } from '@/core/mediaitem/types'
+import { CUSTOM_EFFECT_DIRECTORY_TYPE } from '@/core/custom-effects/types'
+import { cloneCustomEffectTimelineItem } from '@/core/custom-effects/timelineItem'
+import type { CustomEffectTimelineItemData } from '@/core/custom-effects/types'
 import { globalMetaFileManager } from '@/core/managers/media/globalMetaFileManager'
 import { globalMediaItemLoader } from '@/core/managers/media/MediaItemLoader'
 import { isMediaAsset } from '@/core/asset/types'
@@ -170,13 +173,18 @@ export function createUnifiedProjectModule(registry: ModuleRegistry) {
 
       // 保存项目配置（不再包含目录）
       let updatedProjectConfig: UnifiedProjectConfig | undefined
-      if (configChanged) {
+      if (configChanged || contentChanged) {
         // 计算项目时长
         let calculatedDuration = 0
-        if (timelineModule.timelineItems.value.length > 0) {
-          const maxEndTime = Math.max(
+        if (
+          timelineModule.timelineItems.value.length > 0 ||
+          timelineModule.customEffectItems.value.length > 0
+        ) {
+          const allEndTimes = [
             ...timelineModule.timelineItems.value.map((item) => item.timeRange.timelineEndTime),
-          )
+            ...timelineModule.customEffectItems.value.map((item) => item.timeRange.timelineEndTime),
+          ]
+          const maxEndTime = Math.max(...allEndTimes)
           calculatedDuration = framesToSeconds(maxEndTime)
         }
 
@@ -202,7 +210,10 @@ export function createUnifiedProjectModule(registry: ModuleRegistry) {
         updatedProjectTimeline = {
           tracks: trackModule.tracks.value,
           timelineItems: timelineModule.timelineItems.value.map((item) => {
-            const clonedItem = TimelineItemFactory.clone(item)
+            const clonedItem = {
+              ...TimelineItemFactory.clone(item),
+              itemKind: 'media' as const,
+            }
             if (clonedItem.runtime) {
               // 清空运行时数据，但保留 isInitialized 字段（必选）
               clonedItem.runtime = {
@@ -211,6 +222,10 @@ export function createUnifiedProjectModule(registry: ModuleRegistry) {
             }
             return clonedItem
           }),
+          customEffectItems: timelineModule.customEffectItems.value.map((item) => ({
+            ...cloneCustomEffectTimelineItem(item),
+            timelineStatus: 'loading' as const,
+          })),
         }
       }
 
@@ -335,6 +350,7 @@ export function createUnifiedProjectModule(registry: ModuleRegistry) {
       // 6. 恢复时间轴项目状态
       updateLoadingProgress(t('project.progress.restoreTimeline'), 90)
       await restoreTimelineItems(projectTimeline.timelineItems)
+      await restoreCustomEffectItems(projectTimeline.customEffectItems)
 
       const playbackModule = registry.get<UnifiedPlaybackModule>(MODULE_NAMES.PLAYBACK)
       await playbackModule.stop()
@@ -637,6 +653,42 @@ export function createUnifiedProjectModule(registry: ModuleRegistry) {
       console.error('❌ 恢复时间轴项目失败:', error)
       throw error
     }
+  }
+
+  /** 效果项独立恢复，不进入媒体扫描、解码和 ready DAG。 */
+  async function restoreCustomEffectItems(
+    savedItems: CustomEffectTimelineItemData[],
+  ): Promise<void> {
+    timelineModule.customEffectItems.value = []
+
+    for (const saved of savedItems) {
+      if (!saved.id || !saved.effectDirectoryId || !saved.trackId) {
+        console.warn('⚠️ 跳过无效的自定义效果项:', saved)
+        continue
+      }
+
+      const item = cloneCustomEffectTimelineItem(saved)
+      const track = trackModule.getTrack(item.trackId)
+      if (!track || track.type !== 'effect') {
+        item.timelineStatus = 'error'
+        item.runtime.error = '效果项引用的 effect 轨道不存在'
+        timelineModule.customEffectItems.value.push(item)
+        continue
+      }
+
+      const directory = directoryModule.getDirectory(item.effectDirectoryId)
+      if (!directory || directory.type !== CUSTOM_EFFECT_DIRECTORY_TYPE) {
+        item.timelineStatus = 'error'
+        item.runtime.error = '效果包目录不存在或类型不匹配'
+        timelineModule.customEffectItems.value.push(item)
+        continue
+      }
+
+      item.timelineStatus = 'loading'
+      timelineModule.customEffectItems.value.push(item)
+    }
+
+    console.log(`✅ 自定义效果项恢复完成: ${timelineModule.customEffectItems.value.length} 个项目`)
   }
 
   /**

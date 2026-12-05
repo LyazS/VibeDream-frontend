@@ -5,21 +5,30 @@
 
 import { DragSourceType } from '@/core/types/drag'
 import type {
+  FolderDragData,
   MediaItemDragData,
   TimelineItemDragData,
   UnifiedDragData,
 } from '@/core/types/drag'
+import type { VirtualDirectory } from '@/core/directory/types'
+import {
+  CUSTOM_EFFECT_DIRECTORY_TYPE,
+  CUSTOM_EFFECT_DEFAULT_DURATION_FRAMES,
+} from '@/core/custom-effects/types'
 import { getDefaultTrackHeight } from '@/core/track/TrackUtils'
 import type { UnifiedTrackData } from '@/core/track/TrackTypes'
 import type { UnifiedMediaItemData } from '@/core/mediaitem/types'
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
+import type { CustomEffectTimelineItemData } from '@/core/custom-effects/types'
 
 interface TimelineDragPreviewDeps {
   frameToPixel: (frames: number) => number
   getCurrentDragData: (event: DragEvent) => UnifiedDragData | null
   getMediaItem: (id: string) => UnifiedMediaItemData | undefined
   getTimelineItemsByTrack: (trackId: string) => UnifiedTimelineItemData[]
+  getCustomEffectItemsByTrack?: (trackId: string) => CustomEffectTimelineItemData[]
   getTrack: (trackId: string) => UnifiedTrackData | undefined
+  getDirectory?: (directoryId: string) => VirtualDirectory | undefined
 }
 
 /**
@@ -166,7 +175,10 @@ export function useTimelineDragPreview(deps: TimelineDragPreviewDeps) {
    * 检测冲突
    */
   function hasConflict(trackId: string, startFrame: number, durationFrames: number): boolean {
-    const trackItems = deps.getTimelineItemsByTrack(trackId)
+    const trackItems = [
+      ...deps.getTimelineItemsByTrack(trackId),
+      ...(deps.getCustomEffectItemsByTrack?.(trackId) ?? []),
+    ]
     const endFrame = startFrame + durationFrames
 
     for (const item of trackItems) {
@@ -184,11 +196,7 @@ export function useTimelineDragPreview(deps: TimelineDragPreviewDeps) {
   /**
    * 处理拖拽预览（支持素材库和时间轴项目拖拽）
    */
-  function handleDragPreview(
-    event: DragEvent,
-    targetTrackId: string,
-    dropTime: number,
-  ) {
+  function handleDragPreview(event: DragEvent, targetTrackId: string, dropTime: number) {
     const dragData = deps.getCurrentDragData(event)
 
     if (!dragData) {
@@ -196,10 +204,28 @@ export function useTimelineDragPreview(deps: TimelineDragPreviewDeps) {
       return
     }
 
-    if (dragData.sourceType === DragSourceType.ASSET || dragData.sourceType === DragSourceType.MEDIA_ITEM) {
+    if (
+      dragData.sourceType === DragSourceType.ASSET ||
+      dragData.sourceType === DragSourceType.MEDIA_ITEM
+    ) {
       handleMediaItemPreview(dragData, targetTrackId, dropTime)
     } else if (dragData.sourceType === DragSourceType.TIMELINE_ITEM) {
       handleTimelineItemPreview(dragData, targetTrackId, dropTime)
+    } else if (dragData.sourceType === DragSourceType.FOLDER) {
+      const folderData = dragData as FolderDragData
+      const folder =
+        folderData.folderType === CUSTOM_EFFECT_DIRECTORY_TYPE
+          ? deps.getDirectory?.(folderData.folderId)
+          : undefined
+      const track = deps.getTrack(targetTrackId)
+      const compatible = Boolean(folder && track?.type === 'effect')
+      showPreview(
+        targetTrackId,
+        dropTime,
+        CUSTOM_EFFECT_DEFAULT_DURATION_FRAMES,
+        folder?.name ?? folderData.folderName,
+        compatible ? 'compatible' : 'incompatible',
+      )
     } else {
       hidePreview()
     }
@@ -278,8 +304,14 @@ export function useTimelineDragPreview(deps: TimelineDragPreviewDeps) {
       const timelineItem = deps
         .getTimelineItemsByTrack(dragData.trackId)
         .find((item) => item.id === dragData.timelineItemId)
+      const customEffectItem = timelineItem
+        ? undefined
+        : deps
+            .getCustomEffectItemsByTrack?.(dragData.trackId)
+            ?.find((item) => item.id === dragData.timelineItemId)
+      const draggedItem = timelineItem ?? customEffectItem
 
-      if (!timelineItem) {
+      if (!draggedItem) {
         hidePreview()
         return
       }
@@ -292,10 +324,26 @@ export function useTimelineDragPreview(deps: TimelineDragPreviewDeps) {
 
       // 获取时间轴项目的时长
       const duration =
-        timelineItem.timeRange.timelineEndTime - timelineItem.timeRange.timelineStartTime
+        draggedItem.timeRange.timelineEndTime - draggedItem.timeRange.timelineStartTime
 
-      // 检查轨道兼容性
-      const isCompatible = checkTrackCompatibility(timelineItem.mediaType, track.type)
+      // 检查轨道兼容性与预览名称
+      let isCompatible: boolean
+      let itemName: string
+      if (customEffectItem) {
+        isCompatible = track.type === 'effect'
+        itemName =
+          deps.getDirectory?.(customEffectItem.effectDirectoryId)?.name ??
+          customEffectItem.effectDirectoryId
+      } else if (timelineItem) {
+        isCompatible = checkTrackCompatibility(timelineItem.mediaType, track.type)
+        const mediaItem = timelineItem.mediaItemId
+          ? deps.getMediaItem(timelineItem.mediaItemId)
+          : undefined
+        itemName = mediaItem?.name || timelineItem.mediaType || '片段'
+      } else {
+        hidePreview()
+        return
+      }
 
       // 检查时间冲突（排除当前拖拽的项目）
       const excludeIds = [dragData.timelineItemId, ...(dragData.selectedItems || [])]
@@ -316,10 +364,6 @@ export function useTimelineDragPreview(deps: TimelineDragPreviewDeps) {
         status = 'compatible' // 蓝色：可以放置
       }
 
-      // 使用时间轴项目的名称，如果没有则使用默认名称
-      const mediaItem = timelineItem.mediaItemId ? deps.getMediaItem(timelineItem.mediaItemId) : undefined
-      const itemName = mediaItem?.name || timelineItem.mediaType || '片段'
-
       showPreview(targetTrackId, dropTime, duration, itemName, status)
     } catch (error) {
       console.error('[TimelineDragPreview] 时间轴项目预览失败:', error)
@@ -336,7 +380,10 @@ export function useTimelineDragPreview(deps: TimelineDragPreviewDeps) {
     durationFrames: number,
     excludeIds: string[] = [],
   ): boolean {
-    const trackItems = deps.getTimelineItemsByTrack(trackId)
+    const trackItems = [
+      ...deps.getTimelineItemsByTrack(trackId),
+      ...(deps.getCustomEffectItemsByTrack?.(trackId) ?? []),
+    ]
     const endFrame = startFrame + durationFrames
 
     for (const item of trackItems) {

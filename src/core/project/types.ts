@@ -5,8 +5,10 @@
 
 import type { UnifiedTrackData } from '@/core/track'
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
+import type { CustomEffectTimelineItemData } from '@/core/custom-effects/types'
 
-export const PROJECT_FORMAT_VERSION = '3.0.0'
+export const PROJECT_FORMAT_VERSION = '3.1.0'
+export const SUPPORTED_PROJECT_FORMAT_VERSIONS = [PROJECT_FORMAT_VERSION] as const
 
 export function isSupportedProjectFormatVersion(version: unknown): boolean {
   return version === PROJECT_FORMAT_VERSION
@@ -21,6 +23,7 @@ export function isSupportedProjectFormatVersion(version: unknown): boolean {
 export interface UnifiedProjectTimeline {
   tracks: UnifiedTrackData[]
   timelineItems: UnifiedTimelineItemData[]
+  customEffectItems: CustomEffectTimelineItemData[]
 }
 
 /**

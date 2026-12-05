@@ -51,6 +51,13 @@
       </div>
     </n-scrollbar>
 
+    <!-- 自定义效果单选状态 -->
+    <n-scrollbar v-else-if="selectedCustomEffectItem" class="properties-scroll-area">
+      <div class="media-properties-content">
+        <CustomEffectProperties :item="selectedCustomEffectItem" />
+      </div>
+    </n-scrollbar>
+
     <!-- 时间轴单选状态 -->
     <template v-else-if="selectedTimelineItem">
       <!-- 只在 ready 状态时显示完整属性面板 -->
@@ -128,6 +135,7 @@ import type { PropertyTabKey } from '@/core/modules/UnifiedUIModule'
 import UnifiedClipProperties from '@/components/properties/unified/UnifiedClipProperties.vue'
 import MediaItemProperties from '@/components/properties/MediaItemProperties.vue'
 import TextAssetProperties from '@/components/properties/TextAssetProperties.vue'
+import CustomEffectProperties from '@/components/properties/CustomEffectProperties.vue'
 import { parseTimelineSelectionId } from '@/core/types/timelineSelection'
 import type { UnifiedLibraryAssetData } from '@/core/asset/types'
 import { isMediaAsset, isTextAsset } from '@/core/asset/types'
@@ -152,6 +160,13 @@ const selectedTimelineItem = computed(() => {
   if (unifiedStore.isTimelineSelectionMultiSelectMode) return null
   if (!unifiedStore.selectedClipTimelineItemId) return null
   return unifiedStore.getTimelineItem(unifiedStore.selectedClipTimelineItemId) || null
+})
+
+// 选中的自定义效果时间轴项
+const selectedCustomEffectItem = computed(() => {
+  if (unifiedStore.isTimelineSelectionMultiSelectMode) return null
+  if (!unifiedStore.selectedClipTimelineItemId) return null
+  return unifiedStore.getCustomEffectItem(unifiedStore.selectedClipTimelineItemId) ?? null
 })
 
 // 选中的素材库资产（媒体或文本）
@@ -198,6 +213,17 @@ const multiSelectInfo = computed(() => {
           id: selectionId,
           label: t('properties.multiSelect.unknownMedia'),
           typeLabel: t('properties.mediaTypes.unknown'),
+        }
+      }
+
+      const effectItem = unifiedStore.getCustomEffectItem(parsed.sourceId)
+      if (effectItem) {
+        return {
+          id: selectionId,
+          label:
+            unifiedStore.getDirectory(effectItem.effectDirectoryId)?.name ??
+            effectItem.effectDirectoryId,
+          typeLabel: t('media.customEffect'),
         }
       }
 

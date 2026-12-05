@@ -9,6 +9,8 @@ import type { UnifiedTrackData } from '@/core/track/TrackTypes'
 import { TimelineItemFactory } from '@/core/timelineitem/runtime/factory'
 import { historyLabels } from '@/core/modules/historyLabel'
 import { TimelineItemQueries } from '@/core/timelineitem/queries'
+import type { CustomEffectTimelineItemData } from '@/core/custom-effects/types'
+import { cloneCustomEffectTimelineItem } from '@/core/custom-effects/timelineItem'
 
 /**
  * 删除轨道命令
@@ -21,6 +23,7 @@ export class RemoveTrackCommand implements SimpleCommand {
   private trackData: UnifiedTrackData // 保存被删除的轨道数据
   private trackIndex: number // 保存被删除的轨道在tracks数组中的原始索引位置
   private affectedTimelineItems: UnifiedTimelineItemData<MediaType>[] = [] // 保存被删除的时间轴项目的重建元数据
+  private affectedEffectItems: CustomEffectTimelineItemData[] = []
   private _isDisposed = false
 
   constructor(
@@ -36,6 +39,9 @@ export class RemoveTrackCommand implements SimpleCommand {
       removeTimelineItem: (id: string) => void
       getTimelineItem: (id: string) => UnifiedTimelineItemData<MediaType> | undefined
       timelineItems: Ref<UnifiedTimelineItemData<MediaType>[]>
+      customEffectItems?: Ref<CustomEffectTimelineItemData[]>
+      addCustomEffectItem?: (item: CustomEffectTimelineItemData) => Promise<void>
+      removeCustomEffectItem?: (id: string) => Promise<void>
     },
     private mediaModule: {
       getMediaItem: (id: string | null) => UnifiedMediaItemData | undefined
@@ -68,6 +74,9 @@ export class RemoveTrackCommand implements SimpleCommand {
     for (const item of affectedItems) {
       this.affectedTimelineItems.push(TimelineItemFactory.clone(item))
     }
+    this.affectedEffectItems = (this.timelineModule.customEffectItems?.value ?? [])
+      .filter((item) => item.trackId === trackId)
+      .map(cloneCustomEffectTimelineItem)
 
     console.log(
       `📋 准备删除轨道: ${track.name}, 受影响的项目: ${this.affectedTimelineItems.length}个`,
@@ -156,9 +165,12 @@ export class RemoveTrackCommand implements SimpleCommand {
           })
         }
       }
+      for (const item of this.affectedEffectItems) {
+        await this.timelineModule.addCustomEffectItem?.(cloneCustomEffectTimelineItem(item))
+      }
 
       console.log(
-        `↩️ 已撤销删除轨道: ${this.trackData.name}, 恢复了 ${this.affectedTimelineItems.length} 个时间轴项目`,
+        `↩️ 已撤销删除轨道: ${this.trackData.name}, 恢复了 ${this.affectedTimelineItems.length} 个媒体项和 ${this.affectedEffectItems.length} 个效果项`,
       )
     } catch (error) {
       console.error(`❌ 撤销删除轨道失败: ${this.trackData.name}`, error)

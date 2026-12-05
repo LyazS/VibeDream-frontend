@@ -48,6 +48,7 @@ export function useUnifiedDrag(
   libraryHistory: {
     moveLibraryItemsWithHistory: (items: DisplayItem[], targetDirectoryId: string) => Promise<void>
   },
+  customEffects?: ConstructorParameters<typeof TimelineTrackTargetHandler>[3],
 ) {
   // 存储处理器
   const sourceHandlers = new Map<DragSourceType, DragSourceHandler>()
@@ -220,7 +221,7 @@ export function useUnifiedDrag(
   registerTargetHandler(new FolderTargetHandler(directoryModule, libraryHistory))
   registerTargetHandler(new TabTargetHandler(directoryModule, libraryHistory))
   registerTargetHandler(
-    new TimelineTrackTargetHandler(timelineModule, selectionModule, trackModule),
+    new TimelineTrackTargetHandler(timelineModule, selectionModule, trackModule, customEffects),
   )
 
   console.log(

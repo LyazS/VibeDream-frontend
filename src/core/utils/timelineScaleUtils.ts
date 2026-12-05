@@ -7,8 +7,9 @@
  * 3. 可见范围计算
  */
 
-import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
 import { secondsToFrames } from '@/core/utils/timeUtils'
+
+type TimelineRangeItem = { timeRange: { timelineEndTime: number } }
 
 // ==================== 时长计算工具 ====================
 
@@ -17,7 +18,7 @@ import { secondsToFrames } from '@/core/utils/timeUtils'
  * @param timelineItems 统一时间轴项目数组
  * @returns 内容结束时间（帧数）
  */
-export function calculateContentEndTimeFrames(timelineItems: UnifiedTimelineItemData[]): number {
+export function calculateContentEndTimeFrames(timelineItems: TimelineRangeItem[]): number {
   if (timelineItems.length === 0) return 0
   return Math.max(
     ...timelineItems.map((item) => {
@@ -33,7 +34,7 @@ export function calculateContentEndTimeFrames(timelineItems: UnifiedTimelineItem
  * @returns 总时长（帧数）
  */
 export function calculateTotalDurationFrames(
-  timelineItems: UnifiedTimelineItemData[],
+  timelineItems: TimelineRangeItem[],
   timelineDurationFrames: number,
 ): number {
   if (timelineItems.length === 0) return timelineDurationFrames

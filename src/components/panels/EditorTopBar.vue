@@ -240,6 +240,8 @@ async function handleExportWithSettings(settings: {
         videoHeight: unifiedStore.videoResolution.height,
         projectName: settings.title,
         timelineItems: unifiedStore.timelineItems,
+        customEffectItems: unifiedStore.customEffectItems,
+        projectId: unifiedStore.projectId,
         tracks: unifiedStore.tracks,
         getMediaItem: (id: string) => unifiedStore.getMediaItem(id),
         videoQuality: settings.videoQuality,

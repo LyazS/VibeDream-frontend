@@ -52,6 +52,8 @@ import {
 } from '@/core/datasource/providers/linked-file/LinkedMediaReader'
 
 import type { LinkedMediaIssue } from '@/core/datasource/providers/linked-file/LinkedFileSource'
+import type { CustomEffectTimelineItemData } from '@/core/custom-effects/types'
+import { cloneCustomEffectTimelineItem } from '@/core/custom-effects/timelineItem'
 
 export const VERIFYING_LINKED_MEDIA_STAGE = 'verifying-linked-media'
 
@@ -83,6 +85,10 @@ export interface ExportProjectOptions {
   projectName: string
   /** 时间轴项目列表 */
   timelineItems: UnifiedTimelineItemData<MediaType>[]
+  /** 自定义效果项 */
+  customEffectItems?: CustomEffectTimelineItemData[]
+  /** 工程 ID，效果运行时据此定位效果包 */
+  projectId?: string
   /** 轨道列表 */
   tracks: { id: string; isVisible: boolean; isMuted: boolean }[]
   /** 获取媒体项目的函数 */
@@ -135,6 +141,9 @@ export class ExportManager {
 
   // 克隆的时间轴项目
   private clonedTimelineItems: UnifiedTimelineItemData<MediaType>[] = []
+
+  // 导出会话独立的效果项，避免覆盖预览实例的运行状态。
+  private readonly customEffectItems: CustomEffectTimelineItemData[]
 
   // 导出会话专用的片段 runtime
   private clipRuntimes: Map<string, TimelineClipRuntime> = new Map()
@@ -207,6 +216,7 @@ export class ExportManager {
     this.config = config
     this.frameRate = config.frameRate ?? RENDERER_FPS
     console.log(`✅ 导出帧率设置为: ${this.frameRate}fps`)
+    this.customEffectItems = (config.customEffectItems ?? []).map(cloneCustomEffectTimelineItem)
   }
 
   /**
@@ -329,7 +339,12 @@ export class ExportManager {
       throw new Error('WebGL 导出渲染器未初始化')
     }
 
-    this.webglRenderer.render(this.clonedTimelineItems, frameIn30fps, visualFrames)
+    await this.webglRenderer.render(
+      this.clonedTimelineItems,
+      frameIn30fps,
+      visualFrames,
+      this.customEffectItems,
+    )
     return audioBuffersMap
   }
 

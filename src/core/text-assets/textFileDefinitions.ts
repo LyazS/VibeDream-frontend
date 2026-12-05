@@ -1,10 +1,18 @@
 import { normalizeLibraryName } from '@/core/directory/libraryName'
 
-export type TextFileExtension = '.json' | '.md' | '.txt'
+export type TextFileExtension = '.json' | '.md' | '.txt' | '.lua' | '.glsl' | '.vert' | '.frag'
 
-export type TextLanguage = 'json' | 'markdown' | 'plaintext'
+export type TextLanguage = 'json' | 'markdown' | 'plaintext' | 'lua' | 'glsl'
 
-export const TEXT_FILE_EXTENSIONS: readonly TextFileExtension[] = ['.json', '.md', '.txt']
+export const TEXT_FILE_EXTENSIONS: readonly TextFileExtension[] = [
+  '.json',
+  '.md',
+  '.txt',
+  '.lua',
+  '.glsl',
+  '.vert',
+  '.frag',
+]
 
 export const TEXT_FILE_DEFINITIONS = {
   '.json': {
@@ -24,6 +32,30 @@ export const TEXT_FILE_DEFINITIONS = {
     language: 'plaintext',
     defaultContent: '',
     typeLabelKey: 'media.textFile.typeText',
+  },
+  '.lua': {
+    label: 'Lua',
+    language: 'lua',
+    defaultContent: '',
+    typeLabelKey: 'media.textFile.typeLua',
+  },
+  '.glsl': {
+    label: 'GLSL',
+    language: 'glsl',
+    defaultContent: '',
+    typeLabelKey: 'media.textFile.typeGlsl',
+  },
+  '.vert': {
+    label: 'Vertex Shader',
+    language: 'glsl',
+    defaultContent: '',
+    typeLabelKey: 'media.textFile.typeVertexShader',
+  },
+  '.frag': {
+    label: 'Fragment Shader',
+    language: 'glsl',
+    defaultContent: '',
+    typeLabelKey: 'media.textFile.typeFragmentShader',
   },
 } as const satisfies Record<
   TextFileExtension,

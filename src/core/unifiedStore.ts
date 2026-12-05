@@ -66,6 +66,42 @@ import {
   isPlayheadInTimelineItem,
   findOverlappingTimelineItems,
 } from '@/core/utils/timelineSearchUtils'
+import type {
+  CustomEffectParamDefinition,
+  CustomEffectTimelineItemData,
+} from '@/core/custom-effects/types'
+import {
+  CUSTOM_EFFECT_DIRECTORY_TYPE,
+  CUSTOM_EFFECT_DEFAULT_DURATION_FRAMES,
+} from '@/core/custom-effects/types'
+import {
+  configureCustomEffectPackageRepository,
+  customEffectPackageRepository,
+} from '@/core/custom-effects/packageRepository'
+import {
+  DEFAULT_CUSTOM_EFFECT_PRESET_ID,
+  createCustomEffectPresetFiles,
+  getCustomEffectPreset,
+} from '@/core/custom-effects/templates'
+import { getCustomEffectParamDefaults } from '@/core/custom-effects/config'
+import {
+  createCustomEffectDuplicate,
+  createCustomEffectTimelineItem,
+} from '@/core/custom-effects/timelineItem'
+import {
+  TEXT_FILE_EXTENSIONS,
+  type TextFileExtension,
+} from '@/core/text-assets/textFileDefinitions'
+import { buildClipSelectionId } from '@/core/types/timelineSelection'
+
+function resolveTextFileExtension(fileName: string): TextFileExtension {
+  const lowerName = fileName.toLowerCase()
+  const extension = [...TEXT_FILE_EXTENSIONS]
+    .sort((left, right) => right.length - left.length)
+    .find((candidate) => lowerName.endsWith(candidate))
+  if (!extension) throw new Error(`无法识别文本文件扩展名: ${fileName}`)
+  return extension
+}
 export type { TimelineEdgeEditMode } from '@/core/modules/UnifiedConfigModule'
 
 /**
@@ -112,6 +148,18 @@ export const useUnifiedStore = defineStore('unified', () => {
   const unifiedTextAssetModule = createUnifiedTextAssetModule(registry)
   registry.register(MODULE_NAMES.TEXT_ASSET, unifiedTextAssetModule)
 
+  // 自定义效果包直接由虚拟目录树和文本资产组装，无需独立物理包目录。
+  configureCustomEffectPackageRepository({
+    getDirectory: unifiedDirectoryModule.getDirectory,
+    getDirectoryContent: unifiedDirectoryModule.getDirectoryContent,
+    getAsset: assetModule.getAsset,
+    readTextAsset: async (assetId) => {
+      const result = await unifiedTextAssetModule.ensureTextContent(assetId)
+      if (!result.success) throw new Error(result.error)
+      return result.content
+    },
+  })
+
   // 阶段2: 创建需要依赖的模块
   const unifiedTimelineModule = createUnifiedTimelineModule(registry)
   registry.register(MODULE_NAMES.TIMELINE, unifiedTimelineModule)
@@ -127,6 +175,15 @@ export const useUnifiedStore = defineStore('unified', () => {
 
   const unifiedSelectionModule = createUnifiedSelectionModule(registry)
   registry.register(MODULE_NAMES.SELECTION, unifiedSelectionModule)
+
+  // 删除效果包目录时同步移除引用该项的效果片段，避免留下悬空引用。
+  unifiedDirectoryModule.registerDirectoryDeletedListener((directoryIds) => {
+    const deletedDirectoryIds = new Set(directoryIds)
+    for (const item of [...unifiedTimelineModule.customEffectItems.value]) {
+      if (!deletedDirectoryIds.has(item.effectDirectoryId)) continue
+      void unifiedTimelineModule.removeCustomEffectItem(item.id)
+    }
+  })
 
   const unifiedAutoSaveModule = createUnifiedAutoSaveModule(registry, {
     enabled: true,
@@ -389,6 +446,11 @@ export const useUnifiedStore = defineStore('unified', () => {
     {
       moveLibraryItemsWithHistory: historyOperations.moveLibraryItemsWithHistory,
     },
+    {
+      getDirectory: unifiedDirectoryModule.getDirectory,
+      createItem: createCustomEffectItem,
+      moveItem: moveCustomEffectItem,
+    },
   )
 
   /**
@@ -412,6 +474,181 @@ export const useUnifiedStore = defineStore('unified', () => {
     return result.success ? { success: true } : { success: false, error: '未找到素材或所属文件夹' }
   }
 
+  // ==================== 自定义效果 ====================
+
+  async function createCustomEffect(
+    name: string,
+    parentDirectoryId: string,
+    presetId: string = DEFAULT_CUSTOM_EFFECT_PRESET_ID,
+  ): Promise<
+    { success: true; directoryId: string } | { success: false; error: string; code?: string }
+  > {
+    const preset = getCustomEffectPreset(presetId)
+    if (!preset) {
+      return { success: false, error: `未知效果预设: ${presetId}`, code: 'invalid_preset' }
+    }
+    if (!unifiedConfigModule.projectId.value) {
+      return { success: false, error: '当前没有可用的工程' }
+    }
+    const visitedAncestors = new Set<string>()
+    let ancestorId: string | null = parentDirectoryId
+    while (ancestorId && !visitedAncestors.has(ancestorId)) {
+      visitedAncestors.add(ancestorId)
+      const ancestor = unifiedDirectoryModule.getDirectory(ancestorId)
+      if (!ancestor) break
+      if (ancestor.type === CUSTOM_EFFECT_DIRECTORY_TYPE) {
+        return {
+          success: false,
+          error: '不能在自定义效果包内部再创建效果包',
+          code: 'invalid_parent',
+        }
+      }
+      ancestorId = ancestor.parentId
+    }
+
+    const result = unifiedDirectoryModule.createDirectory(name, parentDirectoryId, {
+      type: CUSTOM_EFFECT_DIRECTORY_TYPE,
+    })
+    if (!result.success) {
+      return { success: false, error: result.error, code: result.code }
+    }
+
+    const rootDirectoryId = result.directory.id
+    try {
+      const directoryIds = new Map<string, string>([['', rootDirectoryId]])
+      const ensureDirectory = (relativePath: string): string => {
+        const cached = directoryIds.get(relativePath)
+        if (cached) return cached
+
+        const segments = relativePath.split('/')
+        const segment = segments.pop()
+        if (!segment) throw new Error(`效果包目录路径无效: ${relativePath}`)
+        const parentId = ensureDirectory(segments.join('/'))
+        const created = unifiedDirectoryModule.createDirectory(segment, parentId)
+        if (!created.success) throw new Error(created.error)
+        directoryIds.set(relativePath, created.directory.id)
+        return created.directory.id
+      }
+
+      for (const [relativePath, content] of Object.entries(createCustomEffectPresetFiles(preset))) {
+        const slashIndex = relativePath.lastIndexOf('/')
+        const relativeDirectory = slashIndex >= 0 ? relativePath.slice(0, slashIndex) : ''
+        const fileName = relativePath.slice(slashIndex + 1)
+        const created = await unifiedTextAssetModule.createTextAsset({
+          name: fileName,
+          ext: resolveTextFileExtension(fileName),
+          parentDirectoryId: ensureDirectory(relativeDirectory),
+          content,
+        })
+        if (!created.success) throw new Error(created.error)
+      }
+
+      // 初始化完成后立即按目录树组装一次，提前暴露配置或资产问题。
+      await customEffectPackageRepository.readPackage(rootDirectoryId)
+      unifiedSelectionModule.selectLibraryAsset(rootDirectoryId)
+      return { success: true, directoryId: rootDirectoryId }
+    } catch (error) {
+      const cleanup = await unifiedDirectoryModule.deleteDirectory(rootDirectoryId)
+      if (!cleanup.success) {
+        console.warn('[custom-effect] 初始化失败后清理效果目录失败', cleanup.error)
+      }
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : String(error),
+      }
+    }
+  }
+
+  async function createCustomEffectItem(
+    effectDirectoryId: string,
+    trackId: string,
+    startFrame: number,
+  ): Promise<CustomEffectTimelineItemData> {
+    const directory = unifiedDirectoryModule.getDirectory(effectDirectoryId)
+    if (!directory || directory.type !== CUSTOM_EFFECT_DIRECTORY_TYPE) {
+      throw new Error('目标目录不是 custom-effect 效果包')
+    }
+    const track = unifiedTrackModule.getTrack(trackId)
+    if (!track || track.type !== 'effect') {
+      throw new Error('自定义效果只能创建在 effect 轨道')
+    }
+
+    const effectPackage = await customEffectPackageRepository.readPackage(effectDirectoryId)
+
+    const item = createCustomEffectTimelineItem({
+      effectDirectoryId,
+      trackId,
+      startFrame,
+      durationFrames: CUSTOM_EFFECT_DEFAULT_DURATION_FRAMES,
+      effectParams: getCustomEffectParamDefaults(effectPackage.config.params),
+    })
+    await historyOperations.addCustomEffectItemWithHistory(item)
+    unifiedSelectionModule.selectTimelineSelections([buildClipSelectionId(item.id)], 'replace')
+    return item
+  }
+
+  function getCustomEffectItem(itemId: string): CustomEffectTimelineItemData | undefined {
+    return unifiedTimelineModule.getCustomEffectItem(itemId)
+  }
+
+  function getCustomEffectItemsByTrack(trackId: string): CustomEffectTimelineItemData[] {
+    return unifiedTimelineModule.getCustomEffectItemsByTrack(trackId)
+  }
+
+  async function moveCustomEffectItem(
+    itemId: string,
+    startFrame: number,
+    trackId?: string,
+  ): Promise<void> {
+    await historyOperations.moveCustomEffectItemWithHistory(itemId, startFrame, trackId)
+  }
+
+  async function trimCustomEffectItem(
+    itemId: string,
+    side: 'left' | 'right',
+    timelineFrame: number,
+  ): Promise<void> {
+    await historyOperations.trimCustomEffectItemWithHistory(itemId, side, timelineFrame)
+  }
+
+  async function splitCustomEffectItem(itemId: string, splitFrame: number): Promise<boolean> {
+    return historyOperations.splitCustomEffectItemWithHistory(itemId, splitFrame)
+  }
+
+  async function duplicateCustomEffectItem(
+    itemId: string,
+  ): Promise<CustomEffectTimelineItemData | null> {
+    const item = unifiedTimelineModule.getCustomEffectItem(itemId)
+    if (!item) return null
+
+    const duplicate = createCustomEffectDuplicate(item)
+    await historyOperations.addCustomEffectItemWithHistory(duplicate)
+    unifiedSelectionModule.selectTimelineSelections([buildClipSelectionId(duplicate.id)], 'replace')
+    return duplicate
+  }
+
+  async function removeCustomEffectItem(itemId: string): Promise<void> {
+    await historyOperations.removeCustomEffectItemWithHistory(itemId)
+  }
+
+  async function setCustomEffectParams(
+    itemId: string,
+    params: Record<string, unknown>,
+    beforeParams?: Record<string, unknown>,
+  ): Promise<void> {
+    await historyOperations.setCustomEffectParamsWithHistory(itemId, params, beforeParams)
+  }
+
+  function previewCustomEffectParams(itemId: string, params: Record<string, unknown>): void {
+    unifiedTimelineModule.setCustomEffectItemParams(itemId, params)
+  }
+
+  async function getCustomEffectParamDefinitions(
+    effectDirectoryId: string,
+  ): Promise<Record<string, CustomEffectParamDefinition>> {
+    const effectPackage = await customEffectPackageRepository.readPackage(effectDirectoryId)
+    return effectPackage.config.params ?? {}
+  }
   // ==================== 导出接口 ====================
 
   return {
@@ -575,6 +812,21 @@ export const useUnifiedStore = defineStore('unified', () => {
     getReadyTimelineItem: unifiedTimelineModule.getReadyTimelineItem,
     updateTimelineItemPosition: unifiedTimelineModule.updateTimelineItemPosition,
     setTimelineItemTimeRangeForCmd: unifiedTimelineModule.setTimelineItemTimeRangeForCmd,
+
+    // 自定义效果项
+    customEffectItems: unifiedTimelineModule.customEffectItems,
+    createCustomEffect,
+    createCustomEffectItem,
+    getCustomEffectItem,
+    getCustomEffectItemsByTrack,
+    moveCustomEffectItem,
+    trimCustomEffectItem,
+    splitCustomEffectItem,
+    duplicateCustomEffectItem,
+    removeCustomEffectItem,
+    setCustomEffectParams,
+    previewCustomEffectParams,
+    getCustomEffectParamDefinitions,
 
     // ==================== 统一项目模块状态和方法 ====================
 

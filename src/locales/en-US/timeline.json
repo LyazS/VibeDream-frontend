@@ -21,6 +21,7 @@
     "clips": "Clips",
     "audioTrack": "Audio Track",
     "videoTrack": "Video Track",
+    "effectTrack": "Effect Track",
     "tracks": "Tracks",
     "addNewTrack": "Add new track",
     "muteTrack": "Mute/unmute track",
@@ -30,7 +31,8 @@
     "contextMenu": {
       "emptyArea": {
         "addVideoTrack": "Add Video Track",
-        "addAudioTrack": "Add Audio Track"
+        "addAudioTrack": "Add Audio Track",
+        "addEffectTrack": "Add Effect Track"
       },
       "clip": {
         "smartSceneDetection": "Scene Detection",
@@ -41,6 +43,7 @@
         "showBeat1234": "Show Beats 1 2 3 4",
         "clearAIMarks": "Clear Auto Beat Marks",
         "duplicateClip": "Duplicate Clip",
+        "duplicateClipFailed": "Duplicate clip failed: {error}",
         "clearAllMarkers": "Clear All Markers",
         "clearManualMarkers": "Clear Manual Markers",
         "revealInLibrary": "Show in Media Library",
@@ -60,6 +63,7 @@
         "addNewTrack": "Add New Track",
         "addVideoTrack": "Video Track",
         "addAudioTrack": "Audio Track",
+        "addEffectTrack": "Effect Track",
         "deleteTrack": "Delete Track"
       }
     },

@@ -124,6 +124,9 @@ const shouldShowIndicator = computed(() => {
   if (!props.selectedTimelineItemId) return false
   if (props.isMultiSelectMode) return false
 
+  // 只有媒体时间轴项有画布视觉属性；效果项和其他非媒体项不显示选中框。
+  if (!selectedItem.value) return false
+
   // 异步业务占位符没有可编辑的画布视觉属性。
   if (selectedItem.value?.timelinePlaceholder) return false
 

@@ -16,9 +16,9 @@ export class RenderChain {
   /**
    * 串行执行链中的 pass。
    */
-  render(ctx: RenderPassContext): void {
+  async render(ctx: RenderPassContext): Promise<void> {
     for (const pass of this.passes) {
-      pass.render(ctx)
+      await pass.render(ctx)
     }
   }
 

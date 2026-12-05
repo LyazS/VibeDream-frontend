@@ -29,7 +29,11 @@ export class TimelineItemSourceHandler implements DragSourceHandler {
   ): UnifiedDragData {
     const timelineParams = params as TimelineItemDragParams
 
-    const item = this.timelineModule.getTimelineItem(timelineParams.timelineItemId)
+    const mediaItem = this.timelineModule.getTimelineItem(timelineParams.timelineItemId)
+    const customEffectItem = mediaItem
+      ? undefined
+      : this.timelineModule.getCustomEffectItem(timelineParams.timelineItemId)
+    const item = mediaItem ?? customEffectItem
 
     if (!item) {
       throw new Error(`Timeline item not found: ${timelineParams.timelineItemId}`)
@@ -50,6 +54,7 @@ export class TimelineItemSourceHandler implements DragSourceHandler {
       sourceType: SourceType.TIMELINE_ITEM,
       timestamp: Date.now(),
       timelineItemId: timelineParams.timelineItemId,
+      itemKind: customEffectItem ? 'custom-effect' : 'media',
       trackId: item.trackId,
       startTime: item.timeRange.timelineStartTime,
       selectedItems: [...this.selectionModule.selectedClipTimelineItemIds.value],

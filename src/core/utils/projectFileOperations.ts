@@ -1,6 +1,6 @@
 import { fileSystemService } from '@/core/managers/filesystem/fileSystemService'
 import {
-  PROJECT_FORMAT_VERSION,
+  SUPPORTED_PROJECT_FORMAT_VERSIONS,
   isSupportedProjectFormatVersion,
   type UnifiedProjectConfig,
   type UnifiedProjectTimeline,
@@ -33,7 +33,7 @@ export async function loadProjectConfig(projectId: string): Promise<UnifiedProje
 
     if (!isSupportedProjectFormatVersion(projectConfig.version)) {
       throw new Error(
-        `项目格式不兼容：当前版本仅支持 ${PROJECT_FORMAT_VERSION}，此项目为 ${String(projectConfig.version ?? '未知版本')}`,
+        `项目格式不兼容：当前版本支持 ${SUPPORTED_PROJECT_FORMAT_VERSIONS.join(', ')}，此项目为 ${String(projectConfig.version ?? '未知版本')}`,
       )
     }
 
@@ -48,6 +48,7 @@ export async function loadProjectConfig(projectId: string): Promise<UnifiedProje
 
     console.log(`✅ [Project Config Load] 项目配置加载成功:`, {
       videoResolution: projectConfig.settings.videoResolution,
+      version: projectConfig.version,
     })
 
     return projectConfig
@@ -86,14 +87,23 @@ export async function loadProjectTimeline(
     const contentText = await fileSystemService.readFile(contentPath)
     const projectTimeline = JSON.parse(contentText) as UnifiedProjectTimeline
 
-    if (!projectTimeline) {
-      throw new Error(`项目内容文件读取失败或格式错误`)
+    if (
+      !projectTimeline ||
+      !Array.isArray(projectTimeline.tracks) ||
+      !Array.isArray(projectTimeline.timelineItems) ||
+      !Array.isArray(projectTimeline.customEffectItems) ||
+      projectTimeline.timelineItems.some((item) => item.itemKind !== 'media') ||
+      projectTimeline.customEffectItems.some((item) => item.itemKind !== 'custom-effect')
+    ) {
+      throw new Error(
+        '项目内容格式不兼容：需要 3.1.0 的 tracks、timelineItems 和 customEffectItems',
+      )
     }
 
     console.log(`✅ [Project Content Load] 项目内容加载成功:`, {
-      轨道数量: projectTimeline.tracks?.length || 0,
-      时间轴项目数量: projectTimeline.timelineItems?.length || 0,
-      // 🌟 阶段二彻底重构：mediaItems 已移除
+      轨道数量: projectTimeline.tracks.length,
+      时间轴项目数量: projectTimeline.timelineItems.length,
+      效果项数量: projectTimeline.customEffectItems.length,
     })
 
     return projectTimeline
@@ -104,9 +114,9 @@ export async function loadProjectTimeline(
       return null
     }
 
-    // 其他错误（文件损坏、格式错误等）抛出异常
+    // 格式不兼容或文件损坏必须明确失败，不能当作空工程继续加载。
     console.error(`❌ [Project Content Load] 加载项目内容失败: ${projectId}`, error)
-    return null
+    throw error
   }
 }
 /**

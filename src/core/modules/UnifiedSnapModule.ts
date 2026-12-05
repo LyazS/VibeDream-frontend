@@ -21,9 +21,11 @@ import {
 import type { ModuleRegistry } from './ModuleRegistry'
 import { MODULE_NAMES } from './ModuleRegistry'
 import type { UnifiedTimelineModule } from './UnifiedTimelineModule'
+import { CUSTOM_EFFECT_DIRECTORY_TYPE } from '@/core/custom-effects/types'
 import type { UnifiedPlaybackModule } from './UnifiedPlaybackModule'
 import type { UnifiedMediaModule } from './UnifiedMediaModule'
 import type { UnifiedViewportModule } from './UnifiedViewportModule'
+import type { UnifiedDirectoryModule } from './UnifiedDirectoryModule'
 
 /**
  * 吸附缓存接口
@@ -54,8 +56,10 @@ export function createUnifiedSnapModule(registry: ModuleRegistry) {
   const timelineModule = registry.get<UnifiedTimelineModule>(MODULE_NAMES.TIMELINE)
   const playbackModule = registry.get<UnifiedPlaybackModule>(MODULE_NAMES.PLAYBACK)
   const mediaModule = registry.get<UnifiedMediaModule>(MODULE_NAMES.MEDIA_ASSET)
+  const directoryModule = registry.get<UnifiedDirectoryModule>(MODULE_NAMES.DIRECTORY)
 
   const timelineItems = timelineModule.timelineItems
+  const customEffectItems = timelineModule.customEffectItems
   const currentFrame = playbackModule.currentFrame
 
   // 延迟获取 viewport 模块（避免循环依赖）
@@ -149,6 +153,36 @@ export function createUnifiedSnapModule(registry: ModuleRegistry) {
             clipName,
           }
           targets.push(endPoint)
+        })
+
+        customEffectItems.value.forEach((item) => {
+          if (excludeClipIds.includes(item.id)) return
+
+          if (frameRange) {
+            const itemStart = item.timeRange.timelineStartTime
+            const itemEnd = item.timeRange.timelineEndTime
+            if (itemEnd < frameRange.start || itemStart > frameRange.end) return
+          }
+
+          const directory = directoryModule.getDirectory(item.effectDirectoryId)
+          const clipName =
+            directory?.type === CUSTOM_EFFECT_DIRECTORY_TYPE
+              ? directory.name
+              : `效果 ${item.id.slice(0, 8)}`
+          targets.push({
+            type: 'clip-start',
+            frame: item.timeRange.timelineStartTime,
+            priority: 1,
+            clipId: item.id,
+            clipName,
+          })
+          targets.push({
+            type: 'clip-end',
+            frame: item.timeRange.timelineEndTime,
+            priority: 1,
+            clipId: item.id,
+            clipName,
+          })
         })
       }
 

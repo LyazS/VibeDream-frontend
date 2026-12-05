@@ -11,8 +11,12 @@ import type {
   TimelineTrackDropTargetInfo,
   MediaItemDragData,
   TimelineItemDragData,
+  FolderDragData,
   DropResult,
 } from '@/core/types/drag'
+import type { VirtualDirectory } from '@/core/directory/types'
+import type { CustomEffectTimelineItemData } from '@/core/custom-effects/types'
+import { CUSTOM_EFFECT_DIRECTORY_TYPE } from '@/core/custom-effects/types'
 import { DropTargetType as TargetType, DragSourceType } from '@/core/types/drag'
 import type { UnifiedTimelineModule } from '@/core/modules/UnifiedTimelineModule'
 import type { UnifiedSelectionModule } from '@/core/modules/UnifiedSelectionModule'
@@ -30,6 +34,15 @@ export class TimelineTrackTargetHandler implements DropTargetHandler {
     private timelineModule: UnifiedTimelineModule,
     private selectionModule: UnifiedSelectionModule,
     private trackModule: UnifiedTrackModule,
+    private customEffects?: {
+      getDirectory: (directoryId: string) => VirtualDirectory | undefined
+      createItem: (
+        effectDirectoryId: string,
+        trackId: string,
+        startFrame: number,
+      ) => Promise<CustomEffectTimelineItemData>
+      moveItem: (itemId: string, startFrame: number, trackId: string) => Promise<void>
+    },
   ) {}
 
   canAccept(dragData: UnifiedDragData): boolean {
@@ -37,7 +50,8 @@ export class TimelineTrackTargetHandler implements DropTargetHandler {
     return (
       dragData.sourceType === DragSourceType.ASSET ||
       dragData.sourceType === DragSourceType.MEDIA_ITEM ||
-      dragData.sourceType === DragSourceType.TIMELINE_ITEM
+      dragData.sourceType === DragSourceType.TIMELINE_ITEM ||
+      dragData.sourceType === DragSourceType.FOLDER
     )
   }
 
@@ -78,6 +92,10 @@ export class TimelineTrackTargetHandler implements DropTargetHandler {
       return true
     } else if (dragData.sourceType === DragSourceType.TIMELINE_ITEM) {
       const timelineData = dragData as TimelineItemDragData
+      const customEffectItem = this.timelineModule.getCustomEffectItem(timelineData.timelineItemId)
+      if (customEffectItem) {
+        return targetTrack.type === 'effect' && Boolean(this.customEffects)
+      }
 
       // 获取时间轴项目信息
       const timelineItem = this.timelineModule.getTimelineItem(timelineData.timelineItemId)
@@ -87,12 +105,15 @@ export class TimelineTrackTargetHandler implements DropTargetHandler {
 
       // 检查轨道兼容性
       const isCompatible = this.isMediaCompatibleWithTrack(timelineItem.mediaType, targetTrack.type)
-
-      if (!isCompatible) {
-        return false
-      }
-
-      return true
+      return isCompatible
+    } else if (dragData.sourceType === DragSourceType.FOLDER) {
+      const folderData = dragData as FolderDragData
+      const folder = this.customEffects?.getDirectory(folderData.folderId)
+      return (
+        targetTrack.type === 'effect' &&
+        folder?.type === CUSTOM_EFFECT_DIRECTORY_TYPE &&
+        Boolean(this.customEffects)
+      )
     }
 
     return false
@@ -131,6 +152,8 @@ export class TimelineTrackTargetHandler implements DropTargetHandler {
       return this.handleMediaItemDrop(mediaData, trackTargetInfo, targetTrack)
     } else if (dragData.sourceType === DragSourceType.TIMELINE_ITEM) {
       return this.handleTimelineItemDrop(dragData, trackTargetInfo, targetTrack)
+    } else if (dragData.sourceType === DragSourceType.FOLDER) {
+      return this.handleCustomEffectDrop(dragData as FolderDragData, trackTargetInfo, targetTrack)
     }
 
     console.error('不支持的拖拽源类型')
@@ -197,6 +220,28 @@ export class TimelineTrackTargetHandler implements DropTargetHandler {
     // 类型转换
     const timelineData = dragData as TimelineItemDragData
 
+    const customEffectItem = this.timelineModule.getCustomEffectItem(timelineData.timelineItemId)
+    if (customEffectItem) {
+      if (targetTrack.type !== 'effect') {
+        return { success: false, error: '自定义效果只能放置到效果轨道' }
+      }
+      if (!this.customEffects) {
+        return { success: false, error: '自定义效果服务未初始化' }
+      }
+
+      const startFrame = Math.max(0, alignFramesToFrame(targetInfo.position.time))
+      try {
+        await this.customEffects.moveItem(timelineData.timelineItemId, startFrame, targetTrack.id)
+        return { success: true }
+      } catch (error) {
+        console.error('移动自定义效果项失败:', error)
+        return {
+          success: false,
+          error: error instanceof Error ? error.message : '移动自定义效果项失败',
+        }
+      }
+    }
+
     // 1. 获取时间轴项目信息
     const timelineItem = this.timelineModule.getTimelineItem(timelineData.timelineItemId)
     if (!timelineItem) {
@@ -235,6 +280,35 @@ export class TimelineTrackTargetHandler implements DropTargetHandler {
     } catch (error) {
       console.error('移动时间轴项目失败:', error)
       return { success: false }
+    }
+  }
+
+  private async handleCustomEffectDrop(
+    folderData: FolderDragData,
+    targetInfo: TimelineTrackDropTargetInfo,
+    targetTrack: UnifiedTrackData,
+  ): Promise<DropResult> {
+    if (targetTrack.type !== 'effect') {
+      return { success: false, error: '自定义效果只能放置到效果轨道' }
+    }
+    const folder = this.customEffects?.getDirectory(folderData.folderId)
+    if (!folder || folder.type !== CUSTOM_EFFECT_DIRECTORY_TYPE) {
+      return { success: false, error: '目标目录不是 custom-effect 效果包' }
+    }
+    if (!this.customEffects) {
+      return { success: false, error: '自定义效果服务未初始化' }
+    }
+
+    try {
+      const startFrame = Math.max(0, alignFramesToFrame(targetInfo.position.time))
+      await this.customEffects.createItem(folder.id, targetInfo.targetId, startFrame)
+      return { success: true }
+    } catch (error) {
+      console.error('创建自定义效果项失败:', error)
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : '创建自定义效果项失败',
+      }
     }
   }
 

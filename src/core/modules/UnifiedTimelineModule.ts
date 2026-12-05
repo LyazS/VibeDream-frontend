@@ -3,6 +3,10 @@ import { cleanupTimelineItemBunny } from '@/core/bunnyUtils/timelineItemSetup'
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
 import type { MediaType } from '@/core/mediaitem/types'
 import type { UnifiedTimeRange } from '@/core/types/timeRange'
+import type {
+  CustomEffectTimelineItemData,
+  CustomEffectTimelineItemRuntime,
+} from '@/core/custom-effects/types'
 import { ModuleRegistry, MODULE_NAMES } from './ModuleRegistry'
 import type { UnifiedSelectionModule } from './UnifiedSelectionModule'
 
@@ -22,7 +26,8 @@ export function createUnifiedTimelineModule(registry: ModuleRegistry) {
   // ==================== 状态定义 ====================
 
   const timelineItems = ref<UnifiedTimelineItemData<MediaType>[]>([])
-
+  const customEffectItems = ref<CustomEffectTimelineItemData[]>([])
+  let onCustomEffectItemRemoved: ((itemId: string) => void) | null = null
 
   // ==================== 时间轴管理方法 ====================
 
@@ -57,7 +62,7 @@ export function createUnifiedTimelineModule(registry: ModuleRegistry) {
 
       // 从数组中移除
       timelineItems.value.splice(index, 1)
-      }
+    }
   }
 
   /**
@@ -110,8 +115,7 @@ export function createUnifiedTimelineModule(registry: ModuleRegistry) {
       if (newTrackId !== undefined) {
         item.trackId = newTrackId
       }
-
-      }
+    }
   }
 
   function setTimelineItemTimeRangeForCmd(
@@ -126,9 +130,76 @@ export function createUnifiedTimelineModule(registry: ModuleRegistry) {
 
   // ==================== 导出接口 ====================
 
+  // ==================== 自定义效果项 ====================
+
+  function setCustomEffectItemRemovedHandler(handler: (itemId: string) => void): void {
+    onCustomEffectItemRemoved = handler
+  }
+
+  async function addCustomEffectItem(item: CustomEffectTimelineItemData): Promise<void> {
+    customEffectItems.value.push(item)
+  }
+
+  async function removeCustomEffectItem(itemId: string): Promise<void> {
+    const index = customEffectItems.value.findIndex((item) => item.id === itemId)
+    if (index < 0) return
+
+    const selectionModule = registry.get<UnifiedSelectionModule>(MODULE_NAMES.SELECTION)
+    selectionModule.clearSelectionsForTimelineItem(itemId)
+    customEffectItems.value.splice(index, 1)
+    onCustomEffectItemRemoved?.(itemId)
+  }
+
+  function getCustomEffectItem(itemId: string): CustomEffectTimelineItemData | undefined {
+    return customEffectItems.value.find((item) => item.id === itemId)
+  }
+
+  function getCustomEffectItemsByTrack(trackId: string): CustomEffectTimelineItemData[] {
+    return customEffectItems.value.filter((item) => item.trackId === trackId)
+  }
+
+  function setCustomEffectItemParams(
+    itemId: string,
+    params: Record<string, unknown> | undefined,
+  ): void {
+    const item = getCustomEffectItem(itemId)
+    if (!item) return
+    item.effectParams = params ? { ...params } : undefined
+  }
+
+  function setCustomEffectItemTimeRange(
+    itemId: string,
+    timeRange: Partial<UnifiedTimeRange>,
+  ): void {
+    const item = getCustomEffectItem(itemId)
+    if (!item) return
+    const start = Math.max(
+      0,
+      Math.round(timeRange.timelineStartTime ?? item.timeRange.timelineStartTime),
+    )
+    const end = Math.max(
+      start + 1,
+      Math.round(timeRange.timelineEndTime ?? item.timeRange.timelineEndTime),
+    )
+    item.timeRange = {
+      timelineStartTime: start,
+      timelineEndTime: end,
+      clipStartTime: Math.max(0, Math.round(timeRange.clipStartTime ?? 0)),
+      clipEndTime: Math.max(1, Math.round(timeRange.clipEndTime ?? end - start)),
+    }
+  }
+
+  function replaceCustomEffectItems(items: CustomEffectTimelineItemData[]): void {
+    customEffectItems.value = items
+  }
+
+  function createEffectRuntime(): CustomEffectTimelineItemRuntime {
+    return { isInitialized: false }
+  }
   return {
     // 状态
     timelineItems,
+    customEffectItems,
 
     // 方法
     addTimelineItem,
@@ -137,6 +208,17 @@ export function createUnifiedTimelineModule(registry: ModuleRegistry) {
     getReadyTimelineItem,
     updateTimelineItemPosition,
     setTimelineItemTimeRangeForCmd,
+
+    // 自定义效果项
+    addCustomEffectItem,
+    removeCustomEffectItem,
+    getCustomEffectItem,
+    getCustomEffectItemsByTrack,
+    setCustomEffectItemTimeRange,
+    setCustomEffectItemParams,
+    replaceCustomEffectItems,
+    setCustomEffectItemRemovedHandler,
+    createEffectRuntime,
   }
 }
 

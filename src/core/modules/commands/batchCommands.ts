@@ -14,6 +14,8 @@ import type { SimpleCommand } from '@/core/modules/commands/types'
 import {
   RemoveTimelineItemCommand,
   MoveTimelineItemCommand,
+  MoveCustomEffectTimelineItemCommand,
+  type CustomEffectTimelineOperations,
 } from '@/core/modules/commands/timelineCommands'
 
 // ==================== 新架构类型导入 ====================
@@ -21,6 +23,7 @@ import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timeline
 import type { UnifiedMediaItemData, MediaType } from '@/core/mediaitem/types'
 import type { UnifiedTrackData } from '@/core/track/TrackTypes'
 import { historyLabels } from '@/core/modules/historyLabel'
+import type { CustomEffectTimelineItemData } from '@/core/custom-effects/types'
 
 /**
  * 批量删除时间轴项目命令
@@ -142,6 +145,68 @@ export class BatchAutoArrangeTrackCommand extends BaseBatchCommand {
     const track = this.trackModule.getTrack(this.trackId)
     console.log(
       `📋 准备自动排列轨道: ${track?.name || `轨道 ${this.trackId}`}, 需要移动 ${this.subCommands.length} 个项目`,
+    )
+  }
+}
+
+/**
+ * 批量自动排列效果轨道上的效果项。
+ * 按开始时间排序后从 0 开始依次紧贴排列，移动过程进入统一撤销/重做。
+ */
+export class BatchAutoArrangeCustomEffectTrackCommand extends BaseBatchCommand {
+  constructor(
+    private trackId: string,
+    private effectItems: CustomEffectTimelineItemData[],
+    private operations: CustomEffectTimelineOperations,
+    trackModule: {
+      getTrack: (trackId: string) => UnifiedTrackData | undefined
+    },
+  ) {
+    const track = trackModule.getTrack(trackId)
+    super(historyLabels.autoArrangeTrack(track?.name || trackId))
+    this.buildMoveCommands()
+  }
+
+  private buildMoveCommands() {
+    if (this.effectItems.length === 0) {
+      console.log(`⚠️ 效果轨道 ${this.trackId} 没有片段需要整理`)
+      return
+    }
+
+    const sortedItems = [...this.effectItems].sort((a, b) => {
+      return a.timeRange.timelineStartTime - b.timeRange.timelineStartTime
+    })
+
+    let currentPositionFrames = 0
+    for (const item of sortedItems) {
+      const oldRange = { ...item.timeRange }
+      const durationFrames = Math.max(1, oldRange.timelineEndTime - oldRange.timelineStartTime)
+      const newRange = {
+        ...oldRange,
+        timelineStartTime: currentPositionFrames,
+        timelineEndTime: currentPositionFrames + durationFrames,
+        clipStartTime: 0,
+        clipEndTime: durationFrames,
+      }
+
+      if (oldRange.timelineStartTime !== currentPositionFrames) {
+        this.addCommand(
+          new MoveCustomEffectTimelineItemCommand(
+            item.id,
+            oldRange,
+            newRange,
+            item.trackId,
+            item.trackId,
+            this.operations,
+          ),
+        )
+      }
+
+      currentPositionFrames += durationFrames
+    }
+
+    console.log(
+      `📋 准备自动排列效果轨道: ${this.trackId}, 需要移动 ${this.subCommands.length} 个项目`,
     )
   }
 }

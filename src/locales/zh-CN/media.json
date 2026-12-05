@@ -111,6 +111,39 @@
     "type": "类型",
     "new": "新建",
     "newFolder": "新建文件夹",
+    "newCustomEffect": "新建自定义效果",
+    "customEffectNameLabel": "效果名称",
+    "customEffectNamePlaceholder": "例如：Film Grain",
+    "customEffectCreateSuccess": "自定义效果已创建",
+    "customEffectCreateFailed": "创建自定义效果失败：{error}",
+    "customEffect": "自定义效果",
+    "customEffectPresetLabel": "效果预设",
+    "customEffectPresets": {
+      "neonPulse": {
+        "name": "霓虹脉冲",
+        "description": "动态霓虹边缘光，适合片头和高光镜头。"
+      },
+      "glitchSlice": {
+        "name": "故障切片",
+        "description": "横向切片错位与色差，制造数字故障感。"
+      },
+      "vintageVhs": {
+        "name": "复古录像",
+        "description": "扫描线、噪点和轻微色偏，模拟旧录像带。"
+      },
+      "tealOrange": {
+        "name": "青橙双色调",
+        "description": "暗部偏青、高光偏橙的电影双色调。"
+      },
+      "parameterDemo": {
+        "name": "参数演示",
+        "description": "用动态光环演示 number、angle、boolean、enum 和 text 五类效果参数。"
+      },
+      "blank": {
+        "name": "空白模板",
+        "description": "保持画面直通，适合从零编写 Shader。"
+      }
+    },
     "import": "导入",
     "paste": "粘贴",
     "pasteImport": "粘贴导入图片",
@@ -295,7 +328,11 @@
       "empty": "（空文件）",
       "typeJson": "JSON",
       "typeMarkdown": "Markdown",
-      "typeText": "文本"
+      "typeText": "文本",
+      "typeLua": "Lua",
+      "typeGlsl": "GLSL",
+      "typeVertexShader": "顶点着色器",
+      "typeFragmentShader": "片元着色器"
     },
     "mediaNotFound": "未找到媒体",
     "previewNotReady": "素材 \"{name}\" 尚未就绪，无法预览",

@@ -87,6 +87,13 @@ export function createUnifiedTrackModule(registry: ModuleRegistry) {
       (item: UnifiedTimelineItemData) => item.trackId === trackId,
     )
 
+    const affectedEffectItems = timelineModule.customEffectItems.value.filter(
+      (item) => item.trackId === trackId,
+    )
+    for (const item of affectedEffectItems) {
+      await timelineModule.removeCustomEffectItem(item.id)
+    }
+
     // 删除该轨道上的所有时间轴项目
     for (const item of affectedItems) {
       await timelineModule.removeTimelineItem(item.id)
@@ -101,7 +108,7 @@ export function createUnifiedTrackModule(registry: ModuleRegistry) {
     console.log('🗑️ 删除轨道:', {
       removedTrackId: trackId,
       removedTrackName: trackToRemove.name,
-      deletedItemsCount: affectedItems.length,
+      deletedItemsCount: affectedItems.length + affectedEffectItems.length,
       remainingTracks: tracks.value.length,
     })
   }
@@ -187,6 +194,7 @@ export function createUnifiedTrackModule(registry: ModuleRegistry) {
       console.warn('⚠️ 找不到轨道:', trackId)
       return
     }
+    if (track.type === 'effect') return
 
     // 设置静音状态：如果有外部指定状态则使用，否则切换当前状态
     if (targetMuteState !== undefined) {

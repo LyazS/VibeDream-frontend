@@ -22,12 +22,15 @@
         :disabled="disabled"
         :step="step"
         :precision="precision"
+        :min="numberMin"
+        :max="numberMax"
         :show-controls="false"
         unit="°"
         input-class="rotation-input"
         @change="(nextValue) => $emit('number-change', nextValue)"
       />
       <KeyframeNavButtons
+        v-if="showKeyframeControls"
         :state="state"
         :tooltip="tooltip"
         :disabled="disabled"
@@ -47,17 +50,34 @@ import NumberInput from '@/components/base/NumberInput.vue'
 import KeyframeNavButtons from '@/components/properties/common/KeyframeNavButtons.vue'
 import { useAppI18n } from '@/core/composables'
 
-const props = defineProps<{
-  label: string
-  state: string
-  tooltip: string
-  disabled: boolean
-  hasPrevious: boolean
-  hasNext: boolean
-  value: number
-  step: number
-  precision: number
-}>()
+const props = withDefaults(
+  defineProps<{
+    label: string
+    state?: string
+    tooltip?: string
+    disabled?: boolean
+    hasPrevious?: boolean
+    hasNext?: boolean
+    value: number
+    step: number
+    precision: number
+    showKeyframeControls?: boolean
+    resetValue?: number
+    numberMin?: number
+    numberMax?: number
+  }>(),
+  {
+    state: 'none',
+    tooltip: '',
+    disabled: false,
+    hasPrevious: false,
+    hasNext: false,
+    showKeyframeControls: true,
+    resetValue: 0,
+    numberMin: undefined,
+    numberMax: undefined,
+  },
+)
 
 const emit = defineEmits<{
   (e: 'rotation-input', value: number): void
@@ -95,7 +115,10 @@ const indicatorStyle = computed(() => ({ transform: `rotate(${dragValue.value}de
 function getPointerAngle(event: PointerEvent): number {
   const rect = knobRef.value?.getBoundingClientRect()
   if (!rect) return 0
-  return Math.atan2(event.clientY - (rect.top + rect.height / 2), event.clientX - (rect.left + rect.width / 2))
+  return Math.atan2(
+    event.clientY - (rect.top + rect.height / 2),
+    event.clientX - (rect.left + rect.width / 2),
+  )
 }
 
 function getShortestAngleDelta(current: number, previous: number): number {
@@ -105,9 +128,17 @@ function getShortestAngleDelta(current: number, previous: number): number {
   return delta
 }
 
+function clampValue(value: number): number {
+  let next = value
+  if (props.numberMin !== undefined) next = Math.max(props.numberMin, next)
+  if (props.numberMax !== undefined) next = Math.min(props.numberMax, next)
+  return Number(next.toFixed(props.precision))
+}
+
 function emitPreview(value: number) {
-  dragValue.value = value
-  emit('rotation-input', value)
+  const clamped = clampValue(value)
+  dragValue.value = clamped
+  emit('rotation-input', clamped)
 }
 
 function handlePointerDown(event: PointerEvent) {
@@ -125,10 +156,11 @@ function handlePointerDown(event: PointerEvent) {
 function handlePointerMove(event: PointerEvent) {
   if (!isDragging.value) return
   const currentPointerAngle = getPointerAngle(event)
-  let nextValue = dragValue.value + getShortestAngleDelta(currentPointerAngle, previousPointerAngle.value)
+  let nextValue =
+    dragValue.value + getShortestAngleDelta(currentPointerAngle, previousPointerAngle.value)
   if (event.altKey) nextValue = dragValue.value + (nextValue - dragValue.value) * 0.2
   previousPointerAngle.value = currentPointerAngle
-  emitPreview(Number(nextValue.toFixed(props.precision)))
+  emitPreview(nextValue)
 }
 
 function handlePointerEnd(event: PointerEvent) {
@@ -138,7 +170,7 @@ function handlePointerEnd(event: PointerEvent) {
   if (knobRef.value?.hasPointerCapture(event.pointerId)) {
     knobRef.value.releasePointerCapture(event.pointerId)
   }
-  emit('rotation-change', dragValue.value)
+  emit('rotation-change', clampValue(dragValue.value))
 }
 
 function removePointerListeners() {
@@ -151,8 +183,9 @@ onBeforeUnmount(removePointerListeners)
 
 function resetRotation() {
   if (props.disabled) return
-  dragValue.value = 0
-  emit('number-change', 0)
+  const resetValue = clampValue(props.resetValue)
+  dragValue.value = resetValue
+  emit('number-change', resetValue)
 }
 
 function handleKeyDown(event: KeyboardEvent) {
@@ -161,11 +194,11 @@ function handleKeyDown(event: KeyboardEvent) {
   let nextValue: number | null = null
   if (event.key === 'ArrowUp' || event.key === 'ArrowRight') nextValue = props.value + increment
   if (event.key === 'ArrowDown' || event.key === 'ArrowLeft') nextValue = props.value - increment
-  if (event.key === 'Home') nextValue = 0
+  if (event.key === 'Home') nextValue = props.resetValue
   if (nextValue === null) return
   event.preventDefault()
-  emitPreview(Number(nextValue.toFixed(props.precision)))
-  emit('rotation-change', nextValue)
+  emitPreview(nextValue)
+  emit('rotation-change', clampValue(nextValue))
 }
 </script>
 
@@ -236,7 +269,11 @@ function handleKeyDown(event: KeyboardEvent) {
   position: absolute;
   inset: 3px;
   border-radius: 50%;
-  background: repeating-conic-gradient(from -90deg, var(--color-text-muted) 0deg 1deg, transparent 1deg 90deg);
+  background: repeating-conic-gradient(
+    from -90deg,
+    var(--color-text-muted) 0deg 1deg,
+    transparent 1deg 90deg
+  );
   opacity: 0.75;
 }
 

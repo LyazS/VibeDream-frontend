@@ -1,0 +1,98 @@
+import { describe, expect, it, vi } from 'vitest'
+import { CustomEffectPass } from '@/core/webgl2/passes/CustomEffectPass'
+import { createCustomEffectTimelineItem } from '@/core/custom-effects/timelineItem'
+import type { CustomEffectRegistry } from '@/core/custom-effects/CustomEffectRegistry'
+import type { RenderPassContext } from '@/core/webgl2/renderchain/RenderPassContext'
+
+function createContext() {
+  const readTexture = { id: 'read-texture' }
+  const writeFramebuffer = { id: 'write-framebuffer' }
+  const targets = {
+    swapMainTarget: vi.fn(),
+    copyMainReadToWrite: vi.fn(),
+    mainTarget: {
+      read: { texture: readTexture },
+      write: { framebuffer: writeFramebuffer },
+    },
+  }
+
+  return {
+    readTexture,
+    writeFramebuffer,
+    targets,
+    ctx: {
+      targets,
+      frame: 20,
+      fps: 30,
+      canvasWidth: 320,
+      canvasHeight: 180,
+    } as unknown as RenderPassContext,
+  }
+}
+
+describe('CustomEffectPass', () => {
+  it('binds mainTarget.read as MAIN_INPUT and mainTarget.write as output', async () => {
+    const item = createCustomEffectTimelineItem({
+      effectDirectoryId: 'dir_effect',
+      trackId: 'track_effect',
+      startFrame: 10,
+      durationFrames: 20,
+    })
+    const render = vi.fn().mockResolvedValue(undefined)
+    const pass = new CustomEffectPass(item, { render } as unknown as CustomEffectRegistry)
+    const { ctx, targets, readTexture, writeFramebuffer } = createContext()
+
+    await pass.render(ctx)
+
+    expect(targets.swapMainTarget).toHaveBeenCalledOnce()
+    expect(render).toHaveBeenCalledOnce()
+    expect(render.mock.calls[0][1]).toMatchObject({
+      inputTexture: readTexture,
+      outputFramebuffer: writeFramebuffer,
+      width: 320,
+      height: 180,
+      frame: 10,
+      fps: 30,
+    })
+    expect(render.mock.calls[0][1].progress).toBeCloseTo(10 / 19, 6)
+  })
+
+  it('passes through once per failed package version and retries after a change', async () => {
+    const item = createCustomEffectTimelineItem({
+      effectDirectoryId: 'dir_effect',
+      trackId: 'track_effect',
+      startFrame: 10,
+      durationFrames: 20,
+    })
+    const render = vi.fn().mockRejectedValue(new Error('shader compile failed'))
+    const getPackageVersion = vi.fn(() => 'v1')
+    const pass = new CustomEffectPass(item, {
+      render,
+      getPackageVersion,
+    } as unknown as CustomEffectRegistry)
+    const { ctx, targets } = createContext()
+    item.timelineStatus = 'error'
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    await expect(pass.render(ctx)).resolves.toBeUndefined()
+    expect(targets.swapMainTarget).toHaveBeenCalledOnce()
+    expect(targets.copyMainReadToWrite).toHaveBeenCalledOnce()
+    expect(render).toHaveBeenCalledOnce()
+    expect(errorSpy).toHaveBeenCalledOnce()
+
+    // Same package version and params: keep passthrough without re-running the effect.
+    await expect(pass.render(ctx)).resolves.toBeUndefined()
+    expect(targets.swapMainTarget).toHaveBeenCalledTimes(2)
+    expect(targets.copyMainReadToWrite).toHaveBeenCalledOnce()
+    expect(render).toHaveBeenCalledOnce()
+    expect(errorSpy).toHaveBeenCalledOnce()
+
+    // A package change should trigger a retry.
+    getPackageVersion.mockReturnValue('v2')
+    await expect(pass.render(ctx)).resolves.toBeUndefined()
+    expect(render).toHaveBeenCalledTimes(2)
+    expect(errorSpy).toHaveBeenCalledTimes(2)
+
+    errorSpy.mockRestore()
+  })
+})

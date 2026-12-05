@@ -17,14 +17,15 @@
         :disabled="disabled"
         :step="step"
         :precision="precision"
-        :min="numberMin === null ? undefined : numberMin ?? min"
-        :max="numberMax === null ? undefined : numberMax ?? max"
+        :min="numberMin === null ? undefined : (numberMin ?? min)"
+        :max="numberMax === null ? undefined : (numberMax ?? max)"
         :show-controls="false"
         :placeholder="placeholder"
         input-class="scale-input"
         @change="(nextValue) => $emit('number-change', nextValue)"
       />
       <KeyframeNavButtons
+        v-if="showKeyframeControls"
         :state="state"
         :tooltip="tooltip"
         :disabled="disabled"
@@ -44,28 +45,38 @@ import NumberInput from '@/components/base/NumberInput.vue'
 import SliderInput from '@/components/base/SliderInput.vue'
 import KeyframeNavButtons from '@/components/properties/common/KeyframeNavButtons.vue'
 
-const props = withDefaults(defineProps<{
-  label: string
-  state: string
-  tooltip: string
-  disabled: boolean
-  hasPrevious: boolean
-  hasNext: boolean
-  value: number
-  min: number
-  max: number
-  step: number
-  precision: number
-  sliderClass?: string
-  placeholder?: string
-  numberMin?: number | null
-  numberMax?: number | null
-}>(), {
-  sliderClass: undefined,
-  placeholder: undefined,
-  numberMin: undefined,
-  numberMax: undefined,
-})
+const props = withDefaults(
+  defineProps<{
+    label: string
+    state?: string
+    tooltip?: string
+    disabled?: boolean
+    hasPrevious?: boolean
+    hasNext?: boolean
+    value: number
+    min: number
+    max: number
+    step: number
+    precision: number
+    sliderClass?: string
+    placeholder?: string
+    numberMin?: number | null
+    numberMax?: number | null
+    showKeyframeControls?: boolean
+  }>(),
+  {
+    state: 'none',
+    tooltip: '',
+    disabled: false,
+    hasPrevious: false,
+    hasNext: false,
+    sliderClass: undefined,
+    placeholder: undefined,
+    numberMin: undefined,
+    numberMax: undefined,
+    showKeyframeControls: true,
+  },
+)
 
 defineEmits<{
   (e: 'slider-input', value: number): void
