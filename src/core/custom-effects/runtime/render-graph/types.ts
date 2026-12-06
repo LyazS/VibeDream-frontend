@@ -74,6 +74,7 @@ export interface TextureDescriptor {
   width: number | 'viewport'
   height: number | 'viewport'
   format: ColorFormat
+  /** `srgb` 仅支持 `rgba8`，渲染和采样时由 GPU 自动完成 sRGB 转换。 */
   colorSpace?: ColorSpace
   source?: string
   data?: number[] | Uint8Array | Float32Array
@@ -81,7 +82,9 @@ export interface TextureDescriptor {
   magFilter?: 'nearest' | 'linear'
   wrapS?: 'clamp-to-edge' | 'repeat' | 'mirrored-repeat'
   wrapT?: 'clamp-to-edge' | 'repeat' | 'mirrored-repeat'
+  /** 生成完整 mip 链；采样器使用 mipmap 过滤。渲染 target 在每次 pass 后重建 mip。 */
   mipmaps?: boolean
+  /** 请求各向异性过滤；上下文不支持 EXT_texture_filter_anisotropic 时按 1x 处理。 */
   anisotropy?: number
 }
 
@@ -159,6 +162,9 @@ export type RenderResource =
 export interface MaterialDefinition {
   vertex: string
   fragment: string
+  /** 供诊断面板定位 Shader 编译错误。 */
+  vertexPath?: string
+  fragmentPath?: string
   vertexInputs?: Record<string, string>
 }
 
@@ -168,7 +174,17 @@ export interface ColorAttachmentRef {
   clear?: [number, number, number, number]
 }
 
-export type UniformValue = number | number[] | string | { name: string; offset: number }
+/**
+ * 采样器引用。`depth: true` 采样 render target 的深度附件，
+ * 要求对应 `depth.sampled === true`。
+ */
+export interface SamplerTextureReference {
+  name: string
+  offset: number
+  depth?: boolean
+}
+
+export type UniformValue = number | number[] | string | SamplerTextureReference
 
 export interface UniformBinding {
   type: UniformType

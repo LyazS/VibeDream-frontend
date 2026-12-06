@@ -9,11 +9,11 @@ import { computeCustomEffectProgress } from '@/core/custom-effects/progress'
  * 并把结果写入主屏 ping-pong 的另一张纹理。
  *
  * 失败时 swapMainTarget 已把输入主屏复制到 write，因此其他轨道仍能看到原画面。
+ * 错误状态下同一组参数不会每帧重复尝试；重新编译或参数变化后恢复。
  */
 export class CustomEffectPass implements RenderPass {
   readonly id: string
 
-  private lastFailureVersion?: string
   private lastFailureParams?: string
 
   constructor(
@@ -28,15 +28,7 @@ export class CustomEffectPass implements RenderPass {
 
     const params = this.item.effectParams ?? {}
     const paramsKey = JSON.stringify(params)
-    const failureVersion =
-      this.item.timelineStatus === 'error'
-        ? this.registry.getPackageVersion(this.item.effectDirectoryId)
-        : undefined
-    if (
-      failureVersion !== undefined &&
-      failureVersion === this.lastFailureVersion &&
-      paramsKey === this.lastFailureParams
-    ) {
+    if (this.item.timelineStatus === 'error' && paramsKey === this.lastFailureParams) {
       return
     }
 
@@ -58,10 +50,8 @@ export class CustomEffectPass implements RenderPass {
         fps: ctx.fps,
         params,
       })
-      this.lastFailureVersion = undefined
       this.lastFailureParams = undefined
     } catch (error) {
-      this.lastFailureVersion = this.registry.getPackageVersion(this.item.effectDirectoryId)
       this.lastFailureParams = paramsKey
       ctx.targets.copyMainReadToWrite()
       console.error(`[custom-effect] 效果执行失败，已透传输入主屏: ${this.item.id}`, error)

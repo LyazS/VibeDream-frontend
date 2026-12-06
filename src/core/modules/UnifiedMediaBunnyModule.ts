@@ -19,7 +19,10 @@ import type { UnifiedTrackModule } from './UnifiedTrackModule'
 import type { UnifiedSelectionModule } from './UnifiedSelectionModule'
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
 import type { MediaType } from '@/core/mediaitem/types'
-import type { CustomEffectTimelineItemData } from '@/core/custom-effects/types'
+import type {
+  CustomEffectCompileResult,
+  CustomEffectTimelineItemData,
+} from '@/core/custom-effects/types'
 import type { WrappedAudioBuffer } from 'mediabunny'
 import { applyAnimationToConfig } from '@/core/utils/animationInterpolation'
 import { TimelineItemQueries } from '@/core/timelineitem/queries'
@@ -664,6 +667,18 @@ export function createUnifiedMediaBunnyModule(
     return !!(mCanvas && mWebGLRenderer && isMediaBunnyReady.value && !mediaBunnyError.value)
   }
 
+  /** 显式重新编译当前工程中引用该效果包的所有片段。 */
+  async function recompileCustomEffectPackage(
+    directoryId: string,
+  ): Promise<CustomEffectCompileResult> {
+    const renderer = mWebGLRenderer
+    if (!renderer) throw new Error('预览渲染器未初始化')
+    const items = timelineModule.customEffectItems.value.filter(
+      (item) => item.effectDirectoryId === directoryId,
+    )
+    return renderer.recompileCustomEffectPackage(directoryId, items)
+  }
+
   // ==================== 截帧功能 ====================
 
   /** 创建独立的离屏截帧会话，构造时固定工程数据并传递取消与素材准备入口。 */
@@ -756,6 +771,9 @@ export function createUnifiedMediaBunnyModule(
     preparePlayback,
     startPlayback,
     stopPlayback,
+
+    // 效果包
+    recompileCustomEffectPackage,
 
     // 截帧功能
     createFrameCaptureSession,

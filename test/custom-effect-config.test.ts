@@ -14,27 +14,67 @@ import { computeCustomEffectProgress } from '@/core/custom-effects/progress'
 import type { CustomEffectPackage } from '@/core/custom-effects/types'
 
 describe('custom effect config', () => {
-  it('accepts the version 1 config with a lua entry', () => {
-    expect(validateCustomEffectConfig({ schemaVersion: 1, entry: 'main.lua' })).toEqual({
+  it('accepts the version 1 config with a lua entry and file manifest', () => {
+    expect(
+      validateCustomEffectConfig({
+        schemaVersion: 1,
+        entry: 'main.lua',
+        files: ['main.lua', 'lib\\animation.lua', 'shaders/effect.frag'],
+      }),
+    ).toEqual({
       schemaVersion: 1,
       entry: 'main.lua',
+      files: ['main.lua', 'lib/animation.lua', 'shaders/effect.frag'],
     })
   })
 
-  it('normalizes windows separators in entry paths', () => {
-    expect(parseCustomEffectConfig('{"schemaVersion":1,"entry":"src\\\\main.lua"}')).toEqual({
+  it('normalizes windows separators in entry and file paths', () => {
+    expect(
+      parseCustomEffectConfig(
+        '{"schemaVersion":1,"entry":"src\\\\main.lua","files":["src\\\\main.lua"]}',
+      ),
+    ).toEqual({
       schemaVersion: 1,
       entry: 'src/main.lua',
+      files: ['src/main.lua'],
     })
+  })
+
+  it('requires a file manifest and keeps entry inside it', () => {
+    const validate = (files: unknown) =>
+      validateCustomEffectConfig({ schemaVersion: 1, entry: 'main.lua', files })
+
+    expect(() => validateCustomEffectConfig({ schemaVersion: 1, entry: 'main.lua' })).toThrow(
+      /files/,
+    )
+    expect(() => validate([])).toThrow(/不能为空数组/)
+    expect(() => validate(['shaders/effect.frag'])).toThrow(/entry 必须包含/)
+    expect(() => validate(['main.lua', 'main.lua'])).toThrow(/重复路径/)
+    expect(() => validate(['main.lua', '../outside.lua'])).toThrow(/不能包含/)
+    expect(() => validate(['main.lua', 1])).toThrow(/必须是字符串/)
   })
 
   it('rejects absolute and escaping entry paths', () => {
-    expect(() => validateCustomEffectConfig({ schemaVersion: 1, entry: '/main.lua' })).toThrow()
-    expect(() => validateCustomEffectConfig({ schemaVersion: 1, entry: '../main.lua' })).toThrow()
+    expect(() =>
+      validateCustomEffectConfig({ schemaVersion: 1, entry: '/main.lua', files: ['/main.lua'] }),
+    ).toThrow()
+    expect(() =>
+      validateCustomEffectConfig({
+        schemaVersion: 1,
+        entry: '../main.lua',
+        files: ['../main.lua'],
+      }),
+    ).toThrow()
   })
 
   it('rejects unsupported schema versions and missing entry', () => {
-    expect(() => validateCustomEffectConfig({ schemaVersion: 2, entry: 'main.lua' })).toThrow()
+    expect(() =>
+      validateCustomEffectConfig({
+        schemaVersion: 2,
+        entry: 'main.lua',
+        files: ['main.lua'],
+      }),
+    ).toThrow()
     expect(() => validateCustomEffectConfig({ schemaVersion: 1 })).toThrow()
   })
 
@@ -42,6 +82,7 @@ describe('custom effect config', () => {
     const config = validateCustomEffectConfig({
       schemaVersion: 1,
       entry: 'main.lua',
+      files: ['main.lua'],
       params: {
         intensity: {
           type: 'number',
@@ -109,6 +150,7 @@ describe('custom effect config', () => {
       validateCustomEffectConfig({
         schemaVersion: 1,
         entry: 'main.lua',
+        files: ['main.lua'],
         params: { intensity: 1 },
       }),
     ).toThrow(/参数定义对象/)
@@ -116,7 +158,12 @@ describe('custom effect config', () => {
 
   it('rejects invalid parameter definitions', () => {
     const validate = (params: unknown) =>
-      validateCustomEffectConfig({ schemaVersion: 1, entry: 'main.lua', params })
+      validateCustomEffectConfig({
+        schemaVersion: 1,
+        entry: 'main.lua',
+        files: ['main.lua'],
+        params,
+      })
 
     expect(() => validate({ opacity: { type: 'number', default: Number.NaN } })).toThrow(/有限数字/)
     expect(() => validate({ enabled: { type: 'boolean', default: 1 } })).toThrow(/布尔值/)

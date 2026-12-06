@@ -21,13 +21,19 @@
       </div>
     </n-scrollbar>
 
+    <!-- 自定义效果包目录单选状态 -->
+    <n-scrollbar v-else-if="selectedCustomEffectDirectory" class="properties-scroll-area">
+      <div class="media-properties-content">
+        <CustomEffectDirectoryProperties :directory="selectedCustomEffectDirectory" />
+      </div>
+    </n-scrollbar>
+
     <!-- 文本资产单选状态 -->
     <n-scrollbar v-else-if="selectedTextAsset" class="properties-scroll-area">
       <div class="media-properties-content">
         <TextAssetProperties :asset="selectedTextAsset" />
       </div>
     </n-scrollbar>
-
     <n-scrollbar v-else-if="selectedMediaItem" class="properties-scroll-area">
       <div class="media-properties-content">
         <MediaItemProperties :media-item="selectedMediaItem" />
@@ -136,6 +142,8 @@ import UnifiedClipProperties from '@/components/properties/unified/UnifiedClipPr
 import MediaItemProperties from '@/components/properties/MediaItemProperties.vue'
 import TextAssetProperties from '@/components/properties/TextAssetProperties.vue'
 import CustomEffectProperties from '@/components/properties/CustomEffectProperties.vue'
+import CustomEffectDirectoryProperties from '@/components/properties/CustomEffectDirectoryProperties.vue'
+import { CUSTOM_EFFECT_DIRECTORY_TYPE } from '@/core/custom-effects/types'
 import { parseTimelineSelectionId } from '@/core/types/timelineSelection'
 import type { UnifiedLibraryAssetData } from '@/core/asset/types'
 import { isMediaAsset, isTextAsset } from '@/core/asset/types'
@@ -177,6 +185,17 @@ const selectedLibraryAsset = computed<UnifiedLibraryAssetData | null>(() => {
   if (!selectedId) return null
 
   return unifiedStore.getAsset(selectedId) ?? null
+})
+
+// 选中的素材库自定义效果包目录
+const selectedCustomEffectDirectory = computed(() => {
+  if (unifiedStore.isLibraryAssetMultiSelectMode) return null
+
+  const selectedId = unifiedStore.selectedLibraryAssetId
+  if (!selectedId) return null
+
+  const directory = unifiedStore.getDirectory(selectedId)
+  return directory?.type === CUSTOM_EFFECT_DIRECTORY_TYPE ? directory : null
 })
 
 const selectedMediaItem = computed(() => {

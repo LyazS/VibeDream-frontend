@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import type { UnifiedLibraryAssetData } from '@/core/asset/types'
+import type { MediaLibraryAssetData, UnifiedLibraryAssetData } from '@/core/asset/types'
 import type { DisplayItem, VirtualDirectory } from '@/core/directory/types'
 import {
   assembleEffectPackage,
-  computeCustomEffectPackageVersion,
+  readCustomEffectConfig,
   type CustomEffectDirectorySource,
 } from '@/core/custom-effects/packageFromDirectory'
 import { validatePackageHostIo } from '@/core/custom-effects/packageValidation'
@@ -11,6 +11,7 @@ import { parseCustomEffectConfig } from '@/core/custom-effects/config'
 import {
   CUSTOM_EFFECT_PRESETS,
   DEFAULT_CUSTOM_EFFECT_PRESET_ID,
+  createCustomEffectPresetImageAssets,
   createCustomEffectPresetFiles,
   createDefaultCustomEffectFiles,
   getCustomEffectPreset,
@@ -26,7 +27,8 @@ function createDirectorySource() {
   const directories = new Map<string, VirtualDirectory>()
   const assets = new Map<string, UnifiedLibraryAssetData>()
   const contents = new Map<string, DisplayItem[]>()
-
+  const images = new Map<string, Uint8Array>()
+  const reads: string[] = []
   function attach(parentId: string, item: DisplayItem): void {
     const current = contents.get(parentId) ?? []
     current.push(item)
@@ -58,19 +60,73 @@ function createDirectorySource() {
     attach(parentId, { id, type: 'asset' })
   }
 
+  function addImageAsset(
+    id: string,
+    name: string,
+    parentId: string,
+    bytes: Uint8Array,
+    options: { createdAt?: string; linkedSha?: string } = {},
+  ): MediaLibraryAssetData {
+    const extension = `.${name.split('.').pop()!.toLowerCase()}`
+    const asset = {
+      id,
+      assetKind: 'media',
+      name,
+      parentDirectoryId: parentId,
+      createdAt: options.createdAt ?? '2026-12-05T00:00:00.000Z',
+      ext: extension,
+      source: options.linkedSha
+        ? {
+            type: 'linked-file',
+            record: {
+              type: 'linked-file',
+              handleId: `handle-${id}`,
+              size: bytes.length,
+              contentSha256: options.linkedSha,
+              handleKind: 'file',
+            },
+          }
+        : { type: 'user-selected' },
+      mediaStatus: 'ready',
+      mediaType: 'image',
+      runtime: {},
+    } as unknown as MediaLibraryAssetData
+    assets.set(id, asset)
+    images.set(id, bytes)
+    attach(parentId, { id, type: 'asset' })
+    return asset
+  }
+
   const source: CustomEffectDirectorySource = {
     getDirectory: (id) => directories.get(id),
     getDirectoryContent: (id) => contents.get(id) ?? [],
     getAsset: (id) => assets.get(id),
     readTextAsset: async (id) => {
+      reads.push(id)
       const asset = assets.get(id)
       const content = asset && 'runtime' in asset ? asset.runtime.content : null
       if (content === null || content === undefined) throw new Error(`missing text content: ${id}`)
       return content
     },
+    readImageAsset: async (id) => {
+      reads.push(id)
+      const bytes = images.get(id)
+      if (!bytes) throw new Error(`missing image bytes: ${id}`)
+      return bytes
+    },
   }
 
-  return { source, directories, assets, contents, addDirectory, addTextAsset }
+  return {
+    source,
+    directories,
+    assets,
+    contents,
+    images,
+    reads,
+    addDirectory,
+    addTextAsset,
+    addImageAsset,
+  }
 }
 
 function addDefaultPresetFiles(
@@ -91,17 +147,57 @@ function addDefaultPresetFiles(
   return presetId
 }
 
+function setPackageConfig(
+  fixture: ReturnType<typeof createDirectorySource>,
+  config: Record<string, unknown>,
+): void {
+  const configAsset = [...fixture.assets.values()].find((asset) => asset.name === 'config.json')
+  if (!configAsset || !('runtime' in configAsset)) throw new Error('config.json missing')
+  configAsset.runtime.content = `${JSON.stringify(config, null, 2)}\n`
+  configAsset.runtime.contentStatus = 'ready'
+}
+
+function getPackageManifest(fixture: ReturnType<typeof createDirectorySource>): string[] {
+  const configAsset = [...fixture.assets.values()].find((asset) => asset.name === 'config.json')
+  if (
+    !configAsset ||
+    !('runtime' in configAsset) ||
+    typeof configAsset.runtime.content !== 'string'
+  ) {
+    throw new Error('config.json missing')
+  }
+  return parseCustomEffectConfig(configAsset.runtime.content).files
+}
+
 describe('custom effect package presets', () => {
-  it('ships five distinct presets with the neon pulse default', () => {
+  it('ships the built-in presets with the neon pulse default', () => {
     expect(CUSTOM_EFFECT_PRESETS.map((preset) => preset.id)).toEqual([
       'neon-pulse',
       'glitch-slice',
       'vintage-vhs',
       'teal-orange',
       'parameter-demo',
+      'image-sampler',
       'blank',
     ])
     expect(CUSTOM_EFFECT_PRESETS[0].id).toBe(DEFAULT_CUSTOM_EFFECT_PRESET_ID)
+  })
+
+  it('ships a package image asset for the image sampler preset', () => {
+    const preset = getCustomEffectPreset('image-sampler')
+    if (!preset) throw new Error('image-sampler preset missing')
+
+    const assets = createCustomEffectPresetImageAssets(preset)
+    expect(assets).toHaveLength(1)
+    expect(assets[0]).toMatchObject({
+      path: 'assets/test-pattern.png',
+      mimeType: 'image/png',
+    })
+    expect(assets[0].bytes.length).toBeGreaterThan(0)
+
+    const config = parseCustomEffectConfig(createCustomEffectPresetFiles(preset)['config.json'])
+    expect(config.files).toContain('assets/test-pattern.png')
+    expect(config.params?.strength).toMatchObject({ type: 'number', default: 0.6 })
   })
 
   it.each(CUSTOM_EFFECT_PRESETS.map((preset) => preset.id))(
@@ -117,6 +213,11 @@ describe('custom effect package presets', () => {
       ])
 
       const config = parseCustomEffectConfig(files['config.json'])
+      const imageFiles = createCustomEffectPresetImageAssets(preset).map((asset) => asset.path)
+      expect(config.files).toEqual([
+        ...Object.keys(files).filter((path) => path !== 'config.json'),
+        ...imageFiles,
+      ])
       if (presetId === DEFAULT_CUSTOM_EFFECT_PRESET_ID) {
         expect(config.params).toEqual({
           intensity: {
@@ -183,6 +284,17 @@ describe('custom effect package presets', () => {
             description: 'Hex color, for example #22d3ee',
           },
         })
+      } else if (presetId === 'image-sampler') {
+        expect(config.params).toEqual({
+          strength: {
+            type: 'number',
+            default: 0.6,
+            min: 0,
+            max: 1,
+            step: 0.05,
+            precision: 2,
+          },
+        })
       } else {
         expect(config.params).toBeUndefined()
       }
@@ -224,6 +336,11 @@ describe('custom effect package from virtual directories', () => {
     addDefaultPresetFiles(fixture)
     fixture.addDirectory('dir_lib', 'lib', 'dir_effect')
     fixture.addTextAsset('asset_lib', 'animation.lua', 'dir_lib', 'return {}\n')
+    setPackageConfig(fixture, {
+      schemaVersion: 1,
+      entry: 'main.lua',
+      files: ['main.lua', 'lib/animation.lua', 'shaders/fullscreen.vert', 'shaders/effect.frag'],
+    })
 
     const effectPackage = await assembleEffectPackage('dir_effect', fixture.source)
 
@@ -238,6 +355,59 @@ describe('custom effect package from virtual directories', () => {
     expect(effectPackage.files['shaders/effect.frag']).toContain('outColor')
   })
 
+  it('loads only files declared in config.files', async () => {
+    const fixture = createDirectorySource()
+    addDefaultPresetFiles(fixture)
+    fixture.addDirectory('dir_lib', 'lib', 'dir_effect')
+    fixture.addTextAsset('asset_lib', 'animation.lua', 'dir_lib', 'return {}\n')
+    fixture.addImageAsset('asset_media', 'noise.png', 'dir_effect', new Uint8Array([1, 2, 3]))
+    setPackageConfig(fixture, {
+      schemaVersion: 1,
+      entry: 'main.lua',
+      files: ['main.lua', 'shaders/fullscreen.vert', 'shaders/effect.frag'],
+    })
+    fixture.reads.length = 0
+
+    const effectPackage = await assembleEffectPackage('dir_effect', fixture.source)
+
+    expect(Object.keys(effectPackage.files).sort()).toEqual([
+      'config.json',
+      'main.lua',
+      'shaders/effect.frag',
+      'shaders/fullscreen.vert',
+    ])
+    expect(fixture.reads).not.toContain('asset_lib')
+    expect(fixture.reads).not.toContain('asset_media')
+  })
+
+  it('reads only config.json when resolving the manifest', async () => {
+    const fixture = createDirectorySource()
+    addDefaultPresetFiles(fixture)
+    fixture.addDirectory('dir_lib', 'lib', 'dir_effect')
+    fixture.addTextAsset('asset_lib', 'animation.lua', 'dir_lib', 'return {}\n')
+    fixture.reads.length = 0
+
+    const config = await readCustomEffectConfig('dir_effect', fixture.source)
+
+    expect(config.files).toEqual(getPackageManifest(fixture))
+    expect(fixture.reads).toHaveLength(1)
+    expect(fixture.reads).not.toContain('asset_lib')
+  })
+
+  it('rejects a manifest path that does not exist', async () => {
+    const fixture = createDirectorySource()
+    addDefaultPresetFiles(fixture)
+    setPackageConfig(fixture, {
+      schemaVersion: 1,
+      entry: 'main.lua',
+      files: ['main.lua', 'shaders/fullscreen.vert', 'shaders/effect.frag', 'lib/missing.lua'],
+    })
+
+    await expect(assembleEffectPackage('dir_effect', fixture.source)).rejects.toThrow(
+      /清单文件不存在: lib\/missing\.lua/,
+    )
+  })
+
   it('rejects a package without config.json', async () => {
     const fixture = createDirectorySource()
     fixture.addDirectory('dir_effect', 'Broken', 'root', CUSTOM_EFFECT_DIRECTORY_TYPE)
@@ -248,34 +418,59 @@ describe('custom effect package from virtual directories', () => {
     )
   })
 
-  it('rejects a package whose entry is missing', async () => {
+  it('rejects a package whose entry file is missing', async () => {
     const fixture = createDirectorySource()
     fixture.addDirectory('dir_effect', 'Broken', 'root', CUSTOM_EFFECT_DIRECTORY_TYPE)
     fixture.addTextAsset(
       'asset_config',
       'config.json',
       'dir_effect',
-      '{"schemaVersion":1,"entry":"main.lua"}',
+      '{"schemaVersion":1,"entry":"main.lua","files":["main.lua"]}',
     )
 
-    await expect(assembleEffectPackage('dir_effect', fixture.source)).rejects.toThrow(/Lua 入口/)
+    await expect(assembleEffectPackage('dir_effect', fixture.source)).rejects.toThrow(
+      /清单文件不存在: main\.lua/,
+    )
   })
 
-  it('rejects non-text assets in the first version', async () => {
+  it('assembles declared media images as raw bytes', async () => {
     const fixture = createDirectorySource()
     addDefaultPresetFiles(fixture)
-    const mediaAsset = {
-      id: 'asset_media',
-      assetKind: 'media',
-      name: 'noise.png',
+    const bytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])
+    fixture.addImageAsset('asset_media', 'noise.png', 'dir_effect', bytes)
+    setPackageConfig(fixture, {
+      schemaVersion: 1,
+      entry: 'main.lua',
+      files: ['main.lua', 'shaders/fullscreen.vert', 'shaders/effect.frag', 'noise.png'],
+    })
+    fixture.reads.length = 0
+
+    const effectPackage = await assembleEffectPackage('dir_effect', fixture.source)
+
+    expect(effectPackage.files['noise.png']).toEqual(bytes)
+    expect(fixture.reads.filter((id) => id === 'asset_media')).toHaveLength(1)
+  })
+
+  it('rejects a manifest path with an unsupported asset kind', async () => {
+    const fixture = createDirectorySource()
+    addDefaultPresetFiles(fixture)
+    const binaryAsset = {
+      id: 'asset_binary',
+      assetKind: 'binary',
+      name: 'noise.bin',
       parentDirectoryId: 'dir_effect',
       createdAt: '2026-12-05T00:00:00.000Z',
     } as unknown as UnifiedLibraryAssetData
-    fixture.assets.set(mediaAsset.id, mediaAsset)
-    fixture.contents.get('dir_effect')?.push({ id: mediaAsset.id, type: 'asset' })
+    fixture.assets.set(binaryAsset.id, binaryAsset)
+    fixture.contents.get('dir_effect')?.push({ id: binaryAsset.id, type: 'asset' })
+    setPackageConfig(fixture, {
+      schemaVersion: 1,
+      entry: 'main.lua',
+      files: ['main.lua', 'noise.bin'],
+    })
 
     await expect(assembleEffectPackage('dir_effect', fixture.source)).rejects.toThrow(
-      /只支持文本资产/,
+      /清单文件类型不支持: noise\.bin/,
     )
   })
 
@@ -294,17 +489,5 @@ describe('custom effect package from virtual directories', () => {
     await expect(assembleEffectPackage('dir_plain', fixture.source)).rejects.toThrow(
       /custom-effect/,
     )
-  })
-
-  it('changes the package version when an asset is edited', () => {
-    const fixture = createDirectorySource()
-    addDefaultPresetFiles(fixture)
-    const before = computeCustomEffectPackageVersion('dir_effect', fixture.source)
-    const mainAsset = [...fixture.assets.values()].find((asset) => asset.name === 'main.lua')
-    if (!mainAsset || !('runtime' in mainAsset)) throw new Error('main.lua missing')
-    mainAsset.updatedAt = '2026-12-05T00:00:01.000Z'
-    const after = computeCustomEffectPackageVersion('dir_effect', fixture.source)
-
-    expect(after).not.toBe(before)
   })
 })

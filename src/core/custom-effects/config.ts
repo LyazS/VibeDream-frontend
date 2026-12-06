@@ -250,7 +250,36 @@ export function normalizeEffectPackagePath(path: string, label = 'path'): string
   return segments.join('/')
 }
 
-/** 校验 config.json：schemaVersion 1、Lua 入口和可选参数默认值。 */
+/** 校验并归一化 config.json 的必填文件清单。 */
+function normalizeFileList(value: unknown, entry: string): string[] {
+  if (!Array.isArray(value)) {
+    throw new Error('config.json: files 必须是字符串数组')
+  }
+  if (value.length === 0) {
+    throw new Error('config.json: files 不能为空数组')
+  }
+
+  const files: string[] = []
+  const seen = new Set<string>()
+  for (const [index, item] of value.entries()) {
+    if (typeof item !== 'string') {
+      throw new Error(`config.json: files[${index}] 必须是字符串`)
+    }
+    const normalized = normalizeEffectPackagePath(item, `config.json: files[${index}]`)
+    if (seen.has(normalized)) {
+      throw new Error(`config.json: files 包含重复路径: ${normalized}`)
+    }
+    seen.add(normalized)
+    files.push(normalized)
+  }
+
+  if (!seen.has(entry)) {
+    throw new Error('config.json: entry 必须包含在 files 中')
+  }
+  return files
+}
+
+/** 校验 config.json：schemaVersion 1、Lua 入口、必填文件清单和可选参数默认值。 */
 export function validateCustomEffectConfig(value: unknown): CustomEffectConfig {
   if (!isRecord(value)) {
     throw new Error('config.json 必须包含对象')
@@ -269,10 +298,12 @@ export function validateCustomEffectConfig(value: unknown): CustomEffectConfig {
     throw new Error('config.json: entry 必须是 .lua 文件')
   }
 
+  const files = normalizeFileList(value.files, entry)
   const params = validateParams(value.params)
   return {
     schemaVersion: 1,
     entry,
+    files,
     ...(params !== undefined ? { params } : {}),
   }
 }

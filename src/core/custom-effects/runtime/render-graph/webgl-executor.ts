@@ -5,15 +5,19 @@ import type {
   BufferDataType,
   BufferResource,
   ColorFormat,
+  ColorSpace,
+  DepthFormat,
   DepthFunc,
   DrawMeshCommand,
   ExecuteGraphOptions,
+  MaterialDefinition,
   MaterialId,
   MeshResource,
   RenderGraph,
   RenderPass,
   RenderResource,
   RenderTargetResource,
+  SamplerTextureReference,
   UniformBindings,
   VertexAttributeLayout,
 } from './types'
@@ -22,9 +26,12 @@ interface CachedTarget {
   texture: WebGLTexture
   framebuffer: WebGLFramebuffer
   depthRenderbuffer?: WebGLRenderbuffer
+  depthTexture?: WebGLTexture
   width: number
   height: number
   fingerprint: string
+  mipmaps: boolean
+  depthClear?: number
 }
 
 interface CachedBuffer {
@@ -75,7 +82,7 @@ interface GLStateSnapshot {
 
 const TEXTURE_STATE_UNITS = 8
 
-function isTextureReference(value: unknown): value is { name: string; offset?: number } {
+function isTextureReference(value: unknown): value is SamplerTextureReference {
   return (
     !!value &&
     typeof value === 'object' &&
@@ -92,11 +99,14 @@ interface TextureFormatInfo {
   uploadType: number
 }
 
-function formatInfo(format: ColorFormat): TextureFormatInfo {
+function formatInfo(format: ColorFormat, colorSpace?: ColorSpace): TextureFormatInfo {
   switch (format) {
     case 'rgba8':
       return {
-        internalFormat: WebGL2RenderingContext.RGBA8,
+        internalFormat:
+          colorSpace === 'srgb'
+            ? WebGL2RenderingContext.SRGB8_ALPHA8
+            : WebGL2RenderingContext.RGBA8,
         format: WebGL2RenderingContext.RGBA,
         type: WebGL2RenderingContext.UNSIGNED_BYTE,
         uploadType: WebGL2RenderingContext.UNSIGNED_BYTE,
@@ -132,6 +142,35 @@ function formatInfo(format: ColorFormat): TextureFormatInfo {
   }
 }
 
+function depthFormatInfo(
+  format: DepthFormat,
+): Pick<TextureFormatInfo, 'internalFormat' | 'format' | 'type'> {
+  switch (format) {
+    case 'depth16':
+      return {
+        internalFormat: WebGL2RenderingContext.DEPTH_COMPONENT16,
+        format: WebGL2RenderingContext.DEPTH_COMPONENT,
+        type: WebGL2RenderingContext.UNSIGNED_SHORT,
+      }
+    case 'depth32f':
+      return {
+        internalFormat: WebGL2RenderingContext.DEPTH_COMPONENT32F,
+        format: WebGL2RenderingContext.DEPTH_COMPONENT,
+        type: WebGL2RenderingContext.FLOAT,
+      }
+    case 'depth24':
+      return {
+        internalFormat: WebGL2RenderingContext.DEPTH_COMPONENT24,
+        format: WebGL2RenderingContext.DEPTH_COMPONENT,
+        type: WebGL2RenderingContext.UNSIGNED_INT,
+      }
+  }
+}
+
+function mipLevelCount(width: number, height: number): number {
+  return Math.floor(Math.log2(Math.max(width, height))) + 1
+}
+
 /**
  * 自定义效果首版执行器。
  *
@@ -149,6 +188,11 @@ export class WebGLExecutor {
     string,
     { texture: WebGLTexture; fingerprint: string }
   >()
+  private anisotropyExtension:
+    | { TEXTURE_MAX_ANISOTROPY_EXT: number; MAX_TEXTURE_MAX_ANISOTROPY_EXT: number }
+    | null
+    | undefined
+  private maxAnisotropy: number | undefined
   private destroyed = false
 
   constructor(private readonly gl: WebGL2RenderingContext) {
@@ -181,6 +225,7 @@ export class WebGLExecutor {
       gl.deleteFramebuffer(target.framebuffer)
       gl.deleteTexture(target.texture)
       if (target.depthRenderbuffer) gl.deleteRenderbuffer(target.depthRenderbuffer)
+      if (target.depthTexture) gl.deleteTexture(target.depthTexture)
     }
     for (const program of this.programs.values()) gl.deleteProgram(program.program)
     for (const buffer of this.buffers.values()) gl.deleteBuffer(buffer.buffer)
@@ -227,6 +272,17 @@ export class WebGLExecutor {
       if (command.enabled === false) continue
       this.executeMesh(command, graph, options)
     }
+
+    if (target?.mipmaps) this.regenerateTargetMipmaps(target)
+  }
+
+  private regenerateTargetMipmaps(target: CachedTarget): void {
+    const gl = this.gl
+    // generateMipmap 不能在目标纹理仍绑定到当前 framebuffer 时调用。
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+    gl.bindTexture(gl.TEXTURE_2D, target.texture)
+    gl.generateMipmap(gl.TEXTURE_2D)
+    gl.bindTexture(gl.TEXTURE_2D, null)
   }
 
   private clearTextureBindings(): void {
@@ -354,10 +410,13 @@ export class WebGLExecutor {
         width,
         height,
         format: resource.descriptor.format,
+        colorSpace: resource.descriptor.colorSpace ?? resource.colors[0]?.colorSpace,
         minFilter: resource.descriptor.minFilter,
         magFilter: resource.descriptor.magFilter,
         wrapS: resource.descriptor.wrapS,
         wrapT: resource.descriptor.wrapT,
+        mipmaps: resource.descriptor.mipmaps === true,
+        anisotropy: resource.descriptor.anisotropy ?? 1,
         depth: resource.depth,
       })
       const existing = this.targets.get(resource.id)
@@ -386,70 +445,162 @@ export class WebGLExecutor {
     const framebuffer = gl.createFramebuffer()
     if (!texture || !framebuffer) throw new Error(`无法分配效果 target: ${resource.id}`)
 
-    const info = formatInfo(resource.descriptor.format)
+    const mipmaps = resource.descriptor.mipmaps === true
+    const info = formatInfo(
+      resource.descriptor.format,
+      resource.descriptor.colorSpace ?? resource.colors[0]?.colorSpace,
+    )
     gl.bindTexture(gl.TEXTURE_2D, texture)
-    gl.texParameteri(
-      gl.TEXTURE_2D,
-      gl.TEXTURE_MIN_FILTER,
-      resource.descriptor.minFilter === 'nearest' ? gl.NEAREST : gl.LINEAR,
-    )
-    gl.texParameteri(
-      gl.TEXTURE_2D,
-      gl.TEXTURE_MAG_FILTER,
-      resource.descriptor.magFilter === 'nearest' ? gl.NEAREST : gl.LINEAR,
-    )
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, this.wrapMode(resource.descriptor.wrapS))
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, this.wrapMode(resource.descriptor.wrapT))
-    gl.texImage2D(
-      gl.TEXTURE_2D,
-      0,
-      info.internalFormat,
-      width,
-      height,
-      0,
-      info.format,
-      info.type,
-      null,
-    )
+    this.configureSamplerParameters(resource.descriptor, mipmaps)
+    if (mipmaps) {
+      gl.texStorage2D(
+        gl.TEXTURE_2D,
+        mipLevelCount(width, height),
+        info.internalFormat,
+        width,
+        height,
+      )
+    } else {
+      gl.texImage2D(
+        gl.TEXTURE_2D,
+        0,
+        info.internalFormat,
+        width,
+        height,
+        0,
+        info.format,
+        info.type,
+        null,
+      )
+    }
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer)
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0)
 
     let depthRenderbuffer: WebGLRenderbuffer | undefined
+    let depthTexture: WebGLTexture | undefined
     if (resource.depth) {
-      depthRenderbuffer = gl.createRenderbuffer() ?? undefined
-      if (!depthRenderbuffer) throw new Error(`无法分配效果深度附件: ${resource.id}`)
-      gl.bindRenderbuffer(gl.RENDERBUFFER, depthRenderbuffer)
-      const depthFormat =
-        resource.depth.format === 'depth16'
-          ? gl.DEPTH_COMPONENT16
-          : resource.depth.format === 'depth32f'
-            ? gl.DEPTH_COMPONENT32F
-            : gl.DEPTH_COMPONENT24
-      gl.renderbufferStorage(gl.RENDERBUFFER, depthFormat, width, height)
-      gl.framebufferRenderbuffer(
-        gl.FRAMEBUFFER,
-        gl.DEPTH_ATTACHMENT,
-        gl.RENDERBUFFER,
-        depthRenderbuffer,
-      )
+      const depthInfo = depthFormatInfo(resource.depth.format)
+      if (resource.depth.sampled) {
+        depthTexture = gl.createTexture() ?? undefined
+        if (!depthTexture) throw new Error(`无法分配效果深度纹理: ${resource.id}`)
+        gl.bindTexture(gl.TEXTURE_2D, depthTexture)
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+        gl.texImage2D(
+          gl.TEXTURE_2D,
+          0,
+          depthInfo.internalFormat,
+          width,
+          height,
+          0,
+          depthInfo.format,
+          depthInfo.type,
+          null,
+        )
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, depthTexture, 0)
+      } else {
+        depthRenderbuffer = gl.createRenderbuffer() ?? undefined
+        if (!depthRenderbuffer) throw new Error(`无法分配效果深度附件: ${resource.id}`)
+        gl.bindRenderbuffer(gl.RENDERBUFFER, depthRenderbuffer)
+        gl.renderbufferStorage(gl.RENDERBUFFER, depthInfo.internalFormat, width, height)
+        gl.framebufferRenderbuffer(
+          gl.FRAMEBUFFER,
+          gl.DEPTH_ATTACHMENT,
+          gl.RENDERBUFFER,
+          depthRenderbuffer,
+        )
+      }
     }
 
     if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
       gl.deleteFramebuffer(framebuffer)
       gl.deleteTexture(texture)
       if (depthRenderbuffer) gl.deleteRenderbuffer(depthRenderbuffer)
+      if (depthTexture) gl.deleteTexture(depthTexture)
       throw new Error(`效果 target framebuffer 不完整: ${resource.id}`)
     }
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, null)
-    return { texture, framebuffer, depthRenderbuffer, width, height, fingerprint }
+    return {
+      texture,
+      framebuffer,
+      depthRenderbuffer,
+      depthTexture,
+      width,
+      height,
+      fingerprint,
+      mipmaps,
+      ...(resource.depth?.clear !== undefined ? { depthClear: resource.depth.clear } : {}),
+    }
   }
 
   private deleteTarget(target: CachedTarget): void {
     this.gl.deleteFramebuffer(target.framebuffer)
     this.gl.deleteTexture(target.texture)
     if (target.depthRenderbuffer) this.gl.deleteRenderbuffer(target.depthRenderbuffer)
+    if (target.depthTexture) this.gl.deleteTexture(target.depthTexture)
+  }
+
+  private configureSamplerParameters(
+    descriptor: {
+      minFilter?: 'nearest' | 'linear'
+      magFilter?: 'nearest' | 'linear'
+      wrapS?: 'clamp-to-edge' | 'repeat' | 'mirrored-repeat'
+      wrapT?: 'clamp-to-edge' | 'repeat' | 'mirrored-repeat'
+      anisotropy?: number
+    },
+    mipmaps: boolean,
+    depth = false,
+  ): void {
+    const gl = this.gl
+    const minFilter = depth
+      ? gl.NEAREST
+      : mipmaps
+        ? descriptor.minFilter === 'nearest'
+          ? gl.NEAREST_MIPMAP_NEAREST
+          : gl.LINEAR_MIPMAP_LINEAR
+        : descriptor.minFilter === 'nearest'
+          ? gl.NEAREST
+          : gl.LINEAR
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, minFilter)
+    gl.texParameteri(
+      gl.TEXTURE_2D,
+      gl.TEXTURE_MAG_FILTER,
+      descriptor.magFilter === 'nearest' ? gl.NEAREST : gl.LINEAR,
+    )
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, this.wrapMode(descriptor.wrapS))
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, this.wrapMode(descriptor.wrapT))
+    if (!depth) this.applyAnisotropy(descriptor.anisotropy)
+  }
+
+  private applyAnisotropy(requested: number | undefined): void {
+    if (requested === undefined || requested <= 1) return
+    const extension = this.getAnisotropyExtension()
+    if (!extension) return
+    if (this.maxAnisotropy === undefined) {
+      this.maxAnisotropy = this.gl.getParameter(extension.MAX_TEXTURE_MAX_ANISOTROPY_EXT) as number
+    }
+    this.gl.texParameterf(
+      this.gl.TEXTURE_2D,
+      extension.TEXTURE_MAX_ANISOTROPY_EXT,
+      Math.min(requested, this.maxAnisotropy),
+    )
+  }
+
+  private getAnisotropyExtension(): {
+    TEXTURE_MAX_ANISOTROPY_EXT: number
+    MAX_TEXTURE_MAX_ANISOTROPY_EXT: number
+  } | null {
+    if (this.anisotropyExtension === undefined) {
+      this.anisotropyExtension = this.gl.getExtension('EXT_texture_filter_anisotropic') as {
+        TEXTURE_MAX_ANISOTROPY_EXT: number
+        MAX_TEXTURE_MAX_ANISOTROPY_EXT: number
+      } | null
+    }
+    return this.anisotropyExtension
   }
 
   private async ensureExternalTextures(graph: RenderGraph): Promise<void> {
@@ -476,6 +627,8 @@ export class WebGLExecutor {
         magFilter: descriptor.magFilter,
         wrapS: descriptor.wrapS,
         wrapT: descriptor.wrapT,
+        mipmaps: descriptor.mipmaps === true,
+        anisotropy: descriptor.anisotropy ?? 1,
       })
       const existing = this.externalTextures.get(resource.id)
       if (existing?.fingerprint === fingerprint) continue
@@ -486,50 +639,60 @@ export class WebGLExecutor {
 
       const texture = gl.createTexture()
       if (!texture) throw new Error(`无法分配效果纹理: ${resource.id}`)
-      const info = formatInfo(descriptor.format)
-      gl.bindTexture(gl.TEXTURE_2D, texture)
-      gl.texParameteri(
-        gl.TEXTURE_2D,
-        gl.TEXTURE_MIN_FILTER,
-        descriptor.minFilter === 'nearest' ? gl.NEAREST : gl.LINEAR,
-      )
-      gl.texParameteri(
-        gl.TEXTURE_2D,
-        gl.TEXTURE_MAG_FILTER,
-        descriptor.magFilter === 'nearest' ? gl.NEAREST : gl.LINEAR,
-      )
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, this.wrapMode(descriptor.wrapS))
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, this.wrapMode(descriptor.wrapT))
 
-      if (resource.kind === 'image-texture') {
-        if (!/^data:/i.test(descriptor.source ?? '')) {
-          throw new Error(`首版效果图片只支持 data: URL: ${descriptor.source}`)
+      try {
+        const info = formatInfo(descriptor.format, descriptor.colorSpace)
+        gl.bindTexture(gl.TEXTURE_2D, texture)
+        this.configureSamplerParameters(descriptor, descriptor.mipmaps === true)
+
+        if (resource.kind === 'image-texture') {
+          if (!/^blob:/i.test(descriptor.source ?? '')) {
+            throw new Error(`效果图片只支持包内图片生成的 Blob URL: ${descriptor.source}`)
+          }
+          const response = await fetch(descriptor.source!)
+          if (!response.ok)
+            throw new Error(`加载效果图片失败: ${descriptor.source} (${response.status})`)
+          // ImageBitmap ignores UNPACK_FLIP_Y_WEBGL / UNPACK_PREMULTIPLY_ALPHA_WEBGL;
+          // bake both the main-screen orientation and source RGBA into the bitmap.
+          const image = await createImageBitmap(await response.blob(), {
+            imageOrientation: 'flipY',
+            premultiplyAlpha: 'none',
+          })
+          try {
+            gl.texImage2D(
+              gl.TEXTURE_2D,
+              0,
+              info.internalFormat,
+              info.format,
+              info.uploadType,
+              image,
+            )
+          } finally {
+            image.close()
+          }
+        } else if (descriptor.data !== undefined) {
+          gl.texImage2D(
+            gl.TEXTURE_2D,
+            0,
+            info.internalFormat,
+            width,
+            height,
+            0,
+            info.format,
+            info.uploadType,
+            this.createTextureData(descriptor.data, descriptor.format),
+          )
+        } else {
+          throw new Error(`效果纹理 ${resource.id} 需要 data 或 source`)
         }
-        const response = await fetch(descriptor.source!)
-        if (!response.ok)
-          throw new Error(`加载效果图片失败: ${descriptor.source} (${response.status})`)
-        const image = await createImageBitmap(await response.blob())
-        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 1)
-        gl.texImage2D(gl.TEXTURE_2D, 0, info.internalFormat, info.format, info.uploadType, image)
-        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 0)
-        image.close()
-      } else if (descriptor.data !== undefined) {
-        gl.texImage2D(
-          gl.TEXTURE_2D,
-          0,
-          info.internalFormat,
-          width,
-          height,
-          0,
-          info.format,
-          info.uploadType,
-          this.createTextureData(descriptor.data, descriptor.format),
-        )
-      } else {
-        throw new Error(`效果纹理 ${resource.id} 需要 data 或 source`)
-      }
 
-      this.externalTextures.set(resource.id, { texture, fingerprint })
+        if (descriptor.mipmaps) gl.generateMipmap(gl.TEXTURE_2D)
+
+        this.externalTextures.set(resource.id, { texture, fingerprint })
+      } catch (error) {
+        gl.deleteTexture(texture)
+        throw error
+      }
     }
 
     for (const [id, entry] of this.externalTextures) {
@@ -662,7 +825,7 @@ export class WebGLExecutor {
       for (const vao of this.meshes.values()) this.gl.deleteVertexArray(vao)
       this.meshes.clear()
     }
-    const program = this.createProgram(definition.vertex, definition.fragment)
+    const program = this.createProgram(definition)
     this.programs.set(id, {
       program,
       vertex: definition.vertex,
@@ -671,10 +834,14 @@ export class WebGLExecutor {
     return program
   }
 
-  private createProgram(vertexSource: string, fragmentSource: string): WebGLProgram {
+  private createProgram(definition: MaterialDefinition): WebGLProgram {
     const gl = this.gl
-    const vertex = this.compileShader(gl.VERTEX_SHADER, vertexSource)
-    const fragment = this.compileShader(gl.FRAGMENT_SHADER, fragmentSource)
+    const vertex = this.compileShader(gl.VERTEX_SHADER, definition.vertex, definition.vertexPath)
+    const fragment = this.compileShader(
+      gl.FRAGMENT_SHADER,
+      definition.fragment,
+      definition.fragmentPath,
+    )
     const program = gl.createProgram()
     if (!program) throw new Error('无法创建效果 Program')
     gl.attachShader(program, vertex)
@@ -685,12 +852,13 @@ export class WebGLExecutor {
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
       const log = gl.getProgramInfoLog(program) ?? 'unknown link error'
       gl.deleteProgram(program)
-      throw new Error(`效果 Program 链接失败: ${log}`)
+      const files = [definition.vertexPath, definition.fragmentPath].filter(Boolean).join(' / ')
+      throw new Error(`效果 Program 链接失败${files ? ` (${files})` : ''}: ${log}`)
     }
     return program
   }
 
-  private compileShader(type: number, source: string): WebGLShader {
+  private compileShader(type: number, source: string, path?: string): WebGLShader {
     const gl = this.gl
     const shader = gl.createShader(type)
     if (!shader) throw new Error('无法创建效果 Shader')
@@ -699,7 +867,7 @@ export class WebGLExecutor {
     if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
       const log = gl.getShaderInfoLog(shader) ?? 'unknown compile error'
       gl.deleteShader(shader)
-      throw new Error(`效果 Shader 编译失败: ${log}`)
+      throw new Error(`效果 Shader 编译失败${path ? ` (${path})` : ''}: ${log}`)
     }
     return shader
   }
@@ -811,8 +979,12 @@ export class WebGLExecutor {
         if (!isTextureReference(reference)) {
           throw new Error(`Sampler uniform ${name} 需要纹理资源`)
         }
-        const texture = this.resolveTexture(reference.name, graph, options)
-        if (!texture) throw new Error(`Sampler uniform ${name} 找不到纹理: ${reference.name}`)
+        const texture = this.resolveTexture(reference, graph, options)
+        if (!texture) {
+          throw new Error(
+            `Sampler uniform ${name} 找不到纹理: ${reference.name}${reference.depth ? ' (depth)' : ''}`,
+          )
+        }
         if (textureUnit >= TEXTURE_STATE_UNITS) {
           throw new Error('自定义效果首版最多支持 8 个并行采样纹理')
         }
@@ -865,15 +1037,21 @@ export class WebGLExecutor {
   }
 
   private resolveTexture(
-    id: string,
+    reference: SamplerTextureReference,
     graph: RenderGraph,
     options: ExecuteGraphOptions,
   ): WebGLTexture | undefined {
-    const host = options.hostTextures.get(id)
+    if (reference.depth) {
+      return this.targets.get(reference.name)?.depthTexture
+    }
+    const host = options.hostTextures.get(reference.name)
     if (host) return host.texture
-    const external = this.externalTextures.get(id)
+    const external = this.externalTextures.get(reference.name)
     if (external) return external.texture
-    return this.targets.get(id)?.texture ?? this.texturesForTargetResource(id, graph)
+    return (
+      this.targets.get(reference.name)?.texture ??
+      this.texturesForTargetResource(reference.name, graph)
+    )
   }
 
   private texturesForTargetResource(id: string, graph: RenderGraph): WebGLTexture | undefined {
@@ -941,11 +1119,13 @@ export class WebGLExecutor {
       gl.depthMask(true)
       return
     }
-    if (!target?.depthRenderbuffer) throw new Error(`Pass ${pass.id} 没有深度附件`)
+    if (!target?.depthRenderbuffer && !target?.depthTexture) {
+      throw new Error(`Pass ${pass.id} 没有深度附件`)
+    }
     gl.enable(gl.DEPTH_TEST)
     gl.depthFunc(this.depthFunction(depth.func))
     gl.depthMask(depth.write ?? true)
-    gl.clearDepth(depth.clear ?? 1)
+    gl.clearDepth(depth.clear ?? target.depthClear ?? 1)
     gl.clear(gl.DEPTH_BUFFER_BIT)
   }
 
@@ -986,7 +1166,7 @@ export class WebGLExecutor {
       const configured = pass.clearColors?.[color.attachment] ?? color.clear
       if (configured) gl.clearBufferfv(gl.COLOR, index, configured)
     }
-    const depthClear = pass.clearDepth ?? pass.depthState?.clear
+    const depthClear = pass.clearDepth ?? pass.depthState?.clear ?? target.depthClear
     if (depthClear !== undefined) gl.clearBufferfv(gl.DEPTH, 0, [depthClear])
   }
 }

@@ -6,8 +6,18 @@ interface SmokeResult {
   blankDiff?: number
   diffs: Record<string, number>
   corners?: Record<string, number[]>
+  imageCorners?: Record<string, number[]>
+  dataUrlError?: string
   stateRestored?: boolean
   halfFloatError?: number
+  resourceFeature?: {
+    glError: number
+    minFilter: number
+    anisotropy: number | null
+    anisotropySupported: boolean
+    srgbRaw: number[]
+    outputPixel: number[]
+  }
 }
 
 test('all presets execute through Lua + WebGL and restore host state', async ({ page }) => {
@@ -39,13 +49,37 @@ test('all presets execute through Lua + WebGL and restore host state', async ({ 
   expect(result.corners?.topLeft).toEqual([255, 0, 0, 255])
   expect(result.corners?.topRight).toEqual([0, 255, 0, 255])
 
+  // Package image textures keep UV orientation and alpha through Blob URL upload.
+  expect(result.imageCorners?.bottomLeft).toEqual([0, 0, 255, 128])
+  expect(result.imageCorners?.bottomRight).toEqual([255, 255, 255, 255])
+  expect(result.imageCorners?.topLeft).toEqual([255, 0, 0, 255])
+  expect(result.imageCorners?.topRight).toEqual([0, 255, 0, 255])
+  expect(result.dataUrlError).toContain('Blob URL')
+
   for (const presetId of [
     'neon-pulse',
     'glitch-slice',
     'vintage-vhs',
     'teal-orange',
     'parameter-demo',
+    'image-sampler',
   ]) {
     expect(result.diffs[presetId], `${presetId} should change the input`).toBeGreaterThan(4)
   }
+  const resourceFeature = result.resourceFeature
+  if (!resourceFeature) throw new Error('resource feature result missing')
+  expect(resourceFeature.glError).toBe(0)
+  // LINEAR_MIPMAP_LINEAR proves the render target allocated a mip chain and
+  // switched the sampler to mipmap filtering.
+  expect(resourceFeature.minFilter).toBe(0x2703)
+  if (resourceFeature.anisotropySupported) {
+    expect(resourceFeature.anisotropy).toBe(4)
+  }
+  // textureLod(..., 1.0) samples a generated mip level; alpha carries the
+  // sampled depth attachment value written by the scene pass.
+  expect(resourceFeature.outputPixel[0]).toBeGreaterThan(100)
+  expect(resourceFeature.outputPixel[1]).toBeGreaterThan(40)
+  expect(resourceFeature.outputPixel[2]).toBeGreaterThan(10)
+  expect(resourceFeature.outputPixel[3]).toBeGreaterThan(100)
+  expect(resourceFeature.srgbRaw[0]).toBeGreaterThanOrEqual(120)
 })

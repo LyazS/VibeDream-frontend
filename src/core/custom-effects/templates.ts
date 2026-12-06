@@ -3,6 +3,7 @@ import type { CustomEffectConfig, CustomEffectParamDefinition } from './types'
 export const DEFAULT_CUSTOM_EFFECT_CONFIG: CustomEffectConfig = {
   schemaVersion: 1,
   entry: 'main.lua',
+  files: ['main.lua', 'shaders/fullscreen.vert', 'shaders/effect.frag'],
 }
 
 export const DEFAULT_CUSTOM_EFFECT_FULLSCREEN_VERTEX = `#version 300 es
@@ -324,6 +325,103 @@ void main() {
 }
 `
 
+const IMAGE_SAMPLER_TEST_PATTERN_BASE64 =
+  'iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAA4ElEQVR42u3bsQ3CMBAAQAcxBH2aNN4AJNiASagomIMJYJIUYYJQ0LABFGwQFkBBihUF4fs2+sg6+fUfKy66qupCQjwXh2vf89Vx2Zvf7C4hJT/EfUxZ/yxkHgAAAAAAIOeYp75g7D7/Nb+2AwAAAAAAAIChc8DU3/PJ+ZuQtH4lAAAAAAAAMo6iau/tT/f5kfOVAAAAAAAAyHkOeKxP7T/3eecBSgAAAAAAADgPsAMAAAAAAACAD3PAtku6L9C8zpP+X3CLpfsCAAAAAAAAQMjzvkCoSzsAAAAAAAAAGBZv79FW8AtOz/MAAAAASUVORK5CYII='
+
+const IMAGE_SAMPLER_TEST_PATTERN = Uint8Array.from(
+  atob(IMAGE_SAMPLER_TEST_PATTERN_BASE64),
+  (char) => char.charCodeAt(0),
+)
+
+const IMAGE_SAMPLER_MAIN_LUA = `local rg = require("render_graph")
+
+local vertices = rg.vertexBuffer({
+  data = {
+    -1, -1,
+     1, -1,
+    -1,  1,
+    -1,  1,
+     1, -1,
+     1,  1
+  },
+  type = "float32"
+})
+
+local quad = rg.mesh({
+  vertexBuffers = { position = vertices },
+  vertexCount = 6,
+  attributes = {
+    position = { components = 2, type = "float32" }
+  }
+})
+
+local effectProgram = rg.program("effect", {
+  vertex = "shaders/fullscreen.vert",
+  fragment = "shaders/effect.frag"
+})
+
+local mainInput = rg.externalTexture("MAIN_INPUT")
+local testPattern = rg.imageTexture("testPattern", {
+  source = "assets/test-pattern.png",
+  minFilter = "linear",
+  magFilter = "linear",
+  wrapS = "repeat",
+  wrapT = "repeat"
+})
+
+local mainOutput = rg.outputTarget()
+local effectDraw = mainOutput:addDrawCell("effect", {
+  mesh = quad,
+  program = "effect",
+  textures = {
+    u_input = mainInput,
+    u_pattern = testPattern
+  }
+})
+
+local function numberParam(params, name, fallback)
+  local value = params and params[name]
+  if type(value) == "number" then
+    return value
+  end
+  return fallback
+end
+
+function setup()
+  return {}
+end
+
+function render(ctx, state)
+  local strength = numberParam(ctx.params, "strength", 0.6)
+  effectDraw:setUniform("u_strength", { type = "float", value = strength })
+end
+`
+
+const IMAGE_SAMPLER_FRAGMENT = `#version 300 es
+precision highp float;
+
+uniform sampler2D u_input;
+uniform sampler2D u_pattern;
+uniform float u_strength;
+
+in vec2 v_uv;
+out vec4 outColor;
+
+void main() {
+  vec4 base = texture(u_input, v_uv);
+  vec4 pattern = texture(u_pattern, v_uv);
+  float mask = pattern.a * clamp(u_strength, 0.0, 1.0);
+  outColor = vec4(mix(base.rgb, pattern.rgb, mask), base.a);
+}
+`
+
+export interface CustomEffectPresetImageAsset {
+  /** 包内相对路径，需同时出现在 config.files。 */
+  path: string
+  mimeType: string
+  bytes: Uint8Array
+}
+
 export interface CustomEffectPreset {
   id: string
   /** i18n key suffix under `media.customEffectPresets`. */
@@ -332,6 +430,8 @@ export interface CustomEffectPreset {
   mainLua: string
   vertexShader: string
   fragmentShader: string
+  /** 新建效果包时作为 media 资产导入的图片。 */
+  imageAssets?: readonly CustomEffectPresetImageAsset[]
   /** 新建效果项时写入 config.json 的默认参数。 */
   effectParams?: Record<string, CustomEffectParamDefinition>
 }
@@ -442,6 +542,31 @@ export const CUSTOM_EFFECT_PRESETS: readonly CustomEffectPreset[] = [
     },
   },
   {
+    id: 'image-sampler',
+    nameKey: 'media.customEffectPresets.imageSampler.name',
+    descriptionKey: 'media.customEffectPresets.imageSampler.description',
+    mainLua: IMAGE_SAMPLER_MAIN_LUA,
+    vertexShader: DEFAULT_CUSTOM_EFFECT_FULLSCREEN_VERTEX,
+    fragmentShader: IMAGE_SAMPLER_FRAGMENT,
+    imageAssets: [
+      {
+        path: 'assets/test-pattern.png',
+        mimeType: 'image/png',
+        bytes: IMAGE_SAMPLER_TEST_PATTERN,
+      },
+    ],
+    effectParams: {
+      strength: {
+        type: 'number',
+        default: 0.6,
+        min: 0,
+        max: 1,
+        step: 0.05,
+        precision: 2,
+      },
+    },
+  },
+  {
     id: 'blank',
     nameKey: 'media.customEffectPresets.blank.name',
     descriptionKey: 'media.customEffectPresets.blank.description',
@@ -459,19 +584,29 @@ export function getCustomEffectPreset(presetId: string): CustomEffectPreset | un
 export function createCustomEffectPresetFiles(
   preset: CustomEffectPreset = CUSTOM_EFFECT_PRESETS[0],
 ): Record<string, string> {
-  const config: CustomEffectConfig = preset.effectParams
-    ? {
-        ...DEFAULT_CUSTOM_EFFECT_CONFIG,
-        params: { ...preset.effectParams },
-      }
-    : DEFAULT_CUSTOM_EFFECT_CONFIG
-
-  return {
-    'config.json': `${JSON.stringify(config, null, 2)}\n`,
+  const presetFiles = {
     'main.lua': preset.mainLua,
     'shaders/fullscreen.vert': preset.vertexShader,
     'shaders/effect.frag': preset.fragmentShader,
   }
+  const imageFiles = preset.imageAssets?.map((asset) => asset.path) ?? []
+  const config: CustomEffectConfig = {
+    ...DEFAULT_CUSTOM_EFFECT_CONFIG,
+    files: [...Object.keys(presetFiles), ...imageFiles],
+    ...(preset.effectParams ? { params: { ...preset.effectParams } } : {}),
+  }
+
+  return {
+    'config.json': `${JSON.stringify(config, null, 2)}\n`,
+    ...presetFiles,
+  }
+}
+
+/** 预设附带的图片资产；新建效果包时按 path 导入为 media。 */
+export function createCustomEffectPresetImageAssets(
+  preset: CustomEffectPreset = CUSTOM_EFFECT_PRESETS[0],
+): readonly CustomEffectPresetImageAsset[] {
+  return preset.imageAssets ?? []
 }
 
 /** 兼容首版调用点：默认使用霓虹脉冲预设。 */

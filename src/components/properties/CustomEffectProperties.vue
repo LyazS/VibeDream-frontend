@@ -5,12 +5,14 @@
         <component :is="IconComponents.MAGIC" size="16px" />
         <span class="custom-effect-name" :title="effectName">{{ effectName }}</span>
       </div>
-      <n-button size="tiny" secondary @click="openEffectDirectory">
-        <template #icon>
-          <component :is="IconComponents.FOLDER_OPEN" size="14px" />
-        </template>
-        {{ t('properties.customEffect.openDirectory') }}
-      </n-button>
+      <div class="custom-effect-header-actions">
+        <n-button size="tiny" secondary @click="openEffectDirectory">
+          <template #icon>
+            <component :is="IconComponents.FOLDER_OPEN" size="14px" />
+          </template>
+          {{ t('properties.customEffect.openDirectory') }}
+        </n-button>
+      </div>
     </div>
 
     <div class="properties-section">
@@ -253,8 +255,16 @@ function openEffectDirectory(): void {
   border-bottom: 1px solid var(--color-border-primary);
 }
 
+.custom-effect-header-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  flex: none;
+}
+
 .custom-effect-title {
   display: flex;
+  flex: 1 1 auto;
   align-items: center;
   gap: var(--spacing-xs);
   min-width: 0;

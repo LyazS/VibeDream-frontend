@@ -1,4 +1,5 @@
 import type {
+  CustomEffectCompileResult,
   CustomEffectPackage,
   CustomEffectRenderRequest,
   CustomEffectTimelineItemData,
@@ -6,76 +7,41 @@ import type {
 import { CustomEffectInstance } from './CustomEffectInstance'
 import { customEffectPackageRepository } from './packageRepository'
 
-interface PackageCacheEntry {
-  version: string
-  promise: Promise<CustomEffectPackage>
-}
-
-interface FailedInstance {
-  version: string
-  message: string
-}
-
 /**
  * 效果包级缓存和效果项实例注册表。
  *
- * 包缓存按目录树/资产版本失效；同一效果包被多个时间轴项引用时共享包组装结果，
- * 但每个时间轴项仍创建独立 CustomEffectInstance。
+ * 实例在首次渲染时编译并按时间轴项缓存；效果包内容修改后不会自动失效，
+ * 必须调用 recompilePackage() 显式重新读取目录内容并重建该包的所有实例。
  */
-const PACKAGE_VERSION_CACHE_MS = 250
-
 export class CustomEffectRegistry {
-  private readonly packageCache = new Map<string, PackageCacheEntry>()
+  private readonly packageCache = new Map<string, Promise<CustomEffectPackage>>()
   private readonly instances = new Map<string, CustomEffectInstance>()
-  private readonly instanceVersions = new Map<string, string>()
   private readonly instancePromises = new Map<string, Promise<CustomEffectInstance>>()
-  private readonly failedInstances = new Map<string, FailedInstance>()
-  private readonly packageVersionCache = new Map<string, { version: string; computedAt: number }>()
+  private readonly failedInstances = new Map<string, string>()
+  private readonly recompilePromises = new Map<string, Promise<CustomEffectCompileResult>>()
 
   constructor(private readonly gl: WebGL2RenderingContext) {}
 
   async ensureInstance(item: CustomEffectTimelineItemData): Promise<CustomEffectInstance> {
-    const version = this.readPackageVersion(item.effectDirectoryId)
-    const existing = this.instances.get(item.id)
-    if (existing) {
-      if (this.instanceVersions.get(item.id) === version) return existing
-      await existing.dispose()
-      this.instances.delete(item.id)
-      this.instanceVersions.delete(item.id)
-      item.runtime.effectInstance = undefined
+    const recompiling = this.recompilePromises.get(item.effectDirectoryId)
+    if (recompiling) {
+      await recompiling
+      const compiled = this.instances.get(item.id)
+      if (compiled) return compiled
+      const failed = this.failedInstances.get(item.id)
+      if (failed !== undefined) throw new Error(failed)
     }
+
+    const existing = this.instances.get(item.id)
+    if (existing) return existing
 
     const pending = this.instancePromises.get(item.id)
     if (pending) return pending
 
     const failed = this.failedInstances.get(item.id)
-    if (failed?.version === version) {
-      throw new Error(failed.message)
-    }
+    if (failed !== undefined) throw new Error(failed)
 
-    const instancePromise = (async () => {
-      const effectPackage = await this.loadPackage(item.effectDirectoryId, version)
-      const instance = new CustomEffectInstance(this.gl, effectPackage)
-      await instance.ensureCompiled()
-      this.instances.set(item.id, instance)
-      this.instanceVersions.set(item.id, version)
-      this.failedInstances.delete(item.id)
-      item.runtime.effectInstance = instance
-      return instance
-    })()
-
-    this.instancePromises.set(item.id, instancePromise)
-    try {
-      return await instancePromise
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      this.failedInstances.set(item.id, { version, message })
-      throw error
-    } finally {
-      if (this.instancePromises.get(item.id) === instancePromise) {
-        this.instancePromises.delete(item.id)
-      }
-    }
+    return this.compileItem(item)
   }
 
   async render(
@@ -94,15 +60,77 @@ export class CustomEffectRegistry {
     }
   }
 
-  invalidatePackage(directoryId: string): void {
-    this.packageCache.delete(directoryId)
-    this.packageVersionCache.delete(directoryId)
-    for (const [itemId, instance] of this.instances) {
-      if (instance.effectPackage.directoryId !== directoryId) continue
-      void instance.dispose()
-      this.instances.delete(itemId)
-      this.instanceVersions.delete(itemId)
-      this.failedInstances.delete(itemId)
+  /**
+   * 显式重新编译一个效果包。
+   *
+   * 会丢弃包缓存和旧实例，重新读取当前目录内容，然后按顺序重建传入项。
+   * 返回每个时间轴项的编译结果；单个项失败不会阻止其他项继续编译。
+   */
+  async recompilePackage(
+    directoryId: string,
+    items: CustomEffectTimelineItemData[],
+  ): Promise<CustomEffectCompileResult> {
+    const pending = this.recompilePromises.get(directoryId)
+    if (pending) return pending
+
+    const recompilePromise = (async () => {
+      // 先等待同项的在途编译结束，避免旧结果覆盖新实例。
+      for (const item of items) {
+        const compiling = this.instancePromises.get(item.id)
+        if (compiling) await compiling.catch(() => undefined)
+      }
+
+      this.invalidatePackage(directoryId)
+
+      for (const item of items) {
+        this.failedInstances.delete(item.id)
+        item.runtime.effectInstance = undefined
+        item.runtime.error = undefined
+        item.timelineStatus = 'loading'
+      }
+
+      let effectPackage: CustomEffectPackage
+      try {
+        effectPackage = await customEffectPackageRepository.readPackage(directoryId)
+        this.packageCache.set(directoryId, Promise.resolve(effectPackage))
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        for (const item of items) {
+          this.failedInstances.set(item.id, message)
+          item.timelineStatus = 'error'
+          item.runtime.error = message
+        }
+        return {
+          directoryId,
+          compiledItemIds: [],
+          failures: items.map((item) => ({ itemId: item.id, message })),
+        }
+      }
+
+      const compiledItemIds: string[] = []
+      const failures: CustomEffectCompileResult['failures'] = []
+      for (const item of items) {
+        try {
+          await this.compileItem(item, effectPackage)
+          compiledItemIds.push(item.id)
+        } catch (error) {
+          failures.push({
+            itemId: item.id,
+            message: error instanceof Error ? error.message : String(error),
+          })
+        }
+      }
+
+      return { directoryId, compiledItemIds, failures }
+    })()
+
+    this.recompilePromises.set(directoryId, recompilePromise)
+    try {
+      return await recompilePromise
+    } finally {
+      if (this.recompilePromises.get(directoryId) === recompilePromise) {
+        this.recompilePromises.delete(directoryId)
+      }
     }
   }
 
@@ -110,9 +138,8 @@ export class CustomEffectRegistry {
     const instance = this.instances.get(itemId)
     if (instance) void instance.dispose()
     this.instances.delete(itemId)
-    this.instanceVersions.delete(itemId)
-    this.instancePromises.delete(itemId)
     this.failedInstances.delete(itemId)
+    this.instancePromises.delete(itemId)
   }
 
   dispose(): void {
@@ -120,40 +147,70 @@ export class CustomEffectRegistry {
       void instance.dispose()
     }
     this.instances.clear()
-    this.instanceVersions.clear()
     this.instancePromises.clear()
     this.failedInstances.clear()
     this.packageCache.clear()
-    this.packageVersionCache.clear()
+    this.recompilePromises.clear()
   }
 
-  getPackageVersion(directoryId: string): string {
-    return this.readPackageVersion(directoryId)
-  }
+  private async compileItem(
+    item: CustomEffectTimelineItemData,
+    effectPackage?: CustomEffectPackage,
+  ): Promise<CustomEffectInstance> {
+    const pending = this.instancePromises.get(item.id)
+    if (pending) return pending
 
-  private readPackageVersion(directoryId: string): string {
-    const cached = this.packageVersionCache.get(directoryId)
-    if (cached && Date.now() - cached.computedAt < PACKAGE_VERSION_CACHE_MS) {
-      return cached.version
-    }
+    const instancePromise = (async () => {
+      item.timelineStatus = 'loading'
+      item.runtime.error = undefined
+      try {
+        const packageContent = effectPackage ?? (await this.loadPackage(item.effectDirectoryId))
+        const instance = new CustomEffectInstance(this.gl, packageContent)
+        await instance.ensureCompiled()
+        this.instances.set(item.id, instance)
+        this.failedInstances.delete(item.id)
+        item.runtime.effectInstance = instance
+        item.timelineStatus = 'ready'
+        return instance
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        this.failedInstances.set(item.id, message)
+        item.runtime.effectInstance = undefined
+        item.timelineStatus = 'error'
+        item.runtime.error = message
+        throw error
+      }
+    })()
 
-    let version: string
+    this.instancePromises.set(item.id, instancePromise)
     try {
-      version = customEffectPackageRepository.getPackageVersion(directoryId)
-    } catch (error) {
-      version = `unavailable:${error instanceof Error ? error.message : String(error)}`
+      return await instancePromise
+    } finally {
+      if (this.instancePromises.get(item.id) === instancePromise) {
+        this.instancePromises.delete(item.id)
+      }
     }
-    this.packageVersionCache.set(directoryId, { version, computedAt: Date.now() })
-    return version
   }
-  private loadPackage(directoryId: string, version: string): Promise<CustomEffectPackage> {
+
+  private invalidatePackage(directoryId: string): void {
+    this.packageCache.delete(directoryId)
+    for (const [itemId, instance] of this.instances) {
+      if (instance.effectPackage.directoryId !== directoryId) continue
+      void instance.dispose()
+      this.instances.delete(itemId)
+      this.failedInstances.delete(itemId)
+      this.instancePromises.delete(itemId)
+    }
+  }
+
+  private loadPackage(directoryId: string): Promise<CustomEffectPackage> {
     const cached = this.packageCache.get(directoryId)
-    if (cached?.version === version) return cached.promise
+    if (cached) return cached
 
     const pending = customEffectPackageRepository.readPackage(directoryId)
-    this.packageCache.set(directoryId, { version, promise: pending })
+    this.packageCache.set(directoryId, pending)
     pending.catch(() => {
-      if (this.packageCache.get(directoryId)?.promise === pending) {
+      if (this.packageCache.get(directoryId) === pending) {
         this.packageCache.delete(directoryId)
       }
     })

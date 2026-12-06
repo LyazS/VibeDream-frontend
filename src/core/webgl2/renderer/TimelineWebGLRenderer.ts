@@ -1,6 +1,9 @@
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
 import type { MediaType, UnifiedMediaItemData } from '@/core/mediaitem/types'
-import type { CustomEffectTimelineItemData } from '@/core/custom-effects/types'
+import type {
+  CustomEffectCompileResult,
+  CustomEffectTimelineItemData,
+} from '@/core/custom-effects/types'
 import { CustomEffectRegistry } from '@/core/custom-effects/CustomEffectRegistry'
 import { WebGL2Runtime } from '@/core/webgl2/runtime/WebGL2Runtime'
 import { ClearMainPass } from '@/core/webgl2/passes/ClearMainPass'
@@ -160,20 +163,16 @@ export class TimelineWebGLRenderer {
     for (const item of customEffectItems) {
       if (item.timelineStatus === 'ready' && item.runtime.effectInstance) continue
       if (item.timelineStatus === 'error' && item.runtime.error) continue
-
-      item.timelineStatus = 'loading'
-      void this.effectRegistry
-        .ensureInstance(item)
-        .then((instance) => {
-          item.runtime.effectInstance = instance
-          item.timelineStatus = 'ready'
-          item.runtime.error = undefined
-        })
-        .catch((error) => {
-          item.timelineStatus = 'error'
-          item.runtime.error = error instanceof Error ? error.message : String(error)
-        })
+      void this.effectRegistry.ensureInstance(item).catch(() => undefined)
     }
+  }
+
+  /** 显式丢弃效果包缓存并重建该目录下的所有时间轴项。 */
+  async recompileCustomEffectPackage(
+    directoryId: string,
+    customEffectItems: CustomEffectTimelineItemData[],
+  ): Promise<CustomEffectCompileResult> {
+    return this.effectRegistry.recompilePackage(directoryId, customEffectItems)
   }
 
   clear(): void {

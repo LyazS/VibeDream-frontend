@@ -16,6 +16,7 @@ import type {
   RenderTargetDescriptor,
   RenderTargetResource,
   ResourceId,
+  SamplerTextureReference,
   TextureDescriptor,
   TextureResource,
   UniformBindings,
@@ -68,13 +69,15 @@ function attachmentKey(resource: ResourceId, attachment: string): string {
   return `${resource}:${attachment}`
 }
 
-function isSamplerReference(value: unknown): value is { name: string; offset: number } {
+function isSamplerReference(value: unknown): value is SamplerTextureReference {
   return (
     !!value &&
     typeof value === 'object' &&
     !Array.isArray(value) &&
     typeof (value as { name?: unknown }).name === 'string' &&
-    typeof (value as { offset?: unknown }).offset === 'number'
+    typeof (value as { offset?: unknown }).offset === 'number' &&
+    ((value as { depth?: unknown }).depth === undefined ||
+      typeof (value as { depth?: unknown }).depth === 'boolean')
   )
 }
 
@@ -98,6 +101,43 @@ function validateTextureDescriptor(id: string, descriptor: TextureDescriptor): v
     descriptor.colorSpace !== 'srgb'
   ) {
     throw new Error(`Texture ${id} colorSpace 必须是 linear 或 srgb`)
+  }
+  if (descriptor.colorSpace === 'srgb' && descriptor.format !== 'rgba8') {
+    throw new Error(`Texture ${id} 的 srgb colorSpace 仅支持 rgba8 格式`)
+  }
+  if (descriptor.mipmaps !== undefined && typeof descriptor.mipmaps !== 'boolean') {
+    throw new Error(`Texture ${id} mipmaps 必须是布尔值`)
+  }
+  if (
+    descriptor.anisotropy !== undefined &&
+    (!Number.isFinite(descriptor.anisotropy) || descriptor.anisotropy < 1)
+  ) {
+    throw new Error(`Texture ${id} anisotropy 必须是不小于 1 的有限数字`)
+  }
+}
+
+function normalizeDepthDescriptor(
+  id: string,
+  value: RenderTargetDescriptor['depth'],
+): RenderTargetResource['depth'] {
+  if (value === undefined || value === false) return undefined
+  if (value === true) return { format: 'depth24', sampled: false }
+  if (value.format !== 'depth16' && value.format !== 'depth24' && value.format !== 'depth32f') {
+    throw new Error(`Render target ${id} depth.format 无效: ${String(value.format)}`)
+  }
+  if (value.sampled !== undefined && typeof value.sampled !== 'boolean') {
+    throw new Error(`Render target ${id} depth.sampled 必须是布尔值`)
+  }
+  if (
+    value.clear !== undefined &&
+    (!Number.isFinite(value.clear) || value.clear < 0 || value.clear > 1)
+  ) {
+    throw new Error(`Render target ${id} depth.clear 必须在 0 到 1 之间`)
+  }
+  return {
+    format: value.format,
+    sampled: value.sampled === true,
+    ...(value.clear !== undefined ? { clear: value.clear } : {}),
   }
 }
 
@@ -241,11 +281,13 @@ export class RenderGraphBuilder {
       format: descriptor.format ?? 'rgba8',
     }
     validateTextureDescriptor(id, normalized)
+    const depth = normalizeDepthDescriptor(id, normalized.depth)
     const resource: RenderTargetResource = {
       id,
       kind: 'render-target',
       descriptor: normalized,
       colors: [{ name: 'color', format: normalized.format, colorSpace: normalized.colorSpace }],
+      ...(depth ? { depth } : {}),
     }
     this.resources.set(id, resource)
     return id
@@ -563,6 +605,14 @@ export class RenderGraphBuilder {
             resource.kind !== 'render-target')
         ) {
           throw new Error(`Pass ${passId} sampler uniform ${name} 引用无效纹理: ${reference.name}`)
+        }
+        if (
+          reference.depth &&
+          (resource.kind !== 'render-target' || resource.depth?.sampled !== true)
+        ) {
+          throw new Error(
+            `Pass ${passId} sampler uniform ${name} 需要 depth.sampled 的 render target: ${reference.name}`,
+          )
         }
         continue
       }

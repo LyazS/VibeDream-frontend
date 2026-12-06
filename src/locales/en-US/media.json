@@ -139,6 +139,10 @@
         "name": "Parameter Demo",
         "description": "A moving ring demo for number, angle, boolean, enum and text effect parameters."
       },
+      "imageSampler": {
+        "name": "Image Sampler",
+        "description": "Mix a package test image with the main input to demo config.files assets and rg.imageTexture."
+      },
       "blank": {
         "name": "Blank Template",
         "description": "Passthrough output for writing a shader from scratch."

@@ -64,7 +64,10 @@ export class CustomEffectInstance {
         if (typeof entry !== 'string') {
           throw new Error(`Lua 入口不是文本文件: ${this.effectPackage.config.entry}`)
         }
-        await this.lua.compile(entry, this.effectPackage.files)
+        await this.lua.compile(entry, this.effectPackage.files, {
+          declaredFiles: this.effectPackage.config.files,
+          entryPath: this.effectPackage.config.entry,
+        })
         this.status = 'ready'
       } catch (error) {
         this.status = 'error'

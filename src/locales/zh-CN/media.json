@@ -139,6 +139,10 @@
         "name": "参数演示",
         "description": "用动态光环演示 number、angle、boolean、enum 和 text 五类效果参数。"
       },
+      "imageSampler": {
+        "name": "图片采样",
+        "description": "把包内测试图片与主屏混合，演示 config.files 图片资产和 rg.imageTexture。"
+      },
       "blank": {
         "name": "空白模板",
         "description": "保持画面直通，适合从零编写 Shader。"

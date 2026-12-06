@@ -1,8 +1,12 @@
-import { isTextAsset, type UnifiedLibraryAssetData } from '@/core/asset/types'
+import { isMediaAsset, isTextAsset, type UnifiedLibraryAssetData } from '@/core/asset/types'
 import type { DisplayItem, VirtualDirectory } from '@/core/directory/types'
 import { parseCustomEffectConfig } from './config'
 import { validatePackageHostIo } from './packageValidation'
-import { CUSTOM_EFFECT_DIRECTORY_TYPE, type CustomEffectPackage } from './types'
+import {
+  CUSTOM_EFFECT_DIRECTORY_TYPE,
+  type CustomEffectConfig,
+  type CustomEffectPackage,
+} from './types'
 
 /**
  * 效果包组装需要的最小虚拟目录/资产访问接口。
@@ -15,6 +19,7 @@ export interface CustomEffectDirectorySource {
   getDirectoryContent(directoryId: string): DisplayItem[]
   getAsset(assetId: string): UnifiedLibraryAssetData | undefined
   readTextAsset(assetId: string): Promise<string>
+  readImageAsset(assetId: string): Promise<Uint8Array>
 }
 
 function assertPathSegment(name: string, label: string): void {
@@ -38,29 +43,19 @@ function sortContent(items: DisplayItem[]): DisplayItem[] {
 }
 
 /**
- * 以 custom-effect 根目录为起点递归遍历虚拟目录树，按相对路径组装效果包。
+ * 收集虚拟目录树中的资产元数据，不读取正文。
  *
- * - 根目录本身不参与路径拼接。
- * - 子目录名称参与相对路径。
- * - 首版只接受文本资产；二进制资源留待后续阶段。
- * - `config.json` 必须存在，`entry` 指向的 Lua 文件必须存在。
+ * 根目录本身不参与路径拼接，子目录名称参与相对路径。目录循环、归属不一致、
+ * 路径冲突会在读取任何正文前报告。
  */
-export async function assembleEffectPackage(
+function collectPackageAssets(
   rootDirectoryId: string,
   source: CustomEffectDirectorySource,
-): Promise<CustomEffectPackage> {
-  const root = source.getDirectory(rootDirectoryId)
-  if (!root) {
-    throw new Error(`效果包根目录不存在: ${rootDirectoryId}`)
-  }
-  if (root.type !== CUSTOM_EFFECT_DIRECTORY_TYPE) {
-    throw new Error(`目录不是 custom-effect 效果包: ${rootDirectoryId}`)
-  }
-
-  const files: Record<string, string> = {}
+): Map<string, UnifiedLibraryAssetData> {
+  const assets = new Map<string, UnifiedLibraryAssetData>()
   const visitedDirectories = new Set<string>()
 
-  async function visit(directoryId: string, relativeDirectory: string): Promise<void> {
+  function visit(directoryId: string, relativeDirectory: string): void {
     if (visitedDirectories.has(directoryId)) {
       throw new Error(`效果包目录树存在循环引用: ${directoryId}`)
     }
@@ -81,7 +76,7 @@ export async function assembleEffectPackage(
           throw new Error(`效果包子目录归属不一致: ${child.name}`)
         }
         assertPathSegment(child.name, '效果包子目录')
-        await visit(child.id, joinPackagePath(relativeDirectory, child.name))
+        visit(child.id, joinPackagePath(relativeDirectory, child.name))
         continue
       }
 
@@ -92,26 +87,91 @@ export async function assembleEffectPackage(
       if (asset.parentDirectoryId !== directoryId) {
         throw new Error(`效果包资产归属不一致: ${asset.name}`)
       }
-      if (!isTextAsset(asset)) {
-        throw new Error(`首版效果包只支持文本资产: ${asset.name}`)
-      }
       assertPathSegment(asset.name, '效果包资产')
       const relativePath = joinPackagePath(relativeDirectory, asset.name)
-      if (files[relativePath] !== undefined) {
+      if (assets.has(relativePath)) {
         throw new Error(`效果包内存在重复路径: ${relativePath}`)
       }
-      files[relativePath] = await source.readTextAsset(asset.id)
+      assets.set(relativePath, asset)
     }
   }
 
-  await visit(rootDirectoryId, '')
+  visit(rootDirectoryId, '')
+  return assets
+}
 
-  const configSource = files['config.json']
-  if (configSource === undefined) {
+function assertCustomEffectRoot(
+  rootDirectoryId: string,
+  source: CustomEffectDirectorySource,
+): void {
+  const root = source.getDirectory(rootDirectoryId)
+  if (!root) {
+    throw new Error(`效果包根目录不存在: ${rootDirectoryId}`)
+  }
+  if (root.type !== CUSTOM_EFFECT_DIRECTORY_TYPE) {
+    throw new Error(`目录不是 custom-effect 效果包: ${rootDirectoryId}`)
+  }
+}
+
+async function readPackageConfig(
+  assets: Map<string, UnifiedLibraryAssetData>,
+  source: CustomEffectDirectorySource,
+): Promise<{ configSource: string; config: CustomEffectConfig }> {
+  const configAsset = assets.get('config.json')
+  if (!configAsset) {
     throw new Error('效果包缺少 config.json')
   }
+  if (!isTextAsset(configAsset)) {
+    throw new Error('效果包 config.json 必须是文本资产')
+  }
 
-  const config = parseCustomEffectConfig(configSource)
+  const configSource = await source.readTextAsset(configAsset.id)
+  return { configSource, config: parseCustomEffectConfig(configSource) }
+}
+
+/** 只遍历目录并读取 config.json，不加载清单文件正文。 */
+export async function readCustomEffectConfig(
+  rootDirectoryId: string,
+  source: CustomEffectDirectorySource,
+): Promise<CustomEffectConfig> {
+  assertCustomEffectRoot(rootDirectoryId, source)
+  const assets = collectPackageAssets(rootDirectoryId, source)
+  const { config } = await readPackageConfig(assets, source)
+  return config
+}
+/**
+ * 以 custom-effect 根目录为起点组装效果包。
+ *
+ * - `config.json` 始终加载。
+ * - 只加载 `config.files` 清单内文件，未声明资产不会读取正文。
+ * - 目录元数据仍会完整遍历，用于路径校验和版本计算。
+ */
+export async function assembleEffectPackage(
+  rootDirectoryId: string,
+  source: CustomEffectDirectorySource,
+): Promise<CustomEffectPackage> {
+  assertCustomEffectRoot(rootDirectoryId, source)
+  const assets = collectPackageAssets(rootDirectoryId, source)
+  const { configSource, config } = await readPackageConfig(assets, source)
+  const files: Record<string, string | Uint8Array> = { 'config.json': configSource }
+
+  for (const relativePath of config.files) {
+    if (relativePath === 'config.json') continue
+    const asset = assets.get(relativePath)
+    if (!asset) {
+      throw new Error(`效果包清单文件不存在: ${relativePath}`)
+    }
+    if (isTextAsset(asset)) {
+      files[relativePath] = await source.readTextAsset(asset.id)
+      continue
+    }
+    if (isMediaAsset(asset)) {
+      files[relativePath] = await source.readImageAsset(asset.id)
+      continue
+    }
+    throw new Error(`效果包清单文件类型不支持: ${relativePath}`)
+  }
+
   if (files[config.entry] === undefined) {
     throw new Error(`效果包缺少 Lua 入口: ${config.entry}`)
   }
@@ -123,58 +183,4 @@ export async function assembleEffectPackage(
   }
   validatePackageHostIo(effectPackage)
   return effectPackage
-}
-
-/**
- * 计算目录树与资产元数据版本。
- *
- * 每次读取正文代价较高，因此版本只使用目录关系、资产名称和 updatedAt。
- * 任一文件保存后 TextAssetModule 会更新 updatedAt，效果实例据此重新编译。
- */
-export function computeCustomEffectPackageVersion(
-  rootDirectoryId: string,
-  source: CustomEffectDirectorySource,
-): string {
-  const parts: string[] = []
-  const visitedDirectories = new Set<string>()
-
-  function visit(directoryId: string, relativeDirectory: string): void {
-    if (visitedDirectories.has(directoryId)) {
-      parts.push(`cycle:${directoryId}`)
-      return
-    }
-    visitedDirectories.add(directoryId)
-
-    const directory = source.getDirectory(directoryId)
-    if (!directory) {
-      parts.push(`missing-directory:${directoryId}`)
-      return
-    }
-    parts.push(
-      `directory:${directory.id}:${directory.name}:${directory.parentId ?? ''}:${relativeDirectory}`,
-    )
-
-    for (const item of sortContent(source.getDirectoryContent(directoryId))) {
-      if (item.type === 'directory') {
-        const child = source.getDirectory(item.id)
-        if (!child) {
-          parts.push(`missing-directory:${item.id}`)
-          continue
-        }
-        visit(child.id, joinPackagePath(relativeDirectory, child.name))
-        continue
-      }
-
-      const asset = source.getAsset(item.id)
-      if (!asset) {
-        parts.push(`missing-asset:${item.id}`)
-        continue
-      }
-      const updatedAt = isTextAsset(asset) ? asset.updatedAt : ''
-      parts.push(`asset:${asset.id}:${asset.assetKind}:${asset.name}:${updatedAt}`)
-    }
-  }
-
-  visit(rootDirectoryId, '')
-  return parts.join('\n')
 }

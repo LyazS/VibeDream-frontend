@@ -52,6 +52,20 @@ const UNIFORM_TYPES: UniformType[] = [
   'sampler2D',
 ]
 
+const IMAGE_MIME_TYPES: Record<string, string> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  webp: 'image/webp',
+  gif: 'image/gif',
+  avif: 'image/avif',
+}
+
+function getImageMimeType(path: string): string {
+  const extension = path.split('.').pop()?.toLowerCase() ?? ''
+  return IMAGE_MIME_TYPES[extension] ?? 'application/octet-stream'
+}
+
 interface HandledResource {
   id: ResourceId
 }
@@ -65,6 +79,13 @@ export interface CustomEffectFrameOptions {
   frame: number
   fps: number
   params: Record<string, unknown>
+}
+
+/** 编译期文件清单；声明后未列入清单的路径会得到明确错误。 */
+export interface CustomEffectRuntimeCompileOptions {
+  declaredFiles?: readonly string[]
+  /** 入口文件相对路径，用于 Lua 报错和诊断定位。 */
+  entryPath?: string
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -94,18 +115,26 @@ export class LuaRenderRuntime {
   private builder?: RenderGraphBuilder
   private state: LuaState = {}
   private files: Record<string, string | Uint8Array> = {}
+  private declaredFiles?: Set<string>
   private resourceCounter = 0
   private outputPass?: { handle: ReturnType<LuaRenderRuntime['createPassHandle']> }
   private readonly targetPasses = new Map<
     string,
     ReturnType<LuaRenderRuntime['createPassHandle']>
   >()
+  private readonly imageUrls = new Map<string, string>()
 
   constructor(options: { wasmUrl?: string } = {}) {
     this.factory = new LuaFactory(options.wasmUrl ?? luaWasmUrl)
   }
 
-  async compile(entrySource: string, files: Record<string, string | Uint8Array>): Promise<void> {
+  async compile(
+    entrySource: string,
+    files: Record<string, string | Uint8Array>,
+    options: CustomEffectRuntimeCompileOptions = {},
+  ): Promise<void> {
+    this.clearImageUrls()
+    this.declaredFiles = options.declaredFiles ? new Set(options.declaredFiles) : undefined
     this.files = files
     this.resourceCounter = 0
     this.outputPass = undefined
@@ -129,10 +158,12 @@ export class LuaRenderRuntime {
 
       engine.global.set('__render_graph_sdk', () => this.createSdk(builder))
       engine.global.set('__lua_file', (path: string) => {
+        this.assertDeclared(path, 'Lua 模块')
         const content = files[path]
         return typeof content === 'string' ? content : undefined
       })
       engine.global.set('__shader_file', (path: string) => {
+        this.assertDeclared(path, 'Shader 文件')
         const content = files[path]
         if (content === undefined) throw new Error(`Shader 文件不存在: ${path}`)
         if (typeof content !== 'string') throw new Error(`Shader 文件必须是文本: ${path}`)
@@ -177,9 +208,14 @@ export class LuaRenderRuntime {
           return result
         end
       `)
-
       this.builder = builder
-      await engine.doString(entrySource)
+      engine.global.set('__custom_effect_entry_source', entrySource)
+      engine.global.set('__custom_effect_entry_path', options.entryPath ?? 'main.lua')
+      await engine.doString(`
+        local chunk, loadError = load(__custom_effect_entry_source, "@" .. __custom_effect_entry_path, "t", _ENV)
+        if not chunk then error(loadError, 0) end
+        return chunk()
+      `)
 
       const setup = engine.global.get('setup')
       const render = engine.global.get('render')
@@ -195,6 +231,7 @@ export class LuaRenderRuntime {
       engine.global.close()
       this.engine = undefined
       this.builder = undefined
+      this.clearImageUrls()
       throw this.normalizeError(error)
     }
   }
@@ -230,8 +267,10 @@ export class LuaRenderRuntime {
     this.engine = undefined
     this.builder = undefined
     this.state = {}
+    this.declaredFiles = undefined
     this.outputPass = undefined
     this.targetPasses.clear()
+    this.clearImageUrls()
   }
 
   private createSdk(builder: RenderGraphBuilder) {
@@ -358,6 +397,8 @@ export class LuaRenderRuntime {
         builder.program(name, {
           vertex: this.readShaderFile(descriptor.vertex),
           fragment: this.readShaderFile(descriptor.fragment),
+          vertexPath: descriptor.vertex,
+          fragmentPath: descriptor.fragment,
           vertexInputs: descriptor.vertexInputs,
         })
         return name
@@ -516,7 +557,11 @@ export class LuaRenderRuntime {
         ...(command.uniforms ?? {}),
         [uniform]: {
           type: 'sampler2D',
-          value: { name: textureName, offset: Number(objectValue?.offset ?? 0) },
+          value: {
+            name: textureName,
+            offset: Number(objectValue?.offset ?? 0),
+            ...(objectValue?.depth === true ? { depth: true } : {}),
+          },
         },
       }
       pass.read(textureName)
@@ -561,7 +606,11 @@ export class LuaRenderRuntime {
         if (resource) {
           return {
             type,
-            value: { name: resource, offset: Number(value.value.offset ?? 0) },
+            value: {
+              name: resource,
+              offset: Number(value.value.offset ?? 0),
+              ...(value.value.depth === true ? { depth: true } : {}),
+            },
           }
         }
       }
@@ -643,34 +692,44 @@ export class LuaRenderRuntime {
   }
 
   private readShaderFile(path: string): string {
+    this.assertDeclared(path, 'Shader 文件')
     const content = this.files[path]
     if (content === undefined) throw new Error(`Shader 文件不存在: ${path}`)
     if (typeof content !== 'string') throw new Error(`Shader 文件必须是文本: ${path}`)
     return content
   }
 
+  private assertDeclared(path: string, label: string): void {
+    if (this.declaredFiles && !this.declaredFiles.has(path)) {
+      throw new Error(`${label}未在 config.json files 中声明: ${path}`)
+    }
+  }
+
   private resolveTextureSource(source: string): string {
+    if (/^data:/i.test(source)) {
+      throw new Error(`效果图片只支持包内图片生成的 Blob URL: ${source}`)
+    }
+
+    this.assertDeclared(source, '图片资源')
+
     const content = this.files[source]
-    if (content === undefined) {
-      if (/^data:/i.test(source)) return source
-      throw new Error(`首版图片资源只支持 data: URL 或效果包内二进制文件: ${source}`)
+    if (!(content instanceof Uint8Array)) {
+      throw new Error(`图片资源必须是包内二进制文件: ${source}`)
     }
-    if (typeof content === 'string') throw new Error(`图片资源必须是二进制: ${source}`)
-    const extension = source.split('.').pop()?.toLowerCase() ?? ''
-    const mime =
-      {
-        png: 'image/png',
-        jpg: 'image/jpeg',
-        jpeg: 'image/jpeg',
-        webp: 'image/webp',
-        gif: 'image/gif',
-        avif: 'image/avif',
-      }[extension] ?? 'application/octet-stream'
-    let binary = ''
-    for (let index = 0; index < content.length; index += 32768) {
-      binary += String.fromCharCode(...content.subarray(index, index + 32768))
-    }
-    return `data:${mime};base64,${btoa(binary)}`
+
+    const cached = this.imageUrls.get(source)
+    if (cached) return cached
+
+    const url = URL.createObjectURL(
+      new Blob([content as BlobPart], { type: getImageMimeType(source) }),
+    )
+    this.imageUrls.set(source, url)
+    return url
+  }
+
+  private clearImageUrls(): void {
+    for (const url of this.imageUrls.values()) URL.revokeObjectURL(url)
+    this.imageUrls.clear()
   }
 
   private normalizeError(error: unknown): Error {

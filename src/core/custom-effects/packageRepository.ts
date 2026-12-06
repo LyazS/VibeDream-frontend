@@ -1,9 +1,9 @@
 import {
   assembleEffectPackage,
-  computeCustomEffectPackageVersion,
+  readCustomEffectConfig,
   type CustomEffectDirectorySource,
 } from './packageFromDirectory'
-import type { CustomEffectPackage } from './types'
+import type { CustomEffectConfig, CustomEffectPackage } from './types'
 
 let directorySource: CustomEffectDirectorySource | null = null
 
@@ -33,9 +33,10 @@ export const customEffectPackageRepository = {
     return assembleEffectPackage(directoryId, requireDirectorySource())
   },
 
-  /** 返回目录树与资产元数据版本，用于效果实例缓存失效。 */
-  getPackageVersion(directoryId: string): string {
-    return computeCustomEffectPackageVersion(directoryId, requireDirectorySource())
+  /** 只读取并校验 config.json，不加载清单内的 Lua、Shader 或图片正文。 */
+  async readConfig(directoryId: string): Promise<CustomEffectConfig> {
+    const source = requireDirectorySource()
+    return readCustomEffectConfig(directoryId, source)
   },
 
   /** 供测试或工程切换时清理装配依赖。 */

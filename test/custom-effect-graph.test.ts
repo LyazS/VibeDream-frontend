@@ -95,4 +95,72 @@ describe('custom effect render graph', () => {
     const output = builder.outputTarget('__output__')
     expect(() => builder.compile(output)).toThrow(/没有生产者/)
   })
+  it('keeps mipmap, anisotropy, sRGB and sampled depth descriptors', () => {
+    const builder = new RenderGraphBuilder()
+    const target = builder.renderTarget('scene', {
+      format: 'rgba8',
+      colorSpace: 'srgb',
+      mipmaps: true,
+      anisotropy: 4,
+      depth: { format: 'depth24', sampled: true, clear: 0.25 },
+    })
+    const resource = builder.getResource(target)
+    expect(resource).toMatchObject({
+      kind: 'render-target',
+      descriptor: {
+        format: 'rgba8',
+        colorSpace: 'srgb',
+        mipmaps: true,
+        anisotropy: 4,
+      },
+      depth: { format: 'depth24', sampled: true, clear: 0.25 },
+    })
+  })
+
+  it('rejects sRGB on formats without an sRGB internal format', () => {
+    const builder = new RenderGraphBuilder()
+    expect(() => builder.renderTarget('bad', { format: 'r8', colorSpace: 'srgb' })).toThrow(
+      /srgb.*rgba8/,
+    )
+  })
+
+  it('rejects invalid anisotropy and depth descriptor values', () => {
+    const builder = new RenderGraphBuilder()
+    expect(() => builder.renderTarget('bad-aniso', { anisotropy: 0.5 })).toThrow(/anisotropy/)
+    expect(() =>
+      builder.renderTarget('bad-depth', { depth: { format: 'depth24', clear: 2 } }),
+    ).toThrow(/depth\.clear/)
+  })
+
+  it('rejects depth sampler references without a sampled depth attachment', () => {
+    const builder = new RenderGraphBuilder()
+    const scene = builder.renderTarget('scene', { width: 4, height: 4, format: 'rgba8' })
+    const output = builder.outputTarget('__output__')
+    const vertexBuffer = builder.vertexBuffer('vertices', {
+      data: [-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1],
+      type: 'float32',
+    })
+    const mesh = builder.mesh('quad', {
+      vertexBuffers: { position: vertexBuffer },
+      topology: 'triangles',
+      vertexCount: 6,
+      attributes: { position: { components: 2, type: 'float32' } },
+    })
+    builder.program('p', {
+      vertex: '#version 300 es\nvoid main(){}',
+      fragment: '#version 300 es\nvoid main(){}',
+    })
+    const pass = new RenderPassBuilder('output')
+    pass.write(output)
+    pass.drawMesh({
+      mesh,
+      program: 'p',
+      uniforms: {
+        u_depth: { type: 'sampler2D', value: { name: scene, offset: 0, depth: true } },
+      },
+    })
+    builder.addPass(pass.pass)
+
+    expect(() => builder.compile(output)).toThrow(/depth\.sampled/)
+  })
 })

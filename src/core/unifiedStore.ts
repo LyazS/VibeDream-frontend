@@ -1,4 +1,5 @@
 import { cleanupTimelineItemBunny } from '@/core/bunnyUtils/timelineItemSetup'
+import { isMediaAsset } from '@/core/asset/types'
 import { disposeBunnyObjects } from '@/core/bunnyUtils/BunnyProcessor'
 import { globalMetaFileManager } from '@/core/managers/media/globalMetaFileManager'
 import { markLinkedMediaReadable } from '@/core/datasource/providers/linked-file/LinkedMediaReader'
@@ -81,6 +82,7 @@ import {
 import {
   DEFAULT_CUSTOM_EFFECT_PRESET_ID,
   createCustomEffectPresetFiles,
+  createCustomEffectPresetImageAssets,
   getCustomEffectPreset,
 } from '@/core/custom-effects/templates'
 import { getCustomEffectParamDefaults } from '@/core/custom-effects/config'
@@ -88,6 +90,7 @@ import {
   createCustomEffectDuplicate,
   createCustomEffectTimelineItem,
 } from '@/core/custom-effects/timelineItem'
+import { createMediaFileImportService } from '@/core/media-import/MediaFileImportService'
 import {
   TEXT_FILE_EXTENSIONS,
   type TextFileExtension,
@@ -157,6 +160,20 @@ export const useUnifiedStore = defineStore('unified', () => {
       const result = await unifiedTextAssetModule.ensureTextContent(assetId)
       if (!result.success) throw new Error(result.error)
       return result.content
+    },
+    readImageAsset: async (assetId) => {
+      const asset = assetModule.getAsset(assetId)
+      if (!isMediaAsset(asset)) {
+        throw new Error(`不是媒体资产: ${assetId}`)
+      }
+
+      const ready = await unifiedMediaModule.waitForMediaItemReady(asset.id)
+      if (!ready || asset.mediaType !== 'image') {
+        throw new Error(`图片素材不可用: ${asset.name}`)
+      }
+
+      const file = await globalMetaFileManager.loadMediaFile(asset)
+      return new Uint8Array(await file.arrayBuffer())
     },
   })
 
@@ -543,6 +560,36 @@ export const useUnifiedStore = defineStore('unified', () => {
         if (!created.success) throw new Error(created.error)
       }
 
+      const imageAssets = createCustomEffectPresetImageAssets(preset)
+      if (imageAssets.length > 0) {
+        const mediaImporter = createMediaFileImportService({
+          get projectId() {
+            return unifiedConfigModule.projectId.value
+          },
+          get directories() {
+            return unifiedDirectoryModule.directories.value
+          },
+          getDirectory: unifiedDirectoryModule.getDirectory,
+          getSiblingItemNames: unifiedDirectoryModule.getSiblingItemNames,
+          addAsset: assetModule.addAsset,
+          getMediaItem: unifiedMediaModule.getMediaItem,
+          removeAssetInLock: assetModule.removeAssetInLock,
+          ensureMediaReady,
+        })
+
+        for (const imageAsset of imageAssets) {
+          const slashIndex = imageAsset.path.lastIndexOf('/')
+          const relativeDirectory = slashIndex >= 0 ? imageAsset.path.slice(0, slashIndex) : ''
+          const fileName = imageAsset.path.slice(slashIndex + 1)
+          const file = new File([imageAsset.bytes as BlobPart], fileName, {
+            type: imageAsset.mimeType,
+          })
+          await mediaImporter.importFile(file, ensureDirectory(relativeDirectory), {
+            waitUntilReady: true,
+          })
+        }
+      }
+
       // 初始化完成后立即按目录树组装一次，提前暴露配置或资产问题。
       await customEffectPackageRepository.readPackage(rootDirectoryId)
       unifiedSelectionModule.selectLibraryAsset(rootDirectoryId)
@@ -642,15 +689,12 @@ export const useUnifiedStore = defineStore('unified', () => {
   function previewCustomEffectParams(itemId: string, params: Record<string, unknown>): void {
     unifiedTimelineModule.setCustomEffectItemParams(itemId, params)
   }
-
   async function getCustomEffectParamDefinitions(
     effectDirectoryId: string,
   ): Promise<Record<string, CustomEffectParamDefinition>> {
-    const effectPackage = await customEffectPackageRepository.readPackage(effectDirectoryId)
-    return effectPackage.config.params ?? {}
+    const config = await customEffectPackageRepository.readConfig(effectDirectoryId)
+    return config.params ?? {}
   }
-  // ==================== 导出接口 ====================
-
   return {
     agentReady: unifiedAgentModule.ready,
     agentRunning: unifiedAgentModule.running,
@@ -827,6 +871,7 @@ export const useUnifiedStore = defineStore('unified', () => {
     setCustomEffectParams,
     previewCustomEffectParams,
     getCustomEffectParamDefinitions,
+    recompileCustomEffectPackage: unifiedMediaBunnyModule.recompileCustomEffectPackage,
 
     // ==================== 统一项目模块状态和方法 ====================
 

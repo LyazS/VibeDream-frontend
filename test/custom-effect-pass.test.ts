@@ -57,7 +57,7 @@ describe('CustomEffectPass', () => {
     expect(render.mock.calls[0][1].progress).toBeCloseTo(10 / 19, 6)
   })
 
-  it('passes through once per failed package version and retries after a change', async () => {
+  it('passes through repeated failures and retries after params or compile state change', async () => {
     const item = createCustomEffectTimelineItem({
       effectDirectoryId: 'dir_effect',
       trackId: 'track_effect',
@@ -65,11 +65,7 @@ describe('CustomEffectPass', () => {
       durationFrames: 20,
     })
     const render = vi.fn().mockRejectedValue(new Error('shader compile failed'))
-    const getPackageVersion = vi.fn(() => 'v1')
-    const pass = new CustomEffectPass(item, {
-      render,
-      getPackageVersion,
-    } as unknown as CustomEffectRegistry)
+    const pass = new CustomEffectPass(item, { render } as unknown as CustomEffectRegistry)
     const { ctx, targets } = createContext()
     item.timelineStatus = 'error'
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -80,17 +76,26 @@ describe('CustomEffectPass', () => {
     expect(render).toHaveBeenCalledOnce()
     expect(errorSpy).toHaveBeenCalledOnce()
 
-    // Same package version and params: keep passthrough without re-running the effect.
+    // Same params: keep passthrough without re-running the effect.
     await expect(pass.render(ctx)).resolves.toBeUndefined()
     expect(targets.swapMainTarget).toHaveBeenCalledTimes(2)
     expect(targets.copyMainReadToWrite).toHaveBeenCalledOnce()
     expect(render).toHaveBeenCalledOnce()
     expect(errorSpy).toHaveBeenCalledOnce()
 
-    // A package change should trigger a retry.
-    getPackageVersion.mockReturnValue('v2')
+    // Params change: allow one retry.
+    item.effectParams = { intensity: 0.5 }
     await expect(pass.render(ctx)).resolves.toBeUndefined()
     expect(render).toHaveBeenCalledTimes(2)
+    expect(targets.copyMainReadToWrite).toHaveBeenCalledTimes(2)
+    expect(errorSpy).toHaveBeenCalledTimes(2)
+
+    // Manual recompile resets status to loading; a successful render clears the failure.
+    render.mockResolvedValue(undefined)
+    item.timelineStatus = 'loading'
+    await expect(pass.render(ctx)).resolves.toBeUndefined()
+    expect(render).toHaveBeenCalledTimes(3)
+    expect(targets.copyMainReadToWrite).toHaveBeenCalledTimes(2)
     expect(errorSpy).toHaveBeenCalledTimes(2)
 
     errorSpy.mockRestore()

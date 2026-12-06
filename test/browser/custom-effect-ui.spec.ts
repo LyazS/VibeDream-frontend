@@ -54,12 +54,12 @@ test('selecting an effect clip shows properties without canvas box or in-clip bu
   await expect(properties).toBeVisible()
   await expect(properties.getByText('Smoke Effect').first()).toBeVisible()
   await expect(properties.getByText('Custom Effect')).toBeVisible()
+  await expect(properties.getByText('Recompile Effect Package')).toHaveCount(0)
   await expect(properties.getByText('intensity')).toBeVisible()
   await expect(properties.getByText('speed')).toBeVisible()
   await expect(properties.getByText('angle')).toBeVisible()
   await expect(properties.locator('.rotation-knob')).toHaveCount(1)
   await expect(properties.locator('input[type="range"]')).toHaveCount(2)
-
   // The angle parameter reuses the media rotation knob and commits through history.
   const angleInput = properties.locator('input.rotation-input')
   await angleInput.fill('45')
@@ -247,4 +247,97 @@ test('effect track auto-arranges clips from the track context menu', async ({ pa
   await expect
     .poll(() => callHarness(page, 'effectItemRange', [secondItemId]))
     .toEqual({ start: 300, end: 390 })
+})
+
+test('recompiles an effect package only after the explicit button is clicked', async ({ page }) => {
+  await openWorkspace(page)
+  await callHarness(page, 'createEffectProject')
+  await expect.poll(() => callHarness(page, 'projectReady')).toBe(true)
+
+  const fixture = await callHarness<{
+    itemId: string
+    trackId: string
+    directoryId: string
+  }>(page, 'createSelectedEffectItem')
+  await expect
+    .poll(
+      async () =>
+        (await callHarness<{ effectStatus: string }>(page, 'selectedEffectState')).effectStatus,
+    )
+    .toBe('ready')
+
+  const secondItemId = await callHarness<string>(page, 'createEffectItem', [
+    fixture.directoryId,
+    fixture.trackId,
+    100,
+  ])
+
+  // 选中素材库里的效果包文件夹，按钮应出现在目录属性区。
+  await callHarness(page, 'selectLibraryDirectory', [fixture.directoryId])
+  const directoryProperties = page.locator('.custom-effect-directory-properties')
+  await expect(directoryProperties).toBeVisible()
+
+  const original = await callHarness<string | null>(page, 'compiledEffectFile', [
+    fixture.itemId,
+    'main.lua',
+  ])
+  expect(original).toBeTruthy()
+  const edited = `${original}\n-- edited for explicit recompile\n`
+  await callHarness(page, 'saveEffectTextFile', [fixture.directoryId, 'main.lua', edited])
+
+  // Even after the old 250ms version window, the running instance keeps the old source.
+  await page.waitForTimeout(400)
+  expect(await callHarness(page, 'compiledEffectFile', [fixture.itemId, 'main.lua'])).toBe(original)
+  expect(await callHarness(page, 'compiledEffectFile', [secondItemId, 'main.lua'])).toBeNull()
+
+  const recompileButton = directoryProperties.getByRole('button', {
+    name: 'Recompile Effect Package',
+  })
+  await expect(recompileButton).toBeEnabled()
+  await recompileButton.click()
+
+  await expect
+    .poll(() => callHarness(page, 'compiledEffectFile', [fixture.itemId, 'main.lua']))
+    .toContain('-- edited for explicit recompile')
+  // The package-level action also compiles the other clip sharing this directory.
+  await expect
+    .poll(() => callHarness(page, 'compiledEffectFile', [secondItemId, 'main.lua']))
+    .toContain('-- edited for explicit recompile')
+})
+
+test('imports a PNG into an effect package and assembles its bytes', async ({ page }) => {
+  await openWorkspace(page)
+  await callHarness(page, 'createEffectProject')
+  await expect.poll(() => callHarness(page, 'projectReady')).toBe(true)
+
+  const fixture = await callHarness<{ directoryId: string }>(page, 'createSelectedEffectItem')
+  const result = await callHarness<{
+    mediaId: string
+    mediaType: string
+    packageBytes: number
+  }>(page, 'importImageIntoEffectPackage', [fixture.directoryId])
+
+  expect(result.mediaId).toBeTruthy()
+  expect(result.mediaType).toBe('image')
+  expect(result.packageBytes).toBeGreaterThan(0)
+})
+
+test('creates the image sampler preset with a real media image', async ({ page }) => {
+  await openWorkspace(page)
+  await callHarness(page, 'createEffectProject')
+  await expect.poll(() => callHarness(page, 'projectReady')).toBe(true)
+
+  const result = await callHarness<{
+    directoryId: string
+    mediaType: string
+    mediaName: string
+    packageBytes: number
+    configFiles: string[]
+  }>(page, 'createImageSamplerEffect')
+
+  expect(result.directoryId).toBeTruthy()
+  expect(result.mediaName).toBe('test-pattern.png')
+  expect(result.mediaType).toBe('image')
+  expect(result.packageBytes).toBeGreaterThan(0)
+  expect(result.configFiles).toContain('assets/test-pattern.png')
 })

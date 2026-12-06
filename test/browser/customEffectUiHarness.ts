@@ -2,6 +2,8 @@
 import { unifiedProjectManager } from '@/core/managers/project/UnifiedProjectManager'
 import { useUnifiedStore } from '@/core/unifiedStore'
 import router from '@/router'
+import { createMediaFileImportService } from '@/core/media-import/MediaFileImportService'
+import { customEffectPackageRepository } from '@/core/custom-effects/packageRepository'
 
 export async function createEffectProject(): Promise<string> {
   const project = await unifiedProjectManager.createProject('Custom effect UI smoke')
@@ -53,7 +55,6 @@ export function selectedEffectState(): {
     effectStatus: effect?.timelineStatus ?? null,
   }
 }
-
 export async function addSecondEffectTrack(): Promise<string> {
   const store = useUnifiedStore()
   const existingTrackIds = new Set(store.tracks.map((track) => track.id))
@@ -124,4 +125,112 @@ export function setEffectTimelineStatus(
 
 export function effectParamValue(itemId: string, key: string): unknown {
   return useUnifiedStore().getCustomEffectItem(itemId)?.effectParams?.[key]
+}
+
+const TEST_IMAGE_BASE64 =
+  'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAGElEQVR42gXBgQEAAATAoPjc5VMiaUeXPENwB37ljBtyAAAAAElFTkSuQmCC'
+
+export async function importImageIntoEffectPackage(directoryId: string): Promise<{
+  mediaId: string
+  mediaType: string
+  packageBytes: number
+}> {
+  const store = useUnifiedStore()
+  const configItem = store
+    .getDirectoryContent(directoryId)
+    .find((item) => item.type === 'asset' && store.getAsset(item.id)?.name === 'config.json')
+  if (!configItem) throw new Error('config.json not found')
+  const configAsset = store.getAsset(configItem.id)
+  if (!configAsset || configAsset.assetKind !== 'text') {
+    throw new Error('config.json is not a text asset')
+  }
+
+  const configContent = await store.ensureTextContent(configAsset.id)
+  if (!configContent.success) throw new Error(configContent.error)
+  const config = JSON.parse(configContent.content) as { files: string[] }
+
+  const binary = atob(TEST_IMAGE_BASE64)
+  const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0))
+  const file = new File([bytes as BlobPart], 'colors.png', { type: 'image/png' })
+  const media = await createMediaFileImportService(store).importFile(file, directoryId, {
+    waitUntilReady: true,
+  })
+
+  config.files = [...config.files, 'colors.png']
+  const saved = await store.saveTextContent(configAsset.id, JSON.stringify(config, null, 2))
+  if (!saved.success) throw new Error(saved.error)
+
+  const effectPackage = await customEffectPackageRepository.readPackage(directoryId)
+  const image = effectPackage.files['colors.png']
+  if (!(image instanceof Uint8Array)) throw new Error('package image is not binary')
+
+  return { mediaId: media.id, mediaType: media.mediaType, packageBytes: image.length }
+}
+
+export async function createImageSamplerEffect(): Promise<{
+  directoryId: string
+  mediaType: string
+  mediaName: string
+  packageBytes: number
+  configFiles: string[]
+}> {
+  const store = useUnifiedStore()
+  const currentDirId = store.currentDir?.id
+  if (!currentDirId) throw new Error('No current library directory')
+
+  const created = await store.createCustomEffect(
+    'Image sampler smoke',
+    currentDirId,
+    'image-sampler',
+  )
+  if (!created.success) throw new Error(created.error)
+
+  const assetsDirectory = store
+    .getDirectoryContent(created.directoryId)
+    .find((item) => item.type === 'directory' && store.getDirectory(item.id)?.name === 'assets')
+  if (!assetsDirectory) throw new Error('assets directory missing')
+
+  const mediaItem = store
+    .getDirectoryContent(assetsDirectory.id)
+    .find((item) => item.type === 'asset' && store.getAsset(item.id)?.assetKind === 'media')
+  if (!mediaItem) throw new Error('media image missing')
+  const mediaAsset = store.getAsset(mediaItem.id)
+  if (!mediaAsset || mediaAsset.assetKind !== 'media') throw new Error('media image missing')
+
+  const effectPackage = await customEffectPackageRepository.readPackage(created.directoryId)
+  const image = effectPackage.files['assets/test-pattern.png']
+  if (!(image instanceof Uint8Array)) throw new Error('package image is not binary')
+
+  return {
+    directoryId: created.directoryId,
+    mediaType: mediaAsset.mediaType,
+    mediaName: mediaAsset.name,
+    packageBytes: image.length,
+    configFiles: effectPackage.config.files,
+  }
+}
+
+export async function saveEffectTextFile(
+  directoryId: string,
+  fileName: string,
+  content: string,
+): Promise<void> {
+  const store = useUnifiedStore()
+  const entry = store
+    .getDirectoryContent(directoryId)
+    .find((item) => item.type === 'asset' && store.getAsset(item.id)?.name === fileName)
+  if (!entry) throw new Error(`Effect file not found: ${fileName}`)
+  const saved = await store.saveTextContent(entry.id, content)
+  if (!saved.success) throw new Error(saved.error)
+}
+
+/** 返回当前已编译实例中的效果包文件正文；未编译时为 null。 */
+export function compiledEffectFile(itemId: string, fileName: string): string | null {
+  const item = useUnifiedStore().getCustomEffectItem(itemId)
+  const content = item?.runtime.effectInstance?.effectPackage.files[fileName]
+  return typeof content === 'string' ? content : null
+}
+
+export function selectLibraryDirectory(directoryId: string): void {
+  useUnifiedStore().selectLibraryAsset(directoryId)
 }

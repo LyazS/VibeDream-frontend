@@ -17,6 +17,11 @@ export const CUSTOM_EFFECT_DEFAULT_DURATION_FRAMES = 90
 export interface CustomEffectConfig {
   schemaVersion: 1
   entry: string
+  /**
+   * 必填的文件清单，只能包含效果包内的相对路径。组装时只加载清单内文件，
+   * `config.json` 由宿主隐式加载。`entry` 必须包含在清单中。
+   */
+  files: string[]
   /** 效果包参数定义；新建时间轴项时使用 default 初始化 effectParams。 */
   params?: Record<string, CustomEffectParamDefinition>
 }
@@ -56,6 +61,13 @@ export interface CustomEffectPackage {
   directoryId: string
   config: CustomEffectConfig
   files: Record<string, string | Uint8Array>
+}
+
+/** 效果包级手动重新编译的汇总结果。 */
+export interface CustomEffectCompileResult {
+  directoryId: string
+  compiledItemIds: string[]
+  failures: Array<{ itemId: string; message: string }>
 }
 
 export interface CustomEffectTimelineItemRuntime {

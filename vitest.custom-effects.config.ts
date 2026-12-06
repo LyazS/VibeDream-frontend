@@ -10,6 +10,7 @@ export default defineConfig({
       'test/custom-effect-project-format.test.ts',
       'test/custom-effect-history.test.ts',
       'test/custom-effect-lua.test.ts',
+      'test/custom-effect-registry.test.ts',
       'test/custom-effect-package.test.ts',
       'test/custom-effect-pass.test.ts',
     ],

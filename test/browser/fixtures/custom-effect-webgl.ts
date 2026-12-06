@@ -1,5 +1,8 @@
 import { LuaRenderRuntime } from '@/core/custom-effects/runtime/lua/LuaRenderRuntime'
-import { WebGLExecutor } from '@/core/custom-effects/runtime/render-graph/webgl-executor'
+import {
+  WebGLExecutor,
+  getRenderResourceTexture,
+} from '@/core/custom-effects/runtime/render-graph/webgl-executor'
 import {
   RenderGraphBuilder,
   RenderPassBuilder,
@@ -7,6 +10,7 @@ import {
 import {
   CUSTOM_EFFECT_PRESETS,
   createCustomEffectPresetFiles,
+  createCustomEffectPresetImageAssets,
 } from '@/core/custom-effects/templates'
 
 const WIDTH = 64
@@ -18,8 +22,18 @@ interface SmokeResult {
   blankDiff?: number
   diffs: Record<string, number>
   corners?: Record<string, number[]>
+  imageCorners?: Record<string, number[]>
+  dataUrlError?: string
   stateRestored?: boolean
   halfFloatError?: number
+  resourceFeature?: {
+    glError: number
+    minFilter: number
+    anisotropy: number | null
+    anisotropySupported: boolean
+    srgbRaw: number[]
+    outputPixel: number[]
+  }
 }
 
 function numbersEqual(actual: Float32Array, expected: number[]): boolean {
@@ -107,7 +121,12 @@ async function runPreset(
 ): Promise<{ pixels: Uint8Array; stateRestored: boolean }> {
   const preset = CUSTOM_EFFECT_PRESETS.find((candidate) => candidate.id === presetId)
   if (!preset) throw new Error(`unknown preset: ${presetId}`)
-  const files = createCustomEffectPresetFiles(preset)
+  const files: Record<string, string | Uint8Array> = {
+    ...createCustomEffectPresetFiles(preset),
+  }
+  for (const asset of createCustomEffectPresetImageAssets(preset)) {
+    files[asset.path] = asset.bytes
+  }
   const runtime = new LuaRenderRuntime()
   const executor = new WebGLExecutor(gl)
 
@@ -127,7 +146,7 @@ async function runPreset(
   gl.polygonOffset(1.5, 2.5)
 
   try {
-    await runtime.compile(files['main.lua'], files)
+    await runtime.compile(files['main.lua'] as string, files)
     const graph = await runtime.buildGraph({
       progress: 0.5,
       width: WIDTH,
@@ -206,6 +225,317 @@ async function testHalfFloatTexture(gl: WebGL2RenderingContext): Promise<number>
   }
 }
 
+const TEST_IMAGE_BASE64 =
+  'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAGElEQVR42gXBgQEAAATAoPjc5VMiaUeXPENwB37ljBtyAAAAAElFTkSuQmCC'
+
+function createTestImageBytes(): Uint8Array {
+  const binary = atob(TEST_IMAGE_BASE64)
+  return Uint8Array.from(binary, (char) => char.charCodeAt(0))
+}
+
+function createImageEffectFiles(bytes: Uint8Array): Record<string, string | Uint8Array> {
+  return {
+    'main.lua': `local rg = require("render_graph")
+
+local image = rg.imageTexture("image", {
+  source = "assets/colors.png",
+  minFilter = "nearest",
+  magFilter = "nearest",
+})
+
+local vertices = rg.vertexBuffer({
+  data = { -1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1 },
+  type = "float32"
+})
+
+local quad = rg.mesh({
+  vertexBuffers = { position = vertices },
+  vertexCount = 6,
+  attributes = { position = { components = 2, type = "float32" } }
+})
+
+rg.program("imageEffect", {
+  vertex = "shaders/fullscreen.vert",
+  fragment = "shaders/image.frag"
+})
+
+local output = rg.outputTarget()
+output:addDrawCell("image", {
+  mesh = quad,
+  program = "imageEffect",
+  textures = { u_image = image }
+})
+
+function setup()
+  return {}
+end
+
+function render(ctx, state)
+end
+`,
+    'shaders/fullscreen.vert': `#version 300 es
+in vec2 a_position;
+out vec2 v_uv;
+
+void main() {
+  v_uv = a_position * 0.5 + 0.5;
+  gl_Position = vec4(a_position, 0.0, 1.0);
+}
+`,
+    'shaders/image.frag': `#version 300 es
+precision highp float;
+
+uniform sampler2D u_image;
+in vec2 v_uv;
+out vec4 outColor;
+
+void main() {
+  outColor = texture(u_image, v_uv);
+}
+`,
+    'assets/colors.png': bytes,
+  }
+}
+
+async function testImageTexture(gl: WebGL2RenderingContext): Promise<Record<string, number[]>> {
+  const files = createImageEffectFiles(createTestImageBytes())
+  const runtime = new LuaRenderRuntime()
+  const executor = new WebGLExecutor(gl)
+  const output = createOutputTarget(gl)
+
+  try {
+    await runtime.compile(files['main.lua'] as string, files, {
+      declaredFiles: Object.keys(files),
+    })
+    const graph = await runtime.buildGraph({
+      progress: 0,
+      width: WIDTH,
+      height: HEIGHT,
+      frame: 0,
+      fps: 30,
+      params: {},
+    })
+    await executor.execute(graph, {
+      width: WIDTH,
+      height: HEIGHT,
+      outputFramebuffer: output.framebuffer,
+      hostTextures: new Map(),
+      frame: 0,
+    })
+
+    const pixels = readPixels(gl, output.framebuffer)
+    return {
+      bottomLeft: pixelAt(pixels, 8, 8),
+      bottomRight: pixelAt(pixels, 56, 8),
+      topLeft: pixelAt(pixels, 8, 56),
+      topRight: pixelAt(pixels, 56, 56),
+    }
+  } finally {
+    executor.destroy()
+    await runtime.close()
+    gl.deleteTexture(output.texture)
+    gl.deleteFramebuffer(output.framebuffer)
+  }
+}
+
+async function testDataUrlImage(gl: WebGL2RenderingContext): Promise<string> {
+  const builder = new RenderGraphBuilder()
+  builder.imageTexture('data-url-image', {
+    width: 2,
+    height: 2,
+    format: 'rgba8',
+    source: 'data:image/png;base64,AAAA',
+  })
+  const output = builder.outputTarget('__data_url_output__')
+  const pass = new RenderPassBuilder('data-url-output')
+  pass.write(output)
+  builder.addPass(pass.pass)
+  const graph = builder.compile(output)
+  const executor = new WebGLExecutor(gl)
+
+  try {
+    await executor.execute(graph, {
+      width: 2,
+      height: 2,
+      outputFramebuffer: null,
+      hostTextures: new Map(),
+      frame: 0,
+    })
+    return ''
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error)
+  } finally {
+    executor.destroy()
+  }
+}
+async function testResourceFeatures(
+  gl: WebGL2RenderingContext,
+  output: { texture: WebGLTexture; framebuffer: WebGLFramebuffer },
+): Promise<NonNullable<SmokeResult['resourceFeature']>> {
+  const source = `local rg = require("render_graph")
+
+local scene = rg.renderTarget("scene", {
+  width = 8,
+  height = 8,
+  format = "rgba8",
+  colorSpace = "srgb",
+  mipmaps = true,
+  minFilter = "linear",
+  magFilter = "linear",
+  anisotropy = 4,
+  depth = { format = "depth24", sampled = true, clear = 1 }
+})
+scene:setDepth({ enabled = true, func = "lequal", write = true, clear = 1 })
+
+local vertices = rg.vertexBuffer({
+  data = { -1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1 },
+  type = "float32"
+})
+local quad = rg.mesh({
+  vertexBuffers = { position = vertices },
+  vertexCount = 6,
+  attributes = { position = { components = 2, type = "float32" } }
+})
+rg.program("sceneProgram", {
+  vertex = "shaders/fullscreen.vert",
+  fragment = "shaders/scene.frag"
+})
+rg.program("readProgram", {
+  vertex = "shaders/fullscreen.vert",
+  fragment = "shaders/read.frag"
+})
+
+scene:addDrawCell("scene", { mesh = quad, program = "sceneProgram" })
+
+local output = rg.outputTarget()
+output:addDrawCell("read", {
+  mesh = quad,
+  program = "readProgram",
+  textures = {
+    u_scene = scene,
+    u_depth = { id = "scene", depth = true }
+  }
+})
+
+function setup() return {} end
+function render(ctx, state) end
+`
+  const files = {
+    'main.lua': source,
+    'shaders/fullscreen.vert': `#version 300 es
+in vec2 a_position;
+out vec2 v_uv;
+
+void main() {
+  v_uv = a_position * 0.5 + 0.5;
+  gl_Position = vec4(a_position, 0.0, 1.0);
+}
+`,
+    'shaders/scene.frag': `#version 300 es
+precision highp float;
+out vec4 outColor;
+
+void main() {
+  outColor = vec4(0.5, 0.25, 0.125, 1.0);
+}
+`,
+    'shaders/read.frag': `#version 300 es
+precision highp float;
+
+uniform sampler2D u_scene;
+uniform sampler2D u_depth;
+in vec2 v_uv;
+out vec4 outColor;
+
+void main() {
+  vec4 color = textureLod(u_scene, v_uv, 1.0);
+  float depth = texture(u_depth, v_uv).r;
+  outColor = vec4(color.rgb, depth);
+}
+`,
+  }
+  const runtime = new LuaRenderRuntime()
+  const executor = new WebGLExecutor(gl)
+  let probeFramebuffer: WebGLFramebuffer | null = null
+  const assertNoGlError = (label: string): void => {
+    const code = gl.getError()
+    if (code !== gl.NO_ERROR) throw new Error(`GL error at ${label}: ${code}`)
+  }
+
+  try {
+    while (gl.getError() !== gl.NO_ERROR) {
+      // Clear stale errors before validating this execution.
+    }
+    await runtime.compile(source, files, {
+      declaredFiles: Object.keys(files),
+      entryPath: 'main.lua',
+    })
+    const graph = await runtime.buildGraph({
+      progress: 0,
+      width: WIDTH,
+      height: HEIGHT,
+      frame: 0,
+      fps: 30,
+      params: {},
+    })
+    await executor.execute(graph, {
+      width: WIDTH,
+      height: HEIGHT,
+      outputFramebuffer: output.framebuffer,
+      hostTextures: new Map(),
+      frame: 0,
+    })
+    assertNoGlError('execute')
+
+    const targetTexture = getRenderResourceTexture(graph.resources.get('scene'), graph, executor)
+    if (!targetTexture) throw new Error('missing scene target texture')
+
+    const extension = gl.getExtension('EXT_texture_filter_anisotropic') as {
+      TEXTURE_MAX_ANISOTROPY_EXT: number
+    } | null
+    const targetIsTexture = gl.isTexture(targetTexture)
+    // runPreset leaves its deleted dummy texture bound to a state unit; bind the
+    // probe texture before querying sampler parameters.
+    gl.bindTexture(gl.TEXTURE_2D, targetTexture)
+    assertNoGlError(`bind target (isTexture=${targetIsTexture})`)
+    const activeMinFilter = gl.getTexParameter(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER) as number
+    assertNoGlError('min filter')
+    const anisotropy = extension
+      ? (gl.getTexParameter(gl.TEXTURE_2D, extension.TEXTURE_MAX_ANISOTROPY_EXT) as number)
+      : null
+    assertNoGlError('anisotropy')
+
+    probeFramebuffer = gl.createFramebuffer()
+    if (!probeFramebuffer) throw new Error('failed to create probe framebuffer')
+    gl.bindFramebuffer(gl.FRAMEBUFFER, probeFramebuffer)
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, targetTexture, 0)
+    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+      throw new Error('probe framebuffer incomplete')
+    }
+    const raw = new Uint8Array(4)
+    gl.readPixels(4, 4, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, raw)
+    assertNoGlError('probe readPixels')
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+    gl.deleteFramebuffer(probeFramebuffer)
+    probeFramebuffer = null
+
+    const outputPixel = pixelAt(readPixels(gl, output.framebuffer), 32, 32)
+    assertNoGlError('output readPixels')
+    return {
+      glError: gl.getError(),
+      minFilter: activeMinFilter,
+      anisotropy,
+      anisotropySupported: !!extension,
+      srgbRaw: [...raw],
+      outputPixel,
+    }
+  } finally {
+    if (probeFramebuffer) gl.deleteFramebuffer(probeFramebuffer)
+    executor.destroy()
+    await runtime.close()
+  }
+}
+
 async function main(): Promise<SmokeResult> {
   const canvas = document.getElementById('effect-canvas') as HTMLCanvasElement | null
   if (!canvas) throw new Error('missing canvas')
@@ -230,6 +560,10 @@ async function main(): Promise<SmokeResult> {
     stateRestored &&= result.stateRestored
   }
 
+  const imageCorners = await testImageTexture(gl)
+  const dataUrlError = await testDataUrlImage(gl)
+  const resourceFeature = await testResourceFeatures(gl, output)
+
   const corners = {
     bottomLeft: pixelAt(blankPixels, 8, 8),
     bottomRight: pixelAt(blankPixels, 56, 8),
@@ -246,8 +580,11 @@ async function main(): Promise<SmokeResult> {
     blankDiff: averageRgbDiff(blankPixels, blankPixels),
     diffs,
     corners,
+    imageCorners,
+    dataUrlError,
     stateRestored,
     halfFloatError,
+    resourceFeature,
   }
 }
 
