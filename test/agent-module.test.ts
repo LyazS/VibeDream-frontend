@@ -156,7 +156,15 @@ function mountAgent() {
   })
   registry.register('asset', {
     getAsset: (id: string) =>
-      id === 'media1' ? { id, name: 'Video', assetKind: 'media' } : undefined,
+      id === 'media1'
+        ? {
+            id,
+            name: 'Video',
+            family: 'media',
+            format: 'media.mp4',
+            content: { storageKind: 'binary', extension: '.mp4', byteLength: 0 },
+          }
+        : undefined,
   })
   registry.register('playback', { currentFrame })
   registry.register('viewport', viewport)

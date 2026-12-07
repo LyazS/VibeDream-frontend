@@ -10,7 +10,29 @@ import { createUnifiedMediaItemData } from '../src/core/mediaitem/types'
 import { UserSelectedFileSourceFactory } from '../src/core/datasource/providers/user-selected/UserSelectedFileSource'
 import type { UnifiedLibraryAssetData } from '../src/core/asset/types'
 
-vi.mock('../src/core/managers/media/globalMetaFileManager', () => ({ globalMetaFileManager: {} }))
+vi.mock('../src/core/asset/persistence', () => ({
+  assetPersistenceService: {
+    saveMeta: vi.fn(async () => true),
+    deleteAssetFiles: vi.fn(async () => ({
+      success: true,
+      deletedMedia: true,
+      deletedMeta: true,
+    })),
+    bindAsset: vi.fn(),
+    configureLibrary: vi.fn(),
+    currentProjectId: 'p1',
+    captureContext: () => ({
+      projectId: 'p1',
+      workspaceKey: null,
+      assertActive: () => undefined,
+    }),
+    contextForAsset: () => ({
+      projectId: 'p1',
+      workspaceKey: null,
+      assertActive: () => undefined,
+    }),
+  },
+}))
 vi.mock('../src/core/composables/useI18n', () => ({
   useAppI18n: () => ({ t: (key: string) => key }),
 }))
@@ -53,6 +75,9 @@ function addMedia(parent = folderId, register = true) {
   const source = UserSelectedFileSourceFactory.createFromBaseData({ type: 'user-selected' })
   const asset = createUnifiedMediaItemData('media_take01', '镜头01.mp4', source, {
     ext: '.mp4',
+    format: 'media.mp4',
+    mimeType: 'video/mp4',
+    byteLength: 0,
     parentDirectoryId: parent,
     mediaType: 'video',
   })
@@ -99,6 +124,9 @@ beforeEach(() => {
     getAsset: (id: string) => assets.get(id),
     setAssetNameValidator: vi.fn(),
     registerAssetLifecycleListener: vi.fn(),
+    configurePersistenceLibrary: vi.fn(),
+    addAsset: vi.fn(),
+    removeAssetInLock: vi.fn(),
   })
   registry.register(MODULE_NAMES.USENAIVEUI, {
     messageError: vi.fn(),

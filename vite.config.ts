@@ -120,6 +120,7 @@ export default defineConfig({
     },
   },
   optimizeDeps: {
-    exclude: ['worker_threads'], // 排除Node.js模块
+    // 这些包用 import.meta.url 定位同目录 wasm，预打包会破坏相对路径。
+    exclude: ['worker_threads', 'harfbuzzjs', '@playcanvas/msdfgen-wasm'],
   },
 })

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { globalMetaFileManager } from '@/core/managers/media/globalMetaFileManager'
+import { assetPersistenceService } from '@/core/asset/persistence'
 import type { UnifiedMediaItemData, UnifiedMediaIndexMetadata } from '@/core/mediaitem/types'
 import {
   cloudflareTaskProgressClient,
@@ -19,8 +19,8 @@ import {
 import { createResourceNode } from '@/core/jobs/ResourceTypes'
 import type { ResolveContext } from '@/core/jobs/ResourceResolver'
 
-vi.mock('@/core/managers/media/globalMetaFileManager', () => ({
-  globalMetaFileManager: { saveMetaFile: vi.fn() },
+vi.mock('@/core/asset/persistence', () => ({
+  assetPersistenceService: { saveMeta: vi.fn() },
 }))
 vi.mock('@/core/utils/cloudflareTaskProgressClient', () => ({
   cloudflareTaskProgressClient: { subscribe: vi.fn() },
@@ -58,7 +58,7 @@ function subscribeWith(next: () => Promise<TaskProgressUpdate>) {
 beforeEach(() => {
   vi.resetAllMocks()
   savedIndexing = undefined
-  vi.mocked(globalMetaFileManager.saveMetaFile).mockImplementation(async (item) => {
+  vi.mocked(assetPersistenceService.saveMeta).mockImplementation(async (item) => {
     savedIndexing = JSON.parse(JSON.stringify(item.metadata?.indexing))
     return true
   })
@@ -256,7 +256,7 @@ describe('missing media indexing task recovery', () => {
       indexStatus: 'processing',
       taskId,
     })
-    expect(globalMetaFileManager.saveMetaFile).not.toHaveBeenCalled()
+    expect(assetPersistenceService.saveMeta).not.toHaveBeenCalled()
     expect(close).toHaveBeenCalledOnce()
   })
 
@@ -271,6 +271,6 @@ describe('missing media indexing task recovery', () => {
     ).rejects.toMatchObject({ code: 'AI_TASK_NOT_FOUND' })
     expect(item.metadata?.indexing?.taskId).toBe('new-task')
     expect(item.metadata?.indexing?.indexStatus).toBe('processing')
-    expect(globalMetaFileManager.saveMetaFile).not.toHaveBeenCalled()
+    expect(assetPersistenceService.saveMeta).not.toHaveBeenCalled()
   })
 })

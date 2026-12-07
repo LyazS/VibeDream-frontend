@@ -6,10 +6,12 @@
 import { reactive } from 'vue'
 import type { Raw } from 'vue'
 import type { UnifiedDataSourceData } from '@/core/datasource/core/DataSourceTypes'
+import type { LibraryAssetBase } from '@/core/asset/types'
 import { BunnyMedia } from '../mediabunny/bunny-media'
 import type { AudioWaveformLOD } from '../audiowaveform/types'
 import type { MusicAnalysisAnchor } from '../utils/music-analysis/types'
-import { isMediaExtension, type MediaFileReference } from '../utils/mediaPathUtils'
+import { isMediaExtension } from '../utils/mediaPathUtils'
+// ==================== 类型定义 ====================
 // ==================== 类型定义 ====================
 
 /**
@@ -48,15 +50,9 @@ export interface BunnyObjects {
 /**
  * 统一的媒体项目数据接口 - 纯响应式状态对象
  */
-export interface UnifiedMediaItemData extends MediaFileReference {
-  // ==================== 核心属性 ====================
-  name: string
-  createdAt: string
-  assetKind: 'media'
-
-  // ==================== 目录归属（持久化） ====================
-  // 素材仅属于一个目录。该字段写入项目 Meta，是目录归属的唯一真相。
-  parentDirectoryId: string
+export interface UnifiedMediaItemData extends LibraryAssetBase {
+  family: 'media'
+  readonly ext: string
 
   // ==================== 状态信息 ====================
   mediaStatus: MediaStatus
@@ -281,10 +277,13 @@ export function createUnifiedMediaItemData(
   source: UnifiedDataSourceData,
   options: Omit<
     Partial<UnifiedMediaItemData>,
-    'id' | 'name' | 'source' | 'ext' | 'parentDirectoryId'
+    'id' | 'name' | 'source' | 'ext' | 'parentDirectoryId' | 'content' | 'family'
   > & {
     ext: string
     parentDirectoryId: string
+    format: string
+    mimeType?: string
+    byteLength?: number
   },
 ): UnifiedMediaItemData {
   if (!isMediaExtension(options.ext)) {
@@ -298,15 +297,41 @@ export function createUnifiedMediaItemData(
     sourceOrigin: source.sourceOrigin,
     parentDirectoryId: options.parentDirectoryId,
   })
+  const now = new Date().toISOString()
+  const {
+    ext,
+    format,
+    mimeType,
+    byteLength,
+    createdAt,
+    updatedAt,
+    parentDirectoryId,
+    mediaStatus,
+    mediaType,
+    runtime,
+    ...rest
+  } = options
   return reactive({
+    ...rest,
     id,
     name,
-    createdAt: new Date().toISOString(),
-    assetKind: 'media' as const,
-    mediaStatus: 'pending' as MediaStatus,
-    mediaType: 'unknown' as MediaType | 'unknown',
+    parentDirectoryId,
+    createdAt: createdAt ?? now,
+    updatedAt: updatedAt ?? createdAt ?? now,
+    family: 'media' as const,
+    format,
+    content: {
+      storageKind: 'binary' as const,
+      extension: ext,
+      ...(mimeType ? { mimeType } : {}),
+      byteLength: byteLength ?? 0,
+    },
+    mediaStatus: mediaStatus ?? ('pending' as MediaStatus),
+    mediaType: mediaType ?? ('unknown' as MediaType | 'unknown'),
     source,
-    runtime: {},
-    ...options,
-  })
+    runtime: runtime ?? {},
+    get ext(): string {
+      return this.content.extension
+    },
+  }) as UnifiedMediaItemData
 }

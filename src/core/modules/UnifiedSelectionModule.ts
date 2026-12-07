@@ -6,7 +6,7 @@ import type { UnifiedTimelineModule } from './UnifiedTimelineModule'
 import type { UnifiedDirectoryModule } from './UnifiedDirectoryModule'
 import type { AssetModule } from './AssetModule'
 import type { DisplayItem } from '@/core/directory/types'
-import { isTextAsset } from '@/core/asset/types'
+import { isMediaAsset, isTextAsset } from '@/core/asset/types'
 import {
   buildClipSelectionId,
   parseTimelineSelectionId,
@@ -153,8 +153,14 @@ export function createUnifiedSelectionModule(registry: ModuleRegistry) {
         if (sortBy === 'name') comparison = mediaA.name.localeCompare(mediaB.name, 'zh-CN')
         if (sortBy === 'date') comparison = mediaA.createdAt.localeCompare(mediaB.createdAt)
         if (sortBy === 'type') {
-          const typeKey = (asset: NonNullable<ReturnType<typeof assetModule.getAsset>>) =>
-            isTextAsset(asset) ? `text-${asset.ext}` : `media-${asset.mediaType}`
+          const typeKey = (asset: NonNullable<ReturnType<typeof assetModule.getAsset>>) => {
+            const subtype = isMediaAsset(asset)
+              ? asset.mediaType
+              : isTextAsset(asset)
+                ? asset.ext
+                : asset.content.extension
+            return `${asset.family}-${subtype}`
+          }
           comparison = typeKey(mediaA).localeCompare(typeKey(mediaB))
           if (comparison === 0) comparison = mediaA.name.localeCompare(mediaB.name, 'zh-CN')
         }

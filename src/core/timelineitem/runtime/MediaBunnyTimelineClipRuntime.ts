@@ -14,6 +14,7 @@ import type {
   PrepareOptions,
   PreviewAudioRequestOptions,
   PreviewRequestOptions,
+  ReleasePreviewResourcesOptions,
   TimelineClipRuntime,
   VisualFrame,
 } from './TimelineClipRuntime'
@@ -351,7 +352,7 @@ export class MediaBunnyTimelineClipRuntime implements TimelineClipRuntime {
   }
 
   /** 释放播放预览占用的样本和 iterator，保留 runtime 供 clip 重新进入缓冲窗口时复用。 */
-  releasePreviewResources(): void {
+  releasePreviewResources(options: ReleasePreviewResourcesOptions = {}): void {
     if (this.disposed) return
 
     // 让已经在后台运行的读取任务丢弃迟到结果，避免释放后重新写入预览缓存。
@@ -361,7 +362,10 @@ export class MediaBunnyTimelineClipRuntime implements TimelineClipRuntime {
     this.previewNeedResetVideo = true
     this.previewNeedResetAudio = true
 
-    this.clearPreviewVisualFrame()
+    // 暂停态定位时保留当前上屏帧：解码追上之前继续显示它，避免中间出现空帧闪黑。
+    if (!options.keepVisualFrame) {
+      this.clearPreviewVisualFrame()
+    }
 
     // cleanup 方法会先同步清空 iterator 引用，再异步调用 iterator.return()。
     void this.cleanupPreviewVideoIterator()
@@ -427,9 +431,14 @@ export class MediaBunnyTimelineClipRuntime implements TimelineClipRuntime {
     await this.disposePromise
   }
 
-  /** 准备视频预览 iterator，并等待首帧进入预览缓存。 */
+  /** 预热片段首帧；播放头已经在本片段取帧时保留现有预览目标。 */
   private async preparePreviewVideo(signal?: AbortSignal): Promise<void> {
     throwIfAborted(signal)
+
+    // 预览渲染已经持有或正在读取某个目标帧时，不能再用片段首帧改写目标。
+    // 起播瞬间会因此把旧帧写回预览缓存，画面上表现为先跳回片段开头。
+    // prepare() 只负责预热还没进入取帧流程的片段。
+    if (this.previewVisualFrame || this.previewTargetFrame !== null) return
 
     const startFrame = this.range.timelineStartTime
     const cachedFrame = this.peekVisualFrame(startFrame, { signal })

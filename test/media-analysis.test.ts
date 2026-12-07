@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
-import { globalMetaFileManager } from '@/core/managers/media/globalMetaFileManager'
+import { assetPersistenceService } from '@/core/asset/persistence'
 import type { UnifiedMediaItemData, VideoMediaItem } from '@/core/mediaitem/types'
 import { createResourceNode, type ResourceRequest } from '@/core/jobs/ResourceTypes'
 import type { ResolveContext } from '@/core/jobs/ResourceResolver'
@@ -22,8 +22,8 @@ import { exportMediaItem, exportTimelineItem, exportVideoFrames } from '@/core/u
 import { CfBailianTempFileUploader } from '@/core/utils/cfBailianTempFileUploader'
 import { RENDERER_FPS } from '@/core/mediabunny/constant'
 
-vi.mock('@/core/managers/media/globalMetaFileManager', () => ({
-  globalMetaFileManager: { saveMetaFile: vi.fn(), loadMediaFile: vi.fn() },
+vi.mock('@/core/asset/persistence', () => ({
+  assetPersistenceService: { saveMeta: vi.fn(), loadMediaFile: vi.fn() },
 }))
 vi.mock('@/core/utils/music-analysis', async () => ({
   ...(await import('@/core/utils/music-analysis/types')),
@@ -61,8 +61,8 @@ function context<T>(request: ResourceRequest<T>): ResolveContext<T> {
 
 beforeEach(() => {
   vi.resetAllMocks()
-  vi.mocked(globalMetaFileManager.saveMetaFile).mockResolvedValue(true)
-  vi.mocked(globalMetaFileManager.loadMediaFile).mockResolvedValue(
+  vi.mocked(assetPersistenceService.saveMeta).mockResolvedValue(true)
+  vi.mocked(assetPersistenceService.loadMediaFile).mockResolvedValue(
     new File(['original-image'], 'source.jpg', { type: 'image/jpeg' }),
   )
 })
@@ -116,7 +116,7 @@ describe('local music analysis', () => {
     })
     expect(result.musicAnalysis).toMatchObject({ schemaVersion: 2, ...analysis })
     expect(item.metadata?.musicAnalysis).toBe(result.musicAnalysis)
-    expect(globalMetaFileManager.saveMetaFile).toHaveBeenCalledExactlyOnceWith(item)
+    expect(assetPersistenceService.saveMeta).toHaveBeenCalledExactlyOnceWith(item)
     expect(fetch).not.toHaveBeenCalled()
     expect(CfBailianTempFileUploader.uploadBlob).not.toHaveBeenCalled()
   })
@@ -305,7 +305,7 @@ describe('image indexing exports', () => {
       expect.any(Function),
       ctx.signal,
     )
-    expect(globalMetaFileManager.loadMediaFile).toHaveBeenCalledWith(item)
+    expect(assetPersistenceService.loadMediaFile).toHaveBeenCalledWith(item)
   })
 
   it('resolves a completed video manifest before uploading any segment', async () => {

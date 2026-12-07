@@ -5,6 +5,7 @@
 
 import { useUnifiedStore } from '@/core/unifiedStore'
 import type { MediaLibraryAssetData, UnifiedLibraryAssetData } from '@/core/asset/types'
+import { isMediaAsset, isTextAsset, isUnsupportedAsset } from '@/core/asset/types'
 import type { UnifiedMediaIndexMetadata } from '@/core/mediaitem/types'
 import type { ToolDefinition, ToolResult } from './types'
 import { buildToolError, buildToolSuccess } from './utils/result'
@@ -32,7 +33,7 @@ function getCompletedIndexingMetadata(
 
 function formatAssetEntry(entry: VirtualEntry): Record<string, unknown> {
   const asset = entry.asset
-  if (asset?.assetKind === 'text') {
+  if (isTextAsset(asset)) {
     return {
       type: 'text',
       textAssetId: asset.id,
@@ -41,7 +42,17 @@ function formatAssetEntry(entry: VirtualEntry): Record<string, unknown> {
     }
   }
 
-  const mediaItem = asset?.assetKind === 'media' ? asset : undefined
+  if (asset && !isMediaAsset(asset)) {
+    return {
+      type: asset.family,
+      assetId: asset.id,
+      name: asset.name,
+      ext: asset.content.extension,
+      ...(isUnsupportedAsset(asset) ? { unsupported: true, reason: asset.reason } : {}),
+    }
+  }
+
+  const mediaItem = isMediaAsset(asset) ? asset : undefined
   const indexing = getCompletedIndexingMetadata(mediaItem)
   const baseEntry = {
     type: 'media',

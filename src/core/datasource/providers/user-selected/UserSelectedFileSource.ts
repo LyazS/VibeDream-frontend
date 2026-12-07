@@ -7,7 +7,7 @@ import type {
 } from '@/core/datasource/core/BaseDataSource'
 import { reactive } from 'vue'
 import { RuntimeStateFactory, SourceOrigin } from '@/core/datasource/core/BaseDataSource'
-import type { MediaPersistenceContext } from '@/core/managers/media/globalMetaFileManager'
+import type { AssetPersistenceContext } from '@/core/asset/persistence'
 
 // ==================== 用户选择文件数据源类型定义 ====================
 
@@ -28,7 +28,9 @@ export type UserSelectedFileSourceData = BaseUserSelectedFileSourceData &
   DataSourceRuntimeState & {
     selectedFile: File | null
     /** 仅运行时使用，不随 source 写入 Meta。 */
-    importContext?: MediaPersistenceContext
+    importContext?: AssetPersistenceContext
+    /** 内容已由统一导入事务写入，解码阶段只更新媒体运行时状态。 */
+    contentPersisted?: boolean
   }
 
 // ==================== 工厂函数 ====================

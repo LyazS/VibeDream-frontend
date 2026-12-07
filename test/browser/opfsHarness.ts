@@ -38,7 +38,7 @@ export async function inspectMedia(mediaId: string) {
     frame.draw(context, 0, 0)
     const pixel = Array.from(context.getImageData(32, 24, 1, 1).data)
     const blob = await fileSystemService.readFileAsBlob(
-      fileSystemService.paths.getMediaPath(store.projectId, item),
+      fileSystemService.paths.getAssetContentPath(store.projectId, item),
     )
     return {
       mediaId: item.id,

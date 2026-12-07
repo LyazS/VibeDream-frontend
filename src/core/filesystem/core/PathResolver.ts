@@ -1,4 +1,3 @@
-import { getMediaFileName, type MediaFileReference } from '@/core/utils/mediaPathUtils'
 import type { ParsedPath } from './types'
 
 /**
@@ -7,7 +6,27 @@ import type { ParsedPath } from './types'
  */
 export class PathResolver {
   private readonly PROJECTS_DIR = 'projects'
-  private readonly MEDIA_DIR = 'media'
+  private readonly ASSETS_DIR = 'assets'
+
+  /** 项目内统一资产目录。内容文件与 Meta 文件都位于 assets/ 下。 */
+  getAssetsDirPath(projectId: string): string {
+    return this.join(this.getProjectPath(projectId), this.ASSETS_DIR)
+  }
+
+  getAssetContentPath(
+    projectId: string,
+    asset: { id: string; content: { extension: string } },
+  ): string {
+    const extension = asset.content.extension
+    if (extension && !/^\.[a-z0-9]+$/.test(extension)) {
+      throw new Error(`资产内容扩展名无效: ${extension}`)
+    }
+    return this.join(this.getAssetsDirPath(projectId), `${asset.id}${extension}`)
+  }
+
+  getAssetMetaPath(projectId: string, assetId: string): string {
+    return this.join(this.getAssetsDirPath(projectId), `${assetId}.meta`)
+  }
   private readonly THUMBNAILS_DIR = 'thumbnails'
 
   // ==================== 路径构建 ====================
@@ -113,36 +132,6 @@ export class PathResolver {
   getProjectDirectoriesPath(projectId: string): string {
     return this.join(this.getProjectPath(projectId), 'directories.json')
   }
-  /**
-   * 获取媒体目录路径
-   */
-  getMediaDirPath(projectId: string): string {
-    return this.join(this.getProjectPath(projectId), this.MEDIA_DIR)
-  }
-
-  /**
-   * 获取媒体文件路径
-   */
-  getMediaPath(projectId: string, media: MediaFileReference): string {
-    const path = this.join(this.getMediaDirPath(projectId), getMediaFileName(media))
-    console.info('[MediaIdentity] resolve-file-path', {
-      projectId,
-      id: media.id,
-      ext: media.ext,
-      path,
-    })
-    return path
-  }
-
-  /**
-   * 获取Meta文件路径
-   */
-  getMetaPath(projectId: string, mediaId: string): string {
-    const path = this.join(this.getMediaDirPath(projectId), `${mediaId}.meta`)
-    console.info('[MediaIdentity] resolve-meta-path', { projectId, id: mediaId, path })
-    return path
-  }
-
   /**
    * 获取缩略图目录路径
    */

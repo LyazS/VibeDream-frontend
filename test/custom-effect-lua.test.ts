@@ -1,20 +1,28 @@
+import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it, vi } from 'vitest'
 import { LuaRenderRuntime } from '@/core/custom-effects/runtime/lua/LuaRenderRuntime'
 import {
   CUSTOM_EFFECT_PRESETS,
+  createCustomEffectPresetBinaryAssets,
   createCustomEffectPresetFiles,
   createCustomEffectPresetImageAssets,
 } from '@/core/custom-effects/templates'
 
 const wasmUrl = fileURLToPath(new URL('../node_modules/wasmoon/dist/glue.wasm', import.meta.url))
+const defaultFont = readFileSync(new URL('../public/fonts/NotoSansSC-Regular.otf', import.meta.url))
 
 function createRuntime(): LuaRenderRuntime {
-  return new LuaRenderRuntime({ wasmUrl })
+  return new LuaRenderRuntime({ wasmUrl, loadFont: async () => defaultFont })
 }
 
+// SVG parsing needs a browser DOMParser; vector presets are covered by Playwright.
+const presetIds = CUSTOM_EFFECT_PRESETS.map((preset) => preset.id).filter(
+  (id) => id !== 'vector-badge' || typeof DOMParser !== 'undefined',
+)
+
 describe('custom effect Lua runtime', () => {
-  it.each(CUSTOM_EFFECT_PRESETS.map((preset) => preset.id))(
+  it.each(presetIds)(
     'runs setup and render for preset %s and builds a MAIN_INPUT graph',
     async (presetId) => {
       const preset = CUSTOM_EFFECT_PRESETS.find((candidate) => candidate.id === presetId)!
@@ -22,6 +30,9 @@ describe('custom effect Lua runtime', () => {
         ...createCustomEffectPresetFiles(preset),
       }
       for (const asset of createCustomEffectPresetImageAssets(preset)) {
+        files[asset.path] = asset.bytes
+      }
+      for (const asset of createCustomEffectPresetBinaryAssets(preset)) {
         files[asset.path] = asset.bytes
       }
       const runtime = createRuntime()
@@ -49,6 +60,128 @@ describe('custom effect Lua runtime', () => {
       }
     },
   )
+
+  it('builds a 3D LUT texture and binds it to the effect pass', async () => {
+    const preset = CUSTOM_EFFECT_PRESETS.find((candidate) => candidate.id === 'lut-grade')!
+    const files: Record<string, string | Uint8Array> = {
+      ...createCustomEffectPresetFiles(preset),
+    }
+    for (const asset of createCustomEffectPresetBinaryAssets(preset)) {
+      files[asset.path] = asset.bytes
+    }
+    const runtime = createRuntime()
+
+    try {
+      await runtime.compile(files['main.lua'] as string, files)
+      const graph = await runtime.buildGraph({
+        progress: 0.5,
+        width: 320,
+        height: 180,
+        frame: 15,
+        fps: 30,
+        params: { intensity: 0.5 },
+      })
+
+      const lut = graph.resources.get('cinematic')
+      expect(lut?.kind).toBe('texture')
+      if (lut?.kind !== 'texture') return
+      expect(lut.descriptor).toMatchObject({ width: 64, height: 8, format: 'rgba8' })
+      expect(lut.descriptor.data).toBeInstanceOf(Uint8Array)
+      expect((lut.descriptor.data as Uint8Array).length).toBe(64 * 8 * 4)
+
+      const draw = graph.passes
+        .flatMap((pass) => pass.commands)
+        .find((command) => command.type === 'mesh')
+      if (!draw || draw.type !== 'mesh') throw new Error('missing mesh command')
+      expect(draw.uniforms?.u_lut).toEqual({
+        type: 'sampler2D',
+        value: { name: 'cinematic', offset: 0 },
+      })
+      expect(draw.uniforms?.u_lut_size).toEqual({ type: 'float', value: 8 })
+      expect(draw.uniforms?.u_intensity).toEqual({ type: 'float', value: 0.5 })
+    } finally {
+      await runtime.close()
+    }
+  })
+
+  it('builds text and glyph-run commands from the Lua SDK', async () => {
+    const runtime = createRuntime()
+    const files = {
+      'main.lua': `local rg = require("render_graph")
+
+local mainInput = rg.externalTexture("MAIN_INPUT")
+local output = rg.outputTarget()
+local font = rg.font("ui", { family = "Noto Sans SC" })
+local title = output:addTextCell("title", {
+  font = font,
+  text = "hello",
+  size = 32,
+  position = { 10, 20 },
+  color = { 1, 1, 1, 1 }
+})
+local glyphs = output:addGlyphRun("glyph", { font = font, text = "AB", size = 40 })
+
+function setup()
+  return {}
+end
+
+function render(ctx, state)
+  title:setText("frame " .. ctx.frame)
+  glyphs:setGlyph(1, { position = { 20, 30 }, reveal = ctx.progress })
+end
+`,
+    }
+
+    try {
+      await runtime.compile(files['main.lua'], files)
+      const graph = await runtime.buildGraph({
+        progress: 0.5,
+        width: 320,
+        height: 180,
+        frame: 15,
+        fps: 30,
+        params: {},
+      })
+      const commands = graph.passes.flatMap((pass) => pass.commands)
+      expect(commands.map((command) => command.type)).toEqual(['text', 'glyph-run'])
+      expect(graph.resources.get('ui')?.kind).toBe('font')
+      const glyphCommand = commands.find((command) => command.type === 'glyph-run')
+      if (!glyphCommand || glyphCommand.type !== 'glyph-run') throw new Error('missing glyph run')
+      const glyphRun = graph.resources.get(glyphCommand.run)
+      expect(glyphRun?.kind).toBe('glyph-run')
+      if (glyphRun?.kind === 'glyph-run') {
+        expect(glyphRun.transforms[0]).toMatchObject({ position: [20, 30], reveal: 0.5 })
+      }
+    } finally {
+      await runtime.close()
+    }
+  })
+
+  it('rejects SVG sources that are not declared in config.files', async () => {
+    const runtime = createRuntime()
+    const files = {
+      'main.lua': `local rg = require("render_graph")
+
+rg.externalTexture("MAIN_INPUT")
+rg.outputTarget()
+rg.svg("icon", { source = "assets/icon.svg" })
+
+function setup() return {} end
+function render(ctx, state) end
+`,
+      'assets/icon.svg': '<svg xmlns="http://www.w3.org/2000/svg"></svg>',
+    }
+
+    try {
+      await expect(
+        runtime.compile(files['main.lua'], files, {
+          declaredFiles: ['main.lua'],
+        }),
+      ).rejects.toThrow(/未在 config\.json files 中声明/)
+    } finally {
+      await runtime.close()
+    }
+  })
 
   it('exposes numeric effect params as Lua uniforms', async () => {
     const preset = CUSTOM_EFFECT_PRESETS[0]
@@ -486,6 +619,111 @@ function render(ctx, state) end
         type: 'sampler2D',
         value: { name: 'scene', offset: 0, depth: true },
       })
+    } finally {
+      await runtime.close()
+    }
+  })
+
+  it('rejects remote font sources instead of fetching them', async () => {
+    const loadFont = vi.fn(async () => defaultFont)
+    const runtime = new LuaRenderRuntime({ wasmUrl, loadFont })
+    const source = `local rg = require("render_graph")
+
+rg.font("remote", { family = "Remote", source = "https://cdn.example.com/font.otf" })
+
+function setup()
+  return {}
+end
+
+function render(ctx, state)
+end
+`
+    try {
+      await expect(runtime.compile(source, { 'main.lua': source })).rejects.toThrow(
+        /只支持与页面同源的地址/,
+      )
+      expect(loadFont).not.toHaveBeenCalled()
+    } finally {
+      await runtime.close()
+    }
+  })
+
+  it('keeps runtime-owned font sources usable', async () => {
+    const runtime = createRuntime()
+    const source = `local rg = require("render_graph")
+
+rg.font("inline", { family = "Inline", source = "data:font/otf;base64,AAAA" })
+
+function setup()
+  return {}
+end
+
+function render(ctx, state)
+end
+`
+    try {
+      await expect(runtime.compile(source, { 'main.lua': source })).resolves.toBeUndefined()
+    } finally {
+      await runtime.close()
+    }
+  })
+
+  it('rejects resources created inside render()', async () => {
+    const runtime = createRuntime()
+    const source = `local rg = require("render_graph")
+
+local output = rg.outputTarget()
+
+function setup()
+  return {}
+end
+
+function render(ctx, state)
+  rg.vertexBuffer({ data = { 0, 0 }, type = "float32" })
+end
+`
+    try {
+      await runtime.compile(source, { 'main.lua': source })
+      await expect(
+        runtime.buildGraph({ progress: 0, width: 4, height: 4, frame: 0, fps: 30, params: {} }),
+      ).rejects.toThrow(/必须在 setup\(\) 之前创建/)
+    } finally {
+      await runtime.close()
+    }
+  })
+
+  it('still updates existing handles inside render()', async () => {
+    const runtime = createRuntime()
+    const source = `local rg = require("render_graph")
+
+local output = rg.outputTarget()
+local font = rg.font("ui", {})
+local title = output:addTextCell("title", { font = font, text = "A" })
+
+function setup()
+  return {}
+end
+
+function render(ctx, state)
+  title:setText("B")
+  title:setPosition({ 4, 4 })
+end
+`
+    try {
+      await runtime.compile(source, { 'main.lua': source })
+      const graph = await runtime.buildGraph({
+        progress: 0,
+        width: 8,
+        height: 8,
+        frame: 1,
+        fps: 30,
+        params: {},
+      })
+      const layout = [...graph.resources.values()].find(
+        (resource) => resource.kind === 'text-layout',
+      )
+      expect(layout?.kind).toBe('text-layout')
+      expect(layout && layout.kind === 'text-layout' ? layout.text : undefined).toBe('B')
     } finally {
       await runtime.close()
     }

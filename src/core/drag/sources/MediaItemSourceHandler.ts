@@ -48,7 +48,7 @@ export class MediaItemSourceHandler implements DragSourceHandler {
       assetIds: selectedAssetIds || [assetId],
       assetId,
       name: asset.name,
-      assetKind: asset.assetKind,
+      family: asset.family,
       sourceFolderId,
       ...(isMediaAsset(asset) ? { duration: asset.duration || 0, mediaType: asset.mediaType } : {}),
     }

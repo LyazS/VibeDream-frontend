@@ -141,7 +141,7 @@ export async function importImageIntoEffectPackage(directoryId: string): Promise
     .find((item) => item.type === 'asset' && store.getAsset(item.id)?.name === 'config.json')
   if (!configItem) throw new Error('config.json not found')
   const configAsset = store.getAsset(configItem.id)
-  if (!configAsset || configAsset.assetKind !== 'text') {
+  if (!configAsset || configAsset.family !== 'text') {
     throw new Error('config.json is not a text asset')
   }
 
@@ -192,10 +192,10 @@ export async function createImageSamplerEffect(): Promise<{
 
   const mediaItem = store
     .getDirectoryContent(assetsDirectory.id)
-    .find((item) => item.type === 'asset' && store.getAsset(item.id)?.assetKind === 'media')
+    .find((item) => item.type === 'asset' && store.getAsset(item.id)?.family === 'media')
   if (!mediaItem) throw new Error('media image missing')
   const mediaAsset = store.getAsset(mediaItem.id)
-  if (!mediaAsset || mediaAsset.assetKind !== 'media') throw new Error('media image missing')
+  if (!mediaAsset || mediaAsset.family !== 'media') throw new Error('media image missing')
 
   const effectPackage = await customEffectPackageRepository.readPackage(created.directoryId)
   const image = effectPackage.files['assets/test-pattern.png']
@@ -206,6 +206,45 @@ export async function createImageSamplerEffect(): Promise<{
     mediaType: mediaAsset.mediaType,
     mediaName: mediaAsset.name,
     packageBytes: image.length,
+    configFiles: effectPackage.config.files,
+  }
+}
+
+export async function createLutGradeEffect(): Promise<{
+  directoryId: string
+  assetFamily: string
+  assetName: string
+  packageBytes: number
+  configFiles: string[]
+}> {
+  const store = useUnifiedStore()
+  const currentDirId = store.currentDir?.id
+  if (!currentDirId) throw new Error('No current library directory')
+
+  const created = await store.createCustomEffect('LUT grade smoke', currentDirId, 'lut-grade')
+  if (!created.success) throw new Error(created.error)
+
+  const assetsDirectory = store
+    .getDirectoryContent(created.directoryId)
+    .find((item) => item.type === 'directory' && store.getDirectory(item.id)?.name === 'assets')
+  if (!assetsDirectory) throw new Error('assets directory missing')
+
+  const assetItem = store
+    .getDirectoryContent(assetsDirectory.id)
+    .find((item) => item.type === 'asset' && store.getAsset(item.id)?.name === 'cinematic.cube')
+  if (!assetItem) throw new Error('LUT asset missing')
+  const lutAsset = store.getAsset(assetItem.id)
+  if (!lutAsset || lutAsset.family !== 'binary') throw new Error('LUT asset is not binary')
+
+  const effectPackage = await customEffectPackageRepository.readPackage(created.directoryId)
+  const lut = effectPackage.files['assets/cinematic.cube']
+  if (!(lut instanceof Uint8Array)) throw new Error('package LUT is not binary')
+
+  return {
+    directoryId: created.directoryId,
+    assetFamily: lutAsset.family,
+    assetName: lutAsset.name,
+    packageBytes: lut.length,
     configFiles: effectPackage.config.files,
   }
 }

@@ -1,5 +1,9 @@
 /** 自定义效果首版 Render Graph 契约。只覆盖 stateless 全屏/网格绘制所需资源。 */
 
+import type { SvgDocument } from '../svg/document'
+import type { VectorPlan } from '../vector/compiler'
+import type { Matrix } from '../vector/math'
+
 export type ResourceId = string
 export type MaterialId = string
 
@@ -151,6 +155,69 @@ export interface MeshResource {
   attributes?: Record<string, VertexAttributeLayout>
 }
 
+export type TextBlend = 'alpha' | 'premultiplied' | 'additive'
+
+export interface FontDefinition {
+  /** 展示名；字体轮廓来自二进制 TTF/OTF 数据。 */
+  family: string
+  /** 可选的 TTF/OTF/WOFF 地址；省略时使用内置默认字体。 */
+  source?: string
+  features?: string[]
+  atlas?: { pageSize?: number; padding?: number }
+}
+
+export interface FontResource extends FontDefinition {
+  id: ResourceId
+  kind: 'font'
+  data?: Uint8Array
+}
+
+export interface TextStyle {
+  size: number
+  color: [number, number, number, number]
+  lineHeight?: number
+  letterSpacing?: number
+  maxWidth?: number
+  align?: 'left' | 'center' | 'right'
+  anchor?: 'top-left' | 'baseline' | 'center'
+}
+
+export interface TextLayoutResource {
+  id: ResourceId
+  kind: 'text-layout'
+  font: ResourceId
+  text: string
+  style: TextStyle
+  position: [number, number]
+}
+
+export interface GlyphTransform {
+  position?: [number, number]
+  scale?: [number, number]
+  rotation?: number
+  color?: [number, number, number, number]
+  opacity?: number
+  reveal?: number
+}
+
+export interface GlyphRunResource {
+  id: ResourceId
+  kind: 'glyph-run'
+  font: ResourceId
+  text: string
+  size: number
+  atlas: 'msdf'
+  transforms: GlyphTransform[]
+}
+
+export type AffineMatrix = Matrix
+
+export interface VectorResource {
+  id: ResourceId
+  kind: 'vector'
+  document: SvgDocument
+}
+
 export type RenderResource =
   | TextureResource
   | ExternalTextureResource
@@ -158,6 +225,10 @@ export type RenderResource =
   | RenderTargetResource
   | BufferResource
   | MeshResource
+  | FontResource
+  | TextLayoutResource
+  | GlyphRunResource
+  | VectorResource
 
 export interface MaterialDefinition {
   vertex: string
@@ -208,7 +279,37 @@ export interface ClearCommand {
   color: [number, number, number, number]
 }
 
-export type RenderCommand = DrawMeshCommand | ClearCommand
+export interface DrawTextCommand {
+  type: 'text'
+  layout: ResourceId
+  blend?: TextBlend
+  enabled?: boolean
+}
+
+export interface DrawGlyphRunCommand {
+  type: 'glyph-run'
+  run: ResourceId
+  blend?: TextBlend
+  enabled?: boolean
+}
+
+export interface DrawVectorCommand {
+  type: 'vector'
+  document: ResourceId
+  transform: Matrix
+  width?: number
+  height?: number
+  opacity: number
+  enabled?: boolean
+  compiledPlan?: VectorPlan
+}
+
+export type RenderCommand =
+  | DrawMeshCommand
+  | ClearCommand
+  | DrawTextCommand
+  | DrawGlyphRunCommand
+  | DrawVectorCommand
 
 export interface RenderPass {
   id: string
@@ -252,4 +353,5 @@ export interface ExecuteGraphOptions {
   outputFramebuffer: WebGLFramebuffer | null
   hostTextures: Map<ResourceId, HostTextureBinding>
   frame: number
+  fps?: number
 }

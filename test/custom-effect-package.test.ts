@@ -1,6 +1,11 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+
+vi.mock('@/core/managers/filesystem/fileSystemService', () => ({
+  fileSystemService: {},
+}))
 import type { MediaLibraryAssetData, UnifiedLibraryAssetData } from '@/core/asset/types'
 import type { DisplayItem, VirtualDirectory } from '@/core/directory/types'
+import { createBinaryLibraryAssetData } from '@/core/binary-assets/types'
 import {
   assembleEffectPackage,
   readCustomEffectConfig,
@@ -11,6 +16,7 @@ import { parseCustomEffectConfig } from '@/core/custom-effects/config'
 import {
   CUSTOM_EFFECT_PRESETS,
   DEFAULT_CUSTOM_EFFECT_PRESET_ID,
+  createCustomEffectPresetBinaryAssets,
   createCustomEffectPresetImageAssets,
   createCustomEffectPresetFiles,
   createDefaultCustomEffectFiles,
@@ -18,6 +24,7 @@ import {
 } from '@/core/custom-effects/templates'
 import { CUSTOM_EFFECT_DIRECTORY_TYPE } from '@/core/custom-effects/types'
 import { createTextLibraryAssetData } from '@/core/text-assets/types'
+import { parseCubeLut } from '@/core/lut-assets/cube'
 import {
   isTextFileExtension,
   resolveCreateTextFileName,
@@ -27,6 +34,7 @@ function createDirectorySource() {
   const directories = new Map<string, VirtualDirectory>()
   const assets = new Map<string, UnifiedLibraryAssetData>()
   const contents = new Map<string, DisplayItem[]>()
+  const textContents = new Map<string, string>()
   const images = new Map<string, Uint8Array>()
   const reads: string[] = []
   function attach(parentId: string, item: DisplayItem): void {
@@ -54,8 +62,7 @@ function createDirectorySource() {
     const extension = `.${name.split('.').pop()}`
     if (!isTextFileExtension(extension)) throw new Error(`bad test extension: ${extension}`)
     const asset = createTextLibraryAssetData(id, name, extension, parentId)
-    asset.runtime.content = content
-    asset.runtime.contentStatus = 'ready'
+    textContents.set(id, content)
     assets.set(id, asset)
     attach(parentId, { id, type: 'asset' })
   }
@@ -70,11 +77,18 @@ function createDirectorySource() {
     const extension = `.${name.split('.').pop()!.toLowerCase()}`
     const asset = {
       id,
-      assetKind: 'media',
+      family: 'media',
+      format: `media${extension}`,
       name,
       parentDirectoryId: parentId,
       createdAt: options.createdAt ?? '2026-12-05T00:00:00.000Z',
-      ext: extension,
+      updatedAt: options.createdAt ?? '2026-12-05T00:00:00.000Z',
+      content: {
+        storageKind: 'binary',
+        extension,
+        mimeType: 'image/png',
+        byteLength: bytes.byteLength,
+      },
       source: options.linkedSha
         ? {
             type: 'linked-file',
@@ -97,22 +111,38 @@ function createDirectorySource() {
     return asset
   }
 
+  function addBinaryAsset(id: string, name: string, parentId: string, bytes: Uint8Array): void {
+    const extension = `.${name.split('.').pop()!.toLowerCase()}`
+    const asset = createBinaryLibraryAssetData({
+      id,
+      name,
+      format: `binary${extension}`,
+      parentDirectoryId: parentId,
+      content: {
+        storageKind: 'binary',
+        extension,
+        mimeType: 'text/plain',
+        byteLength: bytes.byteLength,
+      },
+      createdAt: '2026-12-05T00:00:00.000Z',
+      updatedAt: '2026-12-05T00:00:00.000Z',
+    })
+    assets.set(id, asset)
+    images.set(id, bytes)
+    attach(parentId, { id, type: 'asset' })
+  }
+
   const source: CustomEffectDirectorySource = {
     getDirectory: (id) => directories.get(id),
     getDirectoryContent: (id) => contents.get(id) ?? [],
     getAsset: (id) => assets.get(id),
-    readTextAsset: async (id) => {
+    readPackageFile: async (id) => {
       reads.push(id)
-      const asset = assets.get(id)
-      const content = asset && 'runtime' in asset ? asset.runtime.content : null
-      if (content === null || content === undefined) throw new Error(`missing text content: ${id}`)
-      return content
-    },
-    readImageAsset: async (id) => {
-      reads.push(id)
+      const text = textContents.get(id)
+      if (text !== undefined) return { kind: 'text' as const, value: text }
       const bytes = images.get(id)
-      if (!bytes) throw new Error(`missing image bytes: ${id}`)
-      return bytes
+      if (bytes) return { kind: 'binary' as const, value: bytes }
+      throw new Error(`missing package content: ${id}`)
     },
   }
 
@@ -121,11 +151,13 @@ function createDirectorySource() {
     directories,
     assets,
     contents,
+    textContents,
     images,
     reads,
     addDirectory,
     addTextAsset,
     addImageAsset,
+    addBinaryAsset,
   }
 }
 
@@ -144,6 +176,19 @@ function addDefaultPresetFiles(
     const parentId = path.includes('/') ? 'dir_shaders' : 'dir_effect'
     fixture.addTextAsset(`asset_${++index}`, name, parentId, content)
   }
+
+  const binaryAssets = createCustomEffectPresetBinaryAssets(preset)
+  if (binaryAssets.length > 0) {
+    fixture.addDirectory('dir_assets', 'assets', 'dir_effect')
+    for (const asset of binaryAssets) {
+      fixture.addBinaryAsset(
+        `binary_${++index}`,
+        asset.path.split('/').pop()!,
+        'dir_assets',
+        asset.bytes,
+      )
+    }
+  }
   return presetId
 }
 
@@ -152,21 +197,16 @@ function setPackageConfig(
   config: Record<string, unknown>,
 ): void {
   const configAsset = [...fixture.assets.values()].find((asset) => asset.name === 'config.json')
-  if (!configAsset || !('runtime' in configAsset)) throw new Error('config.json missing')
-  configAsset.runtime.content = `${JSON.stringify(config, null, 2)}\n`
-  configAsset.runtime.contentStatus = 'ready'
+  if (!configAsset) throw new Error('config.json missing')
+  fixture.textContents.set(configAsset.id, `${JSON.stringify(config, null, 2)}\n`)
 }
 
 function getPackageManifest(fixture: ReturnType<typeof createDirectorySource>): string[] {
   const configAsset = [...fixture.assets.values()].find((asset) => asset.name === 'config.json')
-  if (
-    !configAsset ||
-    !('runtime' in configAsset) ||
-    typeof configAsset.runtime.content !== 'string'
-  ) {
-    throw new Error('config.json missing')
-  }
-  return parseCustomEffectConfig(configAsset.runtime.content).files
+  if (!configAsset) throw new Error('config.json missing')
+  const content = fixture.textContents.get(configAsset.id)
+  if (content === undefined) throw new Error('config.json missing')
+  return parseCustomEffectConfig(content).files
 }
 
 describe('custom effect package presets', () => {
@@ -178,6 +218,9 @@ describe('custom effect package presets', () => {
       'teal-orange',
       'parameter-demo',
       'image-sampler',
+      'lut-grade',
+      'text-layout',
+      'vector-badge',
       'blank',
     ])
     expect(CUSTOM_EFFECT_PRESETS[0].id).toBe(DEFAULT_CUSTOM_EFFECT_PRESET_ID)
@@ -200,6 +243,50 @@ describe('custom effect package presets', () => {
     expect(config.params?.strength).toMatchObject({ type: 'number', default: 0.6 })
   })
 
+  it('ships a .cube LUT and assembles it as binary package content', async () => {
+    const preset = getCustomEffectPreset('lut-grade')
+    if (!preset) throw new Error('lut-grade preset missing')
+
+    const assets = createCustomEffectPresetBinaryAssets(preset)
+    expect(assets).toHaveLength(1)
+    expect(assets[0]).toMatchObject({
+      path: 'assets/cinematic.cube',
+      mimeType: 'text/plain',
+    })
+    expect(parseCubeLut(assets[0].bytes)).toMatchObject({
+      format: 'cube',
+      lutType: '3d',
+      size: 8,
+      title: 'Cinematic Teal Orange',
+    })
+    const config = parseCustomEffectConfig(createCustomEffectPresetFiles(preset)['config.json'])
+    expect(config.files).toContain('assets/cinematic.cube')
+    expect(createCustomEffectPresetFiles(preset)['main.lua']).toContain('rg.lut(')
+
+    const fixture = createDirectorySource()
+    addDefaultPresetFiles(fixture, 'lut-grade')
+    const effectPackage = await assembleEffectPackage('dir_effect', fixture.source)
+    expect(effectPackage.files['assets/cinematic.cube']).toBeInstanceOf(Uint8Array)
+  })
+
+  it('ships text and vector presets that exercise the new drawing APIs', () => {
+    const text = getCustomEffectPreset('text-layout')
+    const vector = getCustomEffectPreset('vector-badge')
+    if (!text || !vector) throw new Error('text/vector preset missing')
+
+    const textLua = createCustomEffectPresetFiles(text)['main.lua']
+    expect(textLua).toContain('rg.font(')
+    expect(textLua).toContain('addTextCell(')
+    expect(textLua).toContain('addGlyphRun(')
+    expect(textLua).toContain('setGlyph(')
+
+    const vectorLua = createCustomEffectPresetFiles(vector)['main.lua']
+    expect(vectorLua).toContain('rg.svg(')
+    expect(vectorLua).toContain('rg.path(')
+    expect(vectorLua).toContain('addVectorCell(')
+    expect(vectorLua).toContain('setTransform(')
+  })
+
   it.each(CUSTOM_EFFECT_PRESETS.map((preset) => preset.id))(
     'builds a valid package for preset %s',
     (presetId) => {
@@ -214,9 +301,11 @@ describe('custom effect package presets', () => {
 
       const config = parseCustomEffectConfig(files['config.json'])
       const imageFiles = createCustomEffectPresetImageAssets(preset).map((asset) => asset.path)
+      const binaryFiles = createCustomEffectPresetBinaryAssets(preset).map((asset) => asset.path)
       expect(config.files).toEqual([
         ...Object.keys(files).filter((path) => path !== 'config.json'),
         ...imageFiles,
+        ...binaryFiles,
       ])
       if (presetId === DEFAULT_CUSTOM_EFFECT_PRESET_ID) {
         expect(config.params).toEqual({
@@ -295,6 +384,17 @@ describe('custom effect package presets', () => {
             precision: 2,
           },
         })
+      } else if (presetId === 'lut-grade') {
+        expect(config.params).toEqual({
+          intensity: {
+            type: 'number',
+            default: 1,
+            min: 0,
+            max: 1,
+            step: 0.05,
+            precision: 2,
+          },
+        })
       } else {
         expect(config.params).toBeUndefined()
       }
@@ -319,7 +419,7 @@ describe('custom effect package presets', () => {
   })
 
   it('recognizes the effect package text extensions', () => {
-    for (const ext of ['.json', '.lua', '.glsl', '.vert', '.frag']) {
+    for (const ext of ['.json', '.lua', '.glsl', '.vert', '.frag', '.svg']) {
       expect(isTextFileExtension(ext)).toBe(true)
     }
     expect(resolveCreateTextFileName('main.lua', '.lua')).toMatchObject({
@@ -456,10 +556,17 @@ describe('custom effect package from virtual directories', () => {
     addDefaultPresetFiles(fixture)
     const binaryAsset = {
       id: 'asset_binary',
-      assetKind: 'binary',
+      family: 'binary',
+      format: 'binary.unknown',
       name: 'noise.bin',
       parentDirectoryId: 'dir_effect',
       createdAt: '2026-12-05T00:00:00.000Z',
+      updatedAt: '2026-12-05T00:00:00.000Z',
+      content: {
+        storageKind: 'binary',
+        extension: '.bin',
+        byteLength: 0,
+      },
     } as unknown as UnifiedLibraryAssetData
     fixture.assets.set(binaryAsset.id, binaryAsset)
     fixture.contents.get('dir_effect')?.push({ id: binaryAsset.id, type: 'asset' })

@@ -1,7 +1,7 @@
 import type { useUnifiedStore } from '@/core/unifiedStore'
 import type { UnifiedMediaItemData } from '@/core/mediaitem/types'
 import { fileSystemService } from '@/core/managers/filesystem/fileSystemService'
-import { globalMetaFileManager } from '@/core/managers/media/globalMetaFileManager'
+import { assetPersistenceService } from '@/core/asset/persistence'
 import {
   createLinkedFileSource,
   type LinkedFileRecord,
@@ -40,7 +40,7 @@ export interface LinkedRecoveryProgress {
 type RecoveryProgressHandler = (progress: LinkedRecoveryProgress) => void
 
 function createRecovery(store: RecoveryStore, media: UnifiedMediaItemData, signal?: AbortSignal) {
-  const context = globalMetaFileManager.contextForAsset(media)
+  const context = assetPersistenceService.contextForAsset(media)
   if (!context.workspaceKey) throw new Error('工作区不可用')
   if (media.source.type !== 'linked-file' || !media.source.record)
     throw new LinkedMediaError('damaged')
@@ -54,7 +54,7 @@ function createRecovery(store: RecoveryStore, media: UnifiedMediaItemData, signa
   function assertActive(item = media) {
     signal?.throwIfAborted()
     context.assertActive?.()
-    globalMetaFileManager.assertAssetActive(item)
+    assetPersistenceService.assertAssetActive(item)
     if (store.projectId !== scope.projectId || store.getMediaItem(item.id) !== item) {
       throw new Error('素材所属工程已切换')
     }
@@ -81,7 +81,7 @@ export async function reauthorizeLinkedMedia(
   for (const [index, item] of group.entries()) {
     assertActive(item)
     try {
-      const file = await globalMetaFileManager.loadMediaFile(item, {
+      const file = await assetPersistenceService.loadMediaFile(item, {
         linkedReader,
         context,
         signal,
@@ -164,7 +164,7 @@ export async function relinkMediaFromPicker(
           assertActive(item)
           await registerLinkedHandle(scope, handleId, handle)
           registered = true
-          const saved = await globalMetaFileManager.saveMetaFile(
+          const saved = await assetPersistenceService.saveMeta(
             item,
             {
               ...context,
@@ -198,7 +198,7 @@ export async function relinkMediaFromPicker(
   } finally {
     if (registered) {
       await withLinkedProjectLock(scope, () =>
-        globalMetaFileManager.reconcileLinkedHandles(scope, context),
+        assetPersistenceService.reconcileLinkedHandles(scope, context),
       ).catch((error) => {
         console.warn('链接句柄回收将延后到下次打开工程', error)
       })

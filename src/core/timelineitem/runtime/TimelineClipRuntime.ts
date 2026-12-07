@@ -37,6 +37,12 @@ export interface PreviewAudioRequestOptions extends PreviewRequestOptions {
   readonly audioHeadFrame?: number
 }
 
+/** 预览资源释放的可选行为。 */
+export interface ReleasePreviewResourcesOptions {
+  /** 保留当前已解码、正在上屏的视觉帧，供定位过程中继续显示。 */
+  readonly keepVisualFrame?: boolean
+}
+
 /** 单次渲染使用的视觉帧快照。 */
 export interface VisualFrame {
   /** 创建这份视觉帧时对应的片段时间范围。 */
@@ -98,7 +104,7 @@ export interface TimelineClipRuntime {
   /** 更新片段时间范围并使旧缓存失效。 */
   setTimeRange(timeRange: UnifiedTimeRange): void
   /** 释放预览路径持有的解码器和视觉帧资源，同时保留 runtime 供后续复用。 */
-  releasePreviewResources(): void
+  releasePreviewResources(options?: ReleasePreviewResourcesOptions): void
   /** 返回素材时间和时间轴时间之间的播放速率。 */
   getPlaybackRate(): number
   /** 创建拥有独立缓存和读取状态的 runtime 副本。 */

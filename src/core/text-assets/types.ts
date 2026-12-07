@@ -1,42 +1,32 @@
 import { reactive } from 'vue'
-import type { LibraryAssetBase } from '@/core/asset/types'
+import type { AssetContentStatus, LibraryAssetBase } from '@/core/asset/types'
 import {
   isTextFileExtension,
+  TEXT_FILE_DEFINITIONS,
   type TextFileExtension,
   type TextLanguage,
 } from './textFileDefinitions'
 
-export type TextContentStatus = 'idle' | 'loading' | 'ready' | 'missing' | 'error' | 'saving'
+export type TextContentStatus = AssetContentStatus
 
-export interface TextLibraryAssetRuntime {
-  /** 只在当前工程会话中保存已读取的正文。 */
-  content: string | null
-  contentStatus: TextContentStatus
-  errorMessage?: string
+export interface TextAssetMetadata {
+  encoding: 'utf-8'
+  language: TextLanguage
 }
 
 export interface TextLibraryAssetData extends LibraryAssetBase {
-  assetKind: 'text'
-  ext: TextFileExtension
-  runtime: TextLibraryAssetRuntime
-}
-
-export interface TextAssetMetaFile {
-  version: '1.0.0'
-  id: string
-  assetKind: 'text'
-  name: string
-  ext: TextFileExtension
-  createdAt: string
-  updatedAt: string
-  parentDirectoryId: string
-  encoding: 'utf-8'
-  language: TextLanguage
+  family: 'text'
+  readonly ext: TextFileExtension
 }
 
 export interface CreateTextLibraryAssetOptions {
   createdAt?: string
   updatedAt?: string
+  byteLength?: number
+}
+
+export function getTextAssetFormatId(ext: TextFileExtension): string {
+  return `text${ext}`
 }
 
 export function createTextLibraryAssetData(
@@ -52,16 +42,21 @@ export function createTextLibraryAssetData(
 
   const now = new Date().toISOString()
   return reactive({
-    assetKind: 'text' as const,
     id,
     name,
-    ext,
+    parentDirectoryId,
     createdAt: options.createdAt ?? now,
     updatedAt: options.updatedAt ?? options.createdAt ?? now,
-    parentDirectoryId,
-    runtime: {
-      content: null,
-      contentStatus: 'idle' as TextContentStatus,
+    family: 'text' as const,
+    format: getTextAssetFormatId(ext),
+    content: {
+      storageKind: 'text' as const,
+      extension: ext,
+      mimeType: TEXT_FILE_DEFINITIONS[ext].mimeType,
+      byteLength: options.byteLength ?? 0,
     },
-  })
+    get ext(): TextFileExtension {
+      return this.content.extension as TextFileExtension
+    },
+  }) as TextLibraryAssetData
 }

@@ -1,26 +1,10 @@
 import type { useUnifiedStore } from '@/core/unifiedStore'
-import { DataSourceFactory } from '@/core/datasource/core/DataSourceTypes'
-import { createUnifiedMediaItemData } from '@/core/mediaitem/types'
-import { allocateCopyName } from '@/core/directory/libraryName'
-import { generateMediaId } from '@/core/utils/idGenerator'
-import { extractExtension } from '@/core/utils/mediaPathUtils'
-import { globalMetaFileManager } from '@/core/managers/media/globalMetaFileManager'
-import { withProjectLibraryLock } from '@/core/datasource/providers/linked-file/LinkedMediaBindings'
-
-type MediaImportStore = Pick<
-  ReturnType<typeof useUnifiedStore>,
-  | 'projectId'
-  | 'directories'
-  | 'getDirectory'
-  | 'getSiblingItemNames'
-  | 'addAsset'
-  | 'getMediaItem'
-  | 'removeAssetInLock'
-  | 'ensureMediaReady'
->
+import { assetPersistenceService } from '@/core/asset/persistence'
+import { isMediaAsset } from '@/core/asset/types'
+import type { UnifiedMediaItemData } from '@/core/mediaitem/types'
 
 export interface MediaFileImportOptions {
-  /** Agent 必须等待就绪；手动导入默认在登记后返回，由后台完成处理。 */
+  /** Agent 必须等待就绪，手动导入默认在登记后返回，由后台完成处理。 */
   waitUntilReady?: boolean
   /** 批量导入器预先分配的名称，仍会在登记前再次检查当前目录。 */
   allocatedName?: string
@@ -40,22 +24,34 @@ export class MediaFileImportError extends Error {
   }
 }
 
+type MediaImportStore = Pick<
+  ReturnType<typeof useUnifiedStore>,
+  'projectId' |
+  'directories' |
+  'getDirectory' |
+  'getSiblingItemNames' |
+  'addAsset' |
+  'getMediaItem' |
+  'removeAssetInLock' |
+  'ensureMediaReady'
+>
+
 /** 手动导入与 Agent 共用的数据源创建、目录登记、解码和持久化入口。 */
 export function createMediaFileImportService(store: MediaImportStore) {
   async function importFile(
     file: File,
     targetDirectoryId?: string,
     options: MediaFileImportOptions = {},
-  ) {
+  ): Promise<UnifiedMediaItemData> {
     const projectId = options.projectId ?? store.projectId
-    const context = globalMetaFileManager.captureContext()
+    const context = assetPersistenceService.captureContext()
     const assertCurrent = () => {
       options.signal?.throwIfAborted()
-      context.assertActive?.()
+      context.assertActive()
       if (
         !projectId ||
         store.projectId !== projectId ||
-        globalMetaFileManager.currentProjectId !== projectId ||
+        assetPersistenceService.currentProjectId !== projectId ||
         (options.isCurrent && !options.isCurrent())
       ) {
         throw new MediaFileImportError('context_expired', '导入所属账户或工程已变化。')
@@ -68,71 +64,67 @@ export function createMediaFileImportService(store: MediaImportStore) {
       throw new MediaFileImportError('directory_not_found', '目标素材目录不存在。')
     }
 
-    const source = DataSourceFactory.createUserSelectedSourceFromFile(file)
-    let mediaItem: ReturnType<typeof createUnifiedMediaItemData> | undefined
-    const assertActive = () => {
+    let mediaItem: UnifiedMediaItemData
+    try {
+      const imported = await assetPersistenceService.importFile({
+        file,
+        targetDirectoryId: directoryId,
+        familyHint: 'media',
+        projectId,
+        name: options.allocatedName ?? file.name,
+        signal: options.signal,
+      })
+      if (!isMediaAsset(imported)) throw new Error('导入文件不是媒体资产')
+      mediaItem = imported
       assertCurrent()
-      if (!mediaItem) {
-        throw new MediaFileImportError('import_failed', '导入中的素材尚未登记。')
-      }
-      if (mediaItem.mediaStatus === 'cancelled') {
-        throw new DOMException('素材导入已取消。', 'AbortError')
-      }
       if (store.getMediaItem(mediaItem.id) !== mediaItem) {
-        throw new MediaFileImportError('import_failed', '导入中的素材已被删除。')
+        throw new Error('资产已登记但未进入媒体集合')
       }
-      if (!store.getDirectory(mediaItem.parentDirectoryId)) {
-        throw new MediaFileImportError('directory_not_found', '目标素材目录已被删除。')
+      if (mediaItem.source.type !== 'user-selected') {
+        throw new Error('媒体数据源类型无效')
       }
+      mediaItem.source.selectedFile = file
+      mediaItem.source.contentPersisted = true
+      mediaItem.source.importContext = {
+        ...context,
+        projectId,
+        assertActive: () => {
+          assertCurrent()
+          if (store.getMediaItem(mediaItem.id) !== mediaItem) {
+            throw new MediaFileImportError('import_failed', '导入中的素材已被删除。')
+          }
+        },
+      }
+    } catch (error) {
+      if (error instanceof MediaFileImportError) throw error
+      throw new MediaFileImportError(
+        'import_failed',
+        error instanceof Error ? error.message : '媒体导入失败',
+      )
     }
-
-    await withProjectLibraryLock(
-      { projectId, workspaceKey: context.workspaceKey },
-      async (lockContext) => {
-        assertCurrent()
-        if (!store.getDirectory(directoryId)) {
-          throw new MediaFileImportError('directory_not_found', '目标素材目录不存在。')
-        }
-
-        const occupiedNames = new Set(store.getSiblingItemNames(directoryId))
-        const mediaName = allocateCopyName(options.allocatedName ?? file.name, occupiedNames)
-        mediaItem = createUnifiedMediaItemData(generateMediaId(), mediaName, source, {
-          ext: extractExtension(file.name),
-          parentDirectoryId: directoryId,
-        })
-        source.importContext = { ...context, projectId, assertActive }
-        store.addAsset(mediaItem)
-        if (!store.getDirectory(mediaItem.parentDirectoryId)) {
-          delete source.importContext
-          await store.removeAssetInLock(mediaItem.id, lockContext)
-          throw new MediaFileImportError('import_failed', '登记素材目录归属失败。')
-        }
-      },
-    )
-
-    if (!mediaItem) {
-      throw new MediaFileImportError('import_failed', '素材登记失败。')
-    }
-    const importedMediaItem = mediaItem
 
     const ready = (async () => {
       try {
-        assertActive()
-        await store.ensureMediaReady(importedMediaItem.id)
-        assertActive()
-        if (importedMediaItem.mediaStatus !== 'ready' || !importedMediaItem.runtime.bunny) {
+        assertCurrent()
+        await store.ensureMediaReady(mediaItem.id)
+        assertCurrent()
+        if (mediaItem.mediaStatus !== 'ready' || !mediaItem.runtime.bunny) {
           throw new MediaFileImportError('import_failed', '素材解码或保存未完成。')
         }
-        return importedMediaItem
+        return mediaItem
       } catch (error) {
-        importedMediaItem.mediaStatus =
+        mediaItem.mediaStatus =
           options.signal?.aborted || (error instanceof Error && error.name === 'AbortError')
             ? 'cancelled'
             : 'error'
-        source.errorMessage = error instanceof Error ? error.message : String(error)
+        mediaItem.source.errorMessage = error instanceof Error ? error.message : String(error)
         throw error
       } finally {
-        delete source.importContext
+        if (mediaItem.source.type === 'user-selected') {
+          mediaItem.source.selectedFile = null
+          delete mediaItem.source.importContext
+          delete mediaItem.source.contentPersisted
+        }
       }
     })()
 
@@ -141,7 +133,7 @@ export function createMediaFileImportService(store: MediaImportStore) {
       if (options.onBackgroundError) options.onBackgroundError(error)
       else console.error('[MediaImport] 素材导入失败', error)
     })
-    return importedMediaItem
+    return mediaItem
   }
 
   return { importFile }

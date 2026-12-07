@@ -10,6 +10,7 @@ import { createUnifiedPlaybackModule } from '@/core/modules/UnifiedPlaybackModul
 const preview = vi.hoisted(() => ({
   tick: undefined as (() => void) | undefined,
   render: vi.fn(),
+  clearBuffers: vi.fn(),
 }))
 
 vi.mock('mediabunny', () => ({ canEncodeAudio: async () => true }))
@@ -30,7 +31,7 @@ vi.mock('@/core/mediabunny/TimelineItemsBufferManager', () => ({
     shouldUpdateBuffer = () => false
     getBufferedItemIds = () => new Set()
     getRetainedItemIds = () => null
-    clearBuffers = () => {}
+    clearBuffers = preview.clearBuffers
   },
 }))
 vi.mock('@/core/utils/animationInterpolation', () => ({ applyAnimationToConfig: vi.fn() }))
@@ -79,7 +80,10 @@ async function setUp(endFrameN: number, timelineItems: unknown[] = []) {
   })
 
   const registry = new ModuleRegistry()
-  registry.register(MODULE_NAMES.TIMELINE, { timelineItems: ref(timelineItems) })
+  registry.register(MODULE_NAMES.TIMELINE, {
+    timelineItems: ref(timelineItems),
+    customEffectItems: ref([]),
+  })
   registry.register(MODULE_NAMES.MEDIA_ASSET, {})
   registry.register(MODULE_NAMES.CONFIG, {})
   registry.register(MODULE_NAMES.TRACK, { getTrack: () => undefined })
@@ -324,4 +328,55 @@ it('cancels a pending start when the user pauses during audio resume', async () 
 
   await playback.play()
   expect(playback.isPlaying.value).toBe(true)
+})
+
+it('applies the paused seek queued behind the preview throttle before starting playback', async () => {
+  const tickN = vi.fn(async () => ({ state: 'success' }))
+  const { playback } = await setUp(180, [clipWithDecoder(tickN, 180, { visual: false })])
+
+  await playback.play()
+  await tickPreview()
+  await playback.pause()
+
+  // 拖动播放头时第一次定位立即生效，最后一次落在 100ms 节流的尾调用里。
+  playback.seekToFrame(30)
+  await nextTick()
+  playback.seekToFrame(120)
+  await nextTick()
+
+  preview.clearBuffers.mockClear()
+  await playback.play()
+
+  // 起播必须先把还没执行的定位落实，否则预览缓存会停在 seek 之前的旧帧上。
+  expect(preview.clearBuffers).toHaveBeenCalledOnce()
+  expect(playback.currentFrame.value).toBe(120)
+  expect(playback.isPlaying.value).toBe(true)
+})
+
+it('does not reset the preview pipeline when the playhead is already applied', async () => {
+  const { playback } = await setUp(180)
+
+  playback.seekToFrame(30)
+  await nextTick()
+  await tickPreview()
+
+  preview.clearBuffers.mockClear()
+  await playback.play()
+
+  expect(playback.isPlaying.value).toBe(true)
+  expect(preview.clearBuffers).not.toHaveBeenCalled()
+})
+
+it('keeps the displayed preview frame while seeking and drops it on stop', async () => {
+  const tickN = vi.fn(async () => ({ state: 'success' }))
+  const item = clipWithDecoder(tickN, 180, { visual: false })
+  const { playback } = await setUp(180, [item])
+  const release = item.runtime.clipRuntime.releasePreviewResources
+
+  playback.seekToFrame(30)
+  await nextTick()
+  expect(release).toHaveBeenLastCalledWith({ keepVisualFrame: true })
+
+  await playback.stop()
+  expect(release).toHaveBeenLastCalledWith({})
 })

@@ -19,13 +19,22 @@ const mocks = vi.hoisted(() => ({
     (asset: { id: string; name: string; parentDirectoryId: string }) => Promise<boolean>
   >(),
 }))
-vi.mock('../src/core/managers/media/globalMetaFileManager', () => ({
-  globalMetaFileManager: {
-    saveMetaFile: mocks.save,
+vi.mock('../src/core/asset/persistence', () => ({
+  assetPersistenceService: {
+    saveMeta: mocks.save,
     bindAsset: vi.fn(),
+    configureLibrary: vi.fn(),
     currentProjectId: 'p1',
-    captureContext: () => ({ projectId: 'p1', workspaceKey: null }),
-    contextForAsset: () => ({ projectId: 'p1', workspaceKey: null }),
+    captureContext: () => ({
+      projectId: 'p1',
+      workspaceKey: null,
+      assertActive: () => undefined,
+    }),
+    contextForAsset: () => ({
+      projectId: 'p1',
+      workspaceKey: null,
+      assertActive: () => undefined,
+    }),
   },
 }))
 vi.mock('../src/core/composables/useI18n', () => ({
@@ -83,6 +92,9 @@ function addMedia(id = mediaId, name = '镜头01.mp4', parent = parentId) {
   assetModule.addAsset(
     createUnifiedMediaItemData(id, name, source, {
       ext: '.mp4',
+      format: 'media.mp4',
+      mimeType: 'video/mp4',
+      byteLength: 0,
       parentDirectoryId: parent,
       mediaType: 'video',
     }),
@@ -478,7 +490,14 @@ describe('move_library_items ID contract', () => {
         'unregistered',
         '未登记.mp4',
         UserSelectedFileSourceFactory.createFromBaseData({ type: 'user-selected' }),
-        { ext: '.mp4', parentDirectoryId: 'missing', mediaType: 'video' },
+        {
+          ext: '.mp4',
+          format: 'media.mp4',
+          mimeType: 'video/mp4',
+          byteLength: 0,
+          parentDirectoryId: 'missing',
+          mediaType: 'video',
+        },
       ),
     )
     expect((await move(request([folderId, 'unregistered']))).output.code).toBe('invalid_location')

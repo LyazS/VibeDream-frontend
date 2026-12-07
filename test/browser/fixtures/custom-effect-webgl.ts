@@ -9,6 +9,7 @@ import {
 } from '@/core/custom-effects/runtime/render-graph/graph'
 import {
   CUSTOM_EFFECT_PRESETS,
+  createCustomEffectPresetBinaryAssets,
   createCustomEffectPresetFiles,
   createCustomEffectPresetImageAssets,
 } from '@/core/custom-effects/templates'
@@ -23,6 +24,7 @@ interface SmokeResult {
   diffs: Record<string, number>
   corners?: Record<string, number[]>
   imageCorners?: Record<string, number[]>
+  svgAssetPixel?: number[]
   dataUrlError?: string
   stateRestored?: boolean
   halfFloatError?: number
@@ -125,6 +127,9 @@ async function runPreset(
     ...createCustomEffectPresetFiles(preset),
   }
   for (const asset of createCustomEffectPresetImageAssets(preset)) {
+    files[asset.path] = asset.bytes
+  }
+  for (const asset of createCustomEffectPresetBinaryAssets(preset)) {
     files[asset.path] = asset.bytes
   }
   const runtime = new LuaRenderRuntime()
@@ -330,6 +335,62 @@ async function testImageTexture(gl: WebGL2RenderingContext): Promise<Record<stri
       topLeft: pixelAt(pixels, 8, 56),
       topRight: pixelAt(pixels, 56, 56),
     }
+  } finally {
+    executor.destroy()
+    await runtime.close()
+    gl.deleteTexture(output.texture)
+    gl.deleteFramebuffer(output.framebuffer)
+  }
+}
+
+async function testSvgAsset(gl: WebGL2RenderingContext): Promise<number[]> {
+  const files = {
+    'main.lua': `local rg = require("render_graph")
+
+local output = rg.outputTarget()
+local badge = rg.svg("badge", { source = "assets/badge.svg" })
+output:addVectorCell("badge", { svg = badge, width = 64, height = 64 })
+
+function setup()
+  return {}
+end
+
+function render(ctx, state)
+end
+`,
+    'assets/badge.svg':
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="#22d3ee"/></svg>',
+  }
+  const runtime = new LuaRenderRuntime()
+  const executor = new WebGLExecutor(gl)
+  const output = createOutputTarget(gl)
+
+  try {
+    await runtime.compile(files['main.lua'], files, {
+      declaredFiles: Object.keys(files),
+    })
+    const graph = await runtime.buildGraph({
+      progress: 0,
+      width: WIDTH,
+      height: HEIGHT,
+      frame: 0,
+      fps: 30,
+      params: {},
+    })
+    gl.bindFramebuffer(gl.FRAMEBUFFER, output.framebuffer)
+    gl.clearColor(0, 0, 0, 0)
+    gl.clear(gl.COLOR_BUFFER_BIT)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+
+    await executor.execute(graph, {
+      width: WIDTH,
+      height: HEIGHT,
+      outputFramebuffer: output.framebuffer,
+      hostTextures: new Map(),
+      frame: 0,
+    })
+
+    return pixelAt(readPixels(gl, output.framebuffer), 32, 32)
   } finally {
     executor.destroy()
     await runtime.close()
@@ -561,6 +622,7 @@ async function main(): Promise<SmokeResult> {
   }
 
   const imageCorners = await testImageTexture(gl)
+  const svgAssetPixel = await testSvgAsset(gl)
   const dataUrlError = await testDataUrlImage(gl)
   const resourceFeature = await testResourceFeatures(gl, output)
 
@@ -581,6 +643,7 @@ async function main(): Promise<SmokeResult> {
     diffs,
     corners,
     imageCorners,
+    svgAssetPixel,
     dataUrlError,
     stateRestored,
     halfFloatError,

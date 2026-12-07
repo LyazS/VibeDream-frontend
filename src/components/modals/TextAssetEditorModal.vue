@@ -87,6 +87,7 @@ const loading = ref(false)
 const saving = ref(false)
 const loadError = ref('')
 const saveError = ref('')
+const revision = ref<string | null>(null)
 const textareaRef = ref<HTMLTextAreaElement>()
 let loadToken = 0
 
@@ -103,19 +104,14 @@ async function initialize(assetId: string): Promise<void> {
   saveError.value = ''
   loadError.value = ''
 
-  const result = await unifiedStore.ensureTextContent(assetId, true)
+  // 每次打开都读盘；失败即报错，不回退到任何缓存副本。
+  const result = await unifiedStore.ensureTextContent(assetId)
   if (token !== loadToken) return
 
-  const textAsset = unifiedStore.getTextAsset(assetId)
-  if (result.success) {
-    baseline.value = result.content
-    draft.value = result.content
-  } else {
-    const cached = textAsset?.runtime.content ?? ''
-    baseline.value = cached
-    draft.value = cached
-    loadError.value = result.error
-  }
+  baseline.value = result.success ? result.content : ''
+  revision.value = result.success ? result.revision : null
+  draft.value = baseline.value
+  if (!result.success) loadError.value = result.error
   loading.value = false
   await nextTick()
   textareaRef.value?.focus()
@@ -129,6 +125,7 @@ function close(): void {
   loadToken++
   draft.value = ''
   baseline.value = ''
+  revision.value = null
   saveError.value = ''
   loadError.value = ''
   loading.value = false
@@ -156,13 +153,16 @@ async function save(): Promise<void> {
   if (saving.value || loading.value || !props.assetId) return
   saving.value = true
   saveError.value = ''
-  const result = await unifiedStore.saveTextContent(props.assetId, draft.value)
+  const result = await unifiedStore.saveTextContent(props.assetId, draft.value, {
+    expectedRevision: revision.value,
+  })
   saving.value = false
   if (!result.success) {
     saveError.value = result.error
     return
   }
 
+  revision.value = result.revision
   baseline.value = draft.value
   unifiedStore.messageSuccess(
     t('media.textFile.saveSuccess', { name: asset.value?.name ?? props.assetId }),

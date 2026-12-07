@@ -40,7 +40,6 @@ import { useUnifiedStore } from '@/core/unifiedStore'
 import { IconComponents } from '@/constants/iconComponents'
 import {
   formatTextByteSize,
-  getTextByteLength,
   getTextFileTypeLabelKey,
 } from '@/core/text-assets/textFileDefinitions'
 import type { TextLibraryAssetData } from '@/core/text-assets/types'
@@ -55,10 +54,7 @@ const { t } = useAppI18n()
 const unifiedStore = useUnifiedStore()
 
 const typeLabel = computed(() => t(getTextFileTypeLabelKey(props.asset.ext)))
-const sizeLabel = computed(() => {
-  const content = props.asset.runtime.content
-  return content === null ? '—' : formatTextByteSize(getTextByteLength(content))
-})
+const sizeLabel = computed(() => formatTextByteSize(props.asset.content.byteLength))
 
 function openEditor(): void {
   unifiedStore.openTextEditor(props.asset.id)

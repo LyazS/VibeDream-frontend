@@ -8,7 +8,7 @@ import type { UnifiedTrackModule } from './UnifiedTrackModule'
 import type { AssetModule } from './AssetModule'
 import type { UnifiedConfigModule } from './UnifiedConfigModule'
 import type { UnifiedDirectoryModule } from './UnifiedDirectoryModule'
-import { globalMetaFileManager } from '@/core/managers/media/globalMetaFileManager'
+import { assetPersistenceService } from '@/core/asset/persistence'
 import type { UnifiedLibraryAssetData } from '@/core/asset/types'
 import { isMediaAsset } from '@/core/asset/types'
 
@@ -126,7 +126,11 @@ export function createUnifiedAutoSaveModule(
 
     const debouncedSave = debounce(async () => {
       try {
-        const success = await globalMetaFileManager.saveMetaFile(asset)
+        if (!assetModule.getAsset(asset.id)) {
+          // 防抖窗口内资产已被删除：这次保存已无意义，直接丢弃。
+          return
+        }
+        const success = await assetPersistenceService.saveMeta(asset)
         if (success) {
           console.log(`✅ [AutoSave] metafile 保存成功: ${asset.name}`)
         } else {

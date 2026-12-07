@@ -10,7 +10,7 @@ import type { UnifiedMediaItemData } from '@/core/mediaitem/types'
 import { CUSTOM_EFFECT_DIRECTORY_TYPE } from '@/core/custom-effects/types'
 import { cloneCustomEffectTimelineItem } from '@/core/custom-effects/timelineItem'
 import type { CustomEffectTimelineItemData } from '@/core/custom-effects/types'
-import { globalMetaFileManager } from '@/core/managers/media/globalMetaFileManager'
+import { assetPersistenceService } from '@/core/asset/persistence'
 import { globalMediaItemLoader } from '@/core/managers/media/MediaItemLoader'
 import { isMediaAsset } from '@/core/asset/types'
 import { shouldRecoverMediaIndexing } from '@/core/jobs'
@@ -335,9 +335,9 @@ export function createUnifiedProjectModule(registry: ModuleRegistry) {
         throw new Error('项目内容不存在')
       }
 
-      // 2. 初始化 globalMetaFileManager（内部包含扫描媒体目录逻辑）
+      // 2. 初始化统一资产持久化（扫描 assets/ 目录）
       updateLoadingProgress(t('project.progress.mediaManager'), 20)
-      await globalMetaFileManager.initialize(projectId)
+      await assetPersistenceService.initialize(projectId)
 
       // 4. 🌟 阶段二：从 Meta 文件构建媒体项目（传入 projectTimeline）
       updateLoadingProgress(t('project.progress.rebuildMedia'), 50)
@@ -380,8 +380,8 @@ export function createUnifiedProjectModule(registry: ModuleRegistry) {
 
       console.log('📄 [rebuildMediaItems] 从 Meta 文件加载媒体项目（延迟加载版）')
 
-      // 从 Meta 文件加载所有媒体项目（唯一真相源）
-      const metaMediaItems = await globalMediaItemLoader.loadMediaItemsFromMeta(
+      // 从统一资产 Meta 恢复所有 Family（唯一真相源）
+      const metaMediaItems = await globalMediaItemLoader.loadAssetsFromMeta(
         configModule.projectId.value,
       )
 

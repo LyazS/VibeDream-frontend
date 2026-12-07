@@ -341,3 +341,23 @@ test('creates the image sampler preset with a real media image', async ({ page }
   expect(result.packageBytes).toBeGreaterThan(0)
   expect(result.configFiles).toContain('assets/test-pattern.png')
 })
+
+test('creates the LUT grade preset with a package .cube asset', async ({ page }) => {
+  await openWorkspace(page)
+  await callHarness(page, 'createEffectProject')
+  await expect.poll(() => callHarness(page, 'projectReady')).toBe(true)
+
+  const result = await callHarness<{
+    directoryId: string
+    assetFamily: string
+    assetName: string
+    packageBytes: number
+    configFiles: string[]
+  }>(page, 'createLutGradeEffect')
+
+  expect(result.directoryId).toBeTruthy()
+  expect(result.assetFamily).toBe('binary')
+  expect(result.assetName).toBe('cinematic.cube')
+  expect(result.packageBytes).toBeGreaterThan(0)
+  expect(result.configFiles).toContain('assets/cinematic.cube')
+})

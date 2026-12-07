@@ -27,7 +27,10 @@ import type { WrappedAudioBuffer } from 'mediabunny'
 import { applyAnimationToConfig } from '@/core/utils/animationInterpolation'
 import { TimelineItemQueries } from '@/core/timelineitem/queries'
 import { TimelineItemsBufferManager } from '@/core/mediabunny/TimelineItemsBufferManager'
-import type { VisualFrame } from '@/core/timelineitem/runtime/TimelineClipRuntime'
+import type {
+  ReleasePreviewResourcesOptions,
+  VisualFrame,
+} from '@/core/timelineitem/runtime/TimelineClipRuntime'
 import { TimelineWebGLRenderer } from '@/core/webgl2/renderer/TimelineWebGLRenderer'
 import {
   downloadBlob,
@@ -340,10 +343,19 @@ export function createUnifiedMediaBunnyModule(
   }
 
   /** 在 seek 或停止时释放所有时间轴项目的预览解码资源。 */
-  function releaseAllPreviewResources(timelineItems: UnifiedTimelineItemData<MediaType>[]): void {
+  function releaseAllPreviewResources(
+    timelineItems: UnifiedTimelineItemData<MediaType>[],
+    options: ReleasePreviewResourcesOptions = {},
+  ): void {
     for (const item of timelineItems) {
-      item.runtime.clipRuntime?.releasePreviewResources()
+      item.runtime.clipRuntime?.releasePreviewResources(options)
     }
+  }
+
+  /** 暂停态定位：保留当前上屏帧，等解码追上后再切换，避免中间闪黑。 */
+  function seekPreviewFrame(frameN: number): void {
+    const clampedFrameN = Math.max(0, Math.min(mTimelineDurationN, frameN))
+    stopPlayback(clampedFrameN, true, { keepVisualFrame: true })
   }
 
   /** 请求一个片段的预览音频，并用调度代次丢弃过期结果。 */
@@ -575,29 +587,29 @@ export function createUnifiedMediaBunnyModule(
 
   function startPlayback(startFrameN: number): void {
     if (!mAudioContext) return
-    // 起播使用控制器传来的最新帧，取消拖动时排队的预览定位。
-    throttledSeekToFrame.cancel()
+    // 拖动播放头时排队但还没执行的定位必须在起播前落实：直接丢弃会让预览缓存停在
+    // seek 之前的旧帧，起播第一帧先闪回旧画面再追上播放头。
+    throttledSeekToFrame.flush()
+    if (Math.round(mPlaybackTimeAtStartS * RENDERER_FPS) !== startFrameN) {
+      seekPreviewFrame(startFrameN)
+    }
     mAudioContextStartTimeS = mAudioContext.currentTime
     mPlaybackTimeAtStartS = startFrameN / RENDERER_FPS
 
     console.log('▶️ MediaBunny 开始播放')
   }
-  function stopPlayback(frameN: number, clearBuffers = false): void {
+  function stopPlayback(
+    frameN: number,
+    clearBuffers = false,
+    releaseOptions: ReleasePreviewResourcesOptions = {},
+  ): void {
     stopAllAudioNodes()
     if (clearBuffers) {
       mBufferManager?.clearBuffers()
-      releaseAllPreviewResources(timelineModule.timelineItems.value)
+      releaseAllPreviewResources(timelineModule.timelineItems.value, releaseOptions)
     }
     mAudioContextStartTimeS = null
     mPlaybackTimeAtStartS = frameN / RENDERER_FPS
-  }
-
-  /**
-   * 应用暂停态的预览目标帧。
-   */
-  function seekPreviewFrame(frameN: number): void {
-    const clampedFrameN = Math.max(0, Math.min(mTimelineDurationN, frameN))
-    stopPlayback(clampedFrameN, true)
   }
 
   /**

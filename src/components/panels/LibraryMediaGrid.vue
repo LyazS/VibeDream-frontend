@@ -89,8 +89,7 @@
                 <!-- 资产项目 -->
                 <template v-else>
                   <div class="item-icon media-icon">
-                    <TextAssetThumbnail v-if="isTextAssetItem(item.id)" :asset-id="item.id" />
-                    <MediaItemThumbnail v-else :media-id="item.id" />
+                    <AssetThumbnail :asset-id="item.id" />
                   </div>
                 </template>
               </div>
@@ -161,8 +160,7 @@
                   <FolderIcon v-else size="20px" :is-list-view="true" />
                 </template>
                 <template v-else>
-                  <TextAssetThumbnail v-if="isTextAssetItem(item.id)" :asset-id="item.id" compact />
-                  <MediaItemThumbnail v-else :media-id="item.id" compact />
+                  <AssetThumbnail :asset-id="item.id" compact />
                 </template>
               </div>
 
@@ -297,7 +295,7 @@
           ref="fileInput"
           type="file"
           multiple
-          accept="video/*,image/*,audio/*"
+          accept="video/*,image/*,audio/*,.ttf,.otf,.cube"
           style="display: none"
           @change="handleFileSelect"
         />
@@ -345,7 +343,17 @@ import {
 } from '@/core/types/drag'
 import type { UnifiedMediaItemData } from '@/core'
 import type { UnifiedLibraryAssetData } from '@/core/asset/types'
-import { isTextAsset } from '@/core/asset/types'
+import {
+  isBinaryAsset,
+  isFontAsset,
+  isInvalidAsset,
+  isMediaAsset,
+  isTextAsset,
+  isUnsupportedAsset,
+} from '@/core/asset/types'
+import { assetPersistenceService } from '@/core/asset/persistence'
+import { createAssetFileInput } from '@/core/asset/registry'
+import { assetRegistry } from '@/core/asset/registryInstance'
 import { IconComponents } from '@/constants/iconComponents'
 import {
   ContextMenu,
@@ -359,9 +367,8 @@ import CreateCustomEffectModal from '@/components/modals/CreateCustomEffectModal
 import CreateTextFileModal from '@/components/modals/CreateTextFileModal.vue'
 import TextAssetEditorModal from '@/components/modals/TextAssetEditorModal.vue'
 import RenameModal from '@/components/modals/RenameModal.vue'
-import MediaItemThumbnail from '@/components/panels/MediaItemThumbnail.vue'
+import AssetThumbnail from '@/components/panels/AssetThumbnail.vue'
 import MediaPreviewModal from '@/components/modals/MediaPreviewModal.vue'
-import TextAssetThumbnail from '@/components/panels/TextAssetThumbnail.vue'
 import FolderIcon from '@/components/utils/FolderIcon.vue'
 import LibraryBreadcrumb from './LibraryBreadcrumb.vue'
 import {
@@ -977,6 +984,32 @@ const currentMenuItems = computed((): MenuItem[] => {
         },
       ]
     }
+    if (isFontAsset(targetAsset) || isBinaryAsset(targetAsset) || isUnsupportedAsset(targetAsset)) {
+      return [
+        {
+          label: t('media.cut'),
+          icon: IconComponents.CUT,
+          onClick: handleCut,
+        },
+        {
+          label: t('media.rename'),
+          icon: IconComponents.EDIT,
+          onClick: () => {
+            startRename(target)
+            showContextMenu.value = false
+          },
+        },
+        { type: 'separator' },
+        {
+          label: t('media.delete'),
+          icon: IconComponents.DELETE,
+          onClick: () => {
+            removeAssetItem(target.id)
+            showContextMenu.value = false
+          },
+        },
+      ]
+    }
 
     const linked = getMediaItem(target.id)?.source
     return [
@@ -1118,6 +1151,11 @@ function getAssetTypeLabel(assetId: string): string {
   const asset = getAsset(assetId)
   if (!asset) return t('media.unknown')
   if (isTextAsset(asset)) return t(getTextFileTypeLabelKey(asset.ext))
+  if (isFontAsset(asset)) return t('media.font')
+  if (isBinaryAsset(asset)) {
+    return asset.format === 'binary.cube' ? t('media.lut') : t('media.binaryAsset')
+  }
+  if (isUnsupportedAsset(asset) || isInvalidAsset(asset)) return t('media.unsupportedAsset')
 
   switch (asset.mediaType) {
     case 'video':
@@ -1134,9 +1172,13 @@ function getAssetTypeLabel(assetId: string): string {
 function getAssetSortKey(assetId: string): string {
   const asset = getAsset(assetId)
   if (!asset) return 'unknown'
-  return isTextAsset(asset) ? `text-${asset.ext}` : `media-${asset.mediaType}`
+  const subtype = isMediaAsset(asset)
+    ? asset.mediaType
+    : isTextAsset(asset)
+      ? asset.ext
+      : asset.content.extension
+  return `${asset.family}-${subtype}`
 }
-
 // 检查媒体项是否可拖拽
 function isMediaItemDraggable(mediaId: string): boolean {
   const mediaItem = getMediaItem(mediaId)
@@ -1168,6 +1210,13 @@ function onItemDoubleClick(item: DisplayItem): void {
   } else if (isTextAssetItem(item.id)) {
     unifiedStore.openTextEditor(item.id)
   } else {
+    const libraryAsset = getAsset(item.id)
+    if (
+      isFontAsset(libraryAsset) ||
+      isBinaryAsset(libraryAsset) ||
+      isUnsupportedAsset(libraryAsset)
+    )
+      return
     const asset = getMediaItem(item.id)
     if (!asset) {
       unifiedStore.messageError(t('media.mediaNotFound'))
@@ -1336,7 +1385,7 @@ function handleItemDragStart(event: DragEvent, item: DisplayItem): void {
   }
 }
 
-// 处理素材项拖拽（媒体与文本统一携带 assetKind）
+// 处理素材项拖拽（所有 Family 统一携带 family 与资产 ID）
 function handleAssetDrag(event: DragEvent, item: DisplayItem): void {
   const asset = getAsset(item.id)
   if (!asset) return
@@ -1727,16 +1776,40 @@ function handleFileSelect(event: Event): void {
 
 // 处理文件
 async function processFiles(files: File[]): Promise<void> {
-  if (!currentDir.value) {
+  const directoryId = currentDir.value?.id
+  if (!directoryId) {
     unifiedStore.messageError(t('media.selectDirectoryFirst'))
     return
   }
 
-  await importExternalRoots(
-    files.map((file) => ({ kind: 'file', file }) satisfies ExternalImportRoot),
-    currentDir.value.id,
-    'file',
-  )
+  let success = 0
+  let failed = 0
+  for (const file of files) {
+    try {
+      const resolved = await assetRegistry.resolveByFile(createAssetFileInput(file))
+      if (resolved.status !== 'resolved') {
+        throw new Error(t('media.unsupportedAssetHint'))
+      }
+      if (resolved.value.family.family === 'media') {
+        await mediaFileImportService.importFile(file, directoryId, {
+          onBackgroundError: (error) =>
+            console.error(t('media.fileProcessFailed', { name: file.name }), error),
+        })
+      } else {
+        await assetPersistenceService.importFile({ file, targetDirectoryId: directoryId })
+      }
+      success += 1
+    } catch (error) {
+      failed += 1
+      console.error(t('media.fileProcessFailed', { name: file.name }), error)
+    }
+  }
+
+  if (success > 0) {
+    unifiedStore.messageSuccess(t('media.fileProcessComplete', { success, failed }))
+  } else if (failed > 0) {
+    unifiedStore.messageError(t('media.allFilesProcessFailed'))
+  }
 }
 
 function stopLinkedOperation() {
@@ -2368,7 +2441,7 @@ function removeAssetItem(mediaId: string): void {
   }
 
   const isText = isTextAsset(asset)
-  const isLinked = !isText && asset.source.type === 'linked-file'
+  const isLinked = isMediaAsset(asset) && asset.source.type === 'linked-file'
   const confirmContent = isText
     ? t('media.textFile.deleteConfirm', { name: asset.name })
     : isLinked

@@ -18,13 +18,22 @@ import { UserSelectedFileSourceFactory } from '../src/core/datasource/providers/
 import { validateTextAssetFileName } from '../src/core/text-assets/textFileDefinitions'
 
 const mocks = vi.hoisted(() => ({ save: vi.fn<(asset: { name: string }) => Promise<boolean>>() }))
-vi.mock('../src/core/managers/media/globalMetaFileManager', () => ({
-  globalMetaFileManager: {
-    saveMetaFile: mocks.save,
+vi.mock('../src/core/asset/persistence', () => ({
+  assetPersistenceService: {
+    saveMeta: mocks.save,
     bindAsset: vi.fn(),
+    configureLibrary: vi.fn(),
     currentProjectId: 'p1',
-    captureContext: () => ({ projectId: 'p1', workspaceKey: null }),
-    contextForAsset: () => ({ projectId: 'p1', workspaceKey: null }),
+    captureContext: () => ({
+      projectId: 'p1',
+      workspaceKey: null,
+      assertActive: () => undefined,
+    }),
+    contextForAsset: () => ({
+      projectId: 'p1',
+      workspaceKey: null,
+      assertActive: () => undefined,
+    }),
   },
 }))
 vi.mock('../src/core/composables/useI18n', () => ({
@@ -85,6 +94,9 @@ function addMedia(id = mediaId, name = '镜头01.mp4', parent = parentId) {
   assetModule.addAsset(
     createUnifiedMediaItemData(id, name, source, {
       ext: '.mp4',
+      format: 'media.mp4',
+      mimeType: 'video/mp4',
+      byteLength: 0,
       parentDirectoryId: parent,
       mediaType: 'video',
     }),
@@ -137,9 +149,9 @@ beforeEach(() => {
   media = createUnifiedMediaModule(registry)
   registry.register(MODULE_NAMES.MEDIA_ASSET, media)
   directories = createUnifiedDirectoryModule(registry)
-  assetModule.registerAssetKindHandler('text', {
+  assetModule.registerFamilyHandler('text', {
     normalizeName: (asset, input) => {
-      if (asset.assetKind !== 'text') {
+      if (asset.family !== 'text') {
         return { ok: false, error: '文本资产类型无效', code: 'invalid_asset_kind' }
       }
       const resolved = validateTextAssetFileName(input, asset.ext)

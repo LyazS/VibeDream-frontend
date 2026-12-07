@@ -5,34 +5,47 @@ import type { UnifiedLibraryAssetData } from '@/core/asset/types'
 import { createTextLibraryAssetData } from '@/core/text-assets/types'
 
 const mocks = vi.hoisted(() => ({
-  saveMetaFile: vi.fn(async () => true),
+  saveMeta: vi.fn(async () => true),
   deleteAssetFiles: vi.fn(async () => ({
     success: true,
     deletedMedia: true,
     deletedMeta: true,
   })),
   bindAsset: vi.fn(),
+  configureLibrary: vi.fn(),
 }))
 
-vi.mock('@/core/managers/media/globalMetaFileManager', () => ({
-  globalMetaFileManager: {
+vi.mock('@/core/asset/persistence', () => ({
+  assetPersistenceService: {
     bindAsset: mocks.bindAsset,
-    contextForAsset: () => ({ projectId: 'p1', workspaceKey: null }),
-    captureContext: () => ({ projectId: 'p1', workspaceKey: null }),
+    contextForAsset: () => ({
+      projectId: 'p1',
+      workspaceKey: null,
+      assertActive: () => undefined,
+    }),
+    captureContext: () => ({
+      projectId: 'p1',
+      workspaceKey: null,
+      assertActive: () => undefined,
+    }),
     currentProjectId: 'p1',
-    saveMetaFile: mocks.saveMetaFile,
+    saveMeta: mocks.saveMeta,
     deleteAssetFiles: mocks.deleteAssetFiles,
+    configureLibrary: mocks.configureLibrary,
   },
 }))
 
 function createMediaAsset(id: string, name: string, parentDirectoryId = 'dir_root') {
   return {
     id,
-    assetKind: 'media',
+    family: 'media',
+    format: 'media.mp4',
     name,
     createdAt: '2026-12-03T00:00:00.000Z',
     updatedAt: '2026-12-03T00:00:00.000Z',
     parentDirectoryId,
+    content: { storageKind: 'binary', extension: '.mp4', byteLength: 0 },
+    ext: '.mp4',
     mediaType: 'video',
     mediaStatus: 'ready',
     source: { type: 'user-selected' },
@@ -45,17 +58,18 @@ function createModule() {
 }
 
 beforeEach(() => {
-  mocks.saveMetaFile.mockReset().mockResolvedValue(true)
+  mocks.saveMeta.mockReset().mockResolvedValue(true)
   mocks.deleteAssetFiles.mockReset().mockResolvedValue({
     success: true,
     deletedMedia: true,
     deletedMeta: true,
   })
   mocks.bindAsset.mockReset()
+  mocks.configureLibrary.mockReset()
 })
 
 describe('AssetModule unified lifecycle', () => {
-  it('registers media and text assets in one collection and filters by kind', () => {
+  it('registers media and text assets in one collection and filters by family', () => {
     const module = createModule()
     const media = createMediaAsset('media_1', '镜头.mp4')
     const text = createTextLibraryAssetData('text_1', 'notes.md', '.md', 'dir_root')
@@ -66,8 +80,8 @@ describe('AssetModule unified lifecycle', () => {
     expect(module.getAllAssets()).toEqual([media, text])
     expect(module.getAsset('media_1')).toEqual(media)
     expect(module.getAsset('text_1')).toEqual(text)
-    expect(module.getAssetsByKind('media')).toEqual([media])
-    expect(module.getAssetsByKind('text')).toEqual([text])
+    expect(module.getAssetsByFamily('media')).toEqual([media])
+    expect(module.getAssetsByFamily('text')).toEqual([text])
     expect(mocks.bindAsset).toHaveBeenCalledTimes(2)
   })
 
@@ -83,23 +97,23 @@ describe('AssetModule unified lifecycle', () => {
     expect(module.getAsset('text_1')?.name).toBe('notes.md')
   })
 
-  it('normalizes and persists text names through the registered kind handler', async () => {
+  it('normalizes and persists text names through the registered family handler', async () => {
     const module = createModule()
     const text = createTextLibraryAssetData('text_1', 'notes.md', '.md', 'dir_root')
     module.addAsset(text)
-    module.registerAssetKindHandler('text', {
+    module.registerFamilyHandler('text', {
       normalizeName: (_asset, input) => ({ ok: true, normalizedName: `${input}.md` }),
     })
 
     await expect(module.renameAsset('text_1', 'renamed')).resolves.toEqual({ success: true })
     expect(text.name).toBe('renamed.md')
-    expect(mocks.saveMetaFile).toHaveBeenCalledWith(text)
+    expect(mocks.saveMeta).toHaveBeenCalledWith(text)
   })
 
   it('rolls back the in-memory name when Meta persistence fails', async () => {
     const module = createModule()
     module.addAsset(createMediaAsset('media_1', 'before.mp4'))
-    mocks.saveMetaFile.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    mocks.saveMeta.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
 
     await expect(module.renameAsset('media_1', 'after.mp4')).resolves.toMatchObject({
       success: false,
@@ -108,7 +122,7 @@ describe('AssetModule unified lifecycle', () => {
     expect(module.getAsset('media_1')?.name).toBe('before.mp4')
   })
 
-  it('runs lifecycle callbacks and kind cleanup before removing an asset', async () => {
+  it('runs lifecycle callbacks and family cleanup before removing an asset', async () => {
     const module = createModule()
     const media = createMediaAsset('media_1', 'clip.mp4')
     const events: string[] = []
@@ -121,7 +135,7 @@ describe('AssetModule unified lifecycle', () => {
       onAssetRemoving: () => events.push('removing'),
       onAssetRemoved: () => events.push('removed'),
     })
-    module.registerAssetKindHandler('media', { cleanupRuntime })
+    module.registerFamilyHandler('media', { cleanupRuntime })
     module.addAsset(media)
 
     await module.removeAsset('media_1')
@@ -139,7 +153,7 @@ describe('AssetModule unified lifecycle', () => {
     const cleanupRuntime = vi.fn()
 
     module.registerAssetLifecycleListener({ onAssetRemoveFailed: failed })
-    module.registerAssetKindHandler('media', { cleanupRuntime })
+    module.registerFamilyHandler('media', { cleanupRuntime })
     mocks.deleteAssetFiles.mockResolvedValueOnce({
       success: false,
       deletedMedia: false,

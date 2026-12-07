@@ -1,14 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fileSystemService } from '@/core/managers/filesystem/fileSystemService'
-import { globalMetaFileManager } from '@/core/managers/media/globalMetaFileManager'
+import { AssetOperationError, assetPersistenceService } from '@/core/asset/persistence'
+import { computeTextRevision } from '@/core/asset/contentRevision'
+import type { AssetContentReadResult } from '@/core/asset/types'
+import { assetRuntimeStore } from '@/core/asset/runtimeStore'
 import { MediaItemLoader } from '@/core/managers/media/MediaItemLoader'
 import { createAssetModule } from '@/core/modules/AssetModule'
-import { createUnifiedMediaModule } from '@/core/modules/UnifiedMediaModule'
 import { createUnifiedTextAssetModule } from '@/core/modules/UnifiedTextAssetModule'
-import { TextAssetRepository } from '@/core/text-assets/TextAssetRepository'
-import { createTextLibraryAssetData } from '@/core/text-assets/types'
-import { createUnifiedMediaItemData } from '@/core/mediaitem/types'
-import { createLinkedFileSource } from '@/core/datasource/providers/linked-file/LinkedFileSource'
 import { withProjectLibraryLock } from '@/core/directory/libraryLock'
 import {
   formatTextByteSize,
@@ -16,8 +14,7 @@ import {
   validateTextAssetFileName,
 } from '@/core/text-assets/textFileDefinitions'
 import { ModuleRegistry, MODULE_NAMES } from '@/core/modules/ModuleRegistry'
-
-import { parseLibraryAssetMetaFile } from '@/core/project/metaTypes'
+import { assetRegistry } from '@/core/asset/registryInstance'
 
 const memory = vi.hoisted(() => ({
   files: new Map<string, string | Blob>(),
@@ -44,6 +41,7 @@ vi.mock('@/core/managers/filesystem/fileSystemService', async () => {
   return {
     fileSystemService: {
       paths,
+      workspaceKey: null,
       checkPermission: vi.fn(async () => ({ hasAccess: true })),
       directoryExists: vi.fn(async (path: string) => memory.directories.has(path)),
       createDirectory: vi.fn(async (path: string) => {
@@ -55,6 +53,10 @@ vi.mock('@/core/managers/filesystem/fileSystemService', async () => {
       readFile: vi.fn(async (path: string) => {
         const content = read(path)
         return typeof content === 'string' ? content : content.text()
+      }),
+      readFileAsBlob: vi.fn(async (path: string) => {
+        const content = read(path)
+        return typeof content === 'string' ? new Blob([content]) : content
       }),
       fileExists: vi.fn(async (path: string) => memory.files.has(path)),
       deleteFile: vi.fn(async (path: string) => {
@@ -85,6 +87,11 @@ function createHarness() {
 
   const directoryModule = {
     getDirectory: (id: string) => (id === rootDirectory.id ? rootDirectory : undefined),
+    getSiblingItemNames: (parentId: string) =>
+      assetModule
+        .getAllAssets()
+        .filter((asset) => asset.parentDirectoryId === parentId)
+        .map((asset) => asset.name),
     validateLibraryItemName: (name: string, parentId: string, excludeId?: string) => {
       const duplicate = assetModule
         .getAllAssets()
@@ -100,6 +107,15 @@ function createHarness() {
     },
   }
   registry.register(MODULE_NAMES.DIRECTORY, directoryModule)
+
+  assetModule.configurePersistenceLibrary({
+    getAsset: assetModule.getAsset,
+    hasDirectory: (id) => id === rootDirectory.id,
+    getSiblingItemNames: directoryModule.getSiblingItemNames,
+    validateLibraryItemName: directoryModule.validateLibraryItemName,
+    addAsset: assetModule.addAsset,
+    removeAssetInLock: assetModule.removeAssetInLock,
+  })
 
   return {
     assets: assetModule.assets.value,
@@ -109,84 +125,11 @@ function createHarness() {
   }
 }
 
-function createRealDeletionHarness() {
-  const registry = new ModuleRegistry()
-  registry.register(MODULE_NAMES.TIMELINE, {
-    timelineItems: { value: [] },
-    removeTimelineItem: vi.fn(async () => undefined),
-  })
-
-  const assetModule = createAssetModule(registry)
-  registry.register(MODULE_NAMES.ASSET, assetModule)
-  assetModule.setAssetNameValidator((assetId, newName) => {
-    const asset = assetModule.getAsset(assetId)
-    if (!asset) return { ok: false, error: '素材不存在', code: 'item_not_found' }
-    return { ok: true, normalizedName: newName }
-  })
-
-  const mediaModule = createUnifiedMediaModule(registry)
-  registry.register(MODULE_NAMES.MEDIA_ASSET, mediaModule)
-
-  const directoryModule = {
-    getDirectory: (id: string) => (id === rootDirectory.id ? rootDirectory : undefined),
-    validateLibraryItemName: (name: string, parentId: string, excludeId?: string) => {
-      const duplicate = assetModule
-        .getAllAssets()
-        .find(
-          (asset) =>
-            asset.id !== excludeId &&
-            asset.parentDirectoryId === parentId &&
-            asset.name.toLowerCase() === name.toLowerCase(),
-        )
-      return duplicate
-        ? { ok: false as const, error: '当前目录下已存在同名项目', code: 'duplicate_name' as const }
-        : { ok: true as const, normalizedName: name }
-    },
-  }
-  registry.register(MODULE_NAMES.DIRECTORY, directoryModule)
-
-  return {
-    assetModule,
-    mediaModule,
-    directoryModule,
-    module: createUnifiedTextAssetModule(registry),
-  }
-}
-
 beforeEach(async () => {
   vi.clearAllMocks()
   memory.files.clear()
   memory.directories.clear()
-  await globalMetaFileManager.initialize('project')
-})
-
-describe('text asset meta persistence', () => {
-  const textMeta = {
-    version: '1.0.0',
-    id: 'text_scene',
-    assetKind: 'text',
-    name: 'scene-notes.json',
-    ext: '.json',
-    createdAt: '2026-12-02T00:00:00.000Z',
-    updatedAt: '2026-12-02T00:00:00.000Z',
-    parentDirectoryId: 'dir_root',
-    encoding: 'utf-8',
-    language: 'json',
-  }
-
-  it('retains text asset metadata when reopening a project', () => {
-    expect(parseLibraryAssetMetaFile(textMeta)).toEqual(textMeta)
-  })
-
-  it.each([
-    ['unsupported extension', { ext: '.html' }],
-    ['media version', { version: '4.0.0' }],
-    ['non UTF-8 encoding', { encoding: 'utf-16' }],
-    ['mismatched language', { language: 'markdown' }],
-    ['name without matching extension', { name: 'scene-notes' }],
-  ])('rejects text meta with %s', (_label, patch) => {
-    expect(() => parseLibraryAssetMetaFile({ ...textMeta, ...patch })).toThrow()
-  })
+  await assetPersistenceService.initialize('project')
 })
 
 describe('text file name rules', () => {
@@ -228,7 +171,7 @@ describe('text file name rules', () => {
   })
 })
 
-describe('text asset runtime', () => {
+describe('text asset persistence', () => {
   it('creates JSON content and meta, then reads and saves the body', async () => {
     const { module, assets } = createHarness()
     const created = await module.createTextAsset({
@@ -241,28 +184,35 @@ describe('text asset runtime', () => {
     const asset = created.asset
     expect(assets).toContain(asset)
     expect(asset.name).toBe('scene-notes.json')
-    expect(memory.files.get(`projects/project/media/${asset.id}.json`)).toBe('{}\n')
+    expect(asset.family).toBe('text')
+    expect(asset.format).toBe('text.json')
+    expect(memory.files.get(`projects/project/assets/${asset.id}.json`)).toBe('{}\n')
 
-    const meta = JSON.parse(String(memory.files.get(`projects/project/media/${asset.id}.meta`)))
+    const meta = JSON.parse(String(memory.files.get(`projects/project/assets/${asset.id}.meta`)))
     expect(meta).toMatchObject({
-      version: '1.0.0',
-      assetKind: 'text',
+      kind: 'asset',
+      schemaVersion: 1,
+      family: 'text',
+      format: 'text.json',
       name: 'scene-notes.json',
-      ext: '.json',
-      language: 'json',
+      content: { storageKind: 'text', extension: '.json' },
+      metadata: { encoding: 'utf-8', language: 'json' },
     })
 
-    await expect(module.ensureTextContent(asset.id)).resolves.toEqual({
-      success: true,
-      content: '{}\n',
-    })
+    const firstRead = await module.ensureTextContent(asset.id)
+    expect(firstRead).toMatchObject({ success: true, content: '{}\n' })
+    expect(firstRead.success && firstRead.revision).toMatch(/^[0-9a-f]{64}$/)
 
-    await expect(module.saveTextContent(asset.id, '{"title":"Scene"}\n')).resolves.toEqual({
+    const saved = await module.saveTextContent(asset.id, '{"title":"Scene"}\n')
+    expect(saved).toMatchObject({ success: true })
+    expect(saved.success && saved.revision).toMatch(/^[0-9a-f]{64}$/)
+    expect(memory.files.get(`projects/project/assets/${asset.id}.json`)).toBe('{"title":"Scene"}\n')
+    expect(asset.content.byteLength).toBe(18)
+    await expect(module.ensureTextContent(asset.id)).resolves.toMatchObject({
       success: true,
+      content: '{"title":"Scene"}\n',
     })
-    expect(memory.files.get(`projects/project/media/${asset.id}.json`)).toBe('{"title":"Scene"}\n')
   })
-
   it('does not append the extension when renaming a text asset', async () => {
     const { module, assetModule } = createHarness()
     const created = await module.createTextAsset({
@@ -292,7 +242,7 @@ describe('text asset runtime', () => {
       parentDirectoryId: 'dir_root',
     })
     if (!created.success) throw new Error(created.error)
-    const contentPath = `projects/project/media/${created.asset.id}.txt`
+    const contentPath = `projects/project/assets/${created.asset.id}.txt`
 
     let releaseLock!: () => void
     let notifyAcquired!: () => void
@@ -322,117 +272,23 @@ describe('text asset runtime', () => {
     expect(memory.files.get(contentPath)).toBe('')
   })
 
-  it('keeps the synchronous name update contract while persisting meta under lock', async () => {
-    const { module, assetModule } = createRealDeletionHarness()
+  it('removes content, meta and runtime state together', async () => {
+    const { module, assetModule } = createHarness()
     const created = await module.createTextAsset({
-      name: 'sync-name',
-      ext: '.txt',
-      parentDirectoryId: 'dir_root',
-    })
-    if (!created.success) throw new Error(created.error)
-
-    const result = assetModule.updateAssetName(created.asset.id, 'renamed.txt')
-    expect(result).toEqual({ ok: true })
-    expect(created.asset.name).toBe('renamed.txt')
-    expect(result).not.toHaveProperty('then')
-
-    await new Promise((resolve) => setTimeout(resolve, 0))
-    const meta = JSON.parse(
-      String(memory.files.get(`projects/project/media/${created.asset.id}.meta`)),
-    )
-    expect(meta.name).toBe('renamed.txt')
-  })
-  it('serializes real deletion with saving and clears the deleting marker', async () => {
-    const { module, assetModule } = createRealDeletionHarness()
-    const created = await module.createTextAsset({
-      name: 'delete-race',
+      name: 'delete-me',
       ext: '.md',
       parentDirectoryId: 'dir_root',
     })
     if (!created.success) throw new Error(created.error)
-    const contentPath = `projects/project/media/${created.asset.id}.md`
-    const metaPath = `projects/project/media/${created.asset.id}.meta`
+    const contentPath = `projects/project/assets/${created.asset.id}.md`
+    const metaPath = `projects/project/assets/${created.asset.id}.meta`
 
-    let releaseLock!: () => void
-    let notifyAcquired!: () => void
-    const acquired = new Promise<void>((resolve) => {
-      notifyAcquired = resolve
-    })
-    const gate = new Promise<void>((resolve) => {
-      releaseLock = resolve
-    })
-    const holder = withProjectLibraryLock(
-      { projectId: 'project', workspaceKey: null },
-      async () => {
-        notifyAcquired()
-        await gate
-      },
-    )
-    await acquired
+    await assetModule.removeAsset(created.asset.id)
 
-    const deleting = assetModule.removeAsset(created.asset.id)
-    const saving = module.saveTextContent(created.asset.id, '# changed\n')
-    await new Promise((resolve) => setTimeout(resolve, 0))
-
-    // 两个真实操作都在等待同一把锁，锁内文件尚未被删除。
-    expect(memory.files.has(contentPath)).toBe(true)
-    expect(memory.files.has(metaPath)).toBe(true)
-
-    releaseLock()
-    await holder
-    await expect(deleting).resolves.toBeUndefined()
-
-    // 成功删除后 deletingAssets 必须释放，不能继续阻止同一对象的后续操作。
-    expect(() => globalMetaFileManager.assertAssetActive(created.asset)).not.toThrow()
-
-    await expect(saving).resolves.toMatchObject({ success: false })
     expect(memory.files.has(contentPath)).toBe(false)
     expect(memory.files.has(metaPath)).toBe(false)
-  })
-
-  it('deletes linked media without re-acquiring the project library lock', async () => {
-    const { assetModule } = createRealDeletionHarness()
-    const record = {
-      type: 'linked-file' as const,
-      handleKind: 'file' as const,
-      handleId: 'linked-1',
-      size: 1,
-      contentSha256: 'a'.repeat(64),
-    }
-    const linked = createUnifiedMediaItemData(
-      'media_linked',
-      'linked.mp4',
-      createLinkedFileSource(record),
-      { ext: '.mp4', parentDirectoryId: 'dir_root', mediaType: 'video' },
-    )
-    const originalWorkspaceKey = Object.getOwnPropertyDescriptor(fileSystemService, 'workspaceKey')
-    Object.defineProperty(fileSystemService, 'workspaceKey', {
-      configurable: true,
-      get: () => 'ws-linked',
-    })
-    const reconcile = vi
-      .spyOn(globalMetaFileManager, 'reconcileLinkedHandles')
-      .mockResolvedValue(undefined)
-
-    try {
-      assetModule.addAsset(linked)
-      const metaPath = `projects/project/media/${linked.id}.meta`
-      memory.files.set(metaPath, '{}')
-
-      await assetModule.removeAsset(linked.id)
-
-      expect(memory.files.has(metaPath)).toBe(false)
-      expect(assetModule.getAsset(linked.id)).toBeUndefined()
-      expect(reconcile).toHaveBeenCalled()
-      expect(() => globalMetaFileManager.assertAssetActive(linked)).not.toThrow()
-    } finally {
-      reconcile.mockRestore()
-      if (originalWorkspaceKey) {
-        Object.defineProperty(fileSystemService, 'workspaceKey', originalWorkspaceKey)
-      } else {
-        delete (fileSystemService as unknown as { workspaceKey?: string }).workspaceKey
-      }
-    }
+    expect(assetModule.getAsset(created.asset.id)).toBeUndefined()
+    expect(assetRuntimeStore.getState(created.asset.id).contentStatus).toBe('idle')
   })
 
   it('reports missing content without dropping the asset meta', async () => {
@@ -444,13 +300,14 @@ describe('text asset runtime', () => {
     })
     if (!created.success) throw new Error(created.error)
 
-    memory.files.delete(`projects/project/media/${created.asset.id}.txt`)
-    await expect(module.ensureTextContent(created.asset.id, true)).resolves.toMatchObject({
+    memory.files.delete(`projects/project/assets/${created.asset.id}.txt`)
+    await expect(module.ensureTextContent(created.asset.id)).resolves.toMatchObject({
       success: false,
       code: 'missing',
     })
-    expect(created.asset.runtime.contentStatus).toBe('missing')
+    expect(assetRuntimeStore.getState(created.asset.id).contentStatus).toBe('missing')
     expect(assets).toContain(created.asset)
+    expect(memory.files.has(`projects/project/assets/${created.asset.id}.meta`)).toBe(true)
   })
 
   it('restores text assets from meta when reopening a project', async () => {
@@ -462,10 +319,10 @@ describe('text asset runtime', () => {
     })
     if (!created.success) throw new Error(created.error)
 
-    const restored = await new MediaItemLoader().loadMediaItemsFromMeta('project')
+    const restored = await new MediaItemLoader().loadAssetsFromMeta('project')
     expect(restored).toHaveLength(1)
     expect(restored[0]).toMatchObject({
-      assetKind: 'text',
+      family: 'text',
       id: created.asset.id,
       name: 'reopen-notes.md',
       ext: '.md',
@@ -484,13 +341,340 @@ describe('text asset runtime', () => {
   })
 })
 
-describe('text asset repository paths', () => {
-  it('stores content under the project media directory using the asset id', async () => {
-    const repository = new TextAssetRepository(fileSystemService as never)
-    const asset = createTextLibraryAssetData('text_path', 'path.md', '.md', 'dir_root')
-    await repository.writeContent('project', asset, '# Title\n', { workspaceKey: null })
+describe('text asset storage paths', () => {
+  it('stores content under the unified assets directory using the asset id', () => {
+    expect(
+      fileSystemService.paths.getAssetContentPath('project', {
+        id: 'text_path',
+        content: { extension: '.md' },
+      }),
+    ).toBe('projects/project/assets/text_path.md')
+  })
+})
 
-    expect(memory.files.has('projects/project/media/text_path.md')).toBe(true)
-    await expect(repository.readContent('project', asset)).resolves.toBe('# Title\n')
+function textContentOf(read: AssetContentReadResult): string {
+  if (read.content.kind !== 'text') throw new Error('正文不是文本')
+  return read.content.value
+}
+
+async function expectContentError(promise: Promise<unknown>, code: string): Promise<void> {
+  const error = await promise.catch((caught: unknown) => caught)
+  if (!(error instanceof AssetOperationError)) {
+    throw new Error(`应返回 AssetOperationError(${code})，实际为 ${String(error)}`)
+  }
+  expect(error.code).toBe(code)
+}
+
+describe('text content read contract', () => {
+  it('reads the disk on every call and sees external edits with a new revision', async () => {
+    const { module } = createHarness()
+    const created = await module.createTextAsset({
+      name: 'external-edit',
+      ext: '.txt',
+      parentDirectoryId: 'dir_root',
+      content: 'version A',
+    })
+    if (!created.success) throw new Error(created.error)
+    const contentPath = `projects/project/assets/${created.asset.id}.txt`
+
+    const first = await assetPersistenceService.readContent(created.asset)
+    expect(textContentOf(first)).toBe('version A')
+
+    await fileSystemService.writeFile(contentPath, 'version B')
+
+    const second = await assetPersistenceService.readContent(created.asset)
+    expect(textContentOf(second)).toBe('version B')
+    expect(second.revision).not.toBe(first.revision)
+  })
+
+  it('never returns a cached body even when the status is already ready', async () => {
+    const { module } = createHarness()
+    const created = await module.createTextAsset({
+      name: 'stale-ready',
+      ext: '.txt',
+      parentDirectoryId: 'dir_root',
+      content: 'before',
+    })
+    if (!created.success) throw new Error(created.error)
+    const contentPath = `projects/project/assets/${created.asset.id}.txt`
+
+    await expect(module.ensureTextContent(created.asset.id)).resolves.toMatchObject({
+      success: true,
+      content: 'before',
+    })
+    expect(assetRuntimeStore.getState(created.asset.id).contentStatus).toBe('ready')
+
+    await fileSystemService.writeFile(contentPath, 'after external edit')
+    await expect(module.ensureTextContent(created.asset.id)).resolves.toMatchObject({
+      success: true,
+      content: 'after external edit',
+    })
+  })
+
+  it.each(['multiline\nsecond line', '多字节 · 漢字 🎬'])(
+    'computes a stable revision and byte length for %j',
+    async (value) => {
+      const { module } = createHarness()
+      const created = await module.createTextAsset({
+        name: 'unicode',
+        ext: '.txt',
+        parentDirectoryId: 'dir_root',
+        content: value,
+      })
+      if (!created.success) throw new Error(created.error)
+
+      const read = await assetPersistenceService.readContent(created.asset)
+      expect(textContentOf(read)).toBe(value)
+      expect(read.revision).toBe(await computeTextRevision(value))
+      expect(read.byteLength).toBe(new TextEncoder().encode(value).length)
+
+      const again = await assetPersistenceService.readContent(created.asset)
+      expect(again.revision).toBe(read.revision)
+    },
+  )
+
+  it('rejects a stale expectedRevision without touching the disk', async () => {
+    const { module } = createHarness()
+    const created = await module.createTextAsset({
+      name: 'conflict',
+      ext: '.txt',
+      parentDirectoryId: 'dir_root',
+      content: 'version A',
+    })
+    if (!created.success) throw new Error(created.error)
+    const contentPath = `projects/project/assets/${created.asset.id}.txt`
+
+    const first = await assetPersistenceService.readContent(created.asset)
+    await fileSystemService.writeFile(contentPath, 'version B')
+
+    await expectContentError(
+      assetPersistenceService.saveContent(
+        created.asset,
+        { kind: 'text', value: 'based on A' },
+        { expectedRevision: first.revision },
+      ),
+      'content_conflict',
+    )
+    expect(memory.files.get(contentPath)).toBe('version B')
+  })
+
+  it('writes when expectedRevision matches the disk content', async () => {
+    const { module } = createHarness()
+    const created = await module.createTextAsset({
+      name: 'compare-ok',
+      ext: '.txt',
+      parentDirectoryId: 'dir_root',
+      content: 'version A',
+    })
+    if (!created.success) throw new Error(created.error)
+    const contentPath = `projects/project/assets/${created.asset.id}.txt`
+
+    const first = await assetPersistenceService.readContent(created.asset)
+    await assetPersistenceService.saveContent(
+      created.asset,
+      { kind: 'text', value: 'version A2' },
+      { expectedRevision: first.revision },
+    )
+
+    expect(memory.files.get(contentPath)).toBe('version A2')
+    const after = await assetPersistenceService.readContent(created.asset)
+    expect(textContentOf(after)).toBe('version A2')
+    expect(after.revision).not.toBe(first.revision)
+  })
+
+  it('reports content_missing without dropping the asset meta', async () => {
+    const { module, assetModule } = createHarness()
+    const created = await module.createTextAsset({
+      name: 'missing-body',
+      ext: '.txt',
+      parentDirectoryId: 'dir_root',
+    })
+    if (!created.success) throw new Error(created.error)
+    const metaPath = `projects/project/assets/${created.asset.id}.meta`
+
+    memory.files.delete(`projects/project/assets/${created.asset.id}.txt`)
+
+    await expectContentError(assetPersistenceService.readContent(created.asset), 'content_missing')
+    expect(memory.files.has(metaPath)).toBe(true)
+    expect(assetModule.getAsset(created.asset.id)).toBe(created.asset)
+  })
+
+  it('rejects reads of an asset from a previous project session', async () => {
+    const { module } = createHarness()
+    const created = await module.createTextAsset({
+      name: 'previous-project',
+      ext: '.txt',
+      parentDirectoryId: 'dir_root',
+    })
+    if (!created.success) throw new Error(created.error)
+
+    await assetPersistenceService.initialize('other-project')
+
+    await expectContentError(
+      assetPersistenceService.readContent(created.asset),
+      'workspace_changed',
+    )
+  })
+
+  it('keeps no asset content after reading many text assets', async () => {
+    const { module } = createHarness()
+    for (let index = 0; index < 100; index += 1) {
+      const created = await module.createTextAsset({
+        name: `bulk-${index}`,
+        ext: '.txt',
+        parentDirectoryId: 'dir_root',
+        content: `body ${index}`,
+      })
+      if (!created.success) throw new Error(created.error)
+      await expect(module.ensureTextContent(created.asset.id)).resolves.toMatchObject({
+        success: true,
+        content: `body ${index}`,
+      })
+    }
+
+    // 运行时容器只剩展示状态：没有正文 Map，状态里也没有正文字段。
+    expect(Object.keys(assetRuntimeStore)).toEqual(['states'])
+    const states = (
+      assetRuntimeStore as unknown as { states: Map<string, Record<string, unknown>> }
+    ).states
+    expect(states.size).toBe(100)
+    for (const state of states.values()) {
+      expect(Object.keys(state).sort()).toEqual(['contentStatus'])
+    }
+  })
+})
+
+describe('text content save guards', () => {
+  it('rejects content beyond the format maxBytes without writing', async () => {
+    const { module } = createHarness()
+    const created = await module.createTextAsset({
+      name: 'too-large',
+      ext: '.txt',
+      parentDirectoryId: 'dir_root',
+      content: 'small',
+    })
+    if (!created.success) throw new Error(created.error)
+    const contentPath = `projects/project/assets/${created.asset.id}.txt`
+
+    const format = assetRegistry.getFormat('text.txt')?.format
+    if (!format) throw new Error('text.txt 未注册')
+    const previousMaxBytes = format.maxBytes
+    format.maxBytes = 4
+    try {
+      await expectContentError(
+        assetPersistenceService.saveContent(created.asset, { kind: 'text', value: 'five5' }),
+        'content_too_large',
+      )
+    } finally {
+      format.maxBytes = previousMaxBytes
+    }
+
+    expect(memory.files.get(contentPath)).toBe('small')
+    expect(created.asset.content.byteLength).toBe(5)
+  })
+
+  it('restores the previous body when the written content fails verification', async () => {
+    const { module } = createHarness()
+    const created = await module.createTextAsset({
+      name: 'verify-fail',
+      ext: '.txt',
+      parentDirectoryId: 'dir_root',
+      content: 'stable body',
+    })
+    if (!created.success) throw new Error(created.error)
+    const asset = created.asset
+    const contentPath = `projects/project/assets/${asset.id}.txt`
+    const writeFile = vi.mocked(fileSystemService.writeFile)
+    const original = writeFile.getMockImplementation()
+
+    // 模拟正文只写了一部分：写入本身成功，但落盘长度与预期不符。
+    writeFile.mockImplementationOnce(async (path, content, options) => {
+      const truncated = typeof content === 'string' ? content.slice(0, 2) : content
+      await original?.(path, truncated, options)
+    })
+
+    try {
+      await expectContentError(
+        assetPersistenceService.saveContent(asset, { kind: 'text', value: 'replacement body' }),
+        'persistence_failed',
+      )
+    } finally {
+      if (original) writeFile.mockImplementation(original)
+    }
+
+    expect(memory.files.get(contentPath)).toBe('stable body')
+    expect(asset.content.byteLength).toBe('stable body'.length)
+  })
+
+  it('refuses to write meta for an asset deleted earlier in the session', async () => {
+    const { module, assetModule } = createHarness()
+    const created = await module.createTextAsset({
+      name: 'deleted',
+      ext: '.txt',
+      parentDirectoryId: 'dir_root',
+    })
+    if (!created.success) throw new Error(created.error)
+    const asset = created.asset
+    const metaPath = `projects/project/assets/${asset.id}.meta`
+
+    await expect(assetPersistenceService.deleteAssetFiles(asset)).resolves.toMatchObject({
+      success: true,
+    })
+    expect(memory.files.has(metaPath)).toBe(false)
+
+    const restoredAsset = assetModule.getAsset(asset.id) ?? asset
+    await expect(assetPersistenceService.saveMeta(restoredAsset)).resolves.toBe(false)
+    expect(memory.files.has(metaPath)).toBe(false)
+  })
+
+  it('discards a meta write that lands while the asset is being deleted', async () => {
+    const { module } = createHarness()
+    const created = await module.createTextAsset({
+      name: 'late-meta',
+      ext: '.txt',
+      parentDirectoryId: 'dir_root',
+    })
+    if (!created.success) throw new Error(created.error)
+    const asset = created.asset
+    const metaPath = `projects/project/assets/${asset.id}.meta`
+    const writeFile = vi.mocked(fileSystemService.writeFile)
+    const original = writeFile.getMockImplementation()
+    let release!: () => void
+    let enteredWrite!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const writeStarted = new Promise<void>((resolve) => {
+      enteredWrite = resolve
+    })
+
+    // Meta 写入进入文件层后先卡住，删除在写入过程中完成，复现自动保存与删除的并发窗口。
+    writeFile.mockImplementation(async (path, content, options) => {
+      if (path === metaPath) {
+        enteredWrite()
+        await gate
+      }
+      await original?.(path, content, options)
+    })
+
+    try {
+      const saving = assetPersistenceService.saveMeta(asset)
+      await writeStarted
+      await expect(assetPersistenceService.deleteAssetFiles(asset)).resolves.toMatchObject({
+        success: true,
+      })
+      release()
+      await expect(saving).resolves.toBe(false)
+    } finally {
+      release()
+      if (original) writeFile.mockImplementation(original)
+    }
+
+    // 落盘发生在删除之后：Meta 必须被撤销，写入也不能算成功。
+    expect(memory.files.has(metaPath)).toBe(false)
+    const metaDeletes = vi
+      .mocked(fileSystemService.deleteFile)
+      .mock.calls.filter(([path]) => path === metaPath)
+    expect(metaDeletes.length).toBeGreaterThanOrEqual(2)
   })
 })

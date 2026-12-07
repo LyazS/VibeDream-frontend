@@ -7,6 +7,7 @@ interface SmokeResult {
   diffs: Record<string, number>
   corners?: Record<string, number[]>
   imageCorners?: Record<string, number[]>
+  svgAssetPixel?: number[]
   dataUrlError?: string
   stateRestored?: boolean
   halfFloatError?: number
@@ -54,6 +55,9 @@ test('all presets execute through Lua + WebGL and restore host state', async ({ 
   expect(result.imageCorners?.bottomRight).toEqual([255, 255, 255, 255])
   expect(result.imageCorners?.topLeft).toEqual([255, 0, 0, 255])
   expect(result.imageCorners?.topRight).toEqual([0, 255, 0, 255])
+
+  // Package .svg assets load through the same vector renderer.
+  expect(result.svgAssetPixel).toEqual([34, 211, 238, 255])
   expect(result.dataUrlError).toContain('Blob URL')
 
   for (const presetId of [
@@ -63,6 +67,9 @@ test('all presets execute through Lua + WebGL and restore host state', async ({ 
     'teal-orange',
     'parameter-demo',
     'image-sampler',
+    'lut-grade',
+    'text-layout',
+    'vector-badge',
   ]) {
     expect(result.diffs[presetId], `${presetId} should change the input`).toBeGreaterThan(4)
   }

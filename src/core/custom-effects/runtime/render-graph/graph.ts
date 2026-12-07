@@ -1,3 +1,6 @@
+import type { SvgDocument } from '../svg/document'
+import { MSDF_MAX_TEXT_CHARACTERS } from './msdf-atlas'
+
 import type {
   BlendState,
   BufferDataType,
@@ -5,6 +8,16 @@ import type {
   ColorAttachmentRef,
   DepthState,
   DrawMeshCommand,
+  DrawGlyphRunCommand,
+  DrawTextCommand,
+  DrawVectorCommand,
+  FontDefinition,
+  FontResource,
+  GlyphRunResource,
+  GlyphTransform,
+  TextStyle,
+  TextLayoutResource,
+  VectorResource,
   MaterialDefinition,
   MaterialId,
   MeshResource,
@@ -22,6 +35,7 @@ import type {
   UniformBindings,
   VertexAttributeLayout,
 } from './types'
+import { resolveMsdfAtlasLayout } from './msdf-atlas'
 
 const COLOR_FORMATS = new Set(['rgba8', 'r8', 'rgba16f', 'rgba32f', 'r16f'])
 const BLEND_FACTORS = new Set([
@@ -63,6 +77,45 @@ const UNIFORM_LENGTHS: Record<string, number> = {
   ivec3: 3,
   ivec4: 4,
   mat4: 16,
+}
+
+/** 一帧里真正会被执行器用到的资源：Pass 附件 + 命令引用 + 这些资源的传递依赖。 */
+export function collectLiveResources(
+  graph: Pick<RenderGraph, 'resources' | 'passes'>,
+): Set<ResourceId> {
+  const live = new Set<ResourceId>()
+  const add = (id: ResourceId | undefined): void => {
+    if (id !== undefined) live.add(id)
+  }
+
+  for (const pass of graph.passes) {
+    pass.reads.forEach(add)
+    pass.writes.forEach(add)
+    for (const color of pass.colors) add(color.resource)
+
+    for (const command of pass.commands) {
+      if (command.type === 'mesh') {
+        add(command.mesh)
+        const mesh = graph.resources.get(command.mesh)
+        if (mesh?.kind === 'mesh') {
+          for (const buffer of Object.values(mesh.vertexBuffers)) add(buffer)
+          add(mesh.indexBuffer)
+        }
+      } else if (command.type === 'text') {
+        add(command.layout)
+        const layout = graph.resources.get(command.layout)
+        if (layout?.kind === 'text-layout') add(layout.font)
+      } else if (command.type === 'glyph-run') {
+        add(command.run)
+        const run = graph.resources.get(command.run)
+        if (run?.kind === 'glyph-run') add(run.font)
+      } else if (command.type === 'vector') {
+        add(command.document)
+      }
+    }
+  }
+
+  return live
 }
 
 function attachmentKey(resource: ResourceId, attachment: string): string {
@@ -116,6 +169,79 @@ function validateTextureDescriptor(id: string, descriptor: TextureDescriptor): v
   }
 }
 
+function validateTextStyle(id: string, style: TextStyle): void {
+  if (!Number.isFinite(style.size) || style.size <= 0) {
+    throw new Error(`Text ${id} size 必须是正数`)
+  }
+  if (
+    style.color.length !== 4 ||
+    style.color.some((value) => !Number.isFinite(value) || value < 0 || value > 1)
+  ) {
+    throw new Error(`Text ${id} color 需要四个 0 到 1 的数字`)
+  }
+  if (
+    style.lineHeight !== undefined &&
+    (!Number.isFinite(style.lineHeight) || style.lineHeight <= 0)
+  ) {
+    throw new Error(`Text ${id} lineHeight 必须是正数`)
+  }
+  if (style.letterSpacing !== undefined && !Number.isFinite(style.letterSpacing)) {
+    throw new Error(`Text ${id} letterSpacing 必须是有限数字`)
+  }
+  if (style.maxWidth !== undefined && (!Number.isFinite(style.maxWidth) || style.maxWidth <= 0)) {
+    throw new Error(`Text ${id} maxWidth 必须是正数`)
+  }
+  if (style.align !== undefined && !['left', 'center', 'right'].includes(style.align)) {
+    throw new Error(`Text ${id} align 无效: ${String(style.align)}`)
+  }
+  if (style.anchor !== undefined && !['top-left', 'baseline', 'center'].includes(style.anchor)) {
+    throw new Error(`Text ${id} anchor 无效: ${String(style.anchor)}`)
+  }
+}
+
+/** 效果包里的文本长度上限：一段文字会按字形铺满图集页，必须有个上限。 */
+export function assertTextLength(label: string, text: string): void {
+  if (text.length > MSDF_MAX_TEXT_CHARACTERS) {
+    throw new Error(`${label} text 超过 ${MSDF_MAX_TEXT_CHARACTERS} 字符上限`)
+  }
+}
+
+function validateGlyphTransform(id: string, transform: GlyphTransform): void {
+  if (
+    transform.position &&
+    (transform.position.length !== 2 || transform.position.some((value) => !Number.isFinite(value)))
+  ) {
+    throw new Error(`Glyph ${id} position 需要两个有限数字`)
+  }
+  if (
+    transform.scale &&
+    (transform.scale.length !== 2 || transform.scale.some((value) => !Number.isFinite(value)))
+  ) {
+    throw new Error(`Glyph ${id} scale 需要两个有限数字`)
+  }
+  if (
+    transform.color &&
+    (transform.color.length !== 4 ||
+      transform.color.some((value) => !Number.isFinite(value) || value < 0 || value > 1))
+  ) {
+    throw new Error(`Glyph ${id} color 需要四个 0 到 1 的数字`)
+  }
+  if (transform.rotation !== undefined && !Number.isFinite(transform.rotation)) {
+    throw new Error(`Glyph ${id} rotation 必须是有限数字`)
+  }
+  if (
+    transform.opacity !== undefined &&
+    (!Number.isFinite(transform.opacity) || transform.opacity < 0 || transform.opacity > 1)
+  ) {
+    throw new Error(`Glyph ${id} opacity 必须在 0 到 1 之间`)
+  }
+  if (
+    transform.reveal !== undefined &&
+    (!Number.isFinite(transform.reveal) || transform.reveal < 0 || transform.reveal > 1)
+  ) {
+    throw new Error(`Glyph ${id} reveal 必须在 0 到 1 之间`)
+  }
+}
 function normalizeDepthDescriptor(
   id: string,
   value: RenderTargetDescriptor['depth'],
@@ -211,6 +337,24 @@ export class RenderPassBuilder {
     return command
   }
 
+  drawText(options: Omit<DrawTextCommand, 'type'>): DrawTextCommand {
+    const command: DrawTextCommand = { type: 'text', ...options }
+    this.pass.commands.push(command)
+    return command
+  }
+
+  drawGlyphRun(options: Omit<DrawGlyphRunCommand, 'type'>): DrawGlyphRunCommand {
+    const command: DrawGlyphRunCommand = { type: 'glyph-run', ...options }
+    this.pass.commands.push(command)
+    return command
+  }
+
+  drawVector(options: Omit<DrawVectorCommand, 'type'>): DrawVectorCommand {
+    const command: DrawVectorCommand = { type: 'vector', ...options }
+    this.pass.commands.push(command)
+    return command
+  }
+
   private readUniformResources(uniforms?: UniformBindings): void {
     for (const binding of Object.values(uniforms ?? {})) {
       if (binding.type !== 'sampler2D') continue
@@ -228,6 +372,7 @@ export class RenderGraphBuilder {
   private readonly materials = new Map<MaterialId, MaterialDefinition>()
   private readonly passes: RenderPass[] = []
   private idCounter = 0
+  private sealed = false
 
   texture(id: ResourceId, descriptor: TextureDescriptor): ResourceId {
     this.assertNewResource(id)
@@ -339,11 +484,173 @@ export class RenderGraphBuilder {
     ) {
       throw new Error(`Program ${id} 已存在且源码不同`)
     }
+    this.assertStructureOpen(`Program ${id}`)
     this.materials.set(id, definition)
     return id
   }
 
+  font(id: ResourceId, definition: FontDefinition): ResourceId {
+    this.assertNewResource(id)
+    const family = definition.family.trim()
+    if (!family) throw new Error(`Font ${id} 需要非空 family`)
+    const source = definition.source?.trim()
+    const { pageSize, padding } = resolveMsdfAtlasLayout(id, definition.atlas)
+    const resource: FontResource = {
+      id,
+      kind: 'font',
+      family,
+      ...(source ? { source } : {}),
+      ...(definition.features ? { features: [...definition.features] } : {}),
+      atlas: { pageSize, padding },
+    }
+    this.resources.set(id, resource)
+    return id
+  }
+
+  updateFontData(id: ResourceId, data: Uint8Array): void {
+    const font = this.resources.get(id)
+    if (!font || font.kind !== 'font') throw new Error(`未知字体: ${id}`)
+    if (
+      data.length < 12 ||
+      ![0x00010000, 0x4f54544f].includes(
+        new DataView(data.buffer, data.byteOffset, data.byteLength).getUint32(0),
+      )
+    ) {
+      throw new Error(`字体 ${id} 需要独立的 TTF/OTF 二进制数据`)
+    }
+    font.data = data
+  }
+
+  textLayout(id: ResourceId, definition: Omit<TextLayoutResource, 'id' | 'kind'>): ResourceId {
+    this.assertNewResource(id)
+    const font = this.resources.get(definition.font)
+    if (!font || font.kind !== 'font')
+      throw new Error(`Text ${id} 引用未知字体: ${definition.font}`)
+    if (typeof definition.text !== 'string') throw new Error(`Text ${id} text 必须是字符串`)
+    assertTextLength(`Text ${id}`, definition.text)
+    validateTextStyle(id, definition.style)
+    if (
+      definition.position.length !== 2 ||
+      definition.position.some((value) => !Number.isFinite(value))
+    ) {
+      throw new Error(`Text ${id} position 需要两个有限数字`)
+    }
+    this.resources.set(id, {
+      id,
+      kind: 'text-layout',
+      font: definition.font,
+      text: definition.text,
+      style: definition.style,
+      position: definition.position,
+    })
+    return id
+  }
+
+  updateTextLayout(
+    id: ResourceId,
+    patch: {
+      text?: string
+      style?: Partial<TextStyle>
+      position?: [number, number]
+    },
+  ): void {
+    const resource = this.resources.get(id)
+    if (!resource || resource.kind !== 'text-layout') throw new Error(`未知 Text: ${id}`)
+    if (patch.text !== undefined) {
+      if (typeof patch.text !== 'string') throw new Error(`Text ${id} text 必须是字符串`)
+      assertTextLength(`Text ${id}`, patch.text)
+      resource.text = patch.text
+    }
+    if (patch.style !== undefined) {
+      const style = { ...resource.style, ...patch.style }
+      validateTextStyle(id, style)
+      resource.style = style
+    }
+    if (patch.position !== undefined) {
+      if (patch.position.length !== 2 || patch.position.some((value) => !Number.isFinite(value))) {
+        throw new Error(`Text ${id} position 需要两个有限数字`)
+      }
+      resource.position = patch.position
+    }
+  }
+
+  glyphRun(
+    id: ResourceId,
+    definition: Omit<GlyphRunResource, 'id' | 'kind' | 'transforms'> & {
+      transforms?: GlyphTransform[]
+    },
+  ): ResourceId {
+    this.assertNewResource(id)
+    const font = this.resources.get(definition.font)
+    if (!font || font.kind !== 'font') {
+      throw new Error(`GlyphRun ${id} 引用未知字体: ${definition.font}`)
+    }
+    if (definition.atlas !== 'msdf') {
+      throw new Error(`GlyphRun ${id} 只支持 msdf atlas`)
+    }
+    if (!Number.isFinite(definition.size) || definition.size <= 0) {
+      throw new Error(`GlyphRun ${id} size 必须是正数`)
+    }
+    if (typeof definition.text !== 'string') {
+      throw new Error(`GlyphRun ${id} text 必须是字符串`)
+    }
+    assertTextLength(`GlyphRun ${id}`, definition.text)
+    const transforms = definition.transforms ?? []
+    transforms.forEach((transform, index) => validateGlyphTransform(`${id}[${index}]`, transform))
+    this.resources.set(id, {
+      id,
+      kind: 'glyph-run',
+      font: definition.font,
+      text: definition.text,
+      size: definition.size,
+      atlas: 'msdf',
+      transforms,
+    })
+    return id
+  }
+
+  updateGlyphRun(
+    id: ResourceId,
+    patch: Partial<Pick<GlyphRunResource, 'text' | 'size' | 'transforms'>>,
+  ): void {
+    const resource = this.resources.get(id)
+    if (!resource || resource.kind !== 'glyph-run') throw new Error(`未知 GlyphRun: ${id}`)
+    if (patch.text !== undefined) {
+      if (typeof patch.text !== 'string') {
+        throw new Error(`GlyphRun ${id} text 必须是字符串`)
+      }
+      assertTextLength(`GlyphRun ${id}`, patch.text)
+      resource.text = patch.text
+      resource.transforms = []
+    }
+    if (patch.size !== undefined) {
+      if (!Number.isFinite(patch.size) || patch.size <= 0) {
+        throw new Error(`GlyphRun ${id} size 必须是正数`)
+      }
+      resource.size = patch.size
+    }
+    if (patch.transforms !== undefined) {
+      patch.transforms.forEach((transform, index) =>
+        validateGlyphTransform(`${id}[${index}]`, transform),
+      )
+      resource.transforms = patch.transforms
+    }
+  }
+
+  getGlyphRun(id: ResourceId): GlyphRunResource | undefined {
+    const resource = this.resources.get(id)
+    return resource?.kind === 'glyph-run' ? resource : undefined
+  }
+
+  vector(id: ResourceId, document: SvgDocument): ResourceId {
+    this.assertNewResource(id)
+    const resource: VectorResource = { id, kind: 'vector', document }
+    this.resources.set(id, resource)
+    return id
+  }
+
   addPass(pass: RenderPass): this {
+    this.assertStructureOpen(`Pass ${pass.id}`)
     if (this.passes.some((item) => item.id === pass.id)) {
       throw new Error(`Pass 已存在: ${pass.id}`)
     }
@@ -376,7 +683,25 @@ export class RenderGraphBuilder {
     }
   }
 
+  /**
+   * 封存结构：`setup()` 结束后调用，之后只允许更新已有资源的内容（`updateBuffer`、
+   * `updateTextLayout`、`updateGlyphRun`…）和句柄状态，不允许再新建资源或材质。
+   *
+   * 这样资源数量由效果包声明决定，`render()` 里逐帧创建资源的写法会在第一个调用点报错，
+   * 而不是把 builder、WebGL 对象和绘制命令一起无限累积。
+   */
+  seal(): void {
+    this.sealed = true
+  }
+
+  private assertStructureOpen(label: string): void {
+    if (this.sealed) {
+      throw new Error(`${label} 必须在 setup() 之前创建；render() 里只能更新已有句柄`)
+    }
+  }
+
   private assertNewResource(id: ResourceId): void {
+    this.assertStructureOpen(`资源 ${id}`)
     if (this.resources.has(id)) throw new Error(`资源已存在: ${id}`)
   }
 
@@ -543,9 +868,75 @@ export class RenderGraphBuilder {
 
       for (const command of pass.commands) {
         if (command.type === 'clear') continue
+        if (command.type === 'text') {
+          this.validateTextCommand(pass.id, command)
+          continue
+        }
+        if (command.type === 'glyph-run') {
+          this.validateGlyphRunCommand(pass.id, command)
+          continue
+        }
+        if (command.type === 'vector') {
+          this.validateVectorCommand(pass.id, command)
+          continue
+        }
         this.validateMeshCommand(pass.id, command)
         this.validateUniforms(pass.id, command.uniforms)
       }
+    }
+  }
+
+  private validateTextCommand(passId: string, command: DrawTextCommand): void {
+    const layout = this.resources.get(command.layout)
+    if (!layout || layout.kind !== 'text-layout') {
+      throw new Error(`Pass ${passId} 引用未知 Text: ${command.layout}`)
+    }
+    const font = this.resources.get(layout.font)
+    if (!font || font.kind !== 'font') {
+      throw new Error(`Pass ${passId} 的 Text ${layout.id} 引用未知字体: ${layout.font}`)
+    }
+    if (!font.data) throw new Error(`Font ${font.id} 没有加载 TTF/OTF 数据`)
+    this.validateTextBlend(passId, command.blend)
+  }
+
+  private validateGlyphRunCommand(passId: string, command: DrawGlyphRunCommand): void {
+    const run = this.resources.get(command.run)
+    if (!run || run.kind !== 'glyph-run') {
+      throw new Error(`Pass ${passId} 引用未知 GlyphRun: ${command.run}`)
+    }
+    const font = this.resources.get(run.font)
+    if (!font || font.kind !== 'font') {
+      throw new Error(`Pass ${passId} 的 GlyphRun ${run.id} 引用未知字体: ${run.font}`)
+    }
+    if (!font.data) throw new Error(`Font ${font.id} 没有加载 TTF/OTF 数据`)
+    this.validateTextBlend(passId, command.blend)
+  }
+
+  private validateVectorCommand(passId: string, command: DrawVectorCommand): void {
+    const document = this.resources.get(command.document)
+    if (!document || document.kind !== 'vector') {
+      throw new Error(`Pass ${passId} 引用未知 Vector: ${command.document}`)
+    }
+    if (
+      command.transform.length !== 6 ||
+      command.transform.some((value) => !Number.isFinite(value))
+    ) {
+      throw new Error(`Pass ${passId} 的 Vector transform 需要六个有限数字`)
+    }
+    if (command.width !== undefined && (!Number.isFinite(command.width) || command.width <= 0)) {
+      throw new Error(`Pass ${passId} 的 Vector width 必须是正数`)
+    }
+    if (command.height !== undefined && (!Number.isFinite(command.height) || command.height <= 0)) {
+      throw new Error(`Pass ${passId} 的 Vector height 必须是正数`)
+    }
+    if (!Number.isFinite(command.opacity) || command.opacity < 0 || command.opacity > 1) {
+      throw new Error(`Pass ${passId} 的 Vector opacity 必须在 0 到 1 之间`)
+    }
+  }
+
+  private validateTextBlend(passId: string, blend: DrawTextCommand['blend']): void {
+    if (blend !== undefined && !['alpha', 'premultiplied', 'additive'].includes(blend)) {
+      throw new Error(`Pass ${passId} 的文本 blend 无效: ${String(blend)}`)
     }
   }
 

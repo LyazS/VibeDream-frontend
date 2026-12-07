@@ -1,7 +1,6 @@
 import { ref } from 'vue'
 import type {
-  AssetKind,
-  AssetKindHandler,
+  AssetFamilyId,
   AssetNameUpdateResult,
   AssetRenameResult,
   NameNormalizationResult,
@@ -13,7 +12,8 @@ import {
   withProjectLibraryLock,
   type ProjectLibraryLockContext,
 } from '@/core/directory/libraryLock'
-import { globalMetaFileManager } from '@/core/managers/media/globalMetaFileManager'
+import { assetPersistenceService, type AssetPersistenceLibrary } from '@/core/asset/persistence'
+import { assetRuntimeStore } from '@/core/asset/runtimeStore'
 import type { ModuleRegistry } from './ModuleRegistry'
 
 /** 基础设施通过明确的生命周期回调接入统一资产集合。 */
@@ -24,17 +24,22 @@ export interface AssetLifecycleListener {
   onAssetRemoved?: (asset: UnifiedLibraryAssetData) => void
 }
 
+export interface AssetFamilyHandler {
+  normalizeName?: (asset: UnifiedLibraryAssetData, input: string) => NameNormalizationResult
+  cleanupRuntime?: (asset: UnifiedLibraryAssetData) => Promise<void>
+}
+
 type AssetNameValidator = (assetId: string, newName: string) => NameNormalizationResult
 
 /**
  * 统一资产模块
  *
- * 素材库所有资产类型的唯一权威集合。类型特有行为通过 AssetKindHandler 注册，
- * 目录索引与自动保存监听通过生命周期回调接入，避免通用模块堆积类型分支。
+ * 素材库所有 Family 的唯一权威集合。Family 特有行为通过 handler 注册，
+ * 目录索引与自动保存监听通过生命周期回调接入。
  */
 export function createAssetModule(_registry: ModuleRegistry) {
   const assets = ref<UnifiedLibraryAssetData[]>([])
-  const kindHandlers = new Map<AssetKind, AssetKindHandler>()
+  const familyHandlers = new Map<AssetFamilyId, AssetFamilyHandler>()
   const lifecycleListeners = new Set<AssetLifecycleListener>()
   let assetNameValidator: AssetNameValidator | null = null
 
@@ -52,7 +57,7 @@ export function createAssetModule(_registry: ModuleRegistry) {
   }
 
   function addAsset(asset: UnifiedLibraryAssetData): void {
-    globalMetaFileManager.bindAsset(asset)
+    assetPersistenceService.bindAsset(asset)
     const existingIndex = assets.value.findIndex((item) => item.id === asset.id)
     if (existingIndex >= 0) {
       assets.value.splice(existingIndex, 1)
@@ -63,7 +68,8 @@ export function createAssetModule(_registry: ModuleRegistry) {
     console.log('[AssetModule] 已登记资产', {
       id: asset.id,
       name: asset.name,
-      assetKind: asset.assetKind,
+      family: asset.family,
+      format: asset.format,
     })
   }
 
@@ -76,16 +82,16 @@ export function createAssetModule(_registry: ModuleRegistry) {
     return [...assets.value]
   }
 
-  function getAssetsByKind(kind: AssetKind): UnifiedLibraryAssetData[] {
-    return assets.value.filter((asset) => asset.assetKind === kind)
+  function getAssetsByFamily(family: AssetFamilyId): UnifiedLibraryAssetData[] {
+    return assets.value.filter((asset) => asset.family === family && !('unsupported' in asset))
   }
 
   function setAssetNameValidator(validator: AssetNameValidator): void {
     assetNameValidator = validator
   }
 
-  function registerAssetKindHandler(kind: AssetKind, handler: AssetKindHandler): void {
-    kindHandlers.set(kind, handler)
+  function registerFamilyHandler(family: AssetFamilyId, handler: AssetFamilyHandler): void {
+    familyHandlers.set(family, handler)
   }
 
   function registerAssetLifecycleListener(listener: AssetLifecycleListener): void {
@@ -96,7 +102,7 @@ export function createAssetModule(_registry: ModuleRegistry) {
     asset: UnifiedLibraryAssetData,
     input: string,
   ): NameNormalizationResult {
-    const handler = kindHandlers.get(asset.assetKind)
+    const handler = familyHandlers.get(asset.family)
     if (handler?.normalizeName) {
       return handler.normalizeName(asset, input)
     }
@@ -141,8 +147,8 @@ export function createAssetModule(_registry: ModuleRegistry) {
     workspaceKey: string | null
   } {
     const context = asset
-      ? globalMetaFileManager.contextForAsset(asset)
-      : globalMetaFileManager.captureContext()
+      ? assetPersistenceService.contextForAsset(asset)
+      : assetPersistenceService.captureContext()
     return {
       projectId: context.projectId,
       workspaceKey: context.workspaceKey ?? null,
@@ -154,7 +160,7 @@ export function createAssetModule(_registry: ModuleRegistry) {
     const scope = getAssetLibraryLockScope(asset)
     void withProjectLibraryLock(scope, async () => {
       if (getAsset(asset.id) !== asset) return
-      const saved = await globalMetaFileManager.saveMetaFile(asset).catch(() => false)
+      const saved = await assetPersistenceService.saveMeta(asset)
       if (!saved) console.warn(`[AssetModule] 保存素材名称失败: ${asset.name}`)
     }).catch((error) => {
       console.warn(`[AssetModule] 保存素材名称失败: ${asset.name}`, error)
@@ -182,7 +188,6 @@ export function createAssetModule(_registry: ModuleRegistry) {
     const scope = getAssetLibraryLockScope(asset)
     return withProjectLibraryLock(scope, () => renameAssetInLock(assetId, newName))
   }
-
   async function renameAssetInLock(assetId: string, newName: string): Promise<AssetRenameResult> {
     const asset = getAsset(assetId)
     if (!asset) {
@@ -196,7 +201,7 @@ export function createAssetModule(_registry: ModuleRegistry) {
 
     const previousName = asset.name
     asset.name = validation.normalizedName
-    const persisted = await globalMetaFileManager.saveMetaFile(asset).catch(() => false)
+    const persisted = await assetPersistenceService.saveMeta(asset).catch(() => false)
     if (persisted) {
       return { success: true }
     }
@@ -210,7 +215,7 @@ export function createAssetModule(_registry: ModuleRegistry) {
     }
 
     asset.name = previousName
-    const rolledBack = await globalMetaFileManager.saveMetaFile(asset).catch(() => false)
+    const rolledBack = await assetPersistenceService.saveMeta(asset).catch(() => false)
     return rolledBack
       ? { success: false, error: '保存素材名称失败，已恢复原名称', code: 'persistence_failed' }
       : {
@@ -245,7 +250,7 @@ export function createAssetModule(_registry: ModuleRegistry) {
 
     notifyLifecycle('onAssetRemoving', asset)
     try {
-      const deleteResult = await globalMetaFileManager.deleteAssetFiles(asset, {
+      const deleteResult = await assetPersistenceService.deleteAssetFiles(asset, {
         linkedLockHeld: true,
       })
       if (!deleteResult.success) {
@@ -256,12 +261,14 @@ export function createAssetModule(_registry: ModuleRegistry) {
       throw error
     }
 
-    const handler = kindHandlers.get(asset.assetKind)
+    const handler = familyHandlers.get(asset.family)
     if (handler?.cleanupRuntime) {
       await handler.cleanupRuntime(asset).catch((error) => {
         console.warn(`[AssetModule] 清理素材运行时资源失败: ${asset.id}`, error)
       })
     }
+    // 正文不缓存，删除后只需丢弃展示状态，不依赖 Family 是否注册 cleanupRuntime。
+    assetRuntimeStore.reset(asset.id)
 
     const index = assets.value.findIndex((item) => item.id === asset.id)
     if (index >= 0) assets.value.splice(index, 1)
@@ -270,23 +277,40 @@ export function createAssetModule(_registry: ModuleRegistry) {
     console.log('[AssetModule] 已删除资产', {
       id: asset.id,
       name: asset.name,
-      assetKind: asset.assetKind,
+      family: asset.family,
     })
   }
+
+  const persistenceLibrary: AssetPersistenceLibrary = {
+    getAsset,
+    hasDirectory: () => false,
+    getSiblingItemNames: () => [],
+    validateLibraryItemName: (name) => ({
+      ok: true,
+      normalizedName: normalizeLibraryName(name),
+    }),
+    addAsset,
+    removeAssetInLock,
+  }
+  assetPersistenceService.configureLibrary(persistenceLibrary)
 
   return {
     assets,
     addAsset,
     getAsset,
     getAllAssets,
-    getAssetsByKind,
+    getAssetsByFamily,
     removeAsset,
     removeAssetInLock,
     updateAssetName,
     renameAsset,
     setAssetNameValidator,
-    registerAssetKindHandler,
+    registerFamilyHandler,
     registerAssetLifecycleListener,
+    configurePersistenceLibrary(library: AssetPersistenceLibrary): void {
+      Object.assign(persistenceLibrary, library)
+      assetPersistenceService.configureLibrary(persistenceLibrary)
+    },
   }
 }
 

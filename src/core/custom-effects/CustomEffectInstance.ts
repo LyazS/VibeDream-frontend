@@ -49,6 +49,7 @@ export class CustomEffectInstance {
         ],
       ]),
       frame: request.frame,
+      fps: request.fps,
     })
   }
 

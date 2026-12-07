@@ -1,33 +1,33 @@
-import { fileSystemService } from '@/core/managers/filesystem/fileSystemService'
-import { globalMetaFileManager } from '@/core/managers/media/globalMetaFileManager'
-import { createUnifiedMediaItemData } from '@/core/mediaitem/types'
-import {
-  DataSourceFactory,
-  type UnifiedDataSourceData,
-} from '@/core/datasource/core/DataSourceTypes'
-import { createTextLibraryAssetData } from '@/core/text-assets/types'
-import type { UnifiedLibraryAssetData } from '@/core/asset/types'
-import type { MediaLibraryAssetMetaFile } from '@/core/project/metaTypes'
-import { isTextLibraryAssetMetaFile } from '@/core/project/metaTypes'
-import { createLinkedFileSource } from '@/core/datasource/providers/linked-file/LinkedFileSource'
-import { withLinkedProjectLock } from '@/core/datasource/providers/linked-file/LinkedMediaBindings'
+import { assetPersistenceService, type InvalidAssetMetaRecord } from '@/core/asset/persistence'
+import { assetRegistry } from '@/core/asset/registryInstance'
+import { resolveAssetMeta } from '@/core/asset/meta'
+import type {
+  AssetContentMeta,
+  AssetMetaFile,
+  InvalidLibraryAsset,
+  UnifiedLibraryAssetData,
+  UnsupportedLibraryAsset,
+} from '@/core/asset/types'
+import { isMediaAsset } from '@/core/asset/types'
+import { assetRuntimeStore } from '@/core/asset/runtimeStore'
 import {
   createLinkedMediaReader,
-  LinkedMediaError,
   markLinkedMediaReadable,
   setLinkedMediaIssue,
 } from '@/core/datasource/providers/linked-file/LinkedMediaReader'
+import { withLinkedProjectLock } from '@/core/datasource/providers/linked-file/LinkedMediaBindings'
+import { fileSystemService } from '@/core/managers/filesystem/fileSystemService'
 
 export class MediaItemLoader {
-  async loadMediaItemsFromMeta(projectId: string): Promise<UnifiedLibraryAssetData[]> {
-    const context = globalMetaFileManager.captureContext()
+  async loadAssetsFromMeta(projectId: string): Promise<UnifiedLibraryAssetData[]> {
+    const context = assetPersistenceService.captureContext()
     if (context.projectId !== projectId) throw new Error('素材所属工程已切换')
-    const scan = () => globalMetaFileManager.scanProjectMeta(context)
+    const scan = () => assetPersistenceService.scanProjectMeta(context)
     const scope = context.workspaceKey ? { projectId, workspaceKey: context.workspaceKey } : null
     const result = scope
       ? await withLinkedProjectLock(scope, async () => {
           const scanned = await scan()
-          await globalMetaFileManager
+          await assetPersistenceService
             .reconcileLinkedHandles(scope, context, scanned)
             .catch((error) => {
               console.warn('链接句柄回收将延后到下次打开工程', error)
@@ -35,59 +35,155 @@ export class MediaItemLoader {
           return scanned
         })
       : await scan()
-    context.assertActive?.()
+    context.assertActive()
     const linkedReader = scope ? createLinkedMediaReader(scope, fileSystemService) : undefined
-    const items: UnifiedLibraryAssetData[] = []
+    const assets: UnifiedLibraryAssetData[] = []
+
+    for (const invalidMeta of result.invalidMetaFiles) {
+      assets.push(await createInvalidAsset(invalidMeta, context))
+    }
+
     for (const meta of result.metaFiles) {
-      if (isTextLibraryAssetMetaFile(meta)) {
-        items.push(
-          createTextLibraryAssetData(meta.id, meta.name, meta.ext, meta.parentDirectoryId, {
-            createdAt: meta.createdAt,
-            updatedAt: meta.updatedAt,
-          }),
+      const resolved = resolveAssetMeta(meta, assetRegistry)
+      if (resolved.kind === 'unsupported') {
+        const unsupported: UnsupportedLibraryAsset = {
+          id: meta.id,
+          name: meta.name,
+          parentDirectoryId: meta.parentDirectoryId,
+          createdAt: meta.createdAt,
+          updatedAt: meta.updatedAt,
+          family: meta.family,
+          format: meta.format,
+          content: { ...meta.content },
+          unsupported: true,
+          reason: resolved.reason,
+          meta,
+        }
+        assets.push(unsupported)
+        continue
+      }
+      if (resolved.kind === 'invalid') {
+        assets.push(
+          await createInvalidAsset(
+            {
+              path: `${meta.id}.meta`,
+              id: meta.id,
+              rawMeta: meta,
+              errorCode: resolved.code,
+              errorMessage: resolved.message,
+            },
+            context,
+            meta,
+          ),
         )
         continue
       }
-      const source =
-        meta.source.type === 'linked-file'
-          ? createLinkedFileSource(meta.source)
-          : DataSourceFactory.createUserSelectedSourceFromBaseData(meta.source)
-      const item = rebuildMediaItem(meta, source)
-      if (source.type === 'linked-file') {
-        try {
-          const file = await globalMetaFileManager.loadMediaFile(item, { linkedReader, context })
-          markLinkedMediaReadable(item, file)
-        } catch (error) {
-          setLinkedMediaIssue(item, error)
-        }
-      } else if (item.mediaStatus === 'ready') {
-        if (!(await globalMetaFileManager.verifyMediaFileExists(item))) item.mediaStatus = 'missing'
+
+      let asset: UnifiedLibraryAssetData
+      try {
+        asset = resolved.resolved.family.hydrateAsset(meta) as UnifiedLibraryAssetData
+      } catch (error) {
+        assets.push(
+          await createInvalidAsset(
+            {
+              path: `${meta.id}.meta`,
+              id: meta.id,
+              rawMeta: meta,
+              errorCode: 'metadata_invalid',
+              errorMessage: error instanceof Error ? error.message : '资产 metadata 无效',
+            },
+            context,
+            meta,
+          ),
+        )
+        continue
       }
-      context.assertActive?.()
-      items.push(item)
+
+      const hasLinkedContent = isLinkedMeta(meta)
+      const contentExists = hasLinkedContent || (await assetPersistenceService.contentExists(asset))
+      if (!contentExists) {
+        assetRuntimeStore.setStatus(asset.id, 'missing', '正文文件缺失')
+        if (isMediaAsset(asset)) asset.mediaStatus = 'missing'
+      }
+
+      if (isMediaAsset(asset)) {
+        if (asset.source.type === 'linked-file') {
+          try {
+            const file = await assetPersistenceService.loadMediaFile(asset, {
+              linkedReader,
+              context,
+            })
+            markLinkedMediaReadable(asset, file)
+          } catch (error) {
+            setLinkedMediaIssue(asset, error)
+          }
+        } else if (asset.mediaStatus === 'ready' && !contentExists) {
+          asset.mediaStatus = 'missing'
+        }
+      }
+      context.assertActive()
+      assets.push(asset)
     }
-    for (const meta of result.damaged) {
-      const item = rebuildMediaItem(meta, createLinkedFileSource())
-      setLinkedMediaIssue(item, new LinkedMediaError('damaged'))
-      items.push(item)
-    }
-    return items
+
+    return assets
   }
 }
 
-function rebuildMediaItem(
-  meta: Omit<MediaLibraryAssetMetaFile, 'source'>,
-  source: UnifiedDataSourceData,
-) {
-  return createUnifiedMediaItemData(meta.id, meta.name, source, {
-    ext: meta.ext,
-    createdAt: meta.createdAt,
-    parentDirectoryId: meta.parentDirectoryId,
-    mediaType: meta.mediaType,
-    duration: meta.duration,
-    mediaStatus: meta.mediaStatus || 'pending',
-    metadata: meta.metadata,
-  })
+async function createInvalidAsset(
+  record: InvalidAssetMetaRecord,
+  context: ReturnType<typeof assetPersistenceService.captureContext>,
+  meta?: AssetMetaFile,
+): Promise<InvalidLibraryAsset> {
+  const raw = isRecord(record.rawMeta) ? record.rawMeta : {}
+  const content = getContentMeta(meta?.content ?? raw.content)
+  const asset: InvalidLibraryAsset = {
+    id: record.id,
+    name: meta?.name ?? getString(raw.name) ?? record.id,
+    parentDirectoryId: meta?.parentDirectoryId ?? getString(raw.parentDirectoryId) ?? '',
+    createdAt: meta?.createdAt ?? getString(raw.createdAt) ?? '',
+    updatedAt: meta?.updatedAt ?? getString(raw.updatedAt) ?? '',
+    family: meta?.family ?? getString(raw.family) ?? 'unknown',
+    format: meta?.format ?? getString(raw.format) ?? 'unknown',
+    content,
+    invalid: true,
+    reason: 'invalid_meta',
+    errorCode: record.errorCode,
+    errorMessage: record.errorMessage,
+    meta: meta ?? null,
+    rawMeta: record.rawMeta,
+    contentExists: false,
+  }
+  asset.contentExists = isLinkedMeta(meta) || (await assetPersistenceService.contentExists(asset))
+  if (!asset.contentExists) {
+    assetRuntimeStore.setStatus(asset.id, 'missing', '正文文件缺失')
+  }
+  context.assertActive()
+  return asset
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function getString(value: unknown): string | undefined {
+  return typeof value === 'string' ? value : undefined
+}
+
+function getContentMeta(value: unknown): AssetContentMeta {
+  if (!isRecord(value)) return { storageKind: 'binary', extension: '', byteLength: 0 }
+  return {
+    storageKind: value.storageKind === 'text' ? 'text' : 'binary',
+    extension: getString(value.extension) ?? '',
+    ...(typeof value.mimeType === 'string' ? { mimeType: value.mimeType } : {}),
+    byteLength: typeof value.byteLength === 'number' && Number.isSafeInteger(value.byteLength)
+      ? Math.max(0, value.byteLength)
+      : 0,
+    ...(typeof value.contentSha256 === 'string' ? { contentSha256: value.contentSha256 } : {}),
+  }
+}
+
+function isLinkedMeta(meta: AssetMetaFile | undefined): boolean {
+  return isRecord(meta?.metadata?.source) && meta.metadata.source.type === 'linked-file'
 }
 
 export const globalMediaItemLoader = new MediaItemLoader()

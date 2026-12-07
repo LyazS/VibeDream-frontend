@@ -11,19 +11,3 @@ export {
   type UnifiedProjectConfig,
   type UnifiedProjectTimeline,
 } from './types'
-export type {
-  BaseLibraryAssetMetaFile,
-  LibraryAssetMetaFile,
-  MediaLibraryAssetMetaFile,
-  MediaMetaFile,
-  TextAssetMetaFile,
-} from './metaTypes'
-export {
-  isMediaLibraryAssetMetaFile,
-  isMediaLibraryAssetMetaFileValue,
-  isTextLibraryAssetMetaFile,
-  isTextLibraryAssetMetaFileValue,
-  parseLibraryAssetMetaFile,
-  MEDIA_META_VERSION,
-  TEXT_META_VERSION,
-} from './metaTypes'

@@ -13,7 +13,7 @@
 
     <div v-else-if="status === 'error'" class="preview-state is-error">
       <component :is="IconComponents.WARNING" size="18px" />
-      <span>{{ asset.runtime.errorMessage || t('media.textFile.loadFailed') }}</span>
+      <span>{{ errorMessage || t('media.textFile.loadFailed') }}</span>
       <n-button size="tiny" secondary @click="retry">{{ t('media.textFile.retry') }}</n-button>
     </div>
 
@@ -31,7 +31,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { NButton } from 'naive-ui'
 import hljs from 'highlight.js/lib/core'
 import glslLanguage from 'highlight.js/lib/languages/glsl'
@@ -39,6 +39,7 @@ import jsonLanguage from 'highlight.js/lib/languages/json'
 import luaLanguage from 'highlight.js/lib/languages/lua'
 import markdownLanguage from 'highlight.js/lib/languages/markdown'
 import { useAppI18n } from '@/core/composables/useI18n'
+import { assetRuntimeStore } from '@/core/asset/runtimeStore'
 import { useUnifiedStore } from '@/core/unifiedStore'
 import { IconComponents } from '@/constants/iconComponents'
 import { TEXT_FILE_DEFINITIONS } from '@/core/text-assets/textFileDefinitions'
@@ -58,16 +59,18 @@ const props = defineProps<Props>()
 const { t } = useAppI18n()
 const unifiedStore = useUnifiedStore()
 
-const status = computed(() => props.asset.runtime.contentStatus)
-const isEmpty = computed(() => status.value === 'ready' && props.asset.runtime.content === '')
+const content = ref('')
+const runtimeState = computed(() => assetRuntimeStore.getState(props.asset.id))
+const status = computed(() => runtimeState.value.contentStatus)
+const errorMessage = computed(() => runtimeState.value.errorMessage)
+const isEmpty = computed(() => status.value === 'ready' && content.value === '')
 
 const highlightedContent = computed(() => {
-  const content = props.asset.runtime.content ?? ''
-  if (props.asset.ext === '.txt') return escapeHtml(content)
+  if (props.asset.ext === '.txt') return escapeHtml(content.value)
 
   const language = TEXT_FILE_DEFINITIONS[props.asset.ext].language
-  if (!hljs.getLanguage(language)) return escapeHtml(content)
-  return hljs.highlight(content, { language, ignoreIllegals: true }).value
+  if (!hljs.getLanguage(language)) return escapeHtml(content.value)
+  return hljs.highlight(content.value, { language, ignoreIllegals: true }).value
 })
 
 function escapeHtml(value: string): string {
@@ -79,12 +82,23 @@ function escapeHtml(value: string): string {
     .replaceAll("'", '&#39;')
 }
 
-function load(force = false): void {
-  void unifiedStore.ensureTextContent(props.asset.id, force)
+let loadToken = 0
+
+/**
+ * 正文只在本组件作用域内存在。每次加载都读盘，`retry` 因此能读到磁盘最新内容。
+ * 保存完成（saving 结束）后重新读取一次，避免预览停留在旧正文。
+ */
+function load(options: { keepContent?: boolean } = {}): void {
+  const token = ++loadToken
+  if (!options.keepContent) content.value = ''
+  void unifiedStore.ensureTextContent(props.asset.id).then((result) => {
+    if (token !== loadToken) return
+    content.value = result.success ? result.content : ''
+  })
 }
 
 function retry(): void {
-  load(true)
+  load()
 }
 
 watch(
@@ -92,6 +106,18 @@ watch(
   () => load(),
   { immediate: true },
 )
+
+watch(
+  () => status.value,
+  (next, previous) => {
+    if (previous === 'saving') load({ keepContent: next === 'ready' })
+  },
+)
+
+onBeforeUnmount(() => {
+  loadToken++
+  content.value = ''
+})
 </script>
 
 <style scoped>

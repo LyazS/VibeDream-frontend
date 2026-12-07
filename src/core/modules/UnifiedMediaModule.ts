@@ -14,7 +14,7 @@ import { MODULE_NAMES } from '@/core/modules/ModuleRegistry'
 import type { UnifiedTimelineModule } from '@/core/modules/UnifiedTimelineModule'
 import { getDataSourceRegistry } from '@/core/datasource/registry'
 import type { PreparedMediaFile } from '@/core/datasource/core/BaseDataSourceProcessor'
-import { globalMetaFileManager } from '@/core/managers/media/globalMetaFileManager'
+import { assetPersistenceService } from '@/core/asset/persistence'
 import { isMediaAsset, type MediaLibraryAssetData } from '@/core/asset/types'
 import type { AssetModule } from './AssetModule'
 
@@ -27,7 +27,7 @@ export function createUnifiedMediaModule(registry: ModuleRegistry) {
 
   // 媒体查询缓存；权威集合始终是 AssetModule.assets。
   const mediaItems = computed<MediaLibraryAssetData[]>(() =>
-    assetModule.getAssetsByKind('media').filter(isMediaAsset),
+    assetModule.getAssetsByFamily('media').filter(isMediaAsset),
   )
   const preparedMediaFiles = new Map<string, PreparedMediaFile>()
 
@@ -155,7 +155,7 @@ export function createUnifiedMediaModule(registry: ModuleRegistry) {
 
     const source = mediaItem.source
     const preparedFile = await processor.prepareMediaFileForDag(mediaItem)
-    globalMetaFileManager.assertAssetActive(mediaItem)
+    assetPersistenceService.assertAssetActive(mediaItem)
     if (source !== mediaItem.source) throw new Error('素材来源已变化')
     preparedMediaFiles.set(mediaItem.id, preparedFile)
   }
@@ -258,7 +258,7 @@ export function createUnifiedMediaModule(registry: ModuleRegistry) {
     }
   }
 
-  assetModule.registerAssetKindHandler('media', {
+  assetModule.registerFamilyHandler('media', {
     cleanupRuntime: async (asset) => {
       if (!isMediaAsset(asset)) return
       await cleanupRelatedTimelineItems(asset.id)

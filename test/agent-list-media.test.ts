@@ -143,7 +143,9 @@ describe('list_media ID contract', () => {
       ext: '.mp4',
       name: '同名',
       mediaType: 'video',
-      assetKind: 'media',
+      family: 'media',
+      format: 'media.mp4',
+      content: { storageKind: 'binary', extension: '.mp4', byteLength: 0 },
     }))
     mocks.getAssetIdsInDirectory.mockReturnValue(['media_b', 'media_a'])
     const first = (await list({ limit: 2 })).output
@@ -169,7 +171,9 @@ describe('list_media ID contract', () => {
         ext: '.mp4',
         name: 'A.mp4',
         mediaType: 'video',
-        assetKind: 'media',
+        family: 'media',
+        format: 'media.mp4',
+        content: { storageKind: 'binary', extension: '.mp4', byteLength: 0 },
         metadata: {
           indexing: {
             indexStatus: 'completed',
@@ -184,7 +188,9 @@ describe('list_media ID contract', () => {
         ext: '.png',
         name: 'B.png',
         mediaType: 'image',
-        assetKind: 'media',
+        family: 'media',
+        format: 'media.png',
+        content: { storageKind: 'binary', extension: '.png', byteLength: 0 },
         metadata: {
           indexing: {
             indexStatus: 'completed',
@@ -198,7 +204,9 @@ describe('list_media ID contract', () => {
         ext: '.mp4',
         name: 'C.mp4',
         mediaType: 'video',
-        assetKind: 'media',
+        family: 'media',
+        format: 'media.mp4',
+        content: { storageKind: 'binary', extension: '.mp4', byteLength: 0 },
         metadata: { indexing: { indexStatus: 'processing', segmentCount: 9 } },
       },
     ]

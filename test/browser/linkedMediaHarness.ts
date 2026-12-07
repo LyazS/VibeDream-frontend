@@ -15,7 +15,7 @@ import { createResourceNode } from '@/core/jobs/ResourceTypes'
 import { setupTimelineItemBunny } from '@/core/bunnyUtils/timelineItemSetup'
 import { useUnifiedStore } from '@/core/unifiedStore'
 import { fileSystemService } from '@/core/managers/filesystem/fileSystemService'
-import { globalMetaFileManager } from '@/core/managers/media/globalMetaFileManager'
+import { assetPersistenceService } from '@/core/asset/persistence'
 import { unifiedProjectManager } from '@/core/managers/project/UnifiedProjectManager'
 import { indexedDBService } from '@/core/storage/IndexedDBService'
 import { hashFile } from '@/core/utils/hashFile'
@@ -235,7 +235,7 @@ export async function exportAndInspect() {
 
 export async function readMedia(id: string, verifyContent = true) {
   const media = useUnifiedStore().getMediaItem(id)!
-  return hashFile(await globalMetaFileManager.loadMediaFile(media, { verifyContent }))
+  return hashFile(await assetPersistenceService.loadMediaFile(media, { verifyContent }))
 }
 
 export async function submitIndex(id: string) {
@@ -310,7 +310,7 @@ export function releaseMetadataWrite() {
 }
 
 export function saveMediaMetaAndReleaseWrite(id: string) {
-  const saving = globalMetaFileManager.saveMetaFile(useUnifiedStore().getMediaItem(id)!)
+  const saving = assetPersistenceService.saveMeta(useUnifiedStore().getMediaItem(id)!)
   releaseMetadataWrite()
   return saving
 }

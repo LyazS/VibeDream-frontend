@@ -1,4 +1,6 @@
-import { detectFileMediaType, validateFile } from '@/core/utils/mediaTypeDetector'
+import { AssetImportError, createAssetFileInput } from '@/core/asset/registry'
+import { assetRegistry } from '@/core/asset/registryInstance'
+import { getMediaFormatCategory } from '@/core/asset/definitions/mediaFormats'
 import type {
   DirectoryImportPlan,
   DiscoveredExternalEntries,
@@ -8,9 +10,9 @@ import type {
 
 const invalidDirectoryName = /[\\/\u0000-\u001f\u007f]/
 
-export function buildDirectoryImportPlan(
+export async function buildDirectoryImportPlan(
   discovered: DiscoveredExternalEntries,
-): DirectoryImportPlan {
+): Promise<DirectoryImportPlan> {
   const directories: PlannedDirectory[] = []
   const files: PlannedMediaFile[] = []
   const skipped = [...discovered.skipped]
@@ -28,22 +30,30 @@ export function buildDirectoryImportPlan(
       continue
     }
 
-    const validation = validateFile(discoveredFile.file)
-    if (!validation.isValid) {
+    try {
+      const resolved = await assetRegistry.resolveAndValidateFile(
+        createAssetFileInput(discoveredFile.file, 'media'),
+      )
+      const mediaType = getMediaFormatCategory(resolved.format.id)
+      if (resolved.family.family !== 'media' || !mediaType) {
+        throw new AssetImportError('unsupported_format', '文件不是媒体格式')
+      }
+      files.push({
+        ...discoveredFile,
+        relativePath: [...normalizedDirectoryPath.path, discoveredFile.file.name],
+        mediaType,
+      })
+    } catch (error) {
       skipped.push({
         sourceId: discoveredFile.sourceId,
         relativePath: discoveredFile.relativePath,
-        reason: detectFileMediaType(discoveredFile.file) === 'unknown' ? 'unsupported' : 'invalid',
-        message: validation.errorMessage,
+        reason: error instanceof AssetImportError && error.code === 'unsupported_format'
+          ? 'unsupported'
+          : 'invalid',
+        message: error instanceof Error ? error.message : '文件校验失败',
       })
       continue
     }
-
-    files.push({
-      ...discoveredFile,
-      relativePath: [...normalizedDirectoryPath.path, discoveredFile.file.name],
-      mediaType: validation.mediaType,
-    })
 
     for (let depth = 1; depth <= normalizedDirectoryPath.path.length; depth += 1) {
       const relativePath = normalizedDirectoryPath.path.slice(0, depth)

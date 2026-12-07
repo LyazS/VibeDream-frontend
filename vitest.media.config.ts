@@ -14,10 +14,12 @@ export default defineConfig({
     include: [
       'test/asset-module.test.ts',
       'test/text-asset.test.ts',
+      'test/media-persistence.test.ts',
       'test/media-analysis.test.ts',
       'test/preview-playback.test.ts',
       'test/source-texture-uploader.test.ts',
       'test/timeline-items-buffer-manager.test.ts',
+      'test/timeline-clip-runtime.test.ts',
       'test/video-thumbnail-runtime.test.ts',
     ],
   },

@@ -1,4 +1,4 @@
-import { globalMetaFileManager } from '@/core/managers/media/globalMetaFileManager'
+import { assetPersistenceService } from '@/core/asset/persistence'
 import type {
   ImageMediaItem,
   MediaIndexStatus,
@@ -534,7 +534,7 @@ export function throwIfAborted(signal: AbortSignal): void {
 }
 
 export async function persistMediaItem(mediaItem: UnifiedMediaItemData): Promise<void> {
-  const success = await globalMetaFileManager.saveMetaFile(mediaItem)
+  const success = await assetPersistenceService.saveMeta(mediaItem)
   if (!success) {
     throw new Error(`保存媒体元数据失败: ${mediaItem.name}`)
   }

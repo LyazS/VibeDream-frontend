@@ -8,24 +8,16 @@ import {
   DataSourceProcessor,
   type PreparedMediaFile,
 } from '@/core/datasource/core/BaseDataSourceProcessor'
-import type { UserSelectedFileSourceData } from '@/core/datasource/providers/user-selected/UserSelectedFileSource'
-import { validateFile } from '@/core/utils/mediaTypeDetector'
 import { RuntimeStateActions } from '@/core/datasource/core/BaseDataSource'
 import { DataSourceHelpers } from '@/core/datasource/core/DataSourceHelpers'
-import { globalMetaFileManager } from '@/core/managers/media/globalMetaFileManager'
+import type { UserSelectedFileSourceData } from '@/core/datasource/providers/user-selected/UserSelectedFileSource'
+import { assetPersistenceService } from '@/core/asset/persistence'
+import { createAssetFileInput } from '@/core/asset/registry'
+import { assetRegistry } from '@/core/asset/registryInstance'
+import { getMediaFormatCategory } from '@/core/asset/definitions/mediaFormats'
 import type { UnifiedMediaItemData, MediaType } from '@/core/mediaitem/types'
 
-// ==================== 用户选择文件 datasource 执行器 ====================
-
-/**
- * 用户选择文件执行器。
- */
 export class UserSelectedFileProcessor extends DataSourceProcessor {
-  // ==================== 用户选择文件执行逻辑 ====================
-
-  /**
-   * 获取执行器类型
-   */
   getProcessorType(): string {
     return 'user-selected'
   }
@@ -33,10 +25,8 @@ export class UserSelectedFileProcessor extends DataSourceProcessor {
   async processTaskDirectly(mediaItem: UnifiedMediaItemData): Promise<void> {
     try {
       console.log(`🚀 [UserSelectedFileProcessor] 开始处理媒体项目: ${mediaItem.name}`)
-
       const preparedFile = await this.prepareMediaFileForDag(mediaItem)
       await this.decodePreparedMediaFileForDag(mediaItem, preparedFile)
-
       console.log(`✅ [UserSelectedFileProcessor] 媒体项目处理完成: ${mediaItem.name}`)
     } catch (error) {
       console.error(`❌ [UserSelectedFileProcessor] 媒体项目处理失败: ${mediaItem.name}`, error)
@@ -46,50 +36,38 @@ export class UserSelectedFileProcessor extends DataSourceProcessor {
     }
   }
 
-  /**
-   * 为 `media-file-available` 阶段准备文件。
-   */
   async prepareMediaFileForDag(mediaItem: UnifiedMediaItemData): Promise<PreparedMediaFile> {
     const source = mediaItem.source as UserSelectedFileSourceData
 
     try {
       source.importContext?.assertActive?.()
       this.transitionMediaStatus(mediaItem, 'asyncprocessing')
-
       RuntimeStateActions.startAcquisition(source)
 
       let file: File
       let mediaType: MediaType | null = null
-
-      // 🌟 使用辅助函数判断场景
       if (DataSourceHelpers.isUserCreate(source)) {
-        // 用户创建：使用选择的文件并验证
-        if (!source.selectedFile) {
-          throw new Error('USER_CREATE 场景下 selectedFile 不能为 null')
-        }
+        if (!source.selectedFile) throw new Error('USER_CREATE 场景下 selectedFile 不能为 null')
 
         file = source.selectedFile
         console.log(`📁 [USER_CREATE] 使用用户选择的文件: ${file.name}`)
-
-        // ✅ 使用完毕后立即清除引用
         source.selectedFile = null
         console.log(`🧹 [USER_CREATE] 已清除 selectedFile 引用`)
 
-        const validationResult = validateFile(file)
-        if (!validationResult.isValid) {
-          throw new Error(validationResult.errorMessage)
-        }
-        mediaType = validationResult.mediaType
+        const resolved = await assetRegistry.resolveAndValidateFile(
+          createAssetFileInput(file, 'media'),
+        )
+        if (resolved.family.family !== 'media') throw new Error('文件不是媒体格式')
+        mediaType = getMediaFormatCategory(resolved.format.id) ?? null
+        if (!mediaType) throw new Error('媒体格式缺少媒体分类')
       } else {
-        // 项目加载：从项目目录加载文件
         console.info('[MediaIdentity] restore-source', {
           id: mediaItem.id,
           ext: mediaItem.ext,
           name: mediaItem.name,
         })
-        file = await globalMetaFileManager.loadMediaFile(mediaItem)
+        file = await assetPersistenceService.loadMediaFile(mediaItem)
         console.log(`📂 [PROJECT_LOAD] 从项目加载文件: ${mediaItem.id}`)
-        // mediaType 保持为 null，外部无需设置
       }
 
       await RuntimeStateActions.completeAcquisition(source)
@@ -108,33 +86,35 @@ export class UserSelectedFileProcessor extends DataSourceProcessor {
     preparedFile: PreparedMediaFile,
   ): Promise<void> {
     const source = mediaItem.source as UserSelectedFileSourceData
-    const context = source.importContext ?? globalMetaFileManager.contextForAsset(mediaItem)
+    const context = source.importContext ?? assetPersistenceService.contextForAsset(mediaItem)
 
     try {
-      context.assertActive?.()
-      globalMetaFileManager.assertAssetActive(mediaItem)
+      context.assertActive()
+      assetPersistenceService.assertAssetActive(mediaItem)
       const { file, mediaType } = preparedFile
-      if (mediaType !== null) {
-        mediaItem.mediaType = mediaType
-      }
+      if (mediaType !== null) mediaItem.mediaType = mediaType
 
       this.transitionMediaStatus(mediaItem, 'decoding')
-
       const bunnyResult = await this.bunnyProcessor.processMedia(mediaItem, file)
-      context.assertActive?.()
-      globalMetaFileManager.assertAssetActive(mediaItem)
+      context.assertActive()
+      assetPersistenceService.assertAssetActive(mediaItem)
 
       mediaItem.runtime.bunny = bunnyResult.bunnyObjects
       mediaItem.duration = Number(bunnyResult.durationN)
       console.log(`🔧 [UserSelectedFileProcessor] 元数据设置完成: ${mediaItem.name}`)
 
       if (DataSourceHelpers.isUserCreate(source)) {
-        const saveResult = await globalMetaFileManager.saveMediaToProject(mediaItem, file, context)
-        context.assertActive?.()
-        if (!saveResult.success) {
-          throw new Error(saveResult.error || '保存失败')
+        if (source.contentPersisted) {
+          const saved = await assetPersistenceService.saveMeta(mediaItem, context)
+          context.assertActive()
+          if (!saved) throw new Error('保存 Meta 文件失败')
+          console.log(`💾 [IMPORT] 媒体元数据保存成功: ${mediaItem.name}`)
+        } else {
+          const saveResult = await assetPersistenceService.saveMediaToProject(mediaItem, file, context)
+          context.assertActive()
+          if (!saveResult.success) throw new Error(saveResult.error || '保存失败')
+          console.log(`💾 [USER_CREATE] 媒体和Meta文件保存成功: ${mediaItem.name}`)
         }
-        console.log(`💾 [USER_CREATE] 媒体和Meta文件保存成功: ${mediaItem.name}`)
       } else {
         console.log(`⏭️ [PROJECT_LOAD] 跳过文件保存: ${mediaItem.name}`)
       }

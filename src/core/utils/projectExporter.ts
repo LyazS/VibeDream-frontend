@@ -37,10 +37,11 @@ import { TimelineItemQueries } from '@/core/timelineitem/queries'
 import { AudioSegmentRenderer } from '@/core/mediabunny/audio-segment-renderer'
 import { RENDERER_FPS, AUDIO_DEFAULT_SAMPLE_RATE } from '@/core/mediabunny/constant'
 import { applyAnimationToConfig } from '@/core/utils/animationInterpolation'
+import { calculateExportTotalFrames } from '@/core/utils/exportDuration'
 import { setupTimelineItemBunny } from '@/core/bunnyUtils/timelineItemSetup'
 import { WebGLExportRenderer } from '@/core/utils/WebGLExportRenderer'
 
-import { globalMetaFileManager } from '@/core/managers/media/globalMetaFileManager'
+import { assetPersistenceService } from '@/core/asset/persistence'
 import {
   decodeVerifiedMedia,
   disposeVerifiedMedia,
@@ -173,7 +174,7 @@ export class ExportManager {
     if (!linkedMedia.length) return
     this.reportProgress(VERIFYING_LINKED_MEDIA_STAGE, 0)
 
-    const { workspaceKey, projectId } = globalMetaFileManager.captureContext()
+    const { workspaceKey, projectId } = assetPersistenceService.captureContext()
     const linkedReader = workspaceKey
       ? createLinkedMediaReader({ workspaceKey, projectId }, fileSystemService)
       : undefined
@@ -186,7 +187,7 @@ export class ExportManager {
           this.linkedSnapshots.set(media.id, media)
           continue
         }
-        const file = await globalMetaFileManager.loadMediaFile(media, {
+        const file = await assetPersistenceService.loadMediaFile(media, {
           verifyContent: true,
           signal,
           linkedReader,
@@ -412,27 +413,12 @@ export class ExportManager {
    * 计算总帧数
    */
   private calculateTotalFrames(): number {
-    let maxEndTimeIn30fps = 0
-    for (const item of this.clonedTimelineItems) {
-      if (item.timeRange.timelineEndTime > maxEndTimeIn30fps) {
-        maxEndTimeIn30fps = item.timeRange.timelineEndTime
-      }
-    }
-
-    // 如果目标帧率就是30fps，直接返回，无需转换
-    if (this.frameRate === RENDERER_FPS) {
-      console.log(`📊 帧数计算: ${maxEndTimeIn30fps}帧@${this.frameRate}fps (无需转换)`)
-      return maxEndTimeIn30fps
-    }
-
-    // 转换：30fps帧数 → 时长 → 目标帧率帧数
-    const durationInSeconds = maxEndTimeIn30fps / RENDERER_FPS
-    const totalFrames = Math.ceil(durationInSeconds * this.frameRate)
-
-    console.log(
-      `📊 帧数转换: ${maxEndTimeIn30fps}帧@30fps → ${durationInSeconds}秒 → ${totalFrames}帧@${this.frameRate}fps`,
+    const totalFrames = calculateExportTotalFrames(
+      this.clonedTimelineItems,
+      this.customEffectItems,
+      this.frameRate,
     )
-
+    console.log(`📊 导出总帧数: ${totalFrames}帧@${this.frameRate}fps`)
     return totalFrames
   }
 

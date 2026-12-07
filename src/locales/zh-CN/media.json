@@ -76,7 +76,7 @@
     "selectedItems": "已选中的素材：",
     "dragFilesHere": "拖拽文件或目录到此处引入",
     "noItemsInCategory": "当前分类暂无素材",
-    "supportedFormats": "支持 MP4, WebM, AVI 等视频格式、JPG, PNG, GIF 等图片格式和 MP3, WAV, M4A 等音频格式",
+    "supportedFormats": "支持 MP4, WebM, AVI 等视频格式、JPG, PNG, GIF 等图片格式、MP3, WAV, M4A 等音频格式和 CUBE LUT",
     "waiting": "等待中",
     "processingItem": "分析中",
     "conversionFailed": "转换失败",
@@ -100,6 +100,13 @@
     "folder": "文件夹",
     "image": "图片",
     "unknown": "未知",
+    "font": "字体",
+    "lut": "LUT",
+    "binaryAsset": "二进制资产",
+    "unsupportedAsset": "未支持格式",
+    "unsupportedAssetHint": "当前版本未加载该资产的格式定义，仅保留文件信息与目录引用。",
+    "invalidAssetHint": "资产 Meta 或格式信息损坏，已保留资产引用。",
+    "recoveryErrorCode": "恢复错误码",
     "view": "查看",
     "largeIcon": "大图标",
     "mediumIcon": "中等图标",
@@ -142,6 +149,18 @@
       "imageSampler": {
         "name": "图片采样",
         "description": "把包内测试图片与主屏混合，演示 config.files 图片资产和 rg.imageTexture。"
+      },
+      "lutGrade": {
+        "name": "LUT 调色",
+        "description": "内置电影青橙 LUT，通过 rg.lut 读取包内 .cube 文件并做三维查表。"
+      },
+      "textLayout": {
+        "name": "文字排版",
+        "description": "演示 rg.font、addTextCell 和逐字 addGlyphRun 动画。"
+      },
+      "vectorBadge": {
+        "name": "矢量徽章",
+        "description": "演示 rg.svg、rg.path 和 addVectorCell 的矢量缩放、旋转与透明度。"
       },
       "blank": {
         "name": "空白模板",
@@ -295,6 +314,13 @@
       "resetZoom": "适应窗口",
       "interactionHint": "拖拽或双指滑动平移 · 捏合或 Ctrl/⌘/Alt + 滚轮缩放 · 双击复位"
     },
+    "lutInfo": {
+      "title": "LUT 信息",
+      "titleLabel": "标题",
+      "dimension": "维度",
+      "size": "尺寸",
+      "domain": "输入域"
+    },
     "textFile": {
       "new": "新建文本文件",
       "nameLabel": "文件名",
@@ -336,7 +362,8 @@
       "typeLua": "Lua",
       "typeGlsl": "GLSL",
       "typeVertexShader": "顶点着色器",
-      "typeFragmentShader": "片元着色器"
+      "typeFragmentShader": "片元着色器",
+      "typeSvg": "SVG"
     },
     "mediaNotFound": "未找到媒体",
     "previewNotReady": "素材 \"{name}\" 尚未就绪，无法预览",

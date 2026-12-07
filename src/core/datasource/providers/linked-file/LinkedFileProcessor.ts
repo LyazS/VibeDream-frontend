@@ -2,7 +2,7 @@ import {
   DataSourceProcessor,
   type PreparedMediaFile,
 } from '@/core/datasource/core/BaseDataSourceProcessor'
-import { globalMetaFileManager } from '@/core/managers/media/globalMetaFileManager'
+import { assetPersistenceService } from '@/core/asset/persistence'
 import { disposeBunnyObjects } from '@/core/bunnyUtils/BunnyProcessor'
 import type { UnifiedMediaItemData } from '@/core/mediaitem/types'
 import { setLinkedMediaIssue } from './LinkedMediaReader'
@@ -20,12 +20,12 @@ export class LinkedFileProcessor extends DataSourceProcessor {
   async prepareMediaFileForDag(media: UnifiedMediaItemData): Promise<PreparedMediaFile> {
     const source = media.source
     if (source.type !== 'linked-file') throw new Error('素材不是链接来源')
-    globalMetaFileManager.assertAssetActive(media)
+    assetPersistenceService.assertAssetActive(media)
     this.transitionMediaStatus(media, 'asyncprocessing')
     try {
-      const file = source.checkedFile ?? (await globalMetaFileManager.loadMediaFile(media))
+      const file = source.checkedFile ?? (await assetPersistenceService.loadMediaFile(media))
       delete source.checkedFile
-      globalMetaFileManager.assertAssetActive(media)
+      assetPersistenceService.assertAssetActive(media)
       source.progress = 100
       return { file, mediaType: null }
     } catch (error) {
@@ -36,13 +36,13 @@ export class LinkedFileProcessor extends DataSourceProcessor {
 
   async decodePreparedMediaFileForDag(media: UnifiedMediaItemData, { file }: PreparedMediaFile) {
     const source = media.source
-    globalMetaFileManager.assertAssetActive(media)
+    assetPersistenceService.assertAssetActive(media)
     this.transitionMediaStatus(media, 'decoding')
     // Decode into a temporary runtime so late work cannot publish after a relink or deletion.
     const draft: UnifiedMediaItemData = { ...media, runtime: {} }
     try {
       const result = await this.bunnyProcessor.processMedia(draft, file)
-      globalMetaFileManager.assertAssetActive(media)
+      assetPersistenceService.assertAssetActive(media)
       if (source !== media.source || media.mediaStatus !== 'decoding')
         throw new Error('素材来源已变化')
       media.runtime.bunny = result.bunnyObjects

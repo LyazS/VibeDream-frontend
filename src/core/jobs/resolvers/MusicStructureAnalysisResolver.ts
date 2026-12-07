@@ -6,7 +6,7 @@ import {
   MUSIC_ANALYSIS_PIPELINE_VERSION,
   type MusicAnalysisProgressEvent,
 } from '@/core/utils/music-analysis'
-import { globalMetaFileManager } from '@/core/managers/media/globalMetaFileManager'
+import { assetPersistenceService } from '@/core/asset/persistence'
 import type { ResolveCheckContext, ResolveContext, ResourceResolver } from '../ResourceResolver'
 import type { ResourcePolicy, ResourceRequest } from '../ResourceTypes'
 import { createMediaReadyRequest } from './MediaReadyResolver'
@@ -107,7 +107,7 @@ export class MusicStructureAnalysisResolver
       ...mediaItem.metadata,
       musicAnalysis,
     }
-    const persisted = await globalMetaFileManager.saveMetaFile(mediaItem)
+    const persisted = await assetPersistenceService.saveMeta(mediaItem)
     if (!persisted) {
       throw new Error(`保存音乐分析结果失败: ${mediaItem.name}`)
     }

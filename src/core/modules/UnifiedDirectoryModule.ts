@@ -21,7 +21,7 @@ import { getLibraryNameKey, normalizeLibraryName } from '@/core/directory/librar
 import { getReservedLibraryNames } from '@/core/directory/libraryLock'
 import { AssetLocationIndex } from '@/core/directory/AssetLocationIndex'
 import { ModuleRegistry, MODULE_NAMES } from './ModuleRegistry'
-import { globalMetaFileManager } from '@/core/managers/media/globalMetaFileManager'
+import { assetPersistenceService } from '@/core/asset/persistence'
 
 type MoveMutationResult = { success: boolean; error?: string; code?: string }
 
@@ -122,7 +122,7 @@ export function createUnifiedDirectoryModule(registry: ModuleRegistry) {
       .filter((asset) => asset.parentDirectoryId === parentId && asset.id !== excludeId)
       .map((asset) => asset.name)
     const reservedNames = parentId
-      ? getReservedLibraryNames(globalMetaFileManager.currentProjectId, parentId)
+      ? getReservedLibraryNames(assetPersistenceService.currentProjectId, parentId)
       : []
     return [...directoryNames, ...assetNames, ...reservedNames]
   }
@@ -446,14 +446,10 @@ export function createUnifiedDirectoryModule(registry: ModuleRegistry) {
   }
 
   function getLibraryLockScope(): { projectId: string; workspaceKey: string | null } {
-    const manager = globalMetaFileManager as unknown as {
-      captureContext?: () => { projectId: string; workspaceKey?: string | null }
-      currentProjectId?: string
-    }
-    const context = manager.captureContext?.()
+    const context = assetPersistenceService.captureContext()
     return {
-      projectId: context?.projectId ?? manager.currentProjectId ?? '',
-      workspaceKey: context?.workspaceKey ?? null,
+      projectId: context.projectId,
+      workspaceKey: context.workspaceKey ?? null,
     }
   }
 
@@ -498,7 +494,7 @@ export function createUnifiedDirectoryModule(registry: ModuleRegistry) {
 
     const originalName = asset.name
     asset.parentDirectoryId = targetDirectoryId
-    const persisted = await globalMetaFileManager.saveMetaFile(asset).catch(() => false)
+    const persisted = await assetPersistenceService.saveMeta(asset).catch(() => false)
     if (getDirectoryAsset(assetId) !== asset || asset.parentDirectoryId !== targetDirectoryId) {
       return {
         success: false,
@@ -510,7 +506,7 @@ export function createUnifiedDirectoryModule(registry: ModuleRegistry) {
     const restore = async (): Promise<boolean> => {
       if (!directories.value.has(sourceDirectoryId)) return false
       asset.parentDirectoryId = sourceDirectoryId
-      const saved = await globalMetaFileManager.saveMetaFile(asset).catch(() => false)
+      const saved = await assetPersistenceService.saveMeta(asset).catch(() => false)
       return (
         saved &&
         getDirectoryAsset(assetId) === asset &&
@@ -1502,6 +1498,15 @@ export function createUnifiedDirectoryModule(registry: ModuleRegistry) {
   function getDirectoryAsset(assetId: string): UnifiedLibraryAssetData | undefined {
     return assetModule.getAsset(assetId)
   }
+
+  assetModule.configurePersistenceLibrary({
+    getAsset: assetModule.getAsset,
+    hasDirectory: (directoryId) => Boolean(directories.value.get(directoryId)),
+    getSiblingItemNames,
+    validateLibraryItemName,
+    addAsset: assetModule.addAsset,
+    removeAssetInLock: assetModule.removeAssetInLock,
+  })
 
   // 目录索引跟随统一资产生命周期同步，所有删除入口共享同一套清理流程。
   assetModule.registerAssetLifecycleListener({

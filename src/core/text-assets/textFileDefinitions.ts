@@ -1,6 +1,14 @@
 import { normalizeLibraryName } from '@/core/directory/libraryName'
 
-export type TextFileExtension = '.json' | '.md' | '.txt' | '.lua' | '.glsl' | '.vert' | '.frag'
+export type TextFileExtension =
+  | '.json'
+  | '.md'
+  | '.txt'
+  | '.lua'
+  | '.glsl'
+  | '.vert'
+  | '.frag'
+  | '.svg'
 
 export type TextLanguage = 'json' | 'markdown' | 'plaintext' | 'lua' | 'glsl'
 
@@ -12,6 +20,7 @@ export const TEXT_FILE_EXTENSIONS: readonly TextFileExtension[] = [
   '.glsl',
   '.vert',
   '.frag',
+  '.svg',
 ]
 
 export const TEXT_FILE_DEFINITIONS = {
@@ -20,42 +29,56 @@ export const TEXT_FILE_DEFINITIONS = {
     language: 'json',
     defaultContent: '{}\n',
     typeLabelKey: 'media.textFile.typeJson',
+    mimeType: 'application/json',
   },
   '.md': {
     label: 'Markdown',
     language: 'markdown',
     defaultContent: '',
     typeLabelKey: 'media.textFile.typeMarkdown',
+    mimeType: 'text/markdown',
   },
   '.txt': {
     label: '文本',
     language: 'plaintext',
     defaultContent: '',
     typeLabelKey: 'media.textFile.typeText',
+    mimeType: 'text/plain',
   },
   '.lua': {
     label: 'Lua',
     language: 'lua',
     defaultContent: '',
     typeLabelKey: 'media.textFile.typeLua',
+    mimeType: 'text/x-lua',
   },
   '.glsl': {
     label: 'GLSL',
     language: 'glsl',
     defaultContent: '',
     typeLabelKey: 'media.textFile.typeGlsl',
+    mimeType: 'text/plain',
   },
   '.vert': {
     label: 'Vertex Shader',
     language: 'glsl',
     defaultContent: '',
     typeLabelKey: 'media.textFile.typeVertexShader',
+    mimeType: 'text/plain',
   },
   '.frag': {
     label: 'Fragment Shader',
     language: 'glsl',
     defaultContent: '',
     typeLabelKey: 'media.textFile.typeFragmentShader',
+    mimeType: 'text/plain',
+  },
+  '.svg': {
+    label: 'SVG',
+    language: 'plaintext',
+    defaultContent: '<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%">\n</svg>\n',
+    typeLabelKey: 'media.textFile.typeSvg',
+    mimeType: 'text/plain',
   },
 } as const satisfies Record<
   TextFileExtension,
@@ -64,6 +87,7 @@ export const TEXT_FILE_DEFINITIONS = {
     language: TextLanguage
     defaultContent: string
     typeLabelKey: string
+    mimeType: string
   }
 >
 

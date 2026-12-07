@@ -9,6 +9,7 @@ import type {
   DepthFormat,
   DepthFunc,
   DrawMeshCommand,
+  DrawTextCommand,
   ExecuteGraphOptions,
   MaterialDefinition,
   MaterialId,
@@ -21,6 +22,9 @@ import type {
   UniformBindings,
   VertexAttributeLayout,
 } from './types'
+import { collectLiveResources } from './graph'
+import { TextRenderer, type TextCellDraw } from './text-renderer'
+import { VectorRenderer } from '../vector/renderer'
 
 interface CachedTarget {
   texture: WebGLTexture
@@ -183,7 +187,7 @@ export class WebGLExecutor {
   private readonly targets = new Map<string, CachedTarget>()
   private readonly programs = new Map<MaterialId, CachedProgram>()
   private readonly buffers = new Map<string, CachedBuffer>()
-  private readonly meshes = new Map<string, WebGLVertexArrayObject>()
+  private readonly meshes = new Map<string, { vao: WebGLVertexArrayObject; meshId: string }>()
   private readonly externalTextures = new Map<
     string,
     { texture: WebGLTexture; fingerprint: string }
@@ -193,10 +197,17 @@ export class WebGLExecutor {
     | null
     | undefined
   private maxAnisotropy: number | undefined
+  private readonly textRenderer: TextRenderer
+  private readonly vectorRenderer: VectorRenderer
   private destroyed = false
+
+  private readonly maxTextureSize: number
 
   constructor(private readonly gl: WebGL2RenderingContext) {
     if (!gl) throw new Error('自定义效果需要可用的 WebGL2 上下文')
+    this.maxTextureSize = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number
+    this.textRenderer = new TextRenderer(gl)
+    this.vectorRenderer = new VectorRenderer(gl)
   }
 
   async execute(graph: RenderGraph, options: ExecuteGraphOptions): Promise<void> {
@@ -204,12 +215,16 @@ export class WebGLExecutor {
     const state = this.captureState()
 
     try {
-      this.ensureTargets(graph, options.width, options.height)
-      await this.ensureExternalTextures(graph)
-      this.ensureBuffers(graph)
+      // 只为本帧真正被引用的资源准备 GPU 对象；上一帧遗留的孤儿对象在这里回收。
+      const live = collectLiveResources(graph)
+      this.ensureTargets(graph, options.width, options.height, live)
+      await this.ensureExternalTextures(graph, live)
+      this.pruneUnusedMeshes(live)
+      this.pruneUnusedPrograms(graph)
+      this.ensureBuffers(graph, live)
 
       for (const pass of graph.passes) {
-        this.executePass(pass, graph, options)
+        await this.executePass(pass, graph, options)
       }
     } finally {
       this.restoreState(state)
@@ -229,7 +244,7 @@ export class WebGLExecutor {
     }
     for (const program of this.programs.values()) gl.deleteProgram(program.program)
     for (const buffer of this.buffers.values()) gl.deleteBuffer(buffer.buffer)
-    for (const vao of this.meshes.values()) gl.deleteVertexArray(vao)
+    for (const mesh of this.meshes.values()) gl.deleteVertexArray(mesh.vao)
     for (const external of this.externalTextures.values()) gl.deleteTexture(external.texture)
 
     this.targets.clear()
@@ -237,9 +252,15 @@ export class WebGLExecutor {
     this.buffers.clear()
     this.meshes.clear()
     this.externalTextures.clear()
+    this.textRenderer.destroy()
+    this.vectorRenderer.destroy()
   }
 
-  private executePass(pass: RenderPass, graph: RenderGraph, options: ExecuteGraphOptions): void {
+  private async executePass(
+    pass: RenderPass,
+    graph: RenderGraph,
+    options: ExecuteGraphOptions,
+  ): Promise<void> {
     const gl = this.gl
     const targetId = pass.writes[0] ?? pass.colors[0]?.resource
     const outputResource = targetId ? graph.resources.get(targetId) : undefined
@@ -263,13 +284,67 @@ export class WebGLExecutor {
     this.configureRaster(pass)
     this.clearAttachments(pass, target)
 
-    for (const command of pass.commands) {
+    const passWidth = target?.width ?? options.width
+    const passHeight = target?.height ?? options.height
+    const time = options.frame / Math.max(1, options.fps ?? 30)
+    for (let index = 0; index < pass.commands.length; ) {
+      if (this.destroyed) return
+      const command = pass.commands[index]
+      if (command.type === 'text') {
+        const key = command
+        const cells: TextCellDraw[] = []
+        while (index < pass.commands.length && pass.commands[index].type === 'text') {
+          const text = pass.commands[index++] as DrawTextCommand
+          if (text.enabled === false) continue
+          const layout = graph.resources.get(text.layout)
+          if (!layout || layout.kind !== 'text-layout') {
+            throw new Error(`缺少 Text 布局: ${text.layout}`)
+          }
+          cells.push({ layout, blend: text.blend })
+        }
+        await this.textRenderer.renderBatch(cells, graph, passWidth, passHeight, key)
+        continue
+      }
+      if (command.type === 'glyph-run') {
+        const run = graph.resources.get(command.run)
+        if (!run || run.kind !== 'glyph-run') {
+          throw new Error(`缺少 GlyphRun: ${command.run}`)
+        }
+        index += 1
+        if (command.enabled !== false) {
+          await this.textRenderer.renderGlyphRun(
+            run,
+            graph,
+            passWidth,
+            passHeight,
+            command.blend ?? 'premultiplied',
+            command,
+          )
+        }
+        continue
+      }
+
+      index += 1
       if (command.type === 'clear') {
         gl.clearColor(...command.color)
         gl.clear(gl.COLOR_BUFFER_BIT)
         continue
       }
       if (command.enabled === false) continue
+      if (command.type === 'vector') {
+        const resource = graph.resources.get(command.document)
+        if (!resource || resource.kind !== 'vector') {
+          throw new Error(`缺少 Vector 文档: ${command.document}`)
+        }
+        command.compiledPlan = await this.vectorRenderer.render(
+          resource.document.scene(command.width ?? passWidth, command.height ?? passHeight, time),
+          passWidth,
+          passHeight,
+          command.transform,
+          command.opacity,
+        )
+        continue
+      }
       this.executeMesh(command, graph, options)
     }
 
@@ -396,11 +471,17 @@ export class WebGLExecutor {
     gl.pixelStorei(gl.PACK_ALIGNMENT, state.packAlignment)
   }
 
-  private ensureTargets(graph: RenderGraph, viewportWidth: number, viewportHeight: number): void {
+  private ensureTargets(
+    graph: RenderGraph,
+    viewportWidth: number,
+    viewportHeight: number,
+    live: ReadonlySet<string>,
+  ): void {
     const gl = this.gl
     const active = new Set<string>()
     for (const resource of graph.resources.values()) {
       if (resource.kind !== 'render-target') continue
+      if (!live.has(resource.id)) continue
       active.add(resource.id)
       const width =
         resource.descriptor.width === 'viewport' ? viewportWidth : resource.descriptor.width
@@ -603,7 +684,10 @@ export class WebGLExecutor {
     return this.anisotropyExtension
   }
 
-  private async ensureExternalTextures(graph: RenderGraph): Promise<void> {
+  private async ensureExternalTextures(
+    graph: RenderGraph,
+    live: ReadonlySet<string>,
+  ): Promise<void> {
     const gl = this.gl
     const active = new Set<string>()
 
@@ -611,11 +695,23 @@ export class WebGLExecutor {
       if (resource.kind !== 'texture' && resource.kind !== 'image-texture') continue
       const descriptor = resource.descriptor
       if (!descriptor.source && descriptor.data === undefined) continue
+      // 来源校验先于活跃集过滤：包内声明的非法来源必须稳定报错，哪怕这一帧没有绘制它。
+      if (resource.kind === 'image-texture' && !/^blob:/i.test(descriptor.source ?? '')) {
+        throw new Error(`效果图片只支持包内图片生成的 Blob URL: ${descriptor.source}`)
+      }
+      if (!live.has(resource.id)) continue
 
       active.add(resource.id)
       const width = typeof descriptor.width === 'number' ? descriptor.width : gl.drawingBufferWidth
       const height =
         typeof descriptor.height === 'number' ? descriptor.height : gl.drawingBufferHeight
+      if (width > this.maxTextureSize || height > this.maxTextureSize) {
+        // LUT 等按尺寸打包的纹理很容易超过 GPU 上限：不拦的话 texImage2D 只报 GL 错误，
+        // 采样到全黑且没有任何可读提示。
+        throw new Error(
+          `效果纹理 ${resource.id} 尺寸 ${width}×${height} 超过 GPU 上限 ${this.maxTextureSize}`,
+        )
+      }
       const fingerprint = JSON.stringify({
         source: descriptor.source,
         data: descriptor.data,
@@ -646,9 +742,6 @@ export class WebGLExecutor {
         this.configureSamplerParameters(descriptor, descriptor.mipmaps === true)
 
         if (resource.kind === 'image-texture') {
-          if (!/^blob:/i.test(descriptor.source ?? '')) {
-            throw new Error(`效果图片只支持包内图片生成的 Blob URL: ${descriptor.source}`)
-          }
           const response = await fetch(descriptor.source!)
           if (!response.ok)
             throw new Error(`加载效果图片失败: ${descriptor.source} (${response.status})`)
@@ -719,10 +812,11 @@ export class WebGLExecutor {
     return this.gl.CLAMP_TO_EDGE
   }
 
-  private ensureBuffers(graph: RenderGraph): void {
+  private ensureBuffers(graph: RenderGraph, live: ReadonlySet<string>): void {
     const gl = this.gl
     for (const resource of graph.resources.values()) {
       if (resource.kind !== 'buffer') continue
+      if (!live.has(resource.id)) continue
       const descriptor = resource.descriptor
       const fingerprint = `${resource.bufferKind}:${descriptor.type}:${descriptor.data.join(',')}`
       const existing = this.buffers.get(resource.id)
@@ -753,6 +847,37 @@ export class WebGLExecutor {
     }
     gl.bindBuffer(gl.ARRAY_BUFFER, null)
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, null)
+
+    // 回收不再被本帧引用的 buffer；VAO 已由 pruneUnusedMeshes 按 mesh 存活回收。
+    for (const [id, cached] of this.buffers) {
+      if (live.has(id)) continue
+      gl.deleteBuffer(cached.buffer)
+      this.buffers.delete(id)
+    }
+  }
+
+  /** 释放不再被本帧任何 mesh 命令引用的 VAO。 */
+  private pruneUnusedMeshes(live: ReadonlySet<string>): void {
+    for (const [key, cached] of this.meshes) {
+      if (live.has(cached.meshId)) continue
+      this.gl.deleteVertexArray(cached.vao)
+      this.meshes.delete(key)
+    }
+  }
+
+  /** 释放不再被本帧任何 draw 命令引用的 Program。 */
+  private pruneUnusedPrograms(graph: RenderGraph): void {
+    const used = new Set<MaterialId>()
+    for (const pass of graph.passes) {
+      for (const command of pass.commands) {
+        if (command.type === 'mesh') used.add(command.program)
+      }
+    }
+    for (const [id, cached] of this.programs) {
+      if (used.has(id)) continue
+      this.gl.deleteProgram(cached.program)
+      this.programs.delete(id)
+    }
   }
 
   private createBufferArray(
@@ -822,7 +947,7 @@ export class WebGLExecutor {
     }
     if (existing) {
       this.gl.deleteProgram(existing.program)
-      for (const vao of this.meshes.values()) this.gl.deleteVertexArray(vao)
+      for (const mesh of this.meshes.values()) this.gl.deleteVertexArray(mesh.vao)
       this.meshes.clear()
     }
     const program = this.createProgram(definition)
@@ -880,7 +1005,7 @@ export class WebGLExecutor {
   ): WebGLVertexArrayObject {
     const key = `${programId}:${mesh.id}`
     const existing = this.meshes.get(key)
-    if (existing) return existing
+    if (existing) return existing.vao
 
     const gl = this.gl
     const vao = gl.createVertexArray()
@@ -925,7 +1050,7 @@ export class WebGLExecutor {
     }
 
     gl.bindVertexArray(null)
-    this.meshes.set(key, vao)
+    this.meshes.set(key, { vao, meshId: mesh.id })
     return vao
   }
 

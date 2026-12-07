@@ -1,24 +1,42 @@
 import luaWasmUrl from 'wasmoon/dist/glue.wasm?url'
 import { LuaFactory, LuaLibraries, type LuaEngine } from 'wasmoon'
+import { parseCubeLutValues } from '@/core/lut-assets/cube'
 import {
   RenderGraphBuilder,
   RenderPassBuilder,
   normalizeVertexAttributeLayout,
 } from '../render-graph/graph'
 import type {
+  AffineMatrix,
   BlendEquation,
   BlendFactor,
   BlendState,
   BufferDataType,
   CustomEffectFrameContext,
   DrawMeshCommand,
+  DrawTextCommand,
+  DrawVectorCommand,
+  FontDefinition,
+  GlyphTransform,
   RenderGraph,
   ResourceId,
+  TextStyle,
   TextureDescriptor,
   UniformBindings,
   UniformType,
   VertexAttributeLayout,
 } from '../render-graph/types'
+import { decodeSvgFont } from '../svg/font'
+import { SvgDocument } from '../svg/document'
+import { parsePath } from '../vector/path'
+import { TextFont } from '../render-graph/text-layout'
+import {
+  assertAllowedAssetSource,
+  isAbsoluteSource,
+  isRuntimeOwnedSource,
+} from '../assetSourcePolicy'
+
+const defaultFontUrl = `${import.meta.env.BASE_URL}fonts/NotoSansSC-Regular.otf`
 
 const OUTPUT_TARGET_ID = '__custom_effect_output__'
 const BLEND_FACTORS: BlendFactor[] = [
@@ -59,6 +77,7 @@ const IMAGE_MIME_TYPES: Record<string, string> = {
   webp: 'image/webp',
   gif: 'image/gif',
   avif: 'image/avif',
+  svg: 'image/svg+xml',
 }
 
 function getImageMimeType(path: string): string {
@@ -123,9 +142,28 @@ export class LuaRenderRuntime {
     ReturnType<LuaRenderRuntime['createPassHandle']>
   >()
   private readonly imageUrls = new Map<string, string>()
+  private readonly declaredFonts = new Map<string, FontDefinition>()
+  private readonly loadedFontData = new Map<string, Uint8Array>()
+  private readonly fontFiles = new Map<string, Promise<Uint8Array>>()
+  private readonly shapedFonts = new Map<Uint8Array, TextFont>()
+  private readonly vectorDocuments = new Map<
+    string,
+    { document: SvgDocument; font?: string; fonts?: Record<string, string> }
+  >()
+  private creatingResources = false
+  private readonly fontLoader: (source: string) => Promise<Uint8Array>
 
-  constructor(options: { wasmUrl?: string } = {}) {
+  constructor(
+    options: { wasmUrl?: string; loadFont?: (source: string) => Promise<Uint8Array> } = {},
+  ) {
     this.factory = new LuaFactory(options.wasmUrl ?? luaWasmUrl)
+    this.fontLoader =
+      options.loadFont ??
+      (async (source) => {
+        const response = await fetch(source)
+        if (!response.ok) throw new Error(`字体加载失败 ${source}: ${response.status}`)
+        return new Uint8Array(await response.arrayBuffer())
+      })
   }
 
   async compile(
@@ -139,6 +177,11 @@ export class LuaRenderRuntime {
     this.resourceCounter = 0
     this.outputPass = undefined
     this.targetPasses.clear()
+    this.vectorDocuments.clear()
+    this.declaredFonts.clear()
+    this.loadedFontData.clear()
+    this.shapedFonts.clear()
+    this.creatingResources = true
     const builder = new RenderGraphBuilder()
     const engine = await this.factory.createEngine({
       openStandardLibs: false,
@@ -224,6 +267,25 @@ export class LuaRenderRuntime {
 
       const state = await setup()
       this.state = state && typeof state === 'object' ? (state as LuaState) : {}
+      // setup() 之后封存结构：render() 只能更新句柄，不能新建资源/材质/Pass。
+      builder.seal()
+      this.creatingResources = false
+      await this.loadDeclaredFonts()
+      for (const { document, font, fonts } of this.vectorDocuments.values()) {
+        if (!font) continue
+        const bytes = this.loadedFontData.get(font)
+        if (!bytes) throw new Error(`SVG 字体不存在: ${font}`)
+        document.setFont(bytes)
+        if (fonts) {
+          const faces: Record<string, Uint8Array> = {}
+          for (const [family, id] of Object.entries(fonts)) {
+            const data = this.loadedFontData.get(id)
+            if (!data) throw new Error(`SVG 字体 face 不存在: ${id}`)
+            faces[family] = data
+          }
+          document.setFontFaces(faces)
+        }
+      }
       const previousEngine = this.engine
       this.engine = engine
       previousEngine?.global.close()
@@ -231,6 +293,7 @@ export class LuaRenderRuntime {
       engine.global.close()
       this.engine = undefined
       this.builder = undefined
+      this.creatingResources = false
       this.clearImageUrls()
       throw this.normalizeError(error)
     }
@@ -256,6 +319,7 @@ export class LuaRenderRuntime {
 
     try {
       await render(context, this.state)
+      // 结构已在 setup() 之前封存，每帧只编译当前句柄状态；不需要任何过期/回收窗口。
       return this.builder.compile(OUTPUT_TARGET_ID)
     } catch (error) {
       throw this.normalizeError(error)
@@ -270,6 +334,12 @@ export class LuaRenderRuntime {
     this.declaredFiles = undefined
     this.outputPass = undefined
     this.targetPasses.clear()
+    this.vectorDocuments.clear()
+    this.declaredFonts.clear()
+    this.loadedFontData.clear()
+    this.shapedFonts.clear()
+    this.fontFiles.clear()
+    this.creatingResources = false
     this.clearImageUrls()
   }
 
@@ -279,7 +349,7 @@ export class LuaRenderRuntime {
       return `__effect_${prefix}_${this.resourceCounter}`
     }
 
-    const createPassHandle = (pass: RenderPassBuilder) => this.createPassHandle(pass)
+    const createPassHandle = (pass: RenderPassBuilder) => this.createPassHandle(pass, builder)
 
     return {
       externalTexture: (name: string): HandledResource => {
@@ -343,6 +413,51 @@ export class LuaRenderRuntime {
         return { id: name }
       },
 
+      lut: (name: string, descriptor: { source?: string } = {}) => {
+        if (!name) throw new Error('lut 需要名称')
+        if (typeof descriptor.source !== 'string') {
+          throw new Error(`lut ${name} 需要 source`)
+        }
+        this.assertDeclared(descriptor.source, 'LUT 文件')
+        const content = this.files[descriptor.source]
+        if (!(content instanceof Uint8Array)) {
+          throw new Error(`LUT 文件必须是二进制: ${descriptor.source}`)
+        }
+
+        const { metadata, values } = parseCubeLutValues(content)
+        if (metadata.lutType !== '3d') {
+          throw new Error(`rg.lut 首版只支持 3D LUT: ${descriptor.source}`)
+        }
+        const size = metadata.size
+        const width = size * size
+        const data = new Uint8Array(width * size * 4)
+        let valueIndex = 0
+        const toByte = (value: number) => Math.round(Math.min(1, Math.max(0, value)) * 255)
+        for (let blue = 0; blue < size; blue += 1) {
+          for (let green = 0; green < size; green += 1) {
+            for (let red = 0; red < size; red += 1) {
+              const offset = (green * width + blue * size + red) * 4
+              data[offset] = toByte(values[valueIndex++]!)
+              data[offset + 1] = toByte(values[valueIndex++]!)
+              data[offset + 2] = toByte(values[valueIndex++]!)
+              data[offset + 3] = 255
+            }
+          }
+        }
+
+        builder.texture(name, {
+          width,
+          height: size,
+          format: 'rgba8',
+          data,
+          minFilter: 'linear',
+          magFilter: 'linear',
+          wrapS: 'clamp-to-edge',
+          wrapT: 'clamp-to-edge',
+        })
+        return { ...this.createTextureHandle(name), size }
+      },
+
       vertexBuffer: (descriptor: {
         data?: unknown
         capacity?: number
@@ -403,10 +518,71 @@ export class LuaRenderRuntime {
         })
         return name
       },
+
+      font: (
+        name: string,
+        descriptor: {
+          family?: string
+          source?: string
+          features?: unknown
+          atlas?: { pageSize?: number; padding?: number }
+        } = {},
+      ): string => {
+        if (!name) throw new Error('font 需要名称')
+        if (this.declaredFonts.has(name)) throw new Error(`字体已存在: ${name}`)
+        const definition: FontDefinition = {
+          family: descriptor.family?.trim() || 'Noto Sans SC',
+          ...(descriptor.source?.trim() ? { source: descriptor.source.trim() } : {}),
+          ...(descriptor.features !== undefined
+            ? { features: this.normalizeStringArray(descriptor.features, `font ${name} features`) }
+            : {}),
+          ...(descriptor.atlas ? { atlas: descriptor.atlas } : {}),
+        }
+        this.declaredFonts.set(name, definition)
+        builder.font(name, definition)
+        return name
+      },
+
+      svg: (
+        name: string,
+        options: {
+          source?: string
+          data?: string
+          strict?: boolean
+          font?: string
+          fonts?: Record<string, string>
+        } = {},
+      ) => this.createVectorHandle(name, options, builder),
+
+      path: (options: {
+        d: string
+        fill?: string
+        stroke?: string
+        strokeWidth?: number
+        fillRule?: string
+      }) => {
+        if (typeof options.d !== 'string' || !options.d.trim()) {
+          throw new Error('path 需要非空 d')
+        }
+        parsePath(options.d)
+        const escape = (value: string): string =>
+          value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')
+        const source = `<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%"><path id="path" d="${escape(options.d)}" fill="${escape(
+          options.fill ?? 'black',
+        )}" stroke="${escape(options.stroke ?? 'none')}" stroke-width="${
+          options.strokeWidth ?? 1
+        }" fill-rule="${escape(options.fillRule ?? 'nonzero')}"/></svg>`
+        return this.createVectorHandle(nextId('path'), { data: source }, builder)
+      },
+
+      glyphRun: (
+        name: string,
+        options: { font: unknown; text?: string; size?: number; atlas?: 'msdf' },
+      ) => this.createGlyphRunHandle(name, options, builder),
     }
   }
 
-  private createPassHandle(pass: RenderPassBuilder) {
+  private createPassHandle(pass: RenderPassBuilder, builder: RenderGraphBuilder) {
     return {
       id: pass.pass.id,
       setDepth: (state: { enabled?: boolean; func?: string; write?: boolean; clear?: number }) => {
@@ -433,6 +609,7 @@ export class LuaRenderRuntime {
           instanceCount?: number
         },
       ) => {
+        this.assertCanDeclareDrawable(`draw cell ${name}`)
         const command: Omit<DrawMeshCommand, 'type'> = {
           mesh: this.handleId(options.mesh, `draw cell ${name} mesh`),
           program: options.program,
@@ -445,20 +622,403 @@ export class LuaRenderRuntime {
         const stored = pass.drawMesh(command)
         return this.createDrawCellHandle(pass, stored, name)
       },
-      clear: (color: [number, number, number, number]) => pass.clear(color),
-      clearColor: (attachment: string, color: [number, number, number, number]) =>
-        pass.clearColor(attachment, color),
-      clearDepth: (value: number) => pass.clearDepth(value),
-      addTextCell: () => {
-        throw new Error('首版自定义效果暂不支持文本绘制')
+      clear: (color: [number, number, number, number]) => {
+        this.assertCanDeclareDrawable('clear')
+        pass.clear(color)
       },
-      addVectorCell: () => {
-        throw new Error('首版自定义效果暂不支持矢量绘制')
+      clearColor: (attachment: string, color: [number, number, number, number]) => {
+        this.assertCanDeclareDrawable(`clearColor ${attachment}`)
+        pass.clearColor(attachment, color)
       },
-      addGlyphRun: () => {
-        throw new Error('首版自定义效果暂不支持字形绘制')
+      clearDepth: (value: number) => {
+        this.assertCanDeclareDrawable('clearDepth')
+        pass.clearDepth(value)
+      },
+      addTextCell: (
+        name: string,
+        options: {
+          font: string
+          text?: string
+          size?: number
+          position?: unknown
+          color?: unknown
+          lineHeight?: number
+          letterSpacing?: number
+          maxWidth?: number
+          align?: TextStyle['align']
+          anchor?: TextStyle['anchor']
+          blend?: DrawTextCommand['blend']
+        },
+      ) => {
+        this.assertCanDeclareDrawable(`text cell ${name}`)
+        const layoutId = builder.nextResourceId(`text_${name}`)
+        const color = this.normalizeColor(options.color ?? [1, 1, 1, 1], `text ${name} color`)
+        const position = this.normalizePosition(options.position ?? [0, 0], `text ${name} position`)
+        const style: TextStyle = {
+          size: options.size ?? 24,
+          color,
+          ...(options.lineHeight !== undefined ? { lineHeight: options.lineHeight } : {}),
+          ...(options.letterSpacing !== undefined ? { letterSpacing: options.letterSpacing } : {}),
+          ...(options.maxWidth !== undefined ? { maxWidth: options.maxWidth } : {}),
+          ...(options.align !== undefined ? { align: options.align } : {}),
+          ...(options.anchor !== undefined ? { anchor: options.anchor } : {}),
+        }
+        builder.textLayout(layoutId, {
+          font: options.font,
+          text: options.text ?? '',
+          style,
+          position,
+        })
+        const command = pass.drawText({
+          layout: layoutId,
+          blend: options.blend ?? 'premultiplied',
+          enabled: true,
+        })
+        return this.createTextCellHandle(builder, layoutId, command, name)
+      },
+      addVectorCell: (
+        name: string,
+        options: {
+          svg?: unknown
+          path?: unknown
+          transform?: unknown
+          width?: number
+          height?: number
+          opacity?: number
+        },
+      ) => {
+        this.assertCanDeclareDrawable(`vector cell ${name}`)
+        const document = this.handleId(options.svg ?? options.path, `vector cell ${name}`)
+        const transform = this.normalizeMatrix(options.transform, `vector cell ${name} transform`)
+        const command = pass.drawVector({
+          document,
+          transform,
+          width: options.width,
+          height: options.height,
+          opacity: options.opacity ?? 1,
+          enabled: true,
+        })
+        return this.createVectorCellHandle(command, name)
+      },
+      addGlyphRun: (
+        name: string,
+        options: { font: unknown; text?: string; size?: number; atlas?: 'msdf' },
+      ) => {
+        this.assertCanDeclareDrawable(`glyph run ${name}`)
+        const glyph = this.createGlyphRunHandle(name, options, builder)
+        const command = pass.drawGlyphRun({
+          run: glyph.id,
+          blend: 'premultiplied',
+          enabled: true,
+        })
+        return {
+          ...glyph,
+          setEnabled: (enabled: boolean) => {
+            command.enabled = enabled
+          },
+          setBlend: (blend: DrawTextCommand['blend']) => {
+            command.blend = blend
+          },
+        }
       },
     }
+  }
+
+  private createVectorHandle(
+    name: string,
+    options: {
+      source?: string
+      data?: string
+      strict?: boolean
+      font?: string
+      fonts?: Record<string, string>
+    },
+    builder: RenderGraphBuilder,
+  ) {
+    if (!this.creatingResources) throw new Error('SVG 资源必须在 setup() 之前创建')
+    const hasSource = typeof options.source === 'string' && options.source.length > 0
+    const hasData = typeof options.data === 'string' && options.data.length > 0
+    if (hasSource === hasData) throw new Error('svg 需要 source 和 data 二选一')
+
+    const sourcePath = hasSource ? options.source! : undefined
+    let source: string
+    if (sourcePath) {
+      this.assertDeclared(sourcePath, 'SVG 文件')
+      const content = this.files[sourcePath]
+      if (typeof content !== 'string') throw new Error(`SVG 文件必须是文本: ${sourcePath}`)
+      source = content
+    } else {
+      source = options.data!
+    }
+
+    const document = new SvgDocument(source, { strict: options.strict })
+    for (const image of Array.from(document.xml.querySelectorAll('image, feImage'))) {
+      const href = image.getAttribute('href') ?? image.getAttribute('xlink:href')
+      if (!href) continue
+      if (href.startsWith('#')) {
+        throw new Error(`SVG 图片不支持片段引用: ${href}`)
+      }
+      if (isAbsoluteSource(href)) {
+        // 绝对地址只接受运行时自己生成的 blob:/data:；外部 URL 会被 VectorRenderer fetch。
+        if (!isRuntimeOwnedSource(href)) {
+          throw new Error(`SVG 图片只支持包内文件或运行时生成的 blob:/data: 地址: ${href}`)
+        }
+        continue
+      }
+      // 相对地址必须命中已声明的包内文件：交给 VectorRenderer 按页面 URL 解析
+      // 会变成同源请求（`href="../../api/..."` 也能构造出来）。
+      const path = this.resolveRelativePackagePath(sourcePath, href)
+      const bytes = this.files[path]
+      if (!(bytes instanceof Uint8Array)) {
+        throw new Error(`SVG 图片必须声明在效果包文件清单中: ${path}`)
+      }
+      image.setAttribute('href', this.packageBytesDataUrl(path, bytes))
+    }
+
+    const fontFaces: Record<string, string> = { ...(options.fonts ?? {}) }
+    for (const [index, face] of document.fontSources.entries()) {
+      if (!face.source) continue
+      const id = `__svg_font:${name}:${index}`
+      const key = `${face.family}:${face.weight}:${face.style}`
+      const faceSource = isAbsoluteSource(face.source)
+        ? assertAllowedAssetSource(face.source, 'SVG @font-face', 'font')
+        : this.resolveRelativePackagePath(sourcePath, face.source)
+      const definition: FontDefinition = { family: face.family, source: faceSource }
+      this.declaredFonts.set(id, definition)
+      builder.font(id, definition)
+      fontFaces[key] ??= id
+    }
+
+    let font = options.font
+    if (document.xml.querySelector('text')) {
+      font ??= Object.values(fontFaces)[0] ?? '__svg_default_font'
+      if (!this.declaredFonts.has(font) && font === '__svg_default_font') {
+        const definition: FontDefinition = { family: 'Noto Sans SC' }
+        this.declaredFonts.set(font, definition)
+        builder.font(font, definition)
+      }
+    }
+
+    builder.vector(name, document)
+    this.vectorDocuments.set(name, { document, font, fonts: fontFaces })
+    return {
+      id: name,
+      setAttribute: (elementId: string, attribute: string, value: string | number) => {
+        document.setAttribute(elementId, attribute, String(value))
+      },
+      setText: (elementId: string, value: string) => document.setText(elementId, value),
+      setData: (d: string) => document.setAttribute('path', 'd', d),
+      hitTest: (x: number, y: number, width: number, height: number) =>
+        document.hitTest(x, y, width, height),
+      getDiagnostics: () => [...document.diagnostics],
+    }
+  }
+
+  private createGlyphRunHandle(
+    name: string,
+    options: { font: unknown; text?: string; size?: number; atlas?: 'msdf' },
+    builder: RenderGraphBuilder,
+  ) {
+    if (!name) throw new Error('glyphRun 需要名称')
+    const font = this.handleId(options.font, `glyph run ${name} font`)
+    if (options.atlas !== undefined && options.atlas !== 'msdf') {
+      throw new Error('glyphRun 只支持 msdf atlas')
+    }
+    const id = builder.nextResourceId(`glyph_${name}`)
+    builder.glyphRun(id, {
+      font,
+      text: options.text ?? '',
+      size: options.size ?? 24,
+      atlas: 'msdf',
+      transforms: [],
+    })
+    return {
+      id,
+      setText: (text: string) => builder.updateGlyphRun(id, { text }),
+      setSize: (size: number) => builder.updateGlyphRun(id, { size }),
+      setGlyph: (index: number, transform: unknown) =>
+        this.updateGlyphTransform(builder, id, index, transform),
+      setGlyphTransforms: (transforms: unknown) => this.setGlyphTransforms(builder, id, transforms),
+      getGlyphCount: () => this.getGlyphCount(builder, id),
+    }
+  }
+
+  private createTextCellHandle(
+    builder: RenderGraphBuilder,
+    layoutId: string,
+    command: DrawTextCommand,
+    name: string,
+  ) {
+    return {
+      setText: (text: string) => builder.updateTextLayout(layoutId, { text }),
+      setPosition: (position: unknown) => {
+        builder.updateTextLayout(layoutId, {
+          position: this.normalizePosition(position, `text ${name} position`),
+        })
+      },
+      setColor: (color: unknown) => {
+        builder.updateTextLayout(layoutId, {
+          style: { color: this.normalizeColor(color, `text ${name} color`) },
+        })
+      },
+      setStyle: (style: Partial<TextStyle>) => {
+        const normalized: Partial<TextStyle> = { ...style }
+        if (style.color !== undefined) {
+          normalized.color = this.normalizeColor(style.color, `text ${name} color`)
+        }
+        builder.updateTextLayout(layoutId, { style: normalized })
+      },
+      setEnabled: (enabled: boolean) => {
+        command.enabled = enabled
+      },
+    }
+  }
+
+  private createVectorCellHandle(command: DrawVectorCommand, name: string) {
+    return {
+      setTransform: (value: unknown) => {
+        command.transform = this.normalizeMatrix(value, `vector cell ${name} transform`)
+      },
+      setOpacity: (value: number) => {
+        if (!Number.isFinite(value) || value < 0 || value > 1) {
+          throw new Error('Vector opacity 必须在 0 到 1 之间')
+        }
+        command.opacity = value
+      },
+      setEnabled: (enabled: boolean) => {
+        command.enabled = enabled
+      },
+      setViewport: (width: number, height: number) => {
+        if (!(width > 0 && height > 0 && Number.isFinite(width) && Number.isFinite(height))) {
+          throw new Error('Vector viewport 必须是正数')
+        }
+        command.width = width
+        command.height = height
+      },
+    }
+  }
+
+  private updateGlyphTransform(
+    builder: RenderGraphBuilder,
+    id: string,
+    index: number,
+    value: unknown,
+  ): void {
+    if (!Number.isInteger(index) || index < 1) throw new Error('Glyph index 必须从 1 开始')
+    const resource = builder.getGlyphRun(id)
+    if (!resource) throw new Error(`未知 GlyphRun: ${id}`)
+    if (index > resource.transforms.length && index > this.getGlyphCount(builder, id)) {
+      throw new Error(`Glyph index 超出字形数量: ${index}`)
+    }
+    const transforms = [...resource.transforms]
+    while (transforms.length < index) transforms.push({})
+    transforms[index - 1] = this.normalizeGlyphTransform(value, `glyph ${index}`)
+    builder.updateGlyphRun(id, { transforms })
+  }
+
+  private setGlyphTransforms(builder: RenderGraphBuilder, id: string, value: unknown): void {
+    const transforms = this.normalizeTable(value, `glyph run ${id} transforms`)
+    const count = this.getGlyphCount(builder, id)
+    if (transforms.length !== count) {
+      throw new Error(`Glyph transform 数组必须包含 ${count} 项`)
+    }
+    builder.updateGlyphRun(id, {
+      transforms: transforms.map((item, index) =>
+        this.normalizeGlyphTransform(item, `glyph ${index + 1}`),
+      ),
+    })
+  }
+
+  private getGlyphCount(builder: RenderGraphBuilder, id: string): number {
+    const run = builder.getGlyphRun(id)
+    if (!run) return 0
+    const font = builder.getResource(run.font)
+    if (!font || font.kind !== 'font' || !font.data) return Array.from(run.text).length
+    let shaped = this.shapedFonts.get(font.data)
+    if (!shaped) {
+      shaped = new TextFont(font.data)
+      this.shapedFonts.set(font.data, shaped)
+    }
+    return shaped.layout(run.text, { size: 1, color: [1, 1, 1, 1] }, font.features).glyphs.length
+  }
+
+  private normalizeGlyphTransform(value: unknown, label: string): GlyphTransform {
+    if (!isRecord(value)) throw new Error(`${label} 必须是表`)
+    const vector = (key: string, length: number): number[] | undefined => {
+      const raw = value[key]
+      if (raw === undefined) return undefined
+      return normalizeNumericArray(raw, `${label}.${key}`).slice(0, length)
+    }
+    const position = vector('position', 2)
+    const scale = vector('scale', 2)
+    const color = vector('color', 4)
+    if (position && position.length !== 2) throw new Error(`${label}.position 需要两个数字`)
+    if (scale && scale.length !== 2) throw new Error(`${label}.scale 需要两个数字`)
+    if (
+      color &&
+      (color.length !== 4 || color.some((item) => !Number.isFinite(item) || item < 0 || item > 1))
+    ) {
+      throw new Error(`${label}.color 需要四个 0 到 1 的数字`)
+    }
+    const rotation = value.rotation === undefined ? undefined : Number(value.rotation)
+    const opacity = value.opacity === undefined ? undefined : Number(value.opacity)
+    const reveal = value.reveal === undefined ? undefined : Number(value.reveal)
+    if (rotation !== undefined && !Number.isFinite(rotation)) {
+      throw new Error(`${label}.rotation 必须是有限数字`)
+    }
+    if (opacity !== undefined && (!Number.isFinite(opacity) || opacity < 0 || opacity > 1)) {
+      throw new Error(`${label}.opacity 必须在 0 到 1 之间`)
+    }
+    if (reveal !== undefined && (!Number.isFinite(reveal) || reveal < 0 || reveal > 1)) {
+      throw new Error(`${label}.reveal 必须在 0 到 1 之间`)
+    }
+    return {
+      ...(position ? { position: position as [number, number] } : {}),
+      ...(scale ? { scale: scale as [number, number] } : {}),
+      ...(color ? { color: color as [number, number, number, number] } : {}),
+      ...(rotation === undefined ? {} : { rotation }),
+      ...(opacity === undefined ? {} : { opacity }),
+      ...(reveal === undefined ? {} : { reveal }),
+    }
+  }
+
+  private normalizeTable(value: unknown, label: string): unknown[] {
+    if (Array.isArray(value)) return value
+    if (isRecord(value)) {
+      return Object.entries(value)
+        .filter(([key]) => /^\d+$/.test(key))
+        .sort(([left], [right]) => Number(left) - Number(right))
+        .map(([, item]) => item)
+    }
+    throw new Error(`${label} 必须是数组`)
+  }
+
+  private normalizeColor(value: unknown, label: string): [number, number, number, number] {
+    const color = normalizeNumericArray(value, label)
+    if (
+      color.length !== 4 ||
+      color.some((item) => !Number.isFinite(item) || item < 0 || item > 1)
+    ) {
+      throw new Error(`${label} 需要四个 0 到 1 的数字`)
+    }
+    return color as [number, number, number, number]
+  }
+
+  private normalizePosition(value: unknown, label: string): [number, number] {
+    const position = normalizeNumericArray(value, label)
+    if (position.length !== 2 || position.some((item) => !Number.isFinite(item))) {
+      throw new Error(`${label} 需要两个有限数字`)
+    }
+    return position as [number, number]
+  }
+
+  private normalizeMatrix(value: unknown, label: string): AffineMatrix {
+    if (value === undefined) return [1, 0, 0, 1, 0, 0]
+    const matrix = normalizeNumericArray(value, label)
+    if (matrix.length !== 6 || matrix.some((item) => !Number.isFinite(item))) {
+      throw new Error(`${label} 需要六个有限数字`)
+    }
+    return matrix as AffineMatrix
   }
 
   private createDrawCellHandle(pass: RenderPassBuilder, command: DrawMeshCommand, name: string) {
@@ -705,6 +1265,16 @@ export class LuaRenderRuntime {
     }
   }
 
+  /**
+   * 绘制单元与清屏命令同样是结构：只能在模块加载或 `setup()` 期间声明。
+   * `render()` 里每帧追加命令会让同一个缓存 Pass 重复绘制，且没有回收入口。
+   */
+  private assertCanDeclareDrawable(label: string): void {
+    if (!this.creatingResources) {
+      throw new Error(`${label} 必须在 setup() 之前声明；render() 里只能更新已有句柄`)
+    }
+  }
+
   private resolveTextureSource(source: string): string {
     if (/^data:/i.test(source)) {
       throw new Error(`效果图片只支持包内图片生成的 Blob URL: ${source}`)
@@ -730,6 +1300,64 @@ export class LuaRenderRuntime {
   private clearImageUrls(): void {
     for (const url of this.imageUrls.values()) URL.revokeObjectURL(url)
     this.imageUrls.clear()
+  }
+
+  private resolveRelativePackagePath(basePath: string | undefined, href: string): string {
+    const baseDirectory = basePath?.includes('/')
+      ? basePath.slice(0, basePath.lastIndexOf('/'))
+      : ''
+    const parts = `${baseDirectory}/${href}`.split('/')
+    const normalized: string[] = []
+    for (const part of parts) {
+      if (part === '..') normalized.pop()
+      else if (part && part !== '.') normalized.push(part)
+    }
+    return normalized.join('/')
+  }
+
+  private packageBytesDataUrl(path: string, bytes: Uint8Array): string {
+    let binary = ''
+    for (let index = 0; index < bytes.length; index += 32768) {
+      binary += String.fromCharCode(...bytes.subarray(index, index + 32768))
+    }
+    return `data:${getImageMimeType(path)};base64,${btoa(binary)}`
+  }
+
+  private normalizeStringArray(value: unknown, label: string): string[] {
+    if (Array.isArray(value)) return value.map(String)
+    if (isRecord(value)) {
+      const entries = Object.entries(value)
+        .filter(([key]) => /^\d+$/.test(key))
+        .sort(([left], [right]) => Number(left) - Number(right))
+      if (entries.length > 0) return entries.map(([, item]) => String(item))
+    }
+    throw new Error(`${label} 必须是字符串数组`)
+  }
+
+  private async loadDeclaredFonts(): Promise<void> {
+    await Promise.all(
+      [...this.declaredFonts].map(async ([id, font]) => {
+        const source = font.source ?? defaultFontUrl
+        let bytes = this.files[source]
+        if (bytes !== undefined && !(bytes instanceof Uint8Array)) {
+          throw new Error(`字体 ${id} 必须是二进制 TTF/OTF: ${source}`)
+        }
+        if (bytes === undefined) {
+          // 字体来源同样受策略约束：包内文件、blob:/data: 和同源地址，避免效果包任意探测外部主机。
+          const allowed = assertAllowedAssetSource(source, `字体 ${id}`, 'font')
+          let pending = this.fontFiles.get(allowed)
+          if (!pending) {
+            pending = this.fontLoader(allowed)
+            this.fontFiles.set(allowed, pending)
+            pending.catch(() => this.fontFiles.delete(allowed))
+          }
+          bytes = await pending
+        }
+        if (id.startsWith('__svg_font:')) bytes = await decodeSvgFont(bytes)
+        this.builder?.updateFontData(id, bytes)
+        this.loadedFontData.set(id, bytes)
+      }),
+    )
   }
 
   private normalizeError(error: unknown): Error {

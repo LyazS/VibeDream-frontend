@@ -1,4 +1,9 @@
-import { isMediaAsset, isTextAsset, type UnifiedLibraryAssetData } from '@/core/asset/types'
+import {
+  isTextAsset,
+  type AssetPackageFileContent,
+  type UnifiedLibraryAssetData,
+} from '@/core/asset/types'
+import { assetRegistry } from '@/core/asset/registryInstance'
 import type { DisplayItem, VirtualDirectory } from '@/core/directory/types'
 import { parseCustomEffectConfig } from './config'
 import { validatePackageHostIo } from './packageValidation'
@@ -11,15 +16,14 @@ import {
 /**
  * 效果包组装需要的最小虚拟目录/资产访问接口。
  *
- * 生产环境由 UnifiedDirectoryModule、AssetModule 和 TextAssetModule 提供；
+ * 生产环境由 UnifiedDirectoryModule、AssetModule 和统一资产 Registry 提供；
  * 测试可以直接注入内存实现，不依赖文件系统。
  */
 export interface CustomEffectDirectorySource {
   getDirectory(directoryId: string): VirtualDirectory | undefined
   getDirectoryContent(directoryId: string): DisplayItem[]
   getAsset(assetId: string): UnifiedLibraryAssetData | undefined
-  readTextAsset(assetId: string): Promise<string>
-  readImageAsset(assetId: string): Promise<Uint8Array>
+  readPackageFile(assetId: string): Promise<AssetPackageFileContent>
 }
 
 function assertPathSegment(name: string, label: string): void {
@@ -113,6 +117,21 @@ function assertCustomEffectRoot(
   }
 }
 
+async function readTextPackageFile(
+  asset: UnifiedLibraryAssetData,
+  source: CustomEffectDirectorySource,
+  relativePath: string,
+): Promise<string> {
+  if (!assetRegistry.supports(asset, 'package.file')) {
+    throw new Error(`效果包清单文件类型不支持: ${relativePath}`)
+  }
+  const content = await source.readPackageFile(asset.id)
+  if (content.kind !== 'text') {
+    throw new Error(`效果包清单文件必须是文本: ${relativePath}`)
+  }
+  return content.value
+}
+
 async function readPackageConfig(
   assets: Map<string, UnifiedLibraryAssetData>,
   source: CustomEffectDirectorySource,
@@ -125,7 +144,7 @@ async function readPackageConfig(
     throw new Error('效果包 config.json 必须是文本资产')
   }
 
-  const configSource = await source.readTextAsset(configAsset.id)
+  const configSource = await readTextPackageFile(configAsset, source, 'config.json')
   return { configSource, config: parseCustomEffectConfig(configSource) }
 }
 
@@ -139,6 +158,7 @@ export async function readCustomEffectConfig(
   const { config } = await readPackageConfig(assets, source)
   return config
 }
+
 /**
  * 以 custom-effect 根目录为起点组装效果包。
  *
@@ -161,15 +181,12 @@ export async function assembleEffectPackage(
     if (!asset) {
       throw new Error(`效果包清单文件不存在: ${relativePath}`)
     }
-    if (isTextAsset(asset)) {
-      files[relativePath] = await source.readTextAsset(asset.id)
-      continue
+    if (!assetRegistry.supports(asset, 'package.file')) {
+      throw new Error(`效果包清单文件类型不支持: ${relativePath}`)
     }
-    if (isMediaAsset(asset)) {
-      files[relativePath] = await source.readImageAsset(asset.id)
-      continue
-    }
-    throw new Error(`效果包清单文件类型不支持: ${relativePath}`)
+
+    const content = await source.readPackageFile(asset.id)
+    files[relativePath] = content.kind === 'text' ? content.value : content.value
   }
 
   if (files[config.entry] === undefined) {

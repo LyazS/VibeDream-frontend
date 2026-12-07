@@ -19,7 +19,7 @@ import {
 import { createMediaFileAvailableResolver } from '@/core/jobs/resolvers/MediaFileAvailableResolver'
 import { createMediaDecodedResolver } from '@/core/jobs/resolvers/MediaDecodedResolver'
 import { createMediaSourceProcessedResolver } from '@/core/jobs/resolvers/MediaSourceProcessedResolver'
-import { globalMetaFileManager } from '@/core/managers/media/globalMetaFileManager'
+import { assetPersistenceService } from '@/core/asset/persistence'
 import { MediaItemLoader } from '@/core/managers/media/MediaItemLoader'
 import { fileSystemService } from '@/core/managers/filesystem/fileSystemService'
 import { BunnyProcessor, type BunnyProcessingResult } from '@/core/bunnyUtils/BunnyProcessor'
@@ -183,7 +183,7 @@ beforeEach(async () => {
   vi.stubGlobal('indexedDB', new IDBFactory())
   agentFiles.clear()
   vi.mocked(fileSystemService.writeFile).mockImplementation(persistFile)
-  await globalMetaFileManager.initialize('p1')
+  await assetPersistenceService.initialize('p1')
   active.store = makeStore()
   sessions = new AgentSessionStore()
   await sessions.save(session(), [agentImageFixture('image')])
@@ -216,17 +216,23 @@ describe('import_attachment integration', () => {
     const media = active.store.getMediaItem(data.mediaId)!
     expect(media.parentDirectoryId).toBe(active.store.rootId)
     expect(active.store.getAssetIdsInDirectory(active.store.rootId)).toEqual([media.id])
-    expect(await agentFiles.get(`projects/p1/media/${media.id}.png`)!.text()).toBe(
+    expect(await agentFiles.get(`projects/p1/assets/${media.id}.png`)!.text()).toBe(
       'original image bytes',
     )
-    const meta = JSON.parse(await agentFiles.get(`projects/p1/media/${media.id}.meta`)!.text())
+    const meta = JSON.parse(await agentFiles.get(`projects/p1/assets/${media.id}.meta`)!.text())
     expect(meta).toMatchObject({
+      kind: 'asset',
       id: media.id,
-      duration: 150,
-      mediaType: 'image',
-      source: { type: 'user-selected' },
+      family: 'media',
+      format: 'media.png',
+      content: { storageKind: 'binary', extension: '.png' },
+      metadata: {
+        mediaType: 'image',
+        duration: 150,
+        source: { type: 'user-selected' },
+      },
     })
-    expect(meta.source).not.toHaveProperty('importContext')
+    expect(meta.metadata.source).not.toHaveProperty('importContext')
     const insert = await executeInsertClip({
       mediaId: data.mediaId,
       trackId: 'video',
@@ -259,7 +265,7 @@ describe('import_attachment integration', () => {
     const names = ids.map((id) => active.store.getAsset(id)!.name).sort()
     expect(names).toEqual(['source (2).png', 'source (3).png', 'source.png'])
     expect(active.store.getAssetIdsInDirectory(target.directory.id).sort()).toEqual(ids.sort())
-    for (const id of ids) expect(agentFiles.has(`projects/p1/media/${id}.meta`)).toBe(true)
+    for (const id of ids) expect(agentFiles.has(`projects/p1/assets/${id}.meta`)).toBe(true)
   })
 
   it('waits for decoding, original writing and meta writing before returning a usable ID', async () => {
@@ -405,7 +411,7 @@ describe('import_attachment integration', () => {
       if (event === 'account') current = false
       if (event === 'project') {
         active.store.projectId = 'p2'
-        await globalMetaFileManager.initialize('p2')
+        await assetPersistenceService.initialize('p2')
       }
       if (event === 'delete-media')
         await active.store.deleteAssetItem(
@@ -471,7 +477,7 @@ describe('import_attachment integration', () => {
       const pending = executeImportAttachment({ attachmentId: 'image' }, context())
       await vi.waitFor(() => expect(started).toBe(true))
       active.store.projectId = 'p2'
-      await globalMetaFileManager.initialize('p2')
+      await assetPersistenceService.initialize('p2')
       blocked.resolve()
       const result = await pending
       expect(result.success).toBe(false)
@@ -491,14 +497,14 @@ describe('import_attachment integration', () => {
     for (const image of await sessions.delete(session())) await deleteAgentImageSource(image)
     expect(active.store.timelineItems[0]!.mediaItemId).toBe(id)
     expect(active.store.getMediaItem(id)!.mediaStatus).toBe('ready')
-    const [reloaded] = await new MediaItemLoader().loadMediaItemsFromMeta('p1')
+    const [reloaded] = await new MediaItemLoader().loadAssetsFromMeta('p1')
     expect(reloaded).toMatchObject({
       id,
       mediaType: 'image',
       parentDirectoryId: active.store.rootId,
     })
     expect(
-      await globalMetaFileManager.loadMediaFile({ id, ext: '.png' }).then((file) => file.text()),
+      await assetPersistenceService.loadMediaFile(reloaded!).then((file) => file.text()),
     ).toBe('original image bytes')
   })
 
@@ -534,6 +540,6 @@ describe('import_attachment integration', () => {
     expect(media.mediaStatus).not.toBe('ready')
     decoding.resolve(decoded())
     await vi.waitFor(() => expect(media.mediaStatus).toBe('ready'))
-    expect(await agentFiles.get(`projects/p1/media/${media.id}.png`)!.text()).toBe('manual bytes')
+    expect(await agentFiles.get(`projects/p1/assets/${media.id}.png`)!.text()).toBe('manual bytes')
   })
 })

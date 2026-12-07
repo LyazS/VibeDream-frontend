@@ -1,6 +1,8 @@
 import { MediaStatusManager } from '@/core/datasource/services/MediaStatusService'
 import { markRaw } from 'vue'
-import { validateFile } from '@/core/utils/mediaTypeDetector'
+import { createAssetFileInput } from '@/core/asset/registry'
+import { assetRegistry } from '@/core/asset/registryInstance'
+import { getMediaFormatCategory } from '@/core/asset/definitions/mediaFormats'
 import { hashFile } from '@/core/utils/hashFile'
 import type { MediaTypeOrUnknown, UnifiedMediaItemData } from '@/core/mediaitem/types'
 import { getLinkedHandle, type LinkedHandle, type LinkedProjectScope } from './LinkedMediaBindings'
@@ -69,9 +71,20 @@ export async function verifyLinkedContent(
   mediaType?: MediaTypeOrUnknown,
 ) {
   if (mediaType !== undefined) {
-    const validation = validateFile(file)
-    if (!validation.isValid || validation.mediaType !== mediaType)
+    try {
+      const resolved = await assetRegistry.resolveAndValidateFile(
+        createAssetFileInput(file, 'media'),
+      )
+      if (
+        resolved.family.family !== 'media' ||
+        !mediaType ||
+        getMediaFormatCategory(resolved.format.id) !== mediaType
+      ) {
+        throw new LinkedMediaError('changed')
+      }
+    } catch {
       throw new LinkedMediaError('changed')
+    }
   }
   if (file.size !== record.size) throw new LinkedMediaError('changed')
   if ((await hashFile(file, signal)) !== record.contentSha256) throw new LinkedMediaError('changed')

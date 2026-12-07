@@ -9,8 +9,24 @@ import { HistoryPreconditionError } from '../src/core/modules/commands/HistoryPr
 import { ModuleRegistry, MODULE_NAMES } from '../src/core/modules/ModuleRegistry'
 import type { VirtualDirectory } from '../src/core/directory/types'
 
-vi.mock('../src/core/managers/media/globalMetaFileManager', () => ({
-  globalMetaFileManager: {},
+vi.mock('../src/core/asset/persistence', () => ({
+  assetPersistenceService: {
+    saveMeta: vi.fn(async () => true),
+    deleteAssetFiles: vi.fn(),
+    bindAsset: vi.fn(),
+    configureLibrary: vi.fn(),
+    currentProjectId: 'p1',
+    captureContext: () => ({
+      projectId: 'p1',
+      workspaceKey: null,
+      assertActive: () => undefined,
+    }),
+    contextForAsset: () => ({
+      projectId: 'p1',
+      workspaceKey: null,
+      assertActive: () => undefined,
+    }),
+  },
 }))
 vi.mock('../src/core/composables/useI18n', () => ({
   useAppI18n: () => ({ t: (key: string) => key }),
@@ -76,8 +92,12 @@ beforeEach(() => {
   const registry = new ModuleRegistry()
   registry.register(MODULE_NAMES.ASSET, {
     getAllAssets: () => [],
+    getAsset: () => undefined,
     setAssetNameValidator: vi.fn(),
     registerAssetLifecycleListener: vi.fn(),
+    configurePersistenceLibrary: vi.fn(),
+    addAsset: vi.fn(),
+    removeAssetInLock: vi.fn(),
   })
   registry.register(MODULE_NAMES.USENAIVEUI, {
     messageError: vi.fn(),

@@ -1,7 +1,8 @@
 import { cleanupTimelineItemBunny } from '@/core/bunnyUtils/timelineItemSetup'
 import { isMediaAsset } from '@/core/asset/types'
 import { disposeBunnyObjects } from '@/core/bunnyUtils/BunnyProcessor'
-import { globalMetaFileManager } from '@/core/managers/media/globalMetaFileManager'
+import { assetPersistenceService } from '@/core/asset/persistence'
+import { assetRegistry } from '@/core/asset/registryInstance'
 import { markLinkedMediaReadable } from '@/core/datasource/providers/linked-file/LinkedMediaReader'
 import type { UnifiedMediaItemData } from '@/core/mediaitem/types'
 import { defineStore } from 'pinia'
@@ -83,6 +84,7 @@ import {
   DEFAULT_CUSTOM_EFFECT_PRESET_ID,
   createCustomEffectPresetFiles,
   createCustomEffectPresetImageAssets,
+  createCustomEffectPresetBinaryAssets,
   getCustomEffectPreset,
 } from '@/core/custom-effects/templates'
 import { getCustomEffectParamDefaults } from '@/core/custom-effects/config'
@@ -156,24 +158,20 @@ export const useUnifiedStore = defineStore('unified', () => {
     getDirectory: unifiedDirectoryModule.getDirectory,
     getDirectoryContent: unifiedDirectoryModule.getDirectoryContent,
     getAsset: assetModule.getAsset,
-    readTextAsset: async (assetId) => {
-      const result = await unifiedTextAssetModule.ensureTextContent(assetId)
-      if (!result.success) throw new Error(result.error)
-      return result.content
-    },
-    readImageAsset: async (assetId) => {
+    readPackageFile: async (assetId) => {
       const asset = assetModule.getAsset(assetId)
-      if (!isMediaAsset(asset)) {
-        throw new Error(`不是媒体资产: ${assetId}`)
+      if (!asset) throw new Error(`效果包资产不存在: ${assetId}`)
+      if (!assetRegistry.supports(asset, 'package.file')) {
+        throw new Error(`效果包清单文件类型不支持: ${asset.name}`)
       }
-
-      const ready = await unifiedMediaModule.waitForMediaItemReady(asset.id)
-      if (!ready || asset.mediaType !== 'image') {
-        throw new Error(`图片素材不可用: ${asset.name}`)
+      if (isMediaAsset(asset)) {
+        const ready = await unifiedMediaModule.waitForMediaItemReady(asset.id)
+        if (!ready || asset.mediaType !== 'image') {
+          throw new Error(`图片素材不可用: ${asset.name}`)
+        }
       }
-
-      const file = await globalMetaFileManager.loadMediaFile(asset)
-      return new Uint8Array(await file.arrayBuffer())
+      const context = assetPersistenceService.captureContext()
+      return assetRegistry.readForCapability(asset, 'package.file', context)
     },
   })
 
@@ -337,7 +335,7 @@ export const useUnifiedStore = defineStore('unified', () => {
     )
     const source = media.source
     const assertActive = () => {
-      globalMetaFileManager.assertAssetActive(media)
+      assetPersistenceService.assertAssetActive(media)
       if (media.source !== source) throw new Error('链接来源已变化')
     }
     assertActive()
@@ -590,6 +588,19 @@ export const useUnifiedStore = defineStore('unified', () => {
         }
       }
 
+      const binaryAssets = createCustomEffectPresetBinaryAssets(preset)
+      for (const binaryAsset of binaryAssets) {
+        const slashIndex = binaryAsset.path.lastIndexOf('/')
+        const relativeDirectory = slashIndex >= 0 ? binaryAsset.path.slice(0, slashIndex) : ''
+        const fileName = binaryAsset.path.slice(slashIndex + 1)
+        const file = new File([binaryAsset.bytes as BlobPart], fileName, {
+          type: binaryAsset.mimeType,
+        })
+        await assetPersistenceService.importFile({
+          file,
+          targetDirectoryId: ensureDirectory(relativeDirectory),
+        })
+      }
       // 初始化完成后立即按目录树组装一次，提前暴露配置或资产问题。
       await customEffectPackageRepository.readPackage(rootDirectoryId)
       unifiedSelectionModule.selectLibraryAsset(rootDirectoryId)
@@ -774,7 +785,7 @@ export const useUnifiedStore = defineStore('unified', () => {
     removeAssetInLock: assetModule.removeAssetInLock,
     getAsset: assetModule.getAsset,
     getAllAssets: assetModule.getAllAssets,
-    getAssetsByKind: assetModule.getAssetsByKind,
+    getAssetsByFamily: assetModule.getAssetsByFamily,
     updateAssetName: assetModule.updateAssetName,
     renameAsset: assetModule.renameAsset,
 

@@ -18,7 +18,7 @@ export function createExternalMediaImportService(operations: DirectoryImportOper
     const discovered = await discoverExternalImportEntries(roots, options.signal)
 
     options.onProgress?.({ phase: 'planning', current: 0, total: discovered.files.length })
-    const plan = buildDirectoryImportPlan(discovered)
+    const plan = await buildDirectoryImportPlan(discovered)
 
     return executeDirectoryImportPlan(plan, targetDirectoryId, operations, options)
   }

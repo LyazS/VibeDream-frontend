@@ -20,7 +20,7 @@ export class ClearMainPass implements RenderPass {
     for (const target of [mainTarget.read, mainTarget.write]) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer)
       gl.viewport(0, 0, canvasWidth, canvasHeight)
-      gl.clearColor(0, 0, 0, 0)
+      gl.clearColor(0, 0, 0, 1)
       gl.clear(gl.COLOR_BUFFER_BIT)
     }
 

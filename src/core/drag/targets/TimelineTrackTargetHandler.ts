@@ -75,7 +75,7 @@ export class TimelineTrackTargetHandler implements DropTargetHandler {
       dragData.sourceType === DragSourceType.MEDIA_ITEM
     ) {
       const mediaData = dragData as MediaItemDragData
-      if (mediaData.assetKind !== 'media') {
+      if (mediaData.family !== 'media') {
         return false
       }
 
@@ -145,8 +145,8 @@ export class TimelineTrackTargetHandler implements DropTargetHandler {
       dragData.sourceType === DragSourceType.MEDIA_ITEM
     ) {
       const mediaData = dragData as MediaItemDragData
-      if (mediaData.assetKind !== 'media') {
-        console.warn('文本资产不能放置到时间轴')
+      if (mediaData.family !== 'media') {
+        console.warn('非媒体资产不能放置到时间轴')
         return { success: false }
       }
       return this.handleMediaItemDrop(mediaData, trackTargetInfo, targetTrack)

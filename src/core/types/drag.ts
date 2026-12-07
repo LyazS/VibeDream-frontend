@@ -3,7 +3,7 @@
  * 基于新架构从零开始实现
  */
 
-import type { AssetKind } from '@/core/asset/types'
+import type { AssetFamilyId } from '@/core/asset/types'
 import type { DirectoryType } from '@/core/directory/types'
 import type { MediaTypeOrUnknown } from '@/core/mediaitem/types'
 
@@ -76,7 +76,7 @@ export interface AssetDragData extends BaseDragData {
   assetId: string
   sourceFolderId?: string // 来源文件夹ID
   name: string
-  assetKind: AssetKind
+  family: AssetFamilyId
   duration?: number
   mediaType?: MediaTypeOrUnknown
   type?: 'media-item' // 兼容旧代码

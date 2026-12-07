@@ -17,16 +17,17 @@ import {
   LinkedMediaError,
 } from '@/core/datasource/providers/linked-file/LinkedMediaReader'
 import { fileSystemService } from '@/core/managers/filesystem/fileSystemService'
-import { globalMetaFileManager } from '@/core/managers/media/globalMetaFileManager'
+import { assetPersistenceService } from '@/core/asset/persistence'
+import { AssetImportError, createAssetFileInput } from '@/core/asset/registry'
+import { assetRegistry } from '@/core/asset/registryInstance'
+import { getMediaFormatCategory } from '@/core/asset/definitions/mediaFormats'
 import { createUnifiedMediaItemData } from '@/core/mediaitem/types'
 import { allocateCopyName, allocateDirectoryCopyName } from '@/core/directory/libraryName'
 import { withLibraryNameReservation } from '@/core/directory/libraryLock'
 import { hashFile } from '@/core/utils/hashFile'
 import { generateMediaId } from '@/core/utils/idGenerator'
-import { extractExtension } from '@/core/utils/mediaPathUtils'
-import { validateFile, type FileValidationFailure } from '@/core/utils/mediaTypeDetector'
+import type { FileValidationFailure } from '@/core/utils/mediaTypeDetector'
 import type { ImportMediaType } from './types'
-
 type LinkedImportStore = Pick<
   ReturnType<typeof useUnifiedStore>,
   | 'projectId'
@@ -47,6 +48,8 @@ type AcceptedCandidate = {
   entry: Candidate
   file: File
   mediaType: ImportMediaType
+  formatId: string
+  extension: string
 }
 
 export interface LinkedImportProgress {
@@ -89,7 +92,7 @@ export async function importLinkedMedia(
   targetDirectoryId: string,
   { stop, signal, onProgress }: LinkedImportOptions,
 ) {
-  const context = globalMetaFileManager.captureContext()
+  const context = assetPersistenceService.captureContext()
   const { projectId, workspaceKey } = context
   if (!workspaceKey) throw new Error('工作区不可用')
   const scope = { projectId, workspaceKey }
@@ -171,21 +174,25 @@ export async function importLinkedMedia(
   const attempted = await forEachConcurrent(candidates, stopped, async (entry) => {
     try {
       const file = await entry.handle.getFile()
-      const validation = validateFile(file)
-      if (!validation.isValid) {
-        problems.push({
-          path: entry.path.join('/'),
-          reason: 'invalid',
-          validation: validation.failure,
-          message: validation.errorMessage,
-        })
-      } else {
-        accepted.push({ entry, file, mediaType: validation.mediaType })
+      const resolved = await assetRegistry.resolveAndValidateFile(
+        createAssetFileInput(file, 'media'),
+      )
+      const mediaType = getMediaFormatCategory(resolved.format.id)
+      if (resolved.family.family !== 'media' || !mediaType) {
+        throw new AssetImportError('unsupported_format', '文件不是媒体格式')
       }
+      accepted.push({
+        entry,
+        file,
+        mediaType,
+        formatId: resolved.format.id,
+        extension: resolved.format.extensions[0]!,
+      })
     } catch (error) {
       problems.push({
         path: entry.path.join('/'),
-        reason: 'unreadable-file',
+        reason: 'invalid',
+        validation: { code: 'unsupported' },
         message: describe(error),
       })
     } finally {
@@ -202,7 +209,10 @@ export async function importLinkedMedia(
   let completed = 0
   let succeeded = 0
   onProgress({ phase: 'processing', current: 0, total: accepted.length })
-  const started = await forEachConcurrent(accepted, stopped, async ({ entry, file, mediaType }) => {
+  const started = await forEachConcurrent(
+    accepted,
+    stopped,
+    async ({ entry, file, mediaType, formatId, extension }) => {
     const path = entry.path.join('/')
     const directoryLink = entry.root.kind === 'directory'
     const relativePath = entry.path.slice(1).join('/')
@@ -222,7 +232,10 @@ export async function importLinkedMedia(
         : { ...identity, handleKind: 'file' }
       const source = createLinkedFileSource(record)
       const item = createUnifiedMediaItemData(generateMediaId(), file.name, source, {
-        ext: extractExtension(file.name),
+        ext: extension,
+        format: formatId,
+        mimeType: file.type,
+        byteLength: file.size,
         parentDirectoryId: targetDirectoryId,
         mediaType,
       })
@@ -256,23 +269,23 @@ export async function importLinkedMedia(
             assertActive()
             if (!store.getDirectory(item.parentDirectoryId)) throw new Error('素材目录已删除')
           }
-          const persisted = await globalMetaFileManager.saveMetaFile(
+          const persisted = await assetPersistenceService.saveMeta(
             item,
             { ...context, assertActive: assertCommitActive },
             { source, initial: true },
           )
           if (!persisted) {
-            await globalMetaFileManager.reconcileLinkedHandles(scope, context).catch(() => {})
+            await assetPersistenceService.reconcileLinkedHandles(scope, context).catch(() => {})
             throw new Error('链接素材记录保存失败')
           }
           await assertProjectExists()
           assertActive()
           if (!store.getDirectory(item.parentDirectoryId)) {
-            await fileSystemService.deleteFile(
-              fileSystemService.paths.getMetaPath(projectId, item.id),
-              { workspaceKey, assertActive },
-            )
-            await globalMetaFileManager.reconcileLinkedHandles(scope, context).catch(() => {})
+            const metaPath = fileSystemService.paths.getAssetMetaPath(projectId, item.id)
+            if (await fileSystemService.fileExists(metaPath)) {
+              await fileSystemService.deleteFile(metaPath, { workspaceKey, assertActive })
+            }
+            await assetPersistenceService.reconcileLinkedHandles(scope, context).catch(() => {})
             throw new Error('素材目录已删除')
           }
           store.addAsset(item)

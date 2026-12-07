@@ -76,7 +76,7 @@
     "selectedItems": "Selected Items:",
     "dragFilesHere": "Drag files or folders here to link",
     "noItemsInCategory": "No items in current category",
-    "supportedFormats": "Supports video formats like MP4, WebM, AVI, image formats like JPG, PNG, GIF, and audio formats like MP3, WAV, M4A",
+    "supportedFormats": "Supports video formats like MP4, WebM, AVI, image formats like JPG, PNG, GIF, audio formats like MP3, WAV, M4A, and CUBE LUT",
     "waiting": "Waiting",
     "processingItem": "Processing",
     "conversionFailed": "Conversion Failed",
@@ -100,6 +100,13 @@
     "folder": "Folder",
     "image": "Image",
     "unknown": "Unknown",
+    "font": "Font",
+    "lut": "LUT",
+    "binaryAsset": "Binary asset",
+    "unsupportedAsset": "Unsupported format",
+    "unsupportedAssetHint": "This build does not have the format definition for this asset. File information and the directory reference are preserved.",
+    "invalidAssetHint": "The asset Meta or format information is damaged. The asset reference has been preserved.",
+    "recoveryErrorCode": "Recovery error code",
     "view": "View",
     "largeIcon": "Large Icons",
     "mediumIcon": "Medium Icons",
@@ -142,6 +149,18 @@
       "imageSampler": {
         "name": "Image Sampler",
         "description": "Mix a package test image with the main input to demo config.files assets and rg.imageTexture."
+      },
+      "lutGrade": {
+        "name": "LUT Grade",
+        "description": "A built-in cinematic teal-orange LUT loaded from the package .cube file with rg.lut."
+      },
+      "textLayout": {
+        "name": "Text Layout",
+        "description": "Demo rg.font, addTextCell and per-glyph addGlyphRun animation."
+      },
+      "vectorBadge": {
+        "name": "Vector Badge",
+        "description": "Demo rg.svg, rg.path and addVectorCell scale, rotation and opacity."
       },
       "blank": {
         "name": "Blank Template",
@@ -295,6 +314,13 @@
       "resetZoom": "Fit to window",
       "interactionHint": "Drag or scroll to pan · Pinch or Ctrl/⌘/Alt + scroll to zoom · Double-click to reset"
     },
+    "lutInfo": {
+      "title": "LUT Info",
+      "titleLabel": "Title",
+      "dimension": "Dimension",
+      "size": "Size",
+      "domain": "Input domain"
+    },
     "textFile": {
       "new": "New Text File",
       "nameLabel": "File name",
@@ -336,7 +362,8 @@
       "typeLua": "Lua",
       "typeGlsl": "GLSL",
       "typeVertexShader": "Vertex Shader",
-      "typeFragmentShader": "Fragment Shader"
+      "typeFragmentShader": "Fragment Shader",
+      "typeSvg": "SVG"
     },
     "mediaNotFound": "Media not found",
     "previewNotReady": "Media \"{name}\" is not ready yet and cannot be previewed",

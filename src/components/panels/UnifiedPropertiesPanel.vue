@@ -34,6 +34,27 @@
         <TextAssetProperties :asset="selectedTextAsset" />
       </div>
     </n-scrollbar>
+
+    <n-scrollbar v-else-if="selectedFontAsset" class="properties-scroll-area">
+      <div class="media-properties-content">
+        <FontAssetProperties :asset="selectedFontAsset" />
+      </div>
+    </n-scrollbar>
+    <n-scrollbar v-else-if="selectedBinaryAsset" class="properties-scroll-area">
+      <div class="media-properties-content">
+        <BinaryAssetProperties :asset="selectedBinaryAsset" />
+      </div>
+    </n-scrollbar>
+    <n-scrollbar v-else-if="selectedUnsupportedAsset" class="properties-scroll-area">
+      <div class="media-properties-content">
+        <UnsupportedAssetProperties :asset="selectedUnsupportedAsset" />
+      </div>
+    </n-scrollbar>
+    <n-scrollbar v-else-if="selectedInvalidAsset" class="properties-scroll-area">
+      <div class="media-properties-content">
+        <UnsupportedAssetProperties :asset="selectedInvalidAsset" />
+      </div>
+    </n-scrollbar>
     <n-scrollbar v-else-if="selectedMediaItem" class="properties-scroll-area">
       <div class="media-properties-content">
         <MediaItemProperties :media-item="selectedMediaItem" />
@@ -141,12 +162,22 @@ import type { PropertyTabKey } from '@/core/modules/UnifiedUIModule'
 import UnifiedClipProperties from '@/components/properties/unified/UnifiedClipProperties.vue'
 import MediaItemProperties from '@/components/properties/MediaItemProperties.vue'
 import TextAssetProperties from '@/components/properties/TextAssetProperties.vue'
+import FontAssetProperties from '@/components/properties/FontAssetProperties.vue'
+import BinaryAssetProperties from '@/components/properties/BinaryAssetProperties.vue'
+import UnsupportedAssetProperties from '@/components/properties/UnsupportedAssetProperties.vue'
 import CustomEffectProperties from '@/components/properties/CustomEffectProperties.vue'
 import CustomEffectDirectoryProperties from '@/components/properties/CustomEffectDirectoryProperties.vue'
 import { CUSTOM_EFFECT_DIRECTORY_TYPE } from '@/core/custom-effects/types'
 import { parseTimelineSelectionId } from '@/core/types/timelineSelection'
 import type { UnifiedLibraryAssetData } from '@/core/asset/types'
-import { isMediaAsset, isTextAsset } from '@/core/asset/types'
+import {
+  isBinaryAsset,
+  isFontAsset,
+  isInvalidAsset,
+  isMediaAsset,
+  isTextAsset,
+  isUnsupportedAsset,
+} from '@/core/asset/types'
 
 const unifiedStore = useUnifiedStore()
 const { t } = useAppI18n()
@@ -206,6 +237,25 @@ const selectedMediaItem = computed(() => {
 const selectedTextAsset = computed(() => {
   const asset = selectedLibraryAsset.value
   return isTextAsset(asset) ? asset : null
+})
+
+const selectedFontAsset = computed(() => {
+  const asset = selectedLibraryAsset.value
+  return isFontAsset(asset) ? asset : null
+})
+
+const selectedBinaryAsset = computed(() => {
+  const asset = selectedLibraryAsset.value
+  return isBinaryAsset(asset) ? asset : null
+})
+
+const selectedUnsupportedAsset = computed(() => {
+  const asset = selectedLibraryAsset.value
+  return isUnsupportedAsset(asset) ? asset : null
+})
+const selectedInvalidAsset = computed(() => {
+  const asset = selectedLibraryAsset.value
+  return isInvalidAsset(asset) ? asset : null
 })
 
 // 当前播放帧数
@@ -278,6 +328,11 @@ const getItemDisplayName = (item: UnifiedTimelineItemData) => {
 
 function getLibraryAssetTypeLabel(asset: UnifiedLibraryAssetData): string {
   if (isTextAsset(asset)) return t(getTextFileTypeLabelKey(asset.ext))
+  if (isFontAsset(asset)) return t('media.font')
+  if (isBinaryAsset(asset)) {
+    return asset.format === 'binary.cube' ? t('media.lut') : t('media.binaryAsset')
+  }
+  if (isUnsupportedAsset(asset) || isInvalidAsset(asset)) return t('media.unsupportedAsset')
   return t('properties.mediaTypes.' + (asset.mediaType || 'unknown'))
 }
 

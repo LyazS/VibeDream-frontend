@@ -144,10 +144,9 @@ export class UnifiedProjectManager {
       await fileSystemService.createDirectory(projectPath)
 
       // 创建子文件夹结构
-      // 🌟 阶段二彻底重构：只创建 media 文件夹，不再按类型分类
-      // 所有媒体文件直接保存在 media/ 下，使用 {nanoid}.{ext} 格式
-      const mediaPath = fileSystemService.paths.getMediaDirPath(projectId)
-      await fileSystemService.createDirectory(mediaPath)
+      // 统一资产目录：内容与 Meta 都保存在 assets/ 下。
+      const assetsPath = fileSystemService.paths.getAssetsDirPath(projectId)
+      await fileSystemService.createDirectory(assetsPath)
 
       // 分别保存项目配置文件和内容文件
       await this.saveProjectConfigFile(projectId, projectConfig)

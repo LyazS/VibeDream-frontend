@@ -12,7 +12,10 @@ export default defineConfig({
       'test/custom-effect-lua.test.ts',
       'test/custom-effect-registry.test.ts',
       'test/custom-effect-package.test.ts',
+      'test/custom-effect-export.test.ts',
       'test/custom-effect-pass.test.ts',
+      'test/custom-effect-text.test.ts',
+      'test/custom-effect-source-policy.test.ts',
     ],
   },
 })

@@ -24,7 +24,7 @@ export function captureBackgroundContext(registry: ModuleRegistry): BackgroundCo
     const asset = folder ? undefined : assetModule.getAsset(id)
     const parentId = folder ? folder.parentId : directory.getAssetDirectoryId(id)
     return {
-      type: folder ? 'directory' : asset ? asset.assetKind : 'unknown',
+      type: folder ? 'directory' : asset ? asset.family : 'unknown',
       id,
       name: folder?.name ?? asset?.name ?? null,
       parent_dir_id: parentId,

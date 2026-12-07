@@ -9,7 +9,7 @@ import type { ImageMediaItem, VideoMediaItem } from '@/core/mediaitem/types'
 import type { ResolveCheckContext, ResolveContext, ResourceResolver } from '../ResourceResolver'
 import type { ResourceRequest } from '../ResourceTypes'
 import { CfBailianTempFileUploader } from '@/core/utils/cfBailianTempFileUploader'
-import { globalMetaFileManager } from '@/core/managers/media/globalMetaFileManager'
+import { assetPersistenceService } from '@/core/asset/persistence'
 import {
   resolveMediaIndex,
   submitMediaManifestSegments,
@@ -220,11 +220,11 @@ export class MediaIndexTaskSubmitResolver
     const linked = source.type === 'linked-file'
     const sourceFile = await (
       linked
-        ? globalMetaFileManager.loadMediaFile(mediaItem, {
+        ? assetPersistenceService.loadMediaFile(mediaItem, {
             verifyContent: true,
             signal: ctx.signal,
           })
-        : globalMetaFileManager.loadMediaFile(mediaItem)
+        : assetPersistenceService.loadMediaFile(mediaItem)
     ).catch((error) => {
       if (linked && source === mediaItem.source && !ctx.signal.aborted)
         setLinkedMediaIssue(mediaItem, error)

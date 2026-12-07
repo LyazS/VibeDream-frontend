@@ -72,6 +72,14 @@ export function generateTextAssetId(): string {
   return `text_${nanoid(12)}`
 }
 
+export function generateFontAssetId(): string {
+  return `font_${nanoid(12)}`
+}
+
+export function generateBinaryAssetId(): string {
+  return `asset_${nanoid(12)}`
+}
+
 /**
  * 生成通用资产 ID
  */

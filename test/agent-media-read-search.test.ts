@@ -80,6 +80,10 @@ function media(
     UserSelectedFileSourceFactory.createFromBaseData({ type: 'user-selected' }),
     {
       ext: mediaType === 'audio' ? '.wav' : mediaType === 'image' ? '.png' : '.mp4',
+      format: mediaType === 'audio' ? 'media.wav' : mediaType === 'image' ? 'media.png' : 'media.mp4',
+      mimeType:
+        mediaType === 'audio' ? 'audio/wav' : mediaType === 'image' ? 'image/png' : 'video/mp4',
+      byteLength: 0,
       parentDirectoryId: 'dir_original',
       mediaType,
       duration: 75,

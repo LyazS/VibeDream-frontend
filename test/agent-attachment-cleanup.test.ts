@@ -65,7 +65,7 @@ it('reclaims every project in the workspace while retaining records from all acc
   const draft = agentImageFixture('draft', 'user3', 'project3')
   const release = retainAgentAttachment(draft.projectId, draft.id)
   const untouched = [
-    'projects/project1/media/original.png',
+    'projects/project1/assets/original.png',
     'projects/project1/agent/attachments/manual.txt',
     'projects/project1/agent/attachments/nested/extra.png',
     'projects/invalid.name/agent/attachments/orphan.png',
