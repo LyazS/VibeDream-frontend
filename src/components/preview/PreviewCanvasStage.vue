@@ -56,6 +56,7 @@ import SelectionIndicator from '@/components/preview/SelectionIndicator.vue'
 import PreviewResetButton from '@/components/base/PreviewResetButton.vue'
 import { IconComponents } from '@/constants/iconComponents'
 import { useUnifiedStore } from '@/core/unifiedStore'
+import { CustomEffectCompilationError } from '@/core/custom-effects/compilationError'
 import { useAppI18n } from '@/core/composables/useI18n'
 import {
   ContextMenu,
@@ -643,6 +644,10 @@ async function captureCanvasFrame() {
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : String(error)
     console.error('❌ 画布截帧失败:', errorMessage)
+    if (error instanceof CustomEffectCompilationError) {
+      const details = error.describeFailures((id) => unifiedStore.getDirectory(id)?.name)
+      unifiedStore.messageError([t('editor.captureEffectCompileFailed'), ...details].join('\n'))
+    }
   }
 }
 

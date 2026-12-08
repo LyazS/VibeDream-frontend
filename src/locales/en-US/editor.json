@@ -16,6 +16,8 @@
     "saveFailed": "Failed to save project",
     "exportSuccess": "Video exported successfully!",
     "exportFailed": "Export failed",
+    "exportEffectCompileFailed": "Video export blocked because effects failed to compile",
+    "captureEffectCompileFailed": "Frame capture blocked because effects failed to compile",
     "exportCancelled": "Export cancelled",
     "unsavedChanges": "You have unsaved changes",
     "confirmLeave": "Are you sure you want to leave?",

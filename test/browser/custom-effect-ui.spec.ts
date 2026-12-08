@@ -307,6 +307,103 @@ test('recompiles an effect package only after the explicit button is clicked', a
     .toContain('-- edited for explicit recompile')
 })
 
+test('reports shader errors when recompiling a clip outside the playhead', async ({ page }) => {
+  await openWorkspace(page)
+  await callHarness(page, 'createEffectProject')
+  await expect.poll(() => callHarness(page, 'projectReady')).toBe(true)
+
+  const { directoryId, itemId } = await callHarness<{ directoryId: string; itemId: string }>(
+    page,
+    'createSelectedEffectItem',
+    ['parameter-demo', 'Shader validation', 180],
+  )
+  const fragmentPath = 'shaders/effect.frag'
+  expect(await callHarness(page, 'compiledEffectFile', [itemId, fragmentPath])).toBeNull()
+
+  await callHarness(page, 'selectLibraryDirectory', [directoryId])
+  const directoryProperties = page.locator('.custom-effect-directory-properties')
+  const recompileButton = directoryProperties.getByRole('button', {
+    name: 'Recompile Effect Package',
+  })
+  const error = directoryProperties.locator('.error-text')
+
+  await callHarness(page, 'saveEffectTextFile', [
+    directoryId,
+    fragmentPath,
+    '#version 300 es\nvoid main( {',
+  ])
+  await recompileButton.click()
+  await expect(error).toContainText('Shader 编译失败 (shaders/effect.frag)')
+
+  // A valid fragment shader with a varying that does not match the preset's vertex shader.
+  await callHarness(page, 'saveEffectTextFile', [
+    directoryId,
+    fragmentPath,
+    `#version 300 es
+precision highp float;
+in vec3 v_uv;
+out vec4 color;
+void main() { color = vec4(v_uv, 1.0); }`,
+  ])
+  await recompileButton.click()
+  await expect(error).toContainText(
+    'Program 链接失败 (shaders/fullscreen.vert / shaders/effect.frag)',
+  )
+
+  await callHarness(page, 'saveEffectTextFile', [
+    directoryId,
+    fragmentPath,
+    `#version 300 es
+precision highp float;
+in vec2 v_uv;
+out vec4 color;
+void main() { color = vec4(v_uv, 0.0, 1.0); }`,
+  ])
+  await recompileButton.click()
+  await expect(directoryProperties.getByText('Recompiled 1 clips.')).toBeVisible()
+})
+
+test('blocks capture and video export if any effect fails to compile', async ({ page }) => {
+  await openWorkspace(page)
+  await callHarness(page, 'createEffectProject')
+  await expect.poll(() => callHarness(page, 'projectReady')).toBe(true)
+
+  const { itemId, directoryId, trackId } = await callHarness<{
+    itemId: string
+    directoryId: string
+    trackId: string
+  }>(page, 'createSelectedEffectItem', ['parameter-demo', 'Broken shader', 180])
+  const otherItemId = await callHarness<string>(page, 'createEffectItem', [
+    directoryId,
+    trackId,
+    300,
+  ])
+  const fragmentPath = 'shaders/effect.frag'
+  await callHarness(page, 'saveEffectTextFile', [directoryId, fragmentPath, 'invalid GLSL'])
+
+  for (const operation of ['capture', 'captureMany', 'export']) {
+    expect(await callHarness(page, 'checkEffectOutput', [operation])).toEqual({
+      ok: false,
+      failures: [itemId, otherItemId].map((id) => ({
+        itemId: id,
+        directoryId,
+        message: expect.stringContaining(`Shader 编译失败 (${fragmentPath})`),
+      })),
+    })
+  }
+  expect(await callHarness(page, 'compiledEffectFile', [itemId, fragmentPath])).toBeNull()
+
+  await callHarness(page, 'saveEffectTextFile', [
+    directoryId,
+    fragmentPath,
+    `#version 300 es
+precision highp float;
+out vec4 color;
+void main() { color = vec4(1.0); }`,
+  ])
+  expect(await callHarness(page, 'checkEffectOutput', ['capture'])).toEqual({ ok: true })
+})
+
 test('imports a PNG into an effect package and assembles its bytes', async ({ page }) => {
   await openWorkspace(page)
   await callHarness(page, 'createEffectProject')

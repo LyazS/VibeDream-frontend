@@ -20,6 +20,7 @@ export default defineConfig({
       'test/source-texture-uploader.test.ts',
       'test/timeline-items-buffer-manager.test.ts',
       'test/timeline-clip-runtime.test.ts',
+      'test/timeline-frame-capture.test.ts',
       'test/video-thumbnail-runtime.test.ts',
     ],
   },

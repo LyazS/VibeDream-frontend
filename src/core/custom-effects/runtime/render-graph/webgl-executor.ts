@@ -210,6 +210,12 @@ export class WebGLExecutor {
     this.vectorRenderer = new VectorRenderer(gl)
   }
 
+  /** 校验全部已声明的材质，绘制时直接复用链接成功的 Program。 */
+  preparePrograms(materials: ReadonlyMap<MaterialId, MaterialDefinition>): void {
+    if (this.destroyed) throw new Error('自定义效果执行器已销毁')
+    for (const id of materials.keys()) this.getProgram(id, materials)
+  }
+
   async execute(graph: RenderGraph, options: ExecuteGraphOptions): Promise<void> {
     if (this.destroyed) throw new Error('自定义效果执行器已销毁')
     const state = this.captureState()
@@ -865,16 +871,10 @@ export class WebGLExecutor {
     }
   }
 
-  /** 释放不再被本帧任何 draw 命令引用的 Program。 */
+  /** 保留图中声明的 Program，供后续帧启用的 draw cell 复用。 */
   private pruneUnusedPrograms(graph: RenderGraph): void {
-    const used = new Set<MaterialId>()
-    for (const pass of graph.passes) {
-      for (const command of pass.commands) {
-        if (command.type === 'mesh') used.add(command.program)
-      }
-    }
     for (const [id, cached] of this.programs) {
-      if (used.has(id)) continue
+      if (graph.materials.has(id)) continue
       this.gl.deleteProgram(cached.program)
       this.programs.delete(id)
     }
@@ -909,7 +909,7 @@ export class WebGLExecutor {
     if (!mesh || mesh.kind !== 'mesh') throw new Error(`缺少效果 Mesh: ${command.mesh}`)
 
     this.configureBlend(command.blend)
-    const program = this.getProgram(command.program, graph)
+    const program = this.getProgram(command.program, graph.materials)
     const vao = this.getMeshVao(command.program, mesh, graph, program)
 
     gl.useProgram(program)
@@ -934,8 +934,11 @@ export class WebGLExecutor {
     }
   }
 
-  private getProgram(id: MaterialId, graph: RenderGraph): WebGLProgram {
-    const definition = graph.materials.get(id)
+  private getProgram(
+    id: MaterialId,
+    materials: ReadonlyMap<MaterialId, MaterialDefinition>,
+  ): WebGLProgram {
+    const definition = materials.get(id)
     if (!definition) throw new Error(`缺少效果 Program: ${id}`)
     const existing = this.programs.get(id)
     if (
@@ -961,26 +964,27 @@ export class WebGLExecutor {
 
   private createProgram(definition: MaterialDefinition): WebGLProgram {
     const gl = this.gl
-    const vertex = this.compileShader(gl.VERTEX_SHADER, definition.vertex, definition.vertexPath)
-    const fragment = this.compileShader(
-      gl.FRAGMENT_SHADER,
-      definition.fragment,
-      definition.fragmentPath,
-    )
-    const program = gl.createProgram()
-    if (!program) throw new Error('无法创建效果 Program')
-    gl.attachShader(program, vertex)
-    gl.attachShader(program, fragment)
-    gl.linkProgram(program)
-    gl.deleteShader(vertex)
-    gl.deleteShader(fragment)
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-      const log = gl.getProgramInfoLog(program) ?? 'unknown link error'
-      gl.deleteProgram(program)
-      const files = [definition.vertexPath, definition.fragmentPath].filter(Boolean).join(' / ')
-      throw new Error(`效果 Program 链接失败${files ? ` (${files})` : ''}: ${log}`)
+    const shaders: WebGLShader[] = []
+    try {
+      shaders.push(this.compileShader(gl.VERTEX_SHADER, definition.vertex, definition.vertexPath))
+      shaders.push(
+        this.compileShader(gl.FRAGMENT_SHADER, definition.fragment, definition.fragmentPath),
+      )
+      const program = gl.createProgram()
+      if (!program) throw new Error('无法创建效果 Program')
+      for (const shader of shaders) gl.attachShader(program, shader)
+      gl.linkProgram(program)
+      if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+        const log = gl.getProgramInfoLog(program) ?? 'unknown link error'
+        gl.deleteProgram(program)
+        const files = [definition.vertexPath, definition.fragmentPath].filter(Boolean).join(' / ')
+        throw new Error(`效果 Program 链接失败${files ? ` (${files})` : ''}: ${log}`)
+      }
+      for (const shader of shaders) gl.detachShader(program, shader)
+      return program
+    } finally {
+      for (const shader of shaders) gl.deleteShader(shader)
     }
-    return program
   }
 
   private compileShader(type: number, source: string, path?: string): WebGLShader {

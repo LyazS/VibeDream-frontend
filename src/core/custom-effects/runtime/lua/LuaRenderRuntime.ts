@@ -18,6 +18,8 @@ import type {
   DrawVectorCommand,
   FontDefinition,
   GlyphTransform,
+  MaterialDefinition,
+  MaterialId,
   RenderGraph,
   ResourceId,
   TextStyle,
@@ -308,6 +310,11 @@ export class LuaRenderRuntime {
       this.clearImageUrls()
       throw this.normalizeError(error)
     }
+  }
+
+  get materialDefinitions(): ReadonlyMap<MaterialId, MaterialDefinition> {
+    if (!this.engine || !this.builder) throw new Error('Lua 运行时尚未编译')
+    return this.builder.materialDefinitions
   }
 
   async buildGraph(options: CustomEffectFrameOptions): Promise<RenderGraph> {

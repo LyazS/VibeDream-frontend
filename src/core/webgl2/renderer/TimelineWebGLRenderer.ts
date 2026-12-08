@@ -6,6 +6,10 @@ import type {
 } from '@/core/custom-effects/types'
 import type { VisualFrame } from '@/core/timelineitem/runtime/TimelineClipRuntime'
 import { CustomEffectRegistry } from '@/core/custom-effects/CustomEffectRegistry'
+import {
+  CustomEffectCompilationError,
+  type CustomEffectCompilationFailure,
+} from '@/core/custom-effects/compilationError'
 import { WebGL2Runtime } from '@/core/webgl2/runtime/WebGL2Runtime'
 import { ClearMainPass } from '@/core/webgl2/passes/ClearMainPass'
 import { PresentPass } from '@/core/webgl2/passes/PresentPass'
@@ -237,6 +241,28 @@ export class TimelineWebGLRenderer {
       if (item.timelineStatus === 'error' && item.runtime.error) continue
       void this.effectRegistry.ensureInstance(item).catch(() => undefined)
     }
+  }
+
+  /** 离屏任务开始前编译所有效果项，成功的实例由后续帧复用。 */
+  async compileCustomEffects(
+    items: readonly CustomEffectTimelineItemData[],
+    signal: AbortSignal,
+  ): Promise<void> {
+    const failures: CustomEffectCompilationFailure[] = []
+    for (const item of items) {
+      signal.throwIfAborted()
+      try {
+        await this.effectRegistry.ensureInstance(item)
+      } catch (error) {
+        failures.push({
+          itemId: item.id,
+          directoryId: item.effectDirectoryId,
+          message: error instanceof Error ? error.message : String(error),
+        })
+      }
+    }
+    signal.throwIfAborted()
+    if (failures.length > 0) throw new CustomEffectCompilationError(failures)
   }
 
   /** 显式丢弃效果包缓存并重建该目录下的所有时间轴项。 */

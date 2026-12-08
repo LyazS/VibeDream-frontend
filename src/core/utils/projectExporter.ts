@@ -223,7 +223,7 @@ export class ExportManager {
   /**
    * 创建 Canvas
    */
-  private createCanvas(width: number, height: number): void {
+  private createCanvas(width: number, height: number): WebGLExportRenderer {
     // 创建离屏 Canvas（不添加到 DOM）
     this.webglRenderer = new WebGLExportRenderer({
       width,
@@ -242,6 +242,7 @@ export class ExportManager {
     this.canvas = this.webglRenderer.canvas
 
     console.log(`✅ 创建导出 WebGL Canvas: ${width}x${height}`)
+    return this.webglRenderer
   }
 
   /**
@@ -449,7 +450,8 @@ export class ExportManager {
         // 音频导出不需要 Canvas
       } else {
         this.reportProgress('初始化', 0, '创建 Canvas...')
-        this.createCanvas(this.config.videoWidth, this.config.videoHeight)
+        const renderer = this.createCanvas(this.config.videoWidth, this.config.videoHeight)
+        await renderer.compileCustomEffects(this.customEffectItems, this.exportAbort.signal)
       }
 
       // 阶段 2: 克隆项目

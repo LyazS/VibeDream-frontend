@@ -121,6 +121,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useUnifiedStore } from '@/core/unifiedStore'
+import { CustomEffectCompilationError } from '@/core/custom-effects/compilationError'
 import HoverButton from '@/components/base/HoverButton.vue'
 import LanguageSelector from '@/components/utils/LanguageSelector.vue'
 import { IconComponents, getUserStatusIcon } from '@/constants/iconComponents'
@@ -289,6 +290,11 @@ async function handleExportWithSettings(settings: {
 }
 
 function showProjectExportError(error: unknown) {
+  if (error instanceof CustomEffectCompilationError) {
+    const details = error.describeFailures((id) => unifiedStore.getDirectory(id)?.name)
+    unifiedStore.messageError([t('editor.exportEffectCompileFailed'), ...details].join('\n'))
+    return
+  }
   if (error instanceof LinkedMediaExportError) {
     const messages = error.issues.map(
       ({ name, issue }) => `${name} — ${t(`media.linked.issue.${issue}`)}`,

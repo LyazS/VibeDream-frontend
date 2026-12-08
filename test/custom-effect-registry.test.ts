@@ -106,6 +106,7 @@ describe('CustomEffectRegistry', () => {
     await expect(registry.ensureInstance(item)).rejects.toThrow('compile failed')
     expect(item.timelineStatus).toBe('error')
     expect(item.runtime.error).toBe('compile failed')
+    expect(mocks.instances[0]?.dispose).toHaveBeenCalledOnce()
 
     mocks.failCompile = false
     await expect(registry.ensureInstance(item)).rejects.toThrow('compile failed')

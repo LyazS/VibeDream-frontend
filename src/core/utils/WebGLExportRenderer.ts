@@ -54,6 +54,13 @@ export class WebGLExportRenderer {
     this.renderer.prepareRenderChains(timelineItems, customEffectItems)
   }
 
+  async compileCustomEffects(
+    items: readonly CustomEffectTimelineItemData[],
+    signal: AbortSignal,
+  ): Promise<void> {
+    await this.renderer.compileCustomEffects(items, signal)
+  }
+
   dispose(): void {
     this.renderer.dispose()
   }

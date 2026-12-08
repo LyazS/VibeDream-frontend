@@ -108,7 +108,9 @@ export class TimelineFrameCaptureSession {
     }
 
     try {
-      this.createCanvas(this.config.videoWidth, this.config.videoHeight)
+      const renderer = this.createCanvas(this.config.videoWidth, this.config.videoHeight)
+      await renderer.compileCustomEffects(this.customEffectItems, this.signal)
+      this.check()
       this.clonedTimelineItems = await this.cloneAndRebuildTimelineItems(
         this.config.timelineItems,
         this.config.getMediaItem,
@@ -179,7 +181,7 @@ export class TimelineFrameCaptureSession {
     ).catch(() => {})
   }
 
-  private createCanvas(width: number, height: number): void {
+  private createCanvas(width: number, height: number): WebGLExportRenderer {
     this.webglRenderer = new WebGLExportRenderer({
       width,
       height,
@@ -195,6 +197,7 @@ export class TimelineFrameCaptureSession {
       trackIndexMap: () => new Map(this.config.tracks.map((track, index) => [track.id, index])),
     })
     this.canvas = this.webglRenderer.canvas
+    return this.webglRenderer
   }
 
   private async cloneAndRebuildTimelineItems(

@@ -694,6 +694,10 @@ export class RenderGraphBuilder {
     this.sealed = true
   }
 
+  get materialDefinitions(): ReadonlyMap<MaterialId, MaterialDefinition> {
+    return this.materials
+  }
+
   private assertStructureOpen(label: string): void {
     if (this.sealed) {
       throw new Error(`${label} 必须在 setup() 之前创建；render() 里只能更新已有句柄`)

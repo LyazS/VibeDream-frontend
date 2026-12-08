@@ -5,6 +5,7 @@ import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timeline
 import type { UnifiedMediaItemData } from '@/core/mediaitem/types'
 
 const mocks = vi.hoisted(() => ({
+  compileCustomEffects: vi.fn(),
   render: vi.fn(),
   rendererOptions: vi.fn(),
   toBlob: vi.fn(),
@@ -12,6 +13,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('@/core/managers/filesystem/fileSystemService', () => ({ fileSystemService: {} }))
+vi.mock('@/core/unifiedStore', () => ({ useUnifiedStore: vi.fn() }))
 vi.mock('@/core/bunnyUtils/timelineItemSetup', () => ({ setupTimelineItemBunny: vi.fn() }))
 vi.mock('@/core/timelineitem/runtime/factory', () => ({
   TimelineItemFactory: { clone: (item: unknown) => structuredClone(item) },
@@ -22,6 +24,7 @@ vi.mock('@/core/utils/WebGLExportRenderer', () => ({
       mocks.rendererOptions(options)
     }
     canvas = { toBlob: mocks.toBlob }
+    compileCustomEffects = mocks.compileCustomEffects
     render = mocks.render
     dispose = mocks.dispose
   },
@@ -35,8 +38,25 @@ function deferred<T>() {
 
 beforeEach(() => {
   vi.resetAllMocks()
+  mocks.compileCustomEffects.mockResolvedValue(undefined)
   vi.mocked(setupTimelineItemBunny).mockResolvedValue(undefined)
   mocks.toBlob.mockImplementation((callback: BlobCallback) => callback(new Blob(['frame'])))
+})
+
+it('rejects before decoding or writing an image when effect compilation fails', async () => {
+  mocks.compileCustomEffects.mockRejectedValue(new Error('shader compile failed'))
+  const capture = new TimelineFrameCaptureSession({
+    videoWidth: 100,
+    videoHeight: 100,
+    tracks: [],
+    timelineItems: [],
+    getMediaItem: () => undefined,
+  })
+
+  await expect(capture.captureFrame(0)).rejects.toThrow('shader compile failed')
+  expect(mocks.render).not.toHaveBeenCalled()
+  expect(mocks.toBlob).not.toHaveBeenCalled()
+  expect(mocks.dispose).toHaveBeenCalledOnce()
 })
 
 it('fails a visible video frame instead of encoding a blank canvas, but accepts an empty composition', async () => {

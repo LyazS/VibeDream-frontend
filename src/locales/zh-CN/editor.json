@@ -16,6 +16,8 @@
     "saveFailed": "项目保存失败",
     "exportSuccess": "视频导出成功！",
     "exportFailed": "导出失败",
+    "exportEffectCompileFailed": "效果项编译失败，无法导出视频",
+    "captureEffectCompileFailed": "效果项编译失败，无法截帧",
     "exportCancelled": "导出已取消",
     "unsavedChanges": "您有未保存的更改",
     "confirmLeave": "确定要离开吗？",

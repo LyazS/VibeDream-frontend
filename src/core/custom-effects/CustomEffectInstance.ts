@@ -77,6 +77,7 @@ export class CustomEffectInstance {
           entryPath: this.effectPackage.config.entry,
           externalTextures: getCustomEffectSlotParamKeys(this.effectPackage.config.params),
         })
+        this.executor.preparePrograms(this.lua.materialDefinitions)
         this.status = 'ready'
       } catch (error) {
         this.status = 'error'

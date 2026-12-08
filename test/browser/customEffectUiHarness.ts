@@ -4,6 +4,9 @@ import { useUnifiedStore } from '@/core/unifiedStore'
 import router from '@/router'
 import { createMediaFileImportService } from '@/core/media-import/MediaFileImportService'
 import { customEffectPackageRepository } from '@/core/custom-effects/packageRepository'
+import { CustomEffectCompilationError } from '@/core/custom-effects/compilationError'
+import { exportProjectWithCancel } from '@/core/utils/projectExporter'
+import { QUALITY_MEDIUM } from 'mediabunny'
 
 export async function createEffectProject(): Promise<string> {
   const project = await unifiedProjectManager.createProject('Custom effect UI smoke')
@@ -19,6 +22,7 @@ export function projectReady(): boolean {
 export async function createSelectedEffectItem(
   presetId = 'parameter-demo',
   effectName = 'Smoke Effect',
+  startFrame = 0,
 ): Promise<{
   itemId: string
   trackId: string
@@ -35,7 +39,7 @@ export async function createSelectedEffectItem(
   const created = await store.createCustomEffect(effectName, currentDirId, presetId)
   if (!created.success) throw new Error(created.error)
 
-  const item = await store.createCustomEffectItem(created.directoryId, effectTrack.id, 0)
+  const item = await store.createCustomEffectItem(created.directoryId, effectTrack.id, startFrame)
   return { itemId: item.id, trackId: effectTrack.id, directoryId: created.directoryId }
 }
 
@@ -169,14 +173,23 @@ export async function importImageIntoEffectPackage(directoryId: string): Promise
 
 export async function saveEffectTextFile(
   directoryId: string,
-  fileName: string,
+  relativePath: string,
   content: string,
 ): Promise<void> {
   const store = useUnifiedStore()
+  const segments = relativePath.split('/')
+  const fileName = segments.pop()
+  for (const segment of segments) {
+    const directory = store
+      .getDirectoryContent(directoryId)
+      .find((item) => item.type === 'directory' && store.getDirectory(item.id)?.name === segment)
+    if (!directory) throw new Error(`Effect directory not found: ${relativePath}`)
+    directoryId = directory.id
+  }
   const entry = store
     .getDirectoryContent(directoryId)
     .find((item) => item.type === 'asset' && store.getAsset(item.id)?.name === fileName)
-  if (!entry) throw new Error(`Effect file not found: ${fileName}`)
+  if (!entry) throw new Error(`Effect file not found: ${relativePath}`)
   const saved = await store.saveTextContent(entry.id, content)
   if (!saved.success) throw new Error(saved.error)
 }
@@ -202,4 +215,38 @@ export async function setEffectSlotParam(
   const before = { ...(store.getCustomEffectItem(itemId)?.effectParams ?? {}) }
   await store.setCustomEffectParams(itemId, { ...before, [paramKey]: value }, before)
   return store.getCustomEffectItem(itemId)?.effectParams?.[paramKey]
+}
+
+export async function checkEffectOutput(operation: 'capture' | 'captureMany' | 'export') {
+  const store = useUnifiedStore()
+  try {
+    if (operation === 'capture') {
+      await store.captureTimelineFrame(0)
+    } else if (operation === 'captureMany') {
+      await store.captureTimelineFrames([0, 1])
+    } else {
+      await new Promise<void>((resolve, reject) => {
+        exportProjectWithCancel(
+          {
+            exportType: 'video',
+            videoWidth: 64,
+            videoHeight: 64,
+            projectName: 'Effect output',
+            timelineItems: store.timelineItems,
+            customEffectItems: store.customEffectItems,
+            tracks: store.tracks,
+            getMediaItem: (id) => store.getMediaItem(id),
+            videoQuality: QUALITY_MEDIUM,
+            audioQuality: QUALITY_MEDIUM,
+          },
+          resolve,
+          reject,
+        )
+      })
+    }
+    return { ok: true }
+  } catch (error) {
+    if (!(error instanceof CustomEffectCompilationError)) throw error
+    return { ok: false, failures: error.failures }
+  }
 }

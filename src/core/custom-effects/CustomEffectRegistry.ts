@@ -177,7 +177,15 @@ export class CustomEffectRegistry {
         // 先写槽位参数名再编译：编译失败时项会进 error（不参与接管），但 key 仍然是这条包的事实。
         item.runtime.slotParamKeys = getCustomEffectSlotParamKeys(packageContent.config.params)
         const instance = new CustomEffectInstance(this.gl, packageContent)
-        await instance.ensureCompiled()
+        try {
+          await instance.ensureCompiled()
+        } catch (error) {
+          // GLSL 编译失败时，先前已链接的 Program 与 Lua 实例仍需释放。
+          await instance.dispose().catch((disposeError) => {
+            console.error(`[custom-effect] 释放编译失败的实例时出错: ${item.id}`, disposeError)
+          })
+          throw error
+        }
         this.instances.set(item.id, instance)
         this.failedInstances.delete(item.id)
         item.runtime.effectInstance = instance
