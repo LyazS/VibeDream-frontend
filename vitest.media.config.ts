@@ -1,7 +1,8 @@
 import { defineConfig } from 'vitest/config'
 import { fileURLToPath } from 'node:url'
-
+import vue from '@vitejs/plugin-vue'
 export default defineConfig({
+  plugins: [vue()],
   resolve: {
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
   },
@@ -15,6 +16,7 @@ export default defineConfig({
       'test/asset-module.test.ts',
       'test/text-asset.test.ts',
       'test/media-persistence.test.ts',
+      'test/project-content-load.test.ts',
       'test/media-analysis.test.ts',
       'test/preview-playback.test.ts',
       'test/source-texture-uploader.test.ts',

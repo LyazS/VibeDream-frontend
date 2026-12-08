@@ -9,7 +9,7 @@
     <!-- 视频编辑器主体 -->
     <div
       class="editor-content"
-      :class="{ 'loading-hidden': unifiedStore.showProjectLoadingProgress }"
+      :class="{ 'loading-hidden': unifiedStore.showProjectLoadingProgress || loadError !== '' }"
     >
       <VideoPreviewEngine
         :isAIChatPanelVisible="unifiedStore.isChatPanelVisible"
@@ -31,11 +31,20 @@
       :showDetails="true"
       :showTips="true"
     />
+
+    <!-- 打开工程失败：在页面上说明原因，不再静默跳回列表 -->
+    <div v-if="loadError" class="editor-error">
+      <h2 class="editor-error-title">{{ t('editor.loadFailed') }}</h2>
+      <p class="editor-error-message">{{ loadError }}</p>
+      <button class="editor-error-back" @click="backToProjects">
+        {{ t('editor.backToProject') }}
+      </button>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { onBeforeMount, onMounted, onUnmounted } from 'vue'
+import { onMounted, onUnmounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { useUnifiedStore } from '@/core/unifiedStore'
 import VideoPreviewEngine from '@/components/panels/VideoPreviewEngine.vue'
@@ -48,10 +57,19 @@ const unifiedStore = useUnifiedStore()
 const { t } = useAppI18n()
 const isAgentEval = import.meta.env.VITE_AGENT_EVAL === 'true'
 
+// 打开工程是整页跳转，一个页面只对应一个工程；路由参数即本次加载的唯一工程 ID。
+const routeProjectId = route.params.projectId
+const projectId = typeof routeProjectId === 'string' ? routeProjectId : ''
+const loadError = ref('')
+
 function exportEvalWorkspace() {
   void import('@/core/evaluation/browserHarness').then(({ downloadEvalWorkspace }) =>
-    downloadEvalWorkspace(route.params.projectId as string),
+    downloadEvalWorkspace(projectId),
   )
+}
+
+function backToProjects() {
+  window.location.href = '/'
 }
 
 // 键盘快捷键（兼容 Windows/Linux 的 Ctrl+B 和 Mac 的 Cmd+B 切换聊天面板）
@@ -63,57 +81,28 @@ function handleKeydown(event: KeyboardEvent) {
   }
 }
 
-// 生命周期
-// 预加载项目设置（在所有子组件挂载前完成，确保初始化时使用正确的分辨率）
-onBeforeMount(async () => {
-  console.log(' [LIFECYCLE] VideoEditor.onBeforeMount 开始')
-
-  // 从路由参数获取项目ID
-  const projectId = route.params.projectId as string
-  if (!projectId) {
-    console.error('❌ [LIFECYCLE] VideoEditor 缺少项目ID参数')
-    // 返回根目录
-    window.location.href = '/'
-  }
-
-  try {
-    console.log(' [LIFECYCLE] VideoEditor 开始预加载项目设置')
-    await unifiedStore.preloadProjectSettings(projectId)
-    console.log('🔄 [LIFECYCLE] VideoEditor 项目设置预加载完成')
-  } catch (error) {
-    // 对于现有项目，预加载失败是严重错误，需要通知用户
-    console.error('🔄 [LIFECYCLE] VideoEditor 预加载项目设置失败:', error)
-    // 跳转到项目管理页面
-    window.location.href = '/'
-  }
-  console.log('🔄 [LIFECYCLE] VideoEditor.onBeforeMount 完成')
-})
-
 onMounted(async () => {
-  console.log(' [LIFECYCLE] VideoEditor.onMounted 开始')
+  console.log('📂 [LIFECYCLE] VideoEditor 开始打开工程:', projectId)
 
-  // 从路由参数获取项目ID
-  const projectId = route.params.projectId as string
   if (!projectId) {
     console.error('❌ [LIFECYCLE] VideoEditor 缺少项目ID参数')
-    // 返回根目录
-    window.location.href = '/'
+    loadError.value = t('editor.missingProjectId')
+    return
   }
 
-  // 加载项目内容
+  unifiedStore.disableAutoSave()
   try {
-    unifiedStore.disableAutoSave()
-    console.log('📂 [VideoEditor] 开始加载项目内容...')
+    // 必须先恢复项目设置（工程 ID、分辨率和目录配置），再恢复项目内容。
+    // Vue 不会等待异步生命周期钩子，拆成 onBeforeMount / onMounted 两段并行执行时，
+    // 素材恢复会读到尚未写入的工程 ID，被误判为「工程已切换」。
+    await unifiedStore.preloadProjectSettings(projectId)
     await unifiedStore.loadProjectContent(projectId)
-
-    console.log('✅ [VideoEditor] 项目内容加载完成:', unifiedStore.projectName)
-    // 启用自动保存（模块化版本）
     unifiedStore.enableAutoSave()
-    console.log('✅ [VideoEditor] 自动保存已启用')
+    console.log('✅ [LIFECYCLE] 工程打开完成:', unifiedStore.projectName)
   } catch (error) {
-    console.error('❌ [VideoEditor] 加载项目内容失败:', error)
-    // 跳转到项目管理页面
-    window.location.href = '/'
+    console.error('❌ [LIFECYCLE] 打开工程失败:', error)
+    loadError.value = error instanceof Error ? error.message : String(error)
+    unifiedStore.messageError(t('editor.loadFailed'))
   }
 
   // 注册键盘快捷键
@@ -138,6 +127,7 @@ onUnmounted(() => {
   flex-direction: column;
   background-color: var(--color-bg-primary);
   color: var(--color-text-primary);
+  position: relative;
 }
 
 .eval-workspace-export {
@@ -175,5 +165,35 @@ onUnmounted(() => {
   to {
     transform: rotate(360deg);
   }
+}
+
+.editor-error {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 32px;
+  text-align: center;
+  background-color: var(--color-bg-primary);
+  color: var(--color-text-primary);
+}
+
+.editor-error-message {
+  max-width: 560px;
+  color: var(--color-text-secondary);
+  word-break: break-word;
+}
+
+.editor-error-back {
+  padding: 6px 16px;
+  border: 1px solid var(--color-border-primary);
+  border-radius: 4px;
+  background-color: var(--color-bg-secondary);
+  color: var(--color-text-primary);
+  cursor: pointer;
 }
 </style>

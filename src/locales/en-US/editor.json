@@ -11,6 +11,8 @@
     "exporting": "Exporting video",
     "exportTip": "Video export may take some time, please be patient...",
     "loadTip": "Please wait, preparing editing environment for you...",
+    "loadFailed": "Failed to open project",
+    "missingProjectId": "Project ID is missing from the address",
     "debug": "Debug: Print project JSON",
     "saveSuccess": "Project saved successfully",
     "saveFailed": "Failed to save project",

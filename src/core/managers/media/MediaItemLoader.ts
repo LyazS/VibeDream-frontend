@@ -20,6 +20,7 @@ import { fileSystemService } from '@/core/managers/filesystem/fileSystemService'
 
 export class MediaItemLoader {
   async loadAssetsFromMeta(projectId: string): Promise<UnifiedLibraryAssetData[]> {
+    if (!projectId) throw new Error('缺少工程 ID，无法加载素材')
     const context = assetPersistenceService.captureContext()
     if (context.projectId !== projectId) throw new Error('素材所属工程已切换')
     const scan = () => assetPersistenceService.scanProjectMeta(context)

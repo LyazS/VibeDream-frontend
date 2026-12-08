@@ -152,6 +152,10 @@ describe('media file identity persistence', () => {
     expect(memory.files.size).toBe(0)
   })
 
+  it('rejects an empty project id before scanning meta files', async () => {
+    await expect(new MediaItemLoader().loadAssetsFromMeta('')).rejects.toThrow('缺少工程 ID')
+  })
+
   it('streams the selected file into storage without materializing bytes', async () => {
     const { file, item } = createMediaItem('clip.mp4')
     const contentPath = `projects/project/assets/${item.id}.mp4`

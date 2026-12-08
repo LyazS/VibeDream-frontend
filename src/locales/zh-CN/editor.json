@@ -11,6 +11,8 @@
     "exporting": "正在导出视频",
     "exportTip": "视频导出可能需要一些时间，请耐心等待...",
     "loadTip": "请稍候，正在为您准备编辑环境...",
+    "loadFailed": "项目打开失败",
+    "missingProjectId": "项目地址缺少工程 ID",
     "debug": "调试：打印项目JSON",
     "saveSuccess": "项目保存成功",
     "saveFailed": "项目保存失败",

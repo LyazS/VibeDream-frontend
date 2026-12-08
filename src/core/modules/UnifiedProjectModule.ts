@@ -341,7 +341,7 @@ export function createUnifiedProjectModule(registry: ModuleRegistry) {
 
       // 4. 🌟 阶段二：从 Meta 文件构建媒体项目（传入 projectTimeline）
       updateLoadingProgress(t('project.progress.rebuildMedia'), 50)
-      await rebuildMediaItems(projectTimeline)
+      await rebuildMediaItems(projectTimeline, projectId)
 
       // 5. 恢复轨道状态
       updateLoadingProgress(t('project.progress.restoreTracks'), 70)
@@ -372,7 +372,10 @@ export function createUnifiedProjectModule(registry: ModuleRegistry) {
    *
    * 🚀 优化：只启动时间轴使用的媒体 + 当前活动目录的媒体
    */
-  async function rebuildMediaItems(projectTimeline: UnifiedProjectTimeline): Promise<void> {
+  async function rebuildMediaItems(
+    projectTimeline: UnifiedProjectTimeline,
+    projectId: string,
+  ): Promise<void> {
     try {
       if (!mediaModule) {
         throw new Error('媒体模块未初始化')
@@ -381,9 +384,7 @@ export function createUnifiedProjectModule(registry: ModuleRegistry) {
       console.log('📄 [rebuildMediaItems] 从 Meta 文件加载媒体项目（延迟加载版）')
 
       // 从统一资产 Meta 恢复所有 Family（唯一真相源）
-      const metaMediaItems = await globalMediaItemLoader.loadAssetsFromMeta(
-        configModule.projectId.value,
-      )
+      const metaMediaItems = await globalMediaItemLoader.loadAssetsFromMeta(projectId)
 
       if (metaMediaItems.length === 0) {
         console.log('📄 [rebuildMediaItems] 未发现任何 Meta 文件，项目为空')
