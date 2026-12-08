@@ -59,6 +59,15 @@ describe('tool runtime', () => {
     expect(mocks.describe).toHaveBeenCalledWith(call.args, { signal: ctx.signal })
     expect(mocks.execute).not.toHaveBeenCalled()
   })
+  it('accepts an effect track in the add_track schema', () => {
+    const runtime = createToolRuntime()
+    expect(() =>
+      runtime.validate({ id: 'add-effect', name: 'add_track', args: { trackType: 'effect' } }),
+    ).not.toThrow()
+    expect(() =>
+      runtime.validate({ id: 'add-unknown', name: 'add_track', args: { trackType: 'unsupported' } }),
+    ).toThrow('TOOL_ARGUMENTS_INVALID')
+  })
   it('does not coerce nested JSON strings or execute unknown tools', async () => {
     const runtime = createToolRuntime()
     await expect(

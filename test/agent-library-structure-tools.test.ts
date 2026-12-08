@@ -1,6 +1,7 @@
 /** 路径结构、效果包与插入工具：mkdir / rename / move / delete / effect / insert_asset。 */
 
 import { beforeEach, expect, it, vi } from 'vitest'
+import { executeAddTrack } from '@/core/agent/tools/addTrack'
 import { executeLibraryStructure } from '@/core/agent/tools/libraryStructure'
 import { executeCreateCustomEffect } from '@/core/agent/tools/createCustomEffect'
 import { executeCompileEffect } from '@/core/agent/tools/compileEffect'
@@ -346,24 +347,40 @@ it('inserts media by path with track and source range validation', async () => {
   expect(payload(directory).code).toBe('is_directory')
 })
 
-it('inserts effect packages on effect tracks with the default 90-frame duration', async () => {
+it('creates an effect track and inserts a package with the default 90-frame duration', async () => {
   const effect = fixture.addDirectory('城市霓虹', fixture.root.id, 'custom-effect')
-  fixture.addTrack({ id: 'track_effect', name: '效果 1', type: 'effect' })
   fixture.addTrack({ id: 'track_video', name: '视频 1', type: 'video' })
+  hoisted.store = {
+    ...fixture,
+    get tracks() {
+      return Array.from(fixture.tracks.values())
+    },
+    async removeTrack(id: string) {
+      fixture.tracks.delete(id)
+    },
+  }
+
+  const created = await executeAddTrack({ trackType: 'effect' })
+  expect(created.success).toBe(true)
+  const { trackId, index } = payload(created)
+  expect(trackId).toEqual(expect.any(String))
+  expect(index).toBe(1)
+  expect(Array.from(fixture.tracks.values())[1]).toMatchObject({ id: trackId, type: 'effect' })
 
   const inserted = await executeInsertAsset(
-    { path: '/城市霓虹', trackId: 'track_effect', start: '00:00:02+00' },
+    { path: '/城市霓虹', trackId, start: '00:00:02+00' },
     context(),
   )
   expect(inserted.success).toBe(true)
   expect(payload(inserted)).toMatchObject({
     path: '/城市霓虹',
-    trackId: 'track_effect',
+    trackId,
     start: '00:00:02+00',
     end: '00:00:05+00',
   })
   expect(fixture.customEffectItems[0]).toMatchObject({
     effectDirectoryId: effect.id,
+    trackId,
     timeRange: { timelineStartTime: 60, timelineEndTime: 150 },
   })
 
