@@ -55,6 +55,7 @@ export enum DropTargetType {
   FOLDER = 'folder', // 文件夹
   TAB = 'tab', // 垂直标签页
   TIMELINE_TRACK = 'timeline-track', // 时间轴轨道
+  EFFECT_PARAM_SLOT = 'effect-param-slot', // 效果参数纹理槽位
 }
 
 // ==================== 拖拽数据类型 ====================
@@ -144,10 +145,23 @@ export interface FolderOrTabDropTargetInfo {
   position?: never // 不允许有position
 }
 
+/** 效果参数纹理槽位拖拽目标信息 */
+export interface EffectParamSlotDropTargetInfo {
+  targetType: DropTargetType.EFFECT_PARAM_SLOT
+  /** 效果项 id。 */
+  targetId: string
+  /** config.json 中声明为 texture 的参数名。 */
+  paramKey: string
+  position?: never // 槽位不涉及时间位置
+}
+
 /**
  * 拖拽目标信息联合类型
  */
-export type DropTargetInfo = TimelineTrackDropTargetInfo | FolderOrTabDropTargetInfo
+export type DropTargetInfo =
+  | TimelineTrackDropTargetInfo
+  | FolderOrTabDropTargetInfo
+  | EffectParamSlotDropTargetInfo
 
 // ==================== 拖拽预览数据（保留现有定义） ====================
 

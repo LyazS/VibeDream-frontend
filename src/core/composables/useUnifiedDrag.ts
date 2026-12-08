@@ -26,9 +26,11 @@ import {
   TimelineItemSourceHandler,
 } from '@/core/drag/sources'
 import {
+  EffectParamSlotTargetHandler,
   FolderTargetHandler,
   TabTargetHandler,
   TimelineTrackTargetHandler,
+  type EffectSlotDropDeps,
 } from '@/core/drag/targets'
 
 /**
@@ -49,6 +51,7 @@ export function useUnifiedDrag(
     moveLibraryItemsWithHistory: (items: DisplayItem[], targetDirectoryId: string) => Promise<void>
   },
   customEffects?: ConstructorParameters<typeof TimelineTrackTargetHandler>[3],
+  effectSlots?: EffectSlotDropDeps,
 ) {
   // 存储处理器
   const sourceHandlers = new Map<DragSourceType, DragSourceHandler>()
@@ -223,6 +226,9 @@ export function useUnifiedDrag(
   registerTargetHandler(
     new TimelineTrackTargetHandler(timelineModule, selectionModule, trackModule, customEffects),
   )
+  if (effectSlots) {
+    registerTargetHandler(new EffectParamSlotTargetHandler(timelineModule, effectSlots))
+  }
 
   console.log(
     `✅ [UnifiedDrag] 所有处理器注册完成 (${sourceHandlers.size}个源处理器, ${targetHandlers.size}个目标处理器)`,

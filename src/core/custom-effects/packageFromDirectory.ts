@@ -6,7 +6,6 @@ import {
 import { assetRegistry } from '@/core/asset/registryInstance'
 import type { DisplayItem, VirtualDirectory } from '@/core/directory/types'
 import { parseCustomEffectConfig } from './config'
-import { validatePackageHostIo } from './packageValidation'
 import {
   CUSTOM_EFFECT_DIRECTORY_TYPE,
   type CustomEffectConfig,
@@ -193,11 +192,9 @@ export async function assembleEffectPackage(
     throw new Error(`效果包缺少 Lua 入口: ${config.entry}`)
   }
 
-  const effectPackage: CustomEffectPackage = {
+  return {
     directoryId: rootDirectoryId,
     config,
     files,
   }
-  validatePackageHostIo(effectPackage)
-  return effectPackage
 }

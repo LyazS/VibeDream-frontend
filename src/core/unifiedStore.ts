@@ -88,6 +88,8 @@ import {
   getCustomEffectPreset,
 } from '@/core/custom-effects/templates'
 import { getCustomEffectParamDefaults } from '@/core/custom-effects/config'
+import { getCustomEffectSlotParamKeys } from '@/core/custom-effects/textureSlots'
+import { TimelineItemQueries } from '@/core/timelineitem/queries'
 import {
   createCustomEffectDuplicate,
   createCustomEffectTimelineItem,
@@ -466,6 +468,10 @@ export const useUnifiedStore = defineStore('unified', () => {
       createItem: createCustomEffectItem,
       moveItem: moveCustomEffectItem,
     },
+    {
+      getSlotParamKeys: getCustomEffectSlotKeys,
+      setParams: historyOperations.setCustomEffectParamsWithHistory,
+    },
   )
 
   /**
@@ -706,6 +712,48 @@ export const useUnifiedStore = defineStore('unified', () => {
     const config = await customEffectPackageRepository.readConfig(effectDirectoryId)
     return config.params ?? {}
   }
+
+  /**
+   * 效果项 config.json 中声明为 `texture` 的参数名。
+   *
+   * 编译链路已经把结果写进 `runtime.slotParamKeys`，优先直接读；只有还没编译过
+   * （例如刚打开工程、项尚未渲染）时才回读 config.json 兜底。
+   */
+  async function getCustomEffectSlotKeys(
+    effectItem: CustomEffectTimelineItemData,
+  ): Promise<readonly string[]> {
+    if (effectItem.runtime.slotParamKeys) return effectItem.runtime.slotParamKeys
+    const config = await customEffectPackageRepository.readConfig(effectItem.effectDirectoryId)
+    return getCustomEffectSlotParamKeys(config.params)
+  }
+
+  /**
+   * 从时间轴拖拽视频/图片片段时，是否要把属性面板钉在当前选中的效果片段上。
+   *
+   * 片段拖拽会在 dragstart 里先更新选中项，属性区因此会切走并卸载槽位，
+   * drop 事件也就到不了槽位。这里在拖拽开始前判断并跳过选择更新。
+   */
+  function shouldPinEffectSlotPanel(draggedItemId: string): boolean {
+    const dragged = unifiedTimelineModule.getTimelineItem(draggedItemId)
+    if (!dragged) return false
+    if (
+      !TimelineItemQueries.isVideoTimelineItem(dragged) &&
+      !TimelineItemQueries.isImageTimelineItem(dragged)
+    ) {
+      return false
+    }
+
+    const selectedId = unifiedSelectionModule.selectedClipTimelineItemId.value
+    if (!selectedId || selectedId === draggedItemId) return false
+
+    const effectItem = unifiedTimelineModule.getCustomEffectItem(selectedId)
+    if (!effectItem) return false
+
+    const slotParamKeys = effectItem.runtime.slotParamKeys
+    // 尚未编译时无法确认是否声明了槽位，先按钉住处理，避免面板被切走。
+    if (!slotParamKeys) return true
+    return slotParamKeys.length > 0
+  }
   return {
     agentReady: unifiedAgentModule.ready,
     agentRunning: unifiedAgentModule.running,
@@ -882,6 +930,8 @@ export const useUnifiedStore = defineStore('unified', () => {
     setCustomEffectParams,
     previewCustomEffectParams,
     getCustomEffectParamDefinitions,
+    getCustomEffectSlotKeys,
+    shouldPinEffectSlotPanel,
     recompileCustomEffectPackage: unifiedMediaBunnyModule.recompileCustomEffectPackage,
 
     // ==================== 统一项目模块状态和方法 ====================

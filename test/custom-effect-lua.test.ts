@@ -7,7 +7,9 @@ import {
   createCustomEffectPresetBinaryAssets,
   createCustomEffectPresetFiles,
   createCustomEffectPresetImageAssets,
+  DEFAULT_CUSTOM_EFFECT_FULLSCREEN_VERTEX,
 } from '@/core/custom-effects/templates'
+import { getCustomEffectSlotParamKeys } from '@/core/custom-effects/textureSlots'
 
 const wasmUrl = fileURLToPath(new URL('../node_modules/wasmoon/dist/glue.wasm', import.meta.url))
 const defaultFont = readFileSync(new URL('../public/fonts/NotoSansSC-Regular.otf', import.meta.url))
@@ -16,10 +18,7 @@ function createRuntime(): LuaRenderRuntime {
   return new LuaRenderRuntime({ wasmUrl, loadFont: async () => defaultFont })
 }
 
-// SVG parsing needs a browser DOMParser; vector presets are covered by Playwright.
-const presetIds = CUSTOM_EFFECT_PRESETS.map((preset) => preset.id).filter(
-  (id) => id !== 'vector-badge' || typeof DOMParser !== 'undefined',
-)
+const presetIds = CUSTOM_EFFECT_PRESETS.map((preset) => preset.id)
 
 describe('custom effect Lua runtime', () => {
   it.each(presetIds)(
@@ -38,7 +37,9 @@ describe('custom effect Lua runtime', () => {
       const runtime = createRuntime()
 
       try {
-        await runtime.compile(files['main.lua'] as string, files)
+        await runtime.compile(files['main.lua'] as string, files, {
+          externalTextures: getCustomEffectSlotParamKeys(preset.effectParams),
+        })
         const graph = await runtime.buildGraph({
           progress: 0.5,
           width: 320,
@@ -60,49 +61,6 @@ describe('custom effect Lua runtime', () => {
       }
     },
   )
-
-  it('builds a 3D LUT texture and binds it to the effect pass', async () => {
-    const preset = CUSTOM_EFFECT_PRESETS.find((candidate) => candidate.id === 'lut-grade')!
-    const files: Record<string, string | Uint8Array> = {
-      ...createCustomEffectPresetFiles(preset),
-    }
-    for (const asset of createCustomEffectPresetBinaryAssets(preset)) {
-      files[asset.path] = asset.bytes
-    }
-    const runtime = createRuntime()
-
-    try {
-      await runtime.compile(files['main.lua'] as string, files)
-      const graph = await runtime.buildGraph({
-        progress: 0.5,
-        width: 320,
-        height: 180,
-        frame: 15,
-        fps: 30,
-        params: { intensity: 0.5 },
-      })
-
-      const lut = graph.resources.get('cinematic')
-      expect(lut?.kind).toBe('texture')
-      if (lut?.kind !== 'texture') return
-      expect(lut.descriptor).toMatchObject({ width: 64, height: 8, format: 'rgba8' })
-      expect(lut.descriptor.data).toBeInstanceOf(Uint8Array)
-      expect((lut.descriptor.data as Uint8Array).length).toBe(64 * 8 * 4)
-
-      const draw = graph.passes
-        .flatMap((pass) => pass.commands)
-        .find((command) => command.type === 'mesh')
-      if (!draw || draw.type !== 'mesh') throw new Error('missing mesh command')
-      expect(draw.uniforms?.u_lut).toEqual({
-        type: 'sampler2D',
-        value: { name: 'cinematic', offset: 0 },
-      })
-      expect(draw.uniforms?.u_lut_size).toEqual({ type: 'float', value: 8 })
-      expect(draw.uniforms?.u_intensity).toEqual({ type: 'float', value: 0.5 })
-    } finally {
-      await runtime.close()
-    }
-  })
 
   it('builds text and glyph-run commands from the Lua SDK', async () => {
     const runtime = createRuntime()
@@ -183,9 +141,17 @@ function render(ctx, state) end
     }
   })
 
-  it('exposes numeric effect params as Lua uniforms', async () => {
+  it('exposes effect params and package assets as Lua uniforms', async () => {
     const preset = CUSTOM_EFFECT_PRESETS[0]
-    const files = createCustomEffectPresetFiles(preset)
+    const files: Record<string, string | Uint8Array> = {
+      ...createCustomEffectPresetFiles(preset),
+    }
+    for (const asset of createCustomEffectPresetImageAssets(preset)) {
+      files[asset.path] = asset.bytes
+    }
+    for (const asset of createCustomEffectPresetBinaryAssets(preset)) {
+      files[asset.path] = asset.bytes
+    }
     const runtime = createRuntime()
 
     try {
@@ -196,7 +162,7 @@ function render(ctx, state) end
         height: 180,
         frame: 15,
         fps: 30,
-        params: { intensity: 0.5, speed: 2, angle: 90 },
+        params: { intensity: 0.5, angle: 90, lutMix: 0.25 },
       })
 
       const draw = graph.passes
@@ -205,8 +171,14 @@ function render(ctx, state) end
       if (!draw || draw.type !== 'mesh') throw new Error('missing mesh command')
 
       expect(draw.uniforms?.u_intensity).toEqual({ type: 'float', value: 0.5 })
-      expect(draw.uniforms?.u_time).toEqual({ type: 'float', value: 1 })
+      // 演示包不含 speed 参数，u_time 直接取 ctx.time（frame / fps）。
+      expect(draw.uniforms?.u_time).toEqual({ type: 'float', value: 0.5 })
       expect(draw.uniforms?.u_angle).toEqual({ type: 'float', value: Math.PI / 2 })
+      expect(draw.uniforms?.u_lut_mix).toEqual({ type: 'float', value: 0.25 })
+      // .cube 资产的网格边长通过 lut.size 传给 shader。
+      expect(draw.uniforms?.u_lut_size).toEqual({ type: 'float', value: 8 })
+      expect(draw.uniforms?.u_pattern).toMatchObject({ type: 'sampler2D' })
+      expect(draw.uniforms?.u_lut).toMatchObject({ type: 'sampler2D' })
     } finally {
       await runtime.close()
     }
@@ -724,6 +696,96 @@ end
       )
       expect(layout?.kind).toBe('text-layout')
       expect(layout && layout.kind === 'text-layout' ? layout.text : undefined).toBe('B')
+    } finally {
+      await runtime.close()
+    }
+  })
+})
+
+describe('texture slot external textures', () => {
+  const slotFiles = (lua: string) => ({
+    'main.lua': lua,
+    'shaders/fullscreen.vert': DEFAULT_CUSTOM_EFFECT_FULLSCREEN_VERTEX,
+    'shaders/effect.frag':
+      '#version 300 es\nprecision highp float;\nout vec4 outColor;\nvoid main() { outColor = vec4(1.0); }\n',
+  })
+
+  const slotLua = `local rg = require("render_graph")
+
+local vertices = rg.vertexBuffer({
+  data = { -1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1 },
+  type = "float32"
+})
+local quad = rg.mesh({
+  vertexBuffers = { position = vertices },
+  vertexCount = 6,
+  attributes = { position = { components = 2, type = "float32" } }
+})
+rg.program("slot", {
+  vertex = "shaders/fullscreen.vert",
+  fragment = "shaders/effect.frag"
+})
+
+local from = rg.externalTexture("from")
+local mainInput = rg.externalTexture("MAIN_INPUT")
+local output = rg.outputTarget()
+local draw = output:addDrawCell("slot", {
+  mesh = quad,
+  program = "slot",
+  textures = { u_from = from, u_main = mainInput }
+})
+
+function setup()
+  return {}
+end
+
+function render(ctx, state)
+  local slot = ctx.slots["from"]
+  if slot ~= nil and slot.active then
+    draw:setUniform("u_aspect", { type = "float", value = slot.width / slot.height })
+  end
+end
+`
+
+  it('allows declared texture parameters as external textures', async () => {
+    const runtime = createRuntime()
+    try {
+      await runtime.compile(slotLua, slotFiles(slotLua), {
+        externalTextures: getCustomEffectSlotParamKeys({
+          from: { type: 'texture' },
+        }),
+      })
+      const graph = await runtime.buildGraph({
+        progress: 0.5,
+        width: 320,
+        height: 180,
+        frame: 15,
+        fps: 30,
+        params: {},
+        slots: {
+          from: { assigned: true, active: true, width: 640, height: 360 },
+        },
+      })
+
+      expect(graph.resources.get('from')?.kind).toBe('external-texture')
+      expect(graph.resources.get('MAIN_INPUT')?.kind).toBe('external-texture')
+      const draw = graph.passes.flatMap((pass) => pass.commands).find((c) => c.type === 'mesh')
+      if (!draw || draw.type !== 'mesh') throw new Error('missing mesh command')
+      expect(draw.uniforms?.u_aspect).toEqual({ type: 'float', value: 640 / 360 })
+    } finally {
+      await runtime.close()
+    }
+  })
+
+  it('rejects undeclared external texture names and lists what is available', async () => {
+    const runtime = createRuntime()
+    const typo = slotLua.replace('externalTexture("from")', 'externalTexture("fromm")')
+    try {
+      await expect(
+        runtime.compile(typo, slotFiles(typo), {
+          externalTextures: ['from'],
+        }),
+      ).rejects.toThrow(/externalTexture\("fromm"\) 未声明；可用：MAIN_INPUT、from/)
     } finally {
       await runtime.close()
     }

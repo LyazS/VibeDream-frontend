@@ -11,6 +11,11 @@ interface SmokeResult {
   dataUrlError?: string
   stateRestored?: boolean
   halfFloatError?: number
+  slotTransition?: {
+    left: number[]
+    right: number[]
+    fallback: number[]
+  }
   resourceFeature?: {
     glError: number
     minFilter: number
@@ -60,19 +65,18 @@ test('all presets execute through Lua + WebGL and restore host state', async ({ 
   expect(result.svgAssetPixel).toEqual([34, 211, 238, 255])
   expect(result.dataUrlError).toContain('Blob URL')
 
-  for (const presetId of [
-    'neon-pulse',
-    'glitch-slice',
-    'vintage-vhs',
-    'teal-orange',
-    'parameter-demo',
-    'image-sampler',
-    'lut-grade',
-    'text-layout',
-    'vector-badge',
-  ]) {
+  // crossfade-transition 未绑定槽位时按设计回落到主屏，因此单独在 slotTransition 里验收。
+  for (const presetId of ['parameter-demo']) {
     expect(result.diffs[presetId], `${presetId} should change the input`).toBeGreaterThan(4)
   }
+  // 纹理槽位：wipe 在 progress=0.5 时左半帧来自槽位 A、右半帧来自槽位 B；
+  // 槽位清空后两个槽位都不可用，画面回落到主屏输入（绿）。
+  const slotTransition = result.slotTransition
+  if (!slotTransition) throw new Error('slot transition result missing')
+  expect(slotTransition.left).toEqual([255, 0, 0, 255])
+  expect(slotTransition.right).toEqual([0, 0, 255, 255])
+  expect(slotTransition.fallback).toEqual([0, 255, 0, 255])
+
   const resourceFeature = result.resourceFeature
   if (!resourceFeature) throw new Error('resource feature result missing')
   expect(resourceFeature.glError).toBe(0)

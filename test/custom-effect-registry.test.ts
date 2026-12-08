@@ -37,10 +37,18 @@ vi.mock('@/core/custom-effects/packageRepository', () => ({
 
 import { CustomEffectRegistry } from '@/core/custom-effects/CustomEffectRegistry'
 
-function createPackage(source: string): CustomEffectPackage {
+function createPackage(
+  source: string,
+  params?: CustomEffectPackage['config']['params'],
+): CustomEffectPackage {
   return {
     directoryId: 'dir_effect',
-    config: { schemaVersion: 1, entry: 'main.lua', files: ['main.lua'] },
+    config: {
+      schemaVersion: 2,
+      entry: 'main.lua',
+      files: ['main.lua'],
+      ...(params ? { params } : {}),
+    },
     files: { 'config.json': '{}', 'main.lua': source },
   }
 }
@@ -126,5 +134,45 @@ describe('CustomEffectRegistry', () => {
     expect(result.failures).toEqual([])
     expect(mocks.readPackage).toHaveBeenCalledTimes(2)
     expect(mocks.instances).toHaveLength(4)
+  })
+
+  it('records the declared texture params on the item runtime', async () => {
+    const slotParams = {
+      from: { type: 'texture' as const, default: '' },
+      to: { type: 'texture' as const, default: '' },
+      mode: {
+        type: 'enum' as const,
+        default: 'crossfade',
+        options: [{ value: 'crossfade', label: '交叉淡化' }],
+      },
+    }
+    mocks.readPackage.mockResolvedValue(createPackage('v1', slotParams))
+    const registry = new CustomEffectRegistry({} as WebGL2RenderingContext)
+    const item = createItem()
+
+    expect(item.runtime.slotParamKeys).toBeUndefined()
+    await registry.ensureInstance(item)
+    expect(item.runtime.slotParamKeys).toEqual(['from', 'to'])
+
+    // 重新编译时按新的 config 重写，槽位被删掉后不会残留旧 key。
+    mocks.readPackage.mockResolvedValue(
+      createPackage('v2', { from: { type: 'texture', default: '' } }),
+    )
+    await registry.recompilePackage('dir_effect', [item])
+    expect(item.runtime.slotParamKeys).toEqual(['from'])
+  })
+
+  it('keeps the texture params known even when the compile fails', async () => {
+    mocks.readPackage.mockResolvedValue(
+      createPackage('broken', { from: { type: 'texture', default: '' } }),
+    )
+    mocks.failCompile = true
+    const registry = new CustomEffectRegistry({} as WebGL2RenderingContext)
+    const item = createItem()
+
+    await expect(registry.ensureInstance(item)).rejects.toThrow('compile failed')
+    // 项进入 error（不参与接管），但「这条包声明了哪些槽位」仍是事实。
+    expect(item.timelineStatus).toBe('error')
+    expect(item.runtime.slotParamKeys).toEqual(['from'])
   })
 })

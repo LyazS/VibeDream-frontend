@@ -58,6 +58,14 @@
       @update:model-value="handleEnumChange"
     />
   </div>
+  <CustomEffectSlotField
+    v-else-if="definition.type === 'texture'"
+    :item-id="itemId"
+    :param-key="paramKey"
+    :definition="definition"
+    :model-value="modelValue"
+    @commit="$emit('commit', $event)"
+  />
   <div v-else class="property-item">
     <label :title="definition.description">{{ label }}</label>
     <NInput
@@ -77,15 +85,18 @@ import NumberInput from '@/components/base/NumberInput.vue'
 import SearchableSelect from '@/components/base/SearchableSelect.vue'
 import KeyframedRotationField from '@/components/properties/common/KeyframedRotationField.vue'
 import KeyframedSliderField from '@/components/properties/common/KeyframedSliderField.vue'
+import CustomEffectSlotField from '@/components/properties/CustomEffectSlotField.vue'
 import type {
   CustomEffectParamDefinition,
   CustomEffectParamValue,
 } from '@/core/custom-effects/types'
 
 interface Props {
+  /** 效果项 id，纹理槽位需要用它写回 effectParams。 */
+  itemId: string
   paramKey: string
   definition: CustomEffectParamDefinition
-  modelValue: CustomEffectParamValue
+  modelValue: CustomEffectParamValue | undefined
 }
 
 const props = defineProps<Props>()

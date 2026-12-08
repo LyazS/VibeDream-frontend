@@ -16,6 +16,9 @@ export default defineConfig({
       'test/custom-effect-pass.test.ts',
       'test/custom-effect-text.test.ts',
       'test/custom-effect-source-policy.test.ts',
+      'test/custom-effect-slot-plan.test.ts',
+      'test/custom-effect-slot-binding.test.ts',
+      'test/custom-effect-slot-drop.test.ts',
     ],
   },
 })

@@ -126,45 +126,17 @@
     "customEffect": "自定义效果",
     "customEffectPresetLabel": "效果预设",
     "customEffectPresets": {
-      "neonPulse": {
-        "name": "霓虹脉冲",
-        "description": "动态霓虹边缘光，适合片头和高光镜头。"
-      },
-      "glitchSlice": {
-        "name": "故障切片",
-        "description": "横向切片错位与色差，制造数字故障感。"
-      },
-      "vintageVhs": {
-        "name": "复古录像",
-        "description": "扫描线、噪点和轻微色偏，模拟旧录像带。"
-      },
-      "tealOrange": {
-        "name": "青橙双色调",
-        "description": "暗部偏青、高光偏橙的电影双色调。"
-      },
       "parameterDemo": {
         "name": "参数演示",
-        "description": "用动态光环演示 number、angle、boolean、enum 和 text 五类效果参数。"
-      },
-      "imageSampler": {
-        "name": "图片采样",
-        "description": "把包内测试图片与主屏混合，演示 config.files 图片资产和 rg.imageTexture。"
-      },
-      "lutGrade": {
-        "name": "LUT 调色",
-        "description": "内置电影青橙 LUT，通过 rg.lut 读取包内 .cube 文件并做三维查表。"
-      },
-      "textLayout": {
-        "name": "文字排版",
-        "description": "演示 rg.font、addTextCell 和逐字 addGlyphRun 动画。"
-      },
-      "vectorBadge": {
-        "name": "矢量徽章",
-        "description": "演示 rg.svg、rg.path 和 addVectorCell 的矢量缩放、旋转与透明度。"
+        "description": "一份包演示 number、angle、boolean、enum、text 五类参数，以及包内图片（rg.imageTexture）和 LUT（rg.lut）资产。"
       },
       "blank": {
         "name": "空白模板",
         "description": "保持画面直通，适合从零编写 Shader。"
+      },
+      "crossfadeTransition": {
+        "name": "交叉淡化转场",
+        "description": "把两个时间轴片段拖到「起始画面」「结束画面」槽位，按效果片段范围做四种混合转场。"
       }
     },
     "import": "导入",

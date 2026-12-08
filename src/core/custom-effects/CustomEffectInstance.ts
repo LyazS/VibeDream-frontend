@@ -1,8 +1,10 @@
 import type { CustomEffectPackage, CustomEffectRenderRequest } from './types'
 import { CUSTOM_EFFECT_MAIN_INPUT } from './types'
 import type { CustomEffectInstanceStatus } from './types'
+import type { HostTextureBinding, ResourceId } from './runtime/render-graph/types'
 import { LuaRenderRuntime } from './runtime/lua/LuaRenderRuntime'
 import { WebGLExecutor } from './runtime/render-graph/webgl-executor'
+import { getCustomEffectSlotParamKeys } from './textureSlots'
 
 /**
  * 单个时间轴效果项的运行时。
@@ -32,22 +34,27 @@ export class CustomEffectInstance {
       frame: request.frame,
       fps: request.fps,
       params: request.params,
+      slots: request.slots.states,
     })
+
+    // 执行器按资源名取宿主张量，因此主屏与槽位共用同一张表。
+    const hostTextures = new Map<ResourceId, HostTextureBinding>([
+      [
+        CUSTOM_EFFECT_MAIN_INPUT,
+        {
+          texture: request.inputTexture,
+          width: request.width,
+          height: request.height,
+        },
+      ],
+      ...request.slots.hostTextures,
+    ])
 
     await this.executor.execute(graph, {
       width: request.width,
       height: request.height,
       outputFramebuffer: request.outputFramebuffer,
-      hostTextures: new Map([
-        [
-          CUSTOM_EFFECT_MAIN_INPUT,
-          {
-            texture: request.inputTexture,
-            width: request.width,
-            height: request.height,
-          },
-        ],
-      ]),
+      hostTextures,
       frame: request.frame,
       fps: request.fps,
     })
@@ -68,6 +75,7 @@ export class CustomEffectInstance {
         await this.lua.compile(entry, this.effectPackage.files, {
           declaredFiles: this.effectPackage.config.files,
           entryPath: this.effectPackage.config.entry,
+          externalTextures: getCustomEffectSlotParamKeys(this.effectPackage.config.params),
         })
         this.status = 'ready'
       } catch (error) {

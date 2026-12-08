@@ -13,6 +13,8 @@ import {
   createCustomEffectPresetFiles,
   createCustomEffectPresetImageAssets,
 } from '@/core/custom-effects/templates'
+import { getCustomEffectSlotParamKeys } from '@/core/custom-effects/textureSlots'
+import type { CustomEffectSlotState } from '@/core/custom-effects/types'
 
 const WIDTH = 64
 const HEIGHT = 64
@@ -28,6 +30,12 @@ interface SmokeResult {
   dataUrlError?: string
   stateRestored?: boolean
   halfFloatError?: number
+  /** 转场槽位验收：wipe 模式左右半帧颜色、清空槽位后的主屏兜底。 */
+  slotTransition?: {
+    left: number[]
+    right: number[]
+    fallback: number[]
+  }
   resourceFeature?: {
     glError: number
     minFilter: number
@@ -115,11 +123,22 @@ function averageRgbDiff(left: Uint8Array, right: Uint8Array): number {
   return total / (WIDTH * HEIGHT * 3)
 }
 
+interface RunPresetOptions {
+  /** 覆盖默认参数；槽位值由宿主注入的 hostTextures 决定。 */
+  params?: Record<string, unknown>
+  /** 槽位纹理与状态；key 为 config.json 中声明的 texture 参数名。 */
+  slots?: {
+    textures: Map<string, { texture: WebGLTexture; width: number; height: number }>
+    states: Record<string, CustomEffectSlotState>
+  }
+}
+
 async function runPreset(
   gl: WebGL2RenderingContext,
   inputTexture: WebGLTexture,
   output: { texture: WebGLTexture; framebuffer: WebGLFramebuffer },
   presetId: string,
+  options: RunPresetOptions = {},
 ): Promise<{ pixels: Uint8Array; stateRestored: boolean }> {
   const preset = CUSTOM_EFFECT_PRESETS.find((candidate) => candidate.id === presetId)
   if (!preset) throw new Error(`unknown preset: ${presetId}`)
@@ -134,6 +153,22 @@ async function runPreset(
   }
   const runtime = new LuaRenderRuntime()
   const executor = new WebGLExecutor(gl)
+
+  // 未显式提供槽位纹理时，按 1×1 透明黑补位：生产渲染器同样总是为每个槽位注入纹理。
+  const slotFallbackTexture = gl.createTexture()
+  if (!slotFallbackTexture) throw new Error('failed to create slot fallback texture')
+  gl.bindTexture(gl.TEXTURE_2D, slotFallbackTexture)
+  gl.texImage2D(
+    gl.TEXTURE_2D,
+    0,
+    gl.RGBA8,
+    1,
+    1,
+    0,
+    gl.RGBA,
+    gl.UNSIGNED_BYTE,
+    new Uint8Array([0, 0, 0, 0]),
+  )
 
   const dummyTexture = gl.createTexture()
   if (!dummyTexture) throw new Error('failed to create state texture')
@@ -151,22 +186,35 @@ async function runPreset(
   gl.polygonOffset(1.5, 2.5)
 
   try {
-    await runtime.compile(files['main.lua'] as string, files)
+    await runtime.compile(files['main.lua'] as string, files, {
+      externalTextures: getCustomEffectSlotParamKeys(preset.effectParams),
+    })
+    const hostTextures = new Map<
+      string,
+      { texture: WebGLTexture; width: number; height: number }
+    >([['MAIN_INPUT', { texture: inputTexture, width: WIDTH, height: HEIGHT }]])
+    for (const [key, binding] of options.slots?.textures ?? []) {
+      hostTextures.set(key, binding)
+    }
+    for (const key of getCustomEffectSlotParamKeys(preset.effectParams)) {
+      if (!hostTextures.has(key)) {
+        hostTextures.set(key, { texture: slotFallbackTexture, width: 1, height: 1 })
+      }
+    }
     const graph = await runtime.buildGraph({
       progress: 0.5,
       width: WIDTH,
       height: HEIGHT,
       frame: 15,
       fps: 30,
-      params: {},
+      params: options.params ?? {},
+      slots: options.slots?.states,
     })
     await executor.execute(graph, {
       width: WIDTH,
       height: HEIGHT,
       outputFramebuffer: output.framebuffer,
-      hostTextures: new Map([
-        ['MAIN_INPUT', { texture: inputTexture, width: WIDTH, height: HEIGHT }],
-      ]),
+      hostTextures,
       frame: 15,
     })
 
@@ -195,6 +243,7 @@ async function runPreset(
     executor.destroy()
     await runtime.close()
     gl.deleteTexture(dummyTexture)
+    gl.deleteTexture(slotFallbackTexture)
   }
 }
 
@@ -597,6 +646,71 @@ void main() {
   }
 }
 
+function createSolidTexture(gl: WebGL2RenderingContext, color: number[]): WebGLTexture {
+  const texture = gl.createTexture()
+  if (!texture) throw new Error('failed to create slot texture')
+  gl.bindTexture(gl.TEXTURE_2D, texture)
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+  const data = new Uint8Array(WIDTH * HEIGHT * 4)
+  for (let index = 0; index < data.length; index += 4) {
+    data.set([...color, 255], index)
+  }
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, WIDTH, HEIGHT, 0, gl.RGBA, gl.UNSIGNED_BYTE, data)
+  return texture
+}
+
+function slotState(width: number, height: number, active: boolean): CustomEffectSlotState {
+  return { assigned: active, active, width, height }
+}
+
+/**
+ * 转场槽位验收：wipe 模式在 progress=0.5 时左半帧应是 A、右半帧应是 B；
+ * 清空槽位后槽位按透明黑处理，两个槽位都不可用时回落到主屏。
+ */
+async function testSlotTransition(
+  gl: WebGL2RenderingContext,
+  inputTexture: WebGLTexture,
+  output: { texture: WebGLTexture; framebuffer: WebGLFramebuffer },
+): Promise<NonNullable<SmokeResult['slotTransition']>> {
+  const fromTexture = createSolidTexture(gl, [255, 0, 0])
+  const toTexture = createSolidTexture(gl, [0, 0, 255])
+  const params = { mode: 'wipe', softness: 0.02 }
+
+  try {
+    const bound = await runPreset(gl, inputTexture, output, 'crossfade-transition', {
+      params,
+      slots: {
+        textures: new Map([
+          ['from', { texture: fromTexture, width: WIDTH, height: HEIGHT }],
+          ['to', { texture: toTexture, width: WIDTH, height: HEIGHT }],
+        ]),
+        states: { from: slotState(WIDTH, HEIGHT, true), to: slotState(WIDTH, HEIGHT, true) },
+      },
+    })
+
+    const fallback = await runPreset(gl, inputTexture, output, 'crossfade-transition', {
+      params,
+      slots: {
+        textures: new Map(),
+        states: { from: slotState(1, 1, false), to: slotState(1, 1, false) },
+      },
+    })
+
+    // 采样点取上半帧：主屏输入该处是绿色，A 是红色、B 是蓝色，三者互不相同。
+    return {
+      left: pixelAt(bound.pixels, 8, 48),
+      right: pixelAt(bound.pixels, 56, 48),
+      fallback: pixelAt(fallback.pixels, 56, 48),
+    }
+  } finally {
+    gl.deleteTexture(fromTexture)
+    gl.deleteTexture(toTexture)
+  }
+}
+
 async function main(): Promise<SmokeResult> {
   const canvas = document.getElementById('effect-canvas') as HTMLCanvasElement | null
   if (!canvas) throw new Error('missing canvas')
@@ -621,6 +735,7 @@ async function main(): Promise<SmokeResult> {
     stateRestored &&= result.stateRestored
   }
 
+  const slotTransition = await testSlotTransition(gl, inputTexture, output)
   const imageCorners = await testImageTexture(gl)
   const svgAssetPixel = await testSvgAsset(gl)
   const dataUrlError = await testDataUrlImage(gl)
@@ -647,6 +762,7 @@ async function main(): Promise<SmokeResult> {
     dataUrlError,
     stateRestored,
     halfFloatError,
+    slotTransition,
     resourceFeature,
   }
 }

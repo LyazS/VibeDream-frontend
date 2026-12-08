@@ -162,6 +162,12 @@
       "params": "效果参数",
       "paramsEmpty": "当前效果没有可调参数。",
       "paramsLoading": "正在读取参数定义...",
+      "slot": {
+        "dropHint": "拖入视频或图片片段",
+        "clear": "清除",
+        "missingSource": "源片段不存在",
+        "outOfRange": "播放头不在源片段范围"
+      },
       "status": {
         "ready": "就绪",
         "loading": "编译中",

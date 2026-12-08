@@ -5,8 +5,16 @@ import type {
   CustomEffectParamType,
   CustomEffectParamValue,
 } from './types'
+import { isReservedExternalTextureName } from './textureSlots'
 
-const PARAM_TYPES: readonly CustomEffectParamType[] = ['number', 'angle', 'boolean', 'enum', 'text']
+const PARAM_TYPES: readonly CustomEffectParamType[] = [
+  'number',
+  'angle',
+  'boolean',
+  'enum',
+  'text',
+  'texture',
+]
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -50,27 +58,40 @@ function normalizeParamDefinition(key: string, value: unknown): CustomEffectPara
     throw new Error(`config.json: params.${key} 必须是参数定义对象`)
   }
 
-  if (!('default' in value)) {
-    throw new Error(`config.json: params.${key}.default 不能为空`)
-  }
-
-  const defaultValue = value.default
-  if (
-    typeof defaultValue !== 'string' &&
-    typeof defaultValue !== 'number' &&
-    typeof defaultValue !== 'boolean'
-  ) {
-    throw new Error(`config.json: params.${key}.default 必须是字符串、数字或布尔值`)
-  }
-  if (typeof defaultValue === 'number' && !Number.isFinite(defaultValue)) {
-    throw new Error(`config.json: params.${key}.default 必须是有限数字`)
-  }
-
   const rawType = value.type
   if (typeof rawType !== 'string' || !PARAM_TYPES.includes(rawType as CustomEffectParamType)) {
     throw new Error(`config.json: params.${key}.type 不受支持`)
   }
   const type = rawType as CustomEffectParamType
+
+  // texture 的 default 可省略（等价于未绑定），其余类型必须有确定默认值。
+  let defaultValue: CustomEffectParamValue
+  if (type === 'texture') {
+    if (value.default !== undefined && typeof value.default !== 'string') {
+      throw new Error(`config.json: params.${key}.default 必须是字符串`)
+    }
+    if (isReservedExternalTextureName(key)) {
+      throw new Error(
+        `config.json: params.${key} 不能使用宿主保留的纹理名（MAIN_INPUT 或 __ 前缀）`,
+      )
+    }
+    defaultValue = typeof value.default === 'string' ? value.default.trim() : ''
+    if (defaultValue.length > 0) {
+      throw new Error(`config.json: params.${key}.default 只能是空字符串（槽位默认未绑定）`)
+    }
+  } else {
+    if (!('default' in value)) {
+      throw new Error(`config.json: params.${key}.default 不能为空`)
+    }
+    const raw = value.default
+    if (typeof raw !== 'string' && typeof raw !== 'number' && typeof raw !== 'boolean') {
+      throw new Error(`config.json: params.${key}.default 必须是字符串、数字或布尔值`)
+    }
+    if (typeof raw === 'number' && !Number.isFinite(raw)) {
+      throw new Error(`config.json: params.${key}.default 必须是有限数字`)
+    }
+    defaultValue = raw
+  }
 
   if (
     (type === 'number' || type === 'angle') &&
@@ -81,7 +102,10 @@ function normalizeParamDefinition(key: string, value: unknown): CustomEffectPara
   if (type === 'boolean' && typeof defaultValue !== 'boolean') {
     throw new Error(`config.json: params.${key}.default 必须是布尔值`)
   }
-  if ((type === 'enum' || type === 'text') && typeof defaultValue !== 'string') {
+  if (type === 'enum' && typeof defaultValue !== 'string') {
+    throw new Error(`config.json: params.${key}.default 必须是字符串`)
+  }
+  if (type === 'text' && typeof defaultValue !== 'string') {
     throw new Error(`config.json: params.${key}.default 必须是字符串`)
   }
 
@@ -99,7 +123,6 @@ function normalizeParamDefinition(key: string, value: unknown): CustomEffectPara
     }
     if (value.description.trim()) definition.description = value.description
   }
-
   if (type === 'number' || type === 'angle') {
     if (value.min !== undefined) {
       if (!isFiniteNumber(value.min)) {
@@ -198,7 +221,7 @@ export function getCustomEffectParamDefaults(
   if (!params) return undefined
   const entries = Object.entries(params)
   if (entries.length === 0) return undefined
-  return Object.fromEntries(entries.map(([key, definition]) => [key, definition.default]))
+  return Object.fromEntries(entries.map(([key, definition]) => [key, definition.default ?? '']))
 }
 
 /** 按参数定义限制范围并格式化。 */
@@ -228,6 +251,12 @@ export function coerceCustomEffectParamValue(
         : undefined
     case 'text':
       return typeof value === 'string' ? value : undefined
+    case 'texture': {
+      // 槽位值只做字符串归一化；「id 必须是存在的 video/image 片段」在时间轴上下文里校验。
+      if (typeof value !== 'string') return undefined
+      const trimmed = value.trim()
+      return trimmed.length > 0 ? trimmed : ''
+    }
   }
 }
 
@@ -279,14 +308,14 @@ function normalizeFileList(value: unknown, entry: string): string[] {
   return files
 }
 
-/** 校验 config.json：schemaVersion 1、Lua 入口、必填文件清单和可选参数默认值。 */
+/** 校验 config.json：schemaVersion 2、Lua 入口、必填文件清单和可选参数默认值。 */
 export function validateCustomEffectConfig(value: unknown): CustomEffectConfig {
   if (!isRecord(value)) {
     throw new Error('config.json 必须包含对象')
   }
 
-  if (value.schemaVersion !== 1) {
-    throw new Error('config.json: schemaVersion 必须为 1')
+  if (value.schemaVersion !== 2) {
+    throw new Error('config.json: schemaVersion 必须为 2')
   }
 
   if (typeof value.entry !== 'string' || !value.entry.trim()) {
@@ -301,7 +330,7 @@ export function validateCustomEffectConfig(value: unknown): CustomEffectConfig {
   const files = normalizeFileList(value.files, entry)
   const params = validateParams(value.params)
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     entry,
     files,
     ...(params !== undefined ? { params } : {}),

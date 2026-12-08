@@ -61,6 +61,7 @@
         <CustomEffectParamField
           v-for="row in parameterRows"
           :key="row.key"
+          :item-id="item.id"
           :param-key="row.key"
           :definition="row.definition"
           :model-value="row.value"
@@ -156,7 +157,7 @@ const parameterRows = computed<CustomEffectParamRow[]>(() =>
     definition,
     value:
       coerceCustomEffectParamValue(definition, props.item.effectParams?.[key]) ??
-      definition.default,
+      (definition.default ?? ''),
   })),
 )
 

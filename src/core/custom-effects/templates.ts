@@ -1,7 +1,7 @@
 import type { CustomEffectConfig, CustomEffectParamDefinition } from './types'
 
 export const DEFAULT_CUSTOM_EFFECT_CONFIG: CustomEffectConfig = {
-  schemaVersion: 1,
+  schemaVersion: 2,
   entry: 'main.lua',
   files: ['main.lua', 'shaders/fullscreen.vert', 'shaders/effect.frag'],
 }
@@ -139,146 +139,16 @@ void main() {
 }
 `
 
-const NEON_PULSE_FRAGMENT = `#version 300 es
-precision highp float;
-
-in vec2 v_uv;
-uniform sampler2D u_input;
-uniform float u_progress;
-uniform float u_time;
-uniform float u_intensity;
-uniform float u_angle;
-out vec4 outColor;
-
-void main() {
-  vec4 base = texture(u_input, v_uv);
-  float intensity = max(u_intensity, 0.0);
-  vec2 centered = v_uv - 0.5;
-  float cosAngle = cos(u_angle);
-  float sinAngle = sin(u_angle);
-  vec2 rotated = vec2(
-    cosAngle * centered.x - sinAngle * centered.y,
-    sinAngle * centered.x + cosAngle * centered.y
-  ) + 0.5;
-  float dist = distance(v_uv, vec2(0.5));
-  float wave = sin(u_time * 3.2 - dist * 18.0);
-  float pulse = smoothstep(-0.15, 0.9, wave);
-  vec3 cyan = vec3(0.05, 0.85, 1.0);
-  vec3 magenta = vec3(1.0, 0.12, 0.72);
-  vec3 tint = mix(cyan, magenta, 0.5 + 0.5 * sin(u_time * 1.7));
-  float edge = 1.0 - smoothstep(0.18, 0.62, dist);
-  vec3 glow = tint * pulse * mix(0.25, 0.75, edge) * intensity;
-  vec3 rgb = base.rgb + glow;
-  rgb += tint * 0.08 * intensity * sin((rotated.x + rotated.y + u_time * 0.15) * 24.0) * u_progress;
-  outColor = vec4(rgb, base.a);
-}
-`
-
-const GLITCH_SLICE_FRAGMENT = `#version 300 es
-precision highp float;
-
-in vec2 v_uv;
-uniform sampler2D u_input;
-uniform float u_progress;
-uniform float u_time;
-out vec4 outColor;
-
-float rand(vec2 p) {
-  return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
-}
-
-void main() {
-  float row = floor(v_uv.y * 28.0);
-  float tick = floor(u_time * 9.0);
-  float seed = rand(vec2(row, tick));
-  float gate = step(0.68, seed);
-  float shift = (seed - 0.5) * 0.12 * gate;
-  vec2 uv = vec2(fract(v_uv.x + shift), v_uv.y);
-  float split = 0.004 + 0.012 * gate;
-  vec4 base = texture(u_input, uv);
-  vec3 rgb = vec3(
-    texture(u_input, vec2(fract(uv.x + split), uv.y)).r,
-    base.g,
-    texture(u_input, vec2(fract(uv.x - split), uv.y)).b
-  );
-  float scan = step(0.97, fract(v_uv.y * 90.0 + u_time * 2.0));
-  rgb += scan * 0.12;
-  float block = step(
-    0.92,
-    rand(vec2(floor(v_uv.x * 9.0), floor(v_uv.y * 18.0) + tick))
-  );
-  rgb = mix(rgb, rgb.gbr, block * 0.25);
-  outColor = vec4(rgb, base.a);
-}
-`
-
-const VINTAGE_VHS_FRAGMENT = `#version 300 es
-precision highp float;
-
-in vec2 v_uv;
-uniform sampler2D u_input;
-uniform float u_progress;
-uniform float u_time;
-out vec4 outColor;
-
-float rand(vec2 p) {
-  return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
-}
-
-void main() {
-  vec2 uv = v_uv;
-  float line = floor(uv.y * 240.0);
-  float jitter = (rand(vec2(line, floor(u_time * 24.0))) - 0.5) * 0.0025;
-  uv.x += jitter;
-  float split = 0.0035;
-  vec4 base = texture(u_input, uv);
-  vec3 rgb = vec3(
-    texture(u_input, vec2(uv.x + split, uv.y)).r,
-    base.g,
-    texture(u_input, vec2(uv.x - split, uv.y)).b
-  );
-  float scan = 0.5 + 0.5 * sin(uv.y * 900.0 - u_time * 8.0);
-  rgb *= 0.82 + scan * 0.18;
-  float noise = rand(uv * vec2(1280.0, 720.0) + u_time);
-  rgb += (noise - 0.5) * 0.06;
-  float vignette = 1.0 - smoothstep(0.25, 0.85, distance(uv, vec2(0.5)));
-  rgb *= 0.65 + vignette * 0.35;
-  rgb = mix(rgb, rgb * vec3(1.05, 1.0, 0.88), 0.55);
-  outColor = vec4(rgb, base.a);
-}
-`
-
-const TEAL_ORANGE_FRAGMENT = `#version 300 es
-precision highp float;
-
-in vec2 v_uv;
-uniform sampler2D u_input;
-uniform float u_progress;
-uniform float u_time;
-out vec4 outColor;
-
-void main() {
-  vec4 base = texture(u_input, v_uv);
-  float luma = dot(base.rgb, vec3(0.2126, 0.7152, 0.0722));
-  vec3 shadowTint = vec3(0.02, 0.18, 0.24);
-  vec3 highlightTint = vec3(1.0, 0.58, 0.25);
-  float shadowWeight = 1.0 - smoothstep(0.15, 0.65, luma);
-  float highlightWeight = smoothstep(0.45, 0.95, luma);
-  vec3 graded = base.rgb;
-  graded = mix(graded, shadowTint + graded * 0.35, shadowWeight * 0.55);
-  graded = mix(graded, highlightTint * (0.55 + luma * 0.65), highlightWeight * 0.45);
-  graded = clamp((graded - 0.5) * 1.12 + 0.5, 0.0, 1.0);
-  float vignette = 1.0 - smoothstep(0.3, 0.9, distance(v_uv, vec2(0.5)));
-  graded *= 0.78 + vignette * 0.22;
-  outColor = vec4(graded, base.a);
-}
-`
-
 const PARAMETER_DEMO_FRAGMENT = `#version 300 es
 precision highp float;
 
 in vec2 v_uv;
 uniform sampler2D u_input;
+uniform sampler2D u_pattern;
+uniform sampler2D u_lut;
+uniform float u_lut_size;
+uniform float u_lut_mix;
+uniform float u_pattern_mix;
 uniform float u_progress;
 uniform float u_time;
 uniform float u_intensity;
@@ -288,8 +158,35 @@ uniform float u_palette;
 uniform vec3 u_tint;
 out vec4 outColor;
 
+// 3D LUT 查表：按蓝色通道找到相邻两片，片内双线性取样后插值。
+vec3 sampleLutSlice(vec2 rg, float slice) {
+  float n = u_lut_size;
+  vec2 uv = vec2(
+    (slice * n + clamp(rg.x, 0.0, 1.0) * (n - 1.0) + 0.5) / (n * n),
+    (clamp(rg.y, 0.0, 1.0) * (n - 1.0) + 0.5) / n
+  );
+  return texture(u_lut, uv).rgb;
+}
+
+vec3 applyLut(vec3 color) {
+  float n = u_lut_size;
+  float blue = clamp(color.b, 0.0, 1.0) * (n - 1.0);
+  float low = floor(blue);
+  float high = min(low + 1.0, n - 1.0);
+  return mix(sampleLutSlice(color.rg, low), sampleLutSlice(color.rg, high), blue - low);
+}
+
 void main() {
   vec4 base = texture(u_input, v_uv);
+
+  // 包内 .cube 资产：rg.lut 解析出的 3D LUT，按 u_lut_mix 与主屏混合。
+  vec3 graded = applyLut(clamp(base.rgb, 0.0, 1.0));
+  vec3 color = mix(base.rgb, graded, clamp(u_lut_mix, 0.0, 1.0));
+
+  // 包内图片资产：rg.imageTexture 采样的测试图案，按 alpha 与 u_pattern_mix 叠加。
+  vec4 pattern = texture(u_pattern, v_uv);
+  color = mix(color, pattern.rgb, clamp(u_pattern_mix, 0.0, 1.0) * pattern.a);
+
   vec2 centered = v_uv - 0.5;
   float cosAngle = cos(u_angle);
   float sinAngle = sin(u_angle);
@@ -314,7 +211,6 @@ void main() {
   }
 
   vec3 accent = mix(paletteA, paletteB, sweep);
-  vec3 color = base.rgb;
   color += accent * halo * 0.16 * u_intensity;
   color += accent * ring * u_intensity * (0.55 + 0.45 * sweep);
   color = mix(color, color * (0.85 + 0.3 * accent), 0.35 * u_intensity);
@@ -325,15 +221,11 @@ void main() {
 }
 `
 
-const IMAGE_SAMPLER_TEST_PATTERN_BASE64 =
-  'iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAA4ElEQVR42u3bsQ3CMBAAQAcxBH2aNN4AJNiASagomIMJYJIUYYJQ0LABFGwQFkBBihUF4fs2+sg6+fUfKy66qupCQjwXh2vf89Vx2Zvf7C4hJT/EfUxZ/yxkHgAAAAAAIOeYp75g7D7/Nb+2AwAAAAAAAIChc8DU3/PJ+ZuQtH4lAAAAAAAAMo6iau/tT/f5kfOVAAAAAAAAyHkOeKxP7T/3eecBSgAAAAAAADgPsAMAAAAAAACAD3PAtku6L9C8zpP+X3CLpfsCAAAAAAAAQMjzvkCoSzsAAAAAAAAAGBZv79FW8AtOz/MAAAAASUVORK5CYII='
-
-const IMAGE_SAMPLER_TEST_PATTERN = Uint8Array.from(
-  atob(IMAGE_SAMPLER_TEST_PATTERN_BASE64),
-  (char) => char.charCodeAt(0),
-)
-
-const IMAGE_SAMPLER_MAIN_LUA = `local rg = require("render_graph")
+/**
+ * 交叉淡化转场：两个纹理槽位（from / to）由宿主按被拖入的时间轴片段注入。
+ * 槽位未绑定、失效或播放头不在源片段范围时，采样到的是 1×1 透明黑。
+ */
+const CROSSFADE_TRANSITION_MAIN_LUA = `local rg = require("render_graph")
 
 local vertices = rg.vertexBuffer({
   data = {
@@ -355,13 +247,201 @@ local quad = rg.mesh({
   }
 })
 
-local effectProgram = rg.program("effect", {
+rg.program("transition", {
+  vertex = "shaders/fullscreen.vert",
+  fragment = "shaders/effect.frag"
+})
+
+-- 槽位纹理由宿主按被拖入的时间轴片段注入；未绑定或播放头不在片段范围时是透明黑。
+local slotFrom = rg.externalTexture("from")
+local slotTo = rg.externalTexture("to")
+local mainInput = rg.externalTexture("MAIN_INPUT")
+local output = rg.outputTarget()
+
+local draw = output:addDrawCell("transition", {
+  mesh = quad,
+  program = "transition",
+  textures = {
+    u_from = slotFrom,
+    u_to = slotTo,
+    u_main = mainInput
+  }
+})
+
+local MODES = {
+  crossfade = 0.0,
+  slide = 1.0,
+  wipe = 2.0,
+  zoom = 3.0
+}
+
+local function numberParam(params, name, fallback)
+  local value = params and params[name]
+  if type(value) == "number" then
+    return value
+  end
+  return fallback
+end
+
+local function stringParam(params, name, fallback)
+  local value = params and params[name]
+  if type(value) == "string" then
+    return value
+  end
+  return fallback
+end
+
+-- wasmoon 会把宿主对象包装成 userdata，这里不做 type() 判断，只做 nil 检查。
+local function slotOf(ctx, key)
+  local slots = ctx.slots
+  if slots == nil then
+    return nil
+  end
+  return slots[key]
+end
+
+local function slotAspect(ctx, key)
+  local slot = slotOf(ctx, key)
+  if slot ~= nil and slot.active and slot.height and slot.height > 0 then
+    return slot.width / slot.height
+  end
+  return ctx.width / math.max(1, ctx.height)
+end
+
+local function slotActive(ctx, key)
+  local slot = slotOf(ctx, key)
+  if slot ~= nil and slot.active then
+    return 1.0
+  end
+  return 0.0
+end
+
+function setup()
+  return {}
+end
+
+function render(ctx, state)
+  local mode = MODES[stringParam(ctx.params, "mode", "crossfade")]
+  draw:setUniform("u_progress", { type = "float", value = ctx.progress })
+  draw:setUniform("u_mode", { type = "float", value = mode or 0.0 })
+  draw:setUniform("u_softness", { type = "float", value = numberParam(ctx.params, "softness", 0.08) })
+  draw:setUniform("u_canvas_aspect", { type = "float", value = ctx.width / math.max(1, ctx.height) })
+  draw:setUniform("u_from_aspect", { type = "float", value = slotAspect(ctx, "from") })
+  draw:setUniform("u_to_aspect", { type = "float", value = slotAspect(ctx, "to") })
+  draw:setUniform("u_from_active", { type = "float", value = slotActive(ctx, "from") })
+  draw:setUniform("u_to_active", { type = "float", value = slotActive(ctx, "to") })
+end
+`
+
+const CROSSFADE_TRANSITION_FRAGMENT = `#version 300 es
+precision highp float;
+
+in vec2 v_uv;
+out vec4 outColor;
+
+uniform sampler2D u_from;
+uniform sampler2D u_to;
+uniform sampler2D u_main;
+uniform float u_progress;
+uniform float u_mode;
+uniform float u_softness;
+uniform float u_canvas_aspect;
+uniform float u_from_aspect;
+uniform float u_to_aspect;
+uniform float u_from_active;
+uniform float u_to_active;
+
+// 保持源画面比例填满画布（cover），避免不同分辨率的槽位被拉伸。
+vec2 coverUv(vec2 uv, float sourceAspect) {
+  if (sourceAspect > u_canvas_aspect) {
+    float scale = u_canvas_aspect / max(sourceAspect, 0.0001);
+    return vec2(0.5 + (uv.x - 0.5) * scale, uv.y);
+  }
+  float scale = sourceAspect / max(u_canvas_aspect, 0.0001);
+  return vec2(uv.x, 0.5 + (uv.y - 0.5) * scale);
+}
+
+vec4 sampleFrom(vec2 uv) {
+  if (u_from_active < 0.5) return vec4(0.0);
+  return texture(u_from, coverUv(uv, u_from_aspect));
+}
+
+vec4 sampleTo(vec2 uv) {
+  if (u_to_active < 0.5) return vec4(0.0);
+  return texture(u_to, coverUv(uv, u_to_aspect));
+}
+
+void main() {
+  float t = clamp(u_progress, 0.0, 1.0);
+  vec4 fromColor = sampleFrom(v_uv);
+  vec4 toColor = sampleTo(v_uv);
+  vec4 result;
+
+  if (u_mode < 0.5) {
+    // 交叉淡化
+    float k = smoothstep(0.0, 1.0, clamp((t - 0.5) / max(u_softness, 0.0001) + 0.5, 0.0, 1.0));
+    result = mix(fromColor, toColor, k);
+  } else if (u_mode < 1.5) {
+    // 横向推拉：B 从右侧滑入覆盖 A，A 同时向左让位
+    vec2 fromUv = vec2(v_uv.x + t, v_uv.y);
+    vec2 toUv = vec2(v_uv.x - (1.0 - t), v_uv.y);
+    result = toUv.x >= 0.0 ? sampleTo(toUv) : sampleFrom(fromUv);
+  } else if (u_mode < 2.5) {
+    // 扫除：左 A 右 B，分割线从右边界向左推进，边缘带宽 band
+    float band = max(u_softness, 0.0001);
+    float boundary = 1.0 - t;
+    float mask = smoothstep(boundary - band, boundary + band, v_uv.x);
+    result = mix(fromColor, toColor, mask);
+  } else {
+    // 缩放溶解：A 放大淡出，B 从中心放大进入
+    vec2 center = vec2(0.5) + (v_uv - 0.5) / mix(1.0, 0.6, t);
+    result = mix(sampleFrom(center) * (1.0 - t), sampleTo(center), t);
+  }
+
+  // 两个槽位都不可用时回落到主屏，避免转场片段范围内整块透明。
+  if (u_from_active < 0.5 && u_to_active < 0.5) {
+    result = texture(u_main, v_uv);
+  }
+
+  outColor = result;
+}
+`
+
+/**
+ * 参数演示：一份包同时演示五类效果参数（number / angle / boolean / enum / text）、
+ * 包内图片资产（rg.imageTexture）和包内 .cube 二进制资产（rg.lut）。
+ */
+const PARAMETER_DEMO_MAIN_LUA = `local rg = require("render_graph")
+
+local vertices = rg.vertexBuffer({
+  data = {
+    -1, -1,
+     1, -1,
+    -1,  1,
+    -1,  1,
+     1, -1,
+     1,  1
+  },
+  type = "float32"
+})
+
+local quad = rg.mesh({
+  vertexBuffers = { position = vertices },
+  vertexCount = 6,
+  attributes = {
+    position = { components = 2, type = "float32" }
+  }
+})
+
+rg.program("effect", {
   vertex = "shaders/fullscreen.vert",
   fragment = "shaders/effect.frag"
 })
 
 local mainInput = rg.externalTexture("MAIN_INPUT")
-local testPattern = rg.imageTexture("testPattern", {
+
+-- 包内图片资产：路径必须同时出现在 config.files，rg.imageTexture 会把它变成可采样纹理。
+local pattern = rg.imageTexture("pattern", {
   source = "assets/test-pattern.png",
   minFilter = "linear",
   magFilter = "linear",
@@ -369,13 +449,17 @@ local testPattern = rg.imageTexture("testPattern", {
   wrapT = "repeat"
 })
 
+-- 包内二进制资产：.cube 由 rg.lut 解析成 3D LUT 纹理，lut.size 是网格边长。
+local cinematic = rg.lut("cinematic", { source = "assets/cinematic.cube" })
+
 local mainOutput = rg.outputTarget()
 local effectDraw = mainOutput:addDrawCell("effect", {
   mesh = quad,
   program = "effect",
   textures = {
     u_input = mainInput,
-    u_pattern = testPattern
+    u_pattern = pattern,
+    u_lut = cinematic
   }
 })
 
@@ -387,166 +471,82 @@ local function numberParam(params, name, fallback)
   return fallback
 end
 
-function setup()
-  return {}
-end
-
-function render(ctx, state)
-  local strength = numberParam(ctx.params, "strength", 0.6)
-  effectDraw:setUniform("u_strength", { type = "float", value = strength })
-end
-`
-
-const IMAGE_SAMPLER_FRAGMENT = `#version 300 es
-precision highp float;
-
-uniform sampler2D u_input;
-uniform sampler2D u_pattern;
-uniform float u_strength;
-
-in vec2 v_uv;
-out vec4 outColor;
-
-void main() {
-  vec4 base = texture(u_input, v_uv);
-  vec4 pattern = texture(u_pattern, v_uv);
-  float mask = pattern.a * clamp(u_strength, 0.0, 1.0);
-  outColor = vec4(mix(base.rgb, pattern.rgb, mask), base.a);
-}
-`
-
-const TEXT_LAYOUT_MAIN_LUA = `local rg = require("render_graph")
-
-local mainInput = rg.externalTexture("MAIN_INPUT")
-local mainOutput = rg.outputTarget()
-local font = rg.font("ui", { family = "Noto Sans SC" })
-
-local title = mainOutput:addTextCell("title", {
-  font = font,
-  text = "LIGHT CUT",
-  size = 76,
-  position = { 96, 104 },
-  color = { 1, 1, 1, 1 },
-  anchor = "top-left",
-  blend = "premultiplied"
-})
-
-local caption = mainOutput:addTextCell("caption", {
-  font = font,
-  text = "TEXT · SVG · GLYPH",
-  size = 24,
-  position = { 100, 214 },
-  color = { 0.35, 0.85, 1.0, 1.0 },
-  anchor = "top-left",
-  blend = "premultiplied"
-})
-
-local word = "LIGHTCUT"
-local glyphs = mainOutput:addGlyphRun("word", {
-  font = font,
-  text = word,
-  size = 56
-})
-
-function setup()
-  return {}
-end
-
-function render(ctx, state)
-  local hue = 0.5 + 0.5 * math.sin(ctx.time * 1.4)
-  local titleSize = math.max(12, math.min(76, ctx.width * 0.07))
-  local captionSize = math.max(8, math.min(24, ctx.width * 0.022))
-  local glyphSize = math.max(10, math.min(56, ctx.width * 0.05))
-  title:setStyle({ size = titleSize })
-  caption:setStyle({ size = captionSize })
-  glyphs:setSize(glyphSize)
-  title:setPosition({ ctx.width * 0.08, ctx.height * 0.18 + math.sin(ctx.time * 1.2) * 8 })
-  title:setColor({ 0.65 + hue * 0.3, 0.9, 1.0, 1.0 })
-  caption:setPosition({ ctx.width * 0.08, ctx.height * 0.34 })
-  caption:setText(string.format("TEXT · SVG · GLYPH · FRAME %03d", ctx.frame))
-  for index = 1, #word do
-    local phase = ctx.time * 2.4 + index * 0.55
-    glyphs:setGlyph(index, {
-      position = {
-        ctx.width * 0.08 + (index - 1) * glyphSize * 0.62,
-        ctx.height * 0.62 + math.sin(phase) * 18
-      },
-      scale = { 1.0 + 0.08 * math.sin(phase), 1.0 + 0.08 * math.cos(phase) },
-      rotation = math.sin(phase) * 0.06,
-      color = { 0.35 + index * 0.08, 0.8, 1.0 - index * 0.05, 1.0 },
-      opacity = 0.8 + 0.2 * math.sin(phase * 0.5),
-      reveal = math.min(1, math.max(0, ctx.time * 1.2 - (index - 1) * 0.08))
-    })
+local function booleanParam(params, name, fallback)
+  local value = params and params[name]
+  if type(value) == "boolean" then
+    return value
   end
+  return fallback
 end
-`
 
-const VECTOR_BADGE_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <defs>
-    <linearGradient id="badge-gradient" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#22d3ee"/>
-      <stop offset="1" stop-color="#f472b6"/>
-    </linearGradient>
-  </defs>
-  <circle cx="256" cy="256" r="220" fill="none" stroke="url(#badge-gradient)" stroke-width="18"/>
-  <path d="M256 92 L390 330 L122 330 Z" fill="url(#badge-gradient)" opacity="0.9"/>
-  <circle cx="256" cy="256" r="112" fill="#0b1020" opacity="0.85"/>
-</svg>`
+local function stringParam(params, name, fallback)
+  local value = params and params[name]
+  if type(value) == "string" then
+    return value
+  end
+  return fallback
+end
 
-const VECTOR_BADGE_MAIN_LUA = `local rg = require("render_graph")
+local function parseHexColor(value)
+  local hex = string.gsub(value, "#", "")
+  if #hex ~= 6 then
+    return 0.13, 0.83, 0.93
+  end
+  local r = tonumber(string.sub(hex, 1, 2), 16)
+  local g = tonumber(string.sub(hex, 3, 4), 16)
+  local b = tonumber(string.sub(hex, 5, 6), 16)
+  if not r or not g or not b then
+    return 0.13, 0.83, 0.93
+  end
+  return r / 255.0, g / 255.0, b / 255.0
+end
 
-local mainInput = rg.externalTexture("MAIN_INPUT")
-local mainOutput = rg.outputTarget()
-local badgeSvg = rg.svg("badge", { data = [[${VECTOR_BADGE_SVG}]] })
-local badge = mainOutput:addVectorCell("badge", {
-  svg = badgeSvg,
-  width = 512,
-  height = 512,
-  opacity = 0.95
-})
-
-local ring = rg.path({
-  d = "M 256 32 A 224 224 0 1 1 255.9 32",
-  fill = "none",
-  stroke = "#22d3ee",
-  strokeWidth = 6
-})
-local ringCell = mainOutput:addVectorCell("ring", {
-  path = ring,
-  width = 512,
-  height = 512,
-  opacity = 0.85
-})
+local function paletteIndex(value)
+  if value == "sunset" then
+    return 1.0
+  end
+  if value == "mono" then
+    return 2.0
+  end
+  return 0.0
+end
 
 function setup()
   return {}
 end
 
 function render(ctx, state)
-  local angle = ctx.time * 0.35
-  local scale = math.min(ctx.width, ctx.height) / 512 * 0.8
-  local c = math.cos(angle) * scale
-  local s = math.sin(angle) * scale
-  local x = ctx.width * 0.5 + math.sin(ctx.time * 0.9) * ctx.width * 0.02
-  local y = ctx.height * 0.16 + math.cos(ctx.time * 1.1) * ctx.height * 0.03
-  badge:setTransform({ c, s, -s, c, x, y })
-  ringCell:setTransform({ c * 1.05, s * 1.05, -s * 1.05, c * 1.05, x, y })
+  local intensity = numberParam(ctx.params, "intensity", 1.0)
+  local lutMix = numberParam(ctx.params, "lutMix", 0.6)
+  local patternMix = numberParam(ctx.params, "patternMix", 0.35)
+  local angle = numberParam(ctx.params, "angle", 0.0)
+  local invert = booleanParam(ctx.params, "invert", false)
+  local palette = stringParam(ctx.params, "palette", "neon")
+  local tint = stringParam(ctx.params, "tint", "#22d3ee")
+  local tintR, tintG, tintB = parseHexColor(tint)
+
+  effectDraw:setUniform("u_progress", { type = "float", value = ctx.progress })
+  effectDraw:setUniform("u_time", { type = "float", value = ctx.time })
+  effectDraw:setUniform("u_intensity", { type = "float", value = intensity })
+  effectDraw:setUniform("u_lut_mix", { type = "float", value = lutMix })
+  effectDraw:setUniform("u_pattern_mix", { type = "float", value = patternMix })
+  effectDraw:setUniform("u_lut_size", { type = "float", value = cinematic.size })
+  effectDraw:setUniform("u_angle", { type = "float", value = math.rad(angle) })
+  effectDraw:setUniform("u_invert", { type = "float", value = invert and 1.0 or 0.0 })
+  effectDraw:setUniform("u_palette", { type = "float", value = paletteIndex(palette) })
+  effectDraw:setUniform("u_tint", { type = "vec3", value = { tintR, tintG, tintB } })
 end
 `
-export interface CustomEffectPresetImageAsset {
-  /** 包内相对路径，需同时出现在 config.files。 */
-  path: string
-  mimeType: string
-  bytes: Uint8Array
-}
 
-export interface CustomEffectPresetBinaryAsset {
-  /** 包内相对路径，需同时出现在 config.files。 */
-  path: string
-  mimeType: string
-  bytes: Uint8Array
-}
+/** 演示用测试图案（64×64 PNG），新建效果包时导入为 media 资产。 */
+const IMAGE_DEMO_TEST_PATTERN_BASE64 =
+  'iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAA4ElEQVR42u3bsQ3CMBAAQAcxBH2aNN4AJNiASagomIMJYJIUYYJQ0LABFGwQFkBBihUF4fs2+sg6+fUfKy66qupCQjwXh2vf89Vx2Zvf7C4hJT/EfUxZ/yxkHgAAAAAAIOeYp75g7D7/Nb+2AwAAAAAAAIChc8DU3/PJ+ZuQtH4lAAAAAAAAMo6iau/tT/f5kfOVAAAAAAAAyHkOeKxP7T/3eecBSgAAAAAAADgPsAMAAAAAAACAD3PAtku6L9C8zpP+X3CLpfsCAAAAAAAAQMjzvkCoSzsAAAAAAAAAGBZv79FW8AtOz/MAAAAASUVORK5CYII='
 
+const IMAGE_DEMO_TEST_PATTERN = Uint8Array.from(atob(IMAGE_DEMO_TEST_PATTERN_BASE64), (char) =>
+  char.charCodeAt(0),
+)
+
+/** 演示用青橙 3D LUT（.cube 文本），新建效果包时导入为 binary 资产。 */
 function createCinematicLutCube(size = 8): string {
   const lines = [
     'TITLE "Cinematic Teal Orange"',
@@ -583,96 +583,19 @@ function createCinematicLutCube(size = 8): string {
 
 const CINEMATIC_LUT_BYTES = new TextEncoder().encode(createCinematicLutCube())
 
-const LUT_GRADE_MAIN_LUA = `local rg = require("render_graph")
-
-local vertices = rg.vertexBuffer({
-  data = {
-    -1, -1,
-     1, -1,
-    -1,  1,
-    -1,  1,
-     1, -1,
-     1,  1
-  },
-  type = "float32"
-})
-
-local quad = rg.mesh({
-  vertexBuffers = { position = vertices },
-  vertexCount = 6,
-  attributes = {
-    position = { components = 2, type = "float32" }
-  }
-})
-
-rg.program("effect", {
-  vertex = "shaders/fullscreen.vert",
-  fragment = "shaders/effect.frag"
-})
-
-local mainInput = rg.externalTexture("MAIN_INPUT")
-local mainOutput = rg.outputTarget()
-local lut = rg.lut("cinematic", { source = "assets/cinematic.cube" })
-
-local effectDraw = mainOutput:addDrawCell("lut-grade", {
-  mesh = quad,
-  program = "effect",
-  textures = {
-    u_input = mainInput,
-    u_lut = lut
-  }
-})
-
-function setup()
-  return {}
-end
-
-function render(ctx, state)
-  local intensity = 1.0
-  if ctx.params and type(ctx.params.intensity) == "number" then
-    intensity = ctx.params.intensity
-  end
-  effectDraw:setUniform("u_lut_size", { type = "float", value = lut.size })
-  effectDraw:setUniform("u_intensity", { type = "float", value = intensity })
-end
-`
-
-const LUT_GRADE_FRAGMENT = `#version 300 es
-precision highp float;
-
-in vec2 v_uv;
-out vec4 outColor;
-
-uniform sampler2D u_input;
-uniform sampler2D u_lut;
-uniform float u_lut_size;
-uniform float u_intensity;
-
-vec3 sampleSlice(vec2 rg, float slice) {
-  float n = u_lut_size;
-  vec2 uv = vec2(
-    (slice * n + clamp(rg.x, 0.0, 1.0) * (n - 1.0) + 0.5) / (n * n),
-    (clamp(rg.y, 0.0, 1.0) * (n - 1.0) + 0.5) / n
-  );
-  return texture(u_lut, uv).rgb;
+export interface CustomEffectPresetImageAsset {
+  /** 包内相对路径，需同时出现在 config.files。 */
+  path: string
+  mimeType: string
+  bytes: Uint8Array
 }
 
-vec3 applyLut(vec3 color) {
-  float n = u_lut_size;
-  float blue = clamp(color.b, 0.0, 1.0) * (n - 1.0);
-  float low = floor(blue);
-  float high = min(low + 1.0, n - 1.0);
-  vec3 lowColor = sampleSlice(color.rg, low);
-  vec3 highColor = sampleSlice(color.rg, high);
-  return mix(lowColor, highColor, blue - low);
+export interface CustomEffectPresetBinaryAsset {
+  /** 包内相对路径，需同时出现在 config.files。 */
+  path: string
+  mimeType: string
+  bytes: Uint8Array
 }
-
-void main() {
-  vec4 source = texture(u_input, v_uv);
-  vec3 graded = applyLut(clamp(source.rgb, 0.0, 1.0));
-  outColor = vec4(mix(source.rgb, graded, clamp(u_intensity, 0.0, 1.0)), source.a);
-}
-`
 
 export interface CustomEffectPreset {
   id: string
@@ -690,80 +613,53 @@ export interface CustomEffectPreset {
   effectParams?: Record<string, CustomEffectParamDefinition>
 }
 
-export const DEFAULT_CUSTOM_EFFECT_PRESET_ID = 'neon-pulse'
+export const DEFAULT_CUSTOM_EFFECT_PRESET_ID = 'parameter-demo'
 
+/** 内置预设只保留参数演示、转场和空白模板三种用法，其余效果由用户自建。 */
 export const CUSTOM_EFFECT_PRESETS: readonly CustomEffectPreset[] = [
-  {
-    id: 'neon-pulse',
-    nameKey: 'media.customEffectPresets.neonPulse.name',
-    descriptionKey: 'media.customEffectPresets.neonPulse.description',
-    mainLua: SHARED_MAIN_LUA,
-    vertexShader: DEFAULT_CUSTOM_EFFECT_FULLSCREEN_VERTEX,
-    fragmentShader: NEON_PULSE_FRAGMENT,
-    effectParams: {
-      intensity: {
-        type: 'number',
-        default: 1,
-        min: 0,
-        max: 2,
-        step: 0.05,
-        precision: 2,
-      },
-      speed: {
-        type: 'number',
-        default: 1,
-        min: 0.1,
-        max: 4,
-        step: 0.05,
-        precision: 2,
-      },
-      angle: {
-        type: 'angle',
-        default: 0,
-        min: -180,
-        max: 180,
-        step: 1,
-        precision: 0,
-      },
-    },
-  },
-  {
-    id: 'glitch-slice',
-    nameKey: 'media.customEffectPresets.glitchSlice.name',
-    descriptionKey: 'media.customEffectPresets.glitchSlice.description',
-    mainLua: SHARED_MAIN_LUA,
-    vertexShader: DEFAULT_CUSTOM_EFFECT_FULLSCREEN_VERTEX,
-    fragmentShader: GLITCH_SLICE_FRAGMENT,
-  },
-  {
-    id: 'vintage-vhs',
-    nameKey: 'media.customEffectPresets.vintageVhs.name',
-    descriptionKey: 'media.customEffectPresets.vintageVhs.description',
-    mainLua: SHARED_MAIN_LUA,
-    vertexShader: DEFAULT_CUSTOM_EFFECT_FULLSCREEN_VERTEX,
-    fragmentShader: VINTAGE_VHS_FRAGMENT,
-  },
-  {
-    id: 'teal-orange',
-    nameKey: 'media.customEffectPresets.tealOrange.name',
-    descriptionKey: 'media.customEffectPresets.tealOrange.description',
-    mainLua: SHARED_MAIN_LUA,
-    vertexShader: DEFAULT_CUSTOM_EFFECT_FULLSCREEN_VERTEX,
-    fragmentShader: TEAL_ORANGE_FRAGMENT,
-  },
   {
     id: 'parameter-demo',
     nameKey: 'media.customEffectPresets.parameterDemo.name',
     descriptionKey: 'media.customEffectPresets.parameterDemo.description',
-    mainLua: SHARED_MAIN_LUA,
+    mainLua: PARAMETER_DEMO_MAIN_LUA,
     vertexShader: DEFAULT_CUSTOM_EFFECT_FULLSCREEN_VERTEX,
     fragmentShader: PARAMETER_DEMO_FRAGMENT,
+    imageAssets: [
+      {
+        path: 'assets/test-pattern.png',
+        mimeType: 'image/png',
+        bytes: IMAGE_DEMO_TEST_PATTERN,
+      },
+    ],
+    binaryAssets: [
+      {
+        path: 'assets/cinematic.cube',
+        mimeType: 'text/plain',
+        bytes: CINEMATIC_LUT_BYTES,
+      },
+    ],
     effectParams: {
       intensity: {
         type: 'number',
         default: 1,
         min: 0,
         max: 2,
+        step: 0.05,
+        precision: 2,
+      },
+      lutMix: {
+        type: 'number',
+        default: 0.6,
+        min: 0,
+        max: 1,
+        step: 0.05,
+        precision: 2,
+      },
+      patternMix: {
+        type: 'number',
+        default: 0.35,
+        min: 0,
+        max: 1,
         step: 0.05,
         precision: 2,
       },
@@ -796,70 +692,41 @@ export const CUSTOM_EFFECT_PRESETS: readonly CustomEffectPreset[] = [
     },
   },
   {
-    id: 'image-sampler',
-    nameKey: 'media.customEffectPresets.imageSampler.name',
-    descriptionKey: 'media.customEffectPresets.imageSampler.description',
-    mainLua: IMAGE_SAMPLER_MAIN_LUA,
+    id: 'crossfade-transition',
+    nameKey: 'media.customEffectPresets.crossfadeTransition.name',
+    descriptionKey: 'media.customEffectPresets.crossfadeTransition.description',
+    mainLua: CROSSFADE_TRANSITION_MAIN_LUA,
     vertexShader: DEFAULT_CUSTOM_EFFECT_FULLSCREEN_VERTEX,
-    fragmentShader: IMAGE_SAMPLER_FRAGMENT,
-    imageAssets: [
-      {
-        path: 'assets/test-pattern.png',
-        mimeType: 'image/png',
-        bytes: IMAGE_SAMPLER_TEST_PATTERN,
-      },
-    ],
+    fragmentShader: CROSSFADE_TRANSITION_FRAGMENT,
     effectParams: {
-      strength: {
+      from: {
+        type: 'texture',
+        label: '起始画面',
+        description: '拖入前置视频或图片片段',
+      },
+      to: {
+        type: 'texture',
+        label: '结束画面',
+      },
+      mode: {
+        type: 'enum',
+        default: 'crossfade',
+        options: [
+          { value: 'crossfade', label: '交叉淡化' },
+          { value: 'slide', label: '横向推拉' },
+          { value: 'wipe', label: '扫除' },
+          { value: 'zoom', label: '缩放溶解' },
+        ],
+      },
+      softness: {
         type: 'number',
-        default: 0.6,
+        default: 0.08,
         min: 0,
-        max: 1,
-        step: 0.05,
+        max: 0.5,
+        step: 0.01,
         precision: 2,
       },
     },
-  },
-  {
-    id: 'lut-grade',
-    nameKey: 'media.customEffectPresets.lutGrade.name',
-    descriptionKey: 'media.customEffectPresets.lutGrade.description',
-    mainLua: LUT_GRADE_MAIN_LUA,
-    vertexShader: DEFAULT_CUSTOM_EFFECT_FULLSCREEN_VERTEX,
-    fragmentShader: LUT_GRADE_FRAGMENT,
-    binaryAssets: [
-      {
-        path: 'assets/cinematic.cube',
-        mimeType: 'text/plain',
-        bytes: CINEMATIC_LUT_BYTES,
-      },
-    ],
-    effectParams: {
-      intensity: {
-        type: 'number',
-        default: 1,
-        min: 0,
-        max: 1,
-        step: 0.05,
-        precision: 2,
-      },
-    },
-  },
-  {
-    id: 'text-layout',
-    nameKey: 'media.customEffectPresets.textLayout.name',
-    descriptionKey: 'media.customEffectPresets.textLayout.description',
-    mainLua: TEXT_LAYOUT_MAIN_LUA,
-    vertexShader: DEFAULT_CUSTOM_EFFECT_FULLSCREEN_VERTEX,
-    fragmentShader: BLANK_FRAGMENT,
-  },
-  {
-    id: 'vector-badge',
-    nameKey: 'media.customEffectPresets.vectorBadge.name',
-    descriptionKey: 'media.customEffectPresets.vectorBadge.description',
-    mainLua: VECTOR_BADGE_MAIN_LUA,
-    vertexShader: DEFAULT_CUSTOM_EFFECT_FULLSCREEN_VERTEX,
-    fragmentShader: BLANK_FRAGMENT,
   },
   {
     id: 'blank',

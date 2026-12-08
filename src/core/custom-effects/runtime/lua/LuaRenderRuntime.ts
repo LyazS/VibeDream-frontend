@@ -26,6 +26,7 @@ import type {
   UniformType,
   VertexAttributeLayout,
 } from '../render-graph/types'
+import { CUSTOM_EFFECT_MAIN_INPUT, type CustomEffectSlotState } from '../../types'
 import { decodeSvgFont } from '../svg/font'
 import { SvgDocument } from '../svg/document'
 import { parsePath } from '../vector/path'
@@ -98,6 +99,8 @@ export interface CustomEffectFrameOptions {
   frame: number
   fps: number
   params: Record<string, unknown>
+  /** 纹理槽位状态，透传给 Lua 的 `ctx.slots`。 */
+  slots?: Record<string, CustomEffectSlotState>
 }
 
 /** 编译期文件清单；声明后未列入清单的路径会得到明确错误。 */
@@ -105,6 +108,8 @@ export interface CustomEffectRuntimeCompileOptions {
   declaredFiles?: readonly string[]
   /** 入口文件相对路径，用于 Lua 报错和诊断定位。 */
   entryPath?: string
+  /** config.json 中声明为 `texture` 的参数名；这些名字会成为可读的 external texture。 */
+  externalTextures?: readonly string[]
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -135,6 +140,8 @@ export class LuaRenderRuntime {
   private state: LuaState = {}
   private files: Record<string, string | Uint8Array> = {}
   private declaredFiles?: Set<string>
+  /** 可读的 external texture 名：`MAIN_INPUT` 加上 config.json 声明的 `texture` 参数名。 */
+  private externalTextureNames: Set<string> = new Set([CUSTOM_EFFECT_MAIN_INPUT])
   private resourceCounter = 0
   private outputPass?: { handle: ReturnType<LuaRenderRuntime['createPassHandle']> }
   private readonly targetPasses = new Map<
@@ -173,6 +180,10 @@ export class LuaRenderRuntime {
   ): Promise<void> {
     this.clearImageUrls()
     this.declaredFiles = options.declaredFiles ? new Set(options.declaredFiles) : undefined
+    this.externalTextureNames = new Set([
+      CUSTOM_EFFECT_MAIN_INPUT,
+      ...(options.externalTextures ?? []),
+    ])
     this.files = files
     this.resourceCounter = 0
     this.outputPass = undefined
@@ -315,6 +326,7 @@ export class LuaRenderRuntime {
       frame: options.frame,
       fps: options.fps,
       params: options.params,
+      slots: options.slots ?? {},
     }
 
     try {
@@ -353,8 +365,10 @@ export class LuaRenderRuntime {
 
     return {
       externalTexture: (name: string): HandledResource => {
-        if (name !== 'MAIN_INPUT') {
-          throw new Error('首版只允许 externalTexture("MAIN_INPUT")')
+        if (!this.externalTextureNames.has(name)) {
+          throw new Error(
+            `externalTexture("${name}") 未声明；可用：${[...this.externalTextureNames].join('、')}`,
+          )
         }
         builder.externalTexture(name)
         return { id: name }

@@ -162,6 +162,12 @@
       "params": "Effect Parameters",
       "paramsEmpty": "This effect has no adjustable parameters.",
       "paramsLoading": "Loading parameter definitions...",
+      "slot": {
+        "dropHint": "Drop a video or image clip",
+        "clear": "Clear",
+        "missingSource": "Source clip is missing",
+        "outOfRange": "Playhead is outside the source clip"
+      },
       "status": {
         "ready": "Ready",
         "loading": "Compiling",

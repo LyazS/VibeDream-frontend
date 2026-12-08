@@ -126,45 +126,17 @@
     "customEffect": "Custom Effect",
     "customEffectPresetLabel": "Preset",
     "customEffectPresets": {
-      "neonPulse": {
-        "name": "Neon Pulse",
-        "description": "Animated neon edge glow for intros and highlight shots."
-      },
-      "glitchSlice": {
-        "name": "Glitch Slice",
-        "description": "Horizontal slice displacement and chromatic split."
-      },
-      "vintageVhs": {
-        "name": "Vintage VHS",
-        "description": "Scanlines, noise and a warm tape color shift."
-      },
-      "tealOrange": {
-        "name": "Teal & Orange",
-        "description": "Cinematic teal shadows and orange highlights."
-      },
       "parameterDemo": {
         "name": "Parameter Demo",
-        "description": "A moving ring demo for number, angle, boolean, enum and text effect parameters."
-      },
-      "imageSampler": {
-        "name": "Image Sampler",
-        "description": "Mix a package test image with the main input to demo config.files assets and rg.imageTexture."
-      },
-      "lutGrade": {
-        "name": "LUT Grade",
-        "description": "A built-in cinematic teal-orange LUT loaded from the package .cube file with rg.lut."
-      },
-      "textLayout": {
-        "name": "Text Layout",
-        "description": "Demo rg.font, addTextCell and per-glyph addGlyphRun animation."
-      },
-      "vectorBadge": {
-        "name": "Vector Badge",
-        "description": "Demo rg.svg, rg.path and addVectorCell scale, rotation and opacity."
+        "description": "One package demoing number, angle, boolean, enum and text parameters plus packaged image (rg.imageTexture) and LUT (rg.lut) assets."
       },
       "blank": {
         "name": "Blank Template",
         "description": "Passthrough output for writing a shader from scratch."
+      },
+      "crossfadeTransition": {
+        "name": "Crossfade Transition",
+        "description": "Drop two timeline clips into the From/To slots and blend them across the effect clip range."
       }
     },
     "import": "Import",

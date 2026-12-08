@@ -1,15 +1,34 @@
 import type { RenderPass } from '@/core/webgl2/renderchain/RenderPass'
 import type { RenderPassContext } from '@/core/webgl2/renderchain/RenderPassContext'
 import type { CustomEffectRegistry } from '@/core/custom-effects/CustomEffectRegistry'
-import type { CustomEffectTimelineItemData } from '@/core/custom-effects/types'
+import type {
+  CustomEffectSlotBindings,
+  CustomEffectTimelineItemData,
+} from '@/core/custom-effects/types'
 import { computeCustomEffectProgress } from '@/core/custom-effects/progress'
+import type { EffectSlotBinding } from '@/core/webgl2/utils/EffectSlotPlan'
+
+/** 槽位纹理解析器：由渲染器提供，pass 不直接持有时间轴资源。 */
+export interface CustomEffectSlotResolver {
+  bindSlots(input: {
+    bindings: readonly EffectSlotBinding[]
+    ctx: RenderPassContext
+    visualFrames: RenderPassContext['visualFrames']
+  }): CustomEffectSlotBindings
+}
+
+/** 空槽位绑定。每次新建：`hostTextures` / `states` 会原样传给运行时，不共享可变实例。 */
+function createEmptySlotBindings(): CustomEffectSlotBindings {
+  return { hostTextures: new Map(), states: {} }
+}
 
 /**
- * 把当前主屏 read texture 作为 MAIN_INPUT，执行效果项自己的 Render Graph，
- * 并把结果写入主屏 ping-pong 的另一张纹理。
+ * 把当前主屏 read texture 作为 MAIN_INPUT、把槽位纹理作为同名 external texture，
+ * 执行效果项自己的 Render Graph，并把结果写入主屏 ping-pong 的另一张纹理。
  *
  * 失败时 swapMainTarget 已把输入主屏复制到 write，因此其他轨道仍能看到原画面。
- * 错误状态下同一组参数不会每帧重复尝试；重新编译或参数变化后恢复。
+ * `lastFailureParams` 只用于同一组参数不重复尝试；渲染器已把 `timelineStatus === 'error'`
+ * 的项排除出渲染队列，因此参数变化不会再触发这里重试，只有重新编译效果包才会恢复。
  */
 export class CustomEffectPass implements RenderPass {
   readonly id: string
@@ -19,11 +38,15 @@ export class CustomEffectPass implements RenderPass {
   constructor(
     private readonly item: CustomEffectTimelineItemData,
     private readonly registry: CustomEffectRegistry,
+    private readonly slots: CustomEffectSlotResolver,
   ) {
     this.id = `custom-effect:${item.id}`
   }
 
-  async render(ctx: RenderPassContext): Promise<void> {
+  async render(
+    ctx: RenderPassContext,
+    slotBindings: readonly EffectSlotBinding[] = [],
+  ): Promise<void> {
     ctx.targets.swapMainTarget()
 
     const params = this.item.effectParams ?? {}
@@ -40,6 +63,10 @@ export class CustomEffectPass implements RenderPass {
     )
 
     try {
+      const slots =
+        slotBindings.length > 0
+          ? this.slots.bindSlots({ bindings: slotBindings, ctx, visualFrames: ctx.visualFrames })
+          : createEmptySlotBindings()
       await this.registry.render(this.item, {
         inputTexture: input.texture,
         outputFramebuffer: output.framebuffer,
@@ -49,6 +76,7 @@ export class CustomEffectPass implements RenderPass {
         frame: Math.max(0, renderFrame - this.item.timeRange.timelineStartTime),
         fps: ctx.fps,
         params,
+        slots,
       })
       this.lastFailureParams = undefined
     } catch (error) {

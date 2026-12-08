@@ -1,5 +1,6 @@
 import type { Raw } from 'vue'
 import type { UnifiedTimeRange } from '@/core/types/timeRange'
+import type { HostTextureBinding } from './runtime/render-graph/types'
 import type { CustomEffectInstance } from './CustomEffectInstance'
 
 /** 素材库中自定义效果目录的类型标识。 */
@@ -15,7 +16,7 @@ export const CUSTOM_EFFECT_MAIN_INPUT = 'MAIN_INPUT' as const
 export const CUSTOM_EFFECT_DEFAULT_DURATION_FRAMES = 90
 
 export interface CustomEffectConfig {
-  schemaVersion: 1
+  schemaVersion: 2
   entry: string
   /**
    * 必填的文件清单，只能包含效果包内的相对路径。组装时只加载清单内文件，
@@ -29,8 +30,12 @@ export interface CustomEffectConfig {
 /** config.json 中允许声明的参数值类型。 */
 export type CustomEffectParamValue = string | number | boolean
 
-/** 效果参数在属性面板中使用的控件类型。 */
-export type CustomEffectParamType = 'number' | 'angle' | 'boolean' | 'enum' | 'text'
+/**
+ * 效果参数在属性面板中使用的控件类型。
+ *
+ * `texture` 是纹理槽位：参数值是时间轴片段 id，宿主动态解析为 external texture。
+ */
+export type CustomEffectParamType = 'number' | 'angle' | 'boolean' | 'enum' | 'text' | 'texture'
 
 export interface CustomEffectParamOption {
   value: string
@@ -40,7 +45,8 @@ export interface CustomEffectParamOption {
 /** config.json 中的参数定义。 */
 export interface CustomEffectParamDefinition {
   type: CustomEffectParamType
-  default: CustomEffectParamValue
+  /** `texture` 之外的类型必填；`texture` 省略等价于未绑定（空串）。 */
+  default?: CustomEffectParamValue
   label?: string
   description?: string
   /** number / angle 的取值范围。 */
@@ -55,7 +61,6 @@ export interface CustomEffectParamDefinition {
   /** enum 的可选项。 */
   options?: CustomEffectParamOption[]
 }
-
 /** 解码后的效果包。相对路径使用 `/` 分隔，不包含目录前缀。 */
 export interface CustomEffectPackage {
   directoryId: string
@@ -74,6 +79,13 @@ export interface CustomEffectTimelineItemRuntime {
   isInitialized: boolean
   effectInstance?: Raw<CustomEffectInstance>
   error?: string
+  /**
+   * 该效果包 `config.json` 中声明为 `texture` 的参数名，编译时写入。
+   *
+   * 派生状态：不入项目文件，重新编译时先清空再写。渲染、拖放校验和属性面板都读它，
+   * 因此这几处不需要再自己读 `config.json`。
+   */
+  slotParamKeys?: readonly string[]
 }
 
 /**
@@ -97,6 +109,24 @@ export interface CustomEffectTimelineItemData {
   runtime: CustomEffectTimelineItemRuntime
 }
 
+/** 单个纹理槽位在当前帧的状态，透传给 Lua 的 `ctx.slots[key]`。 */
+export interface CustomEffectSlotState {
+  /** 槽位是否绑定了一个可解析的时间轴片段（不要求这一帧有画面）。 */
+  assigned: boolean
+  /** 这一帧槽位是否有可用纹理；false 时采样到 1×1 透明黑。 */
+  active: boolean
+  /** 槽位纹理尺寸（媒体朝向修正之后）；fallback 时为 1。 */
+  width: number
+  height: number
+}
+
+/** 一帧内某个效果项解析出的槽位纹理与状态。 */
+export interface CustomEffectSlotBindings {
+  /** key 为槽位参数名；和 MAIN_INPUT 一起进入同一个 hostTextures 命名空间。 */
+  hostTextures: Map<string, HostTextureBinding>
+  states: Record<string, CustomEffectSlotState>
+}
+
 export interface CustomEffectRenderRequest {
   inputTexture: WebGLTexture
   outputFramebuffer: WebGLFramebuffer | null
@@ -106,6 +136,7 @@ export interface CustomEffectRenderRequest {
   frame: number
   fps: number
   params: Record<string, unknown>
+  slots: CustomEffectSlotBindings
 }
 
 export type CustomEffectInstanceStatus = 'idle' | 'compiling' | 'ready' | 'error'

@@ -11,7 +11,6 @@ import {
   readCustomEffectConfig,
   type CustomEffectDirectorySource,
 } from '@/core/custom-effects/packageFromDirectory'
-import { validatePackageHostIo } from '@/core/custom-effects/packageValidation'
 import { parseCustomEffectConfig } from '@/core/custom-effects/config'
 import {
   CUSTOM_EFFECT_PRESETS,
@@ -24,7 +23,6 @@ import {
 } from '@/core/custom-effects/templates'
 import { CUSTOM_EFFECT_DIRECTORY_TYPE } from '@/core/custom-effects/types'
 import { createTextLibraryAssetData } from '@/core/text-assets/types'
-import { parseCubeLut } from '@/core/lut-assets/cube'
 import {
   isTextFileExtension,
   resolveCreateTextFileName,
@@ -210,81 +208,13 @@ function getPackageManifest(fixture: ReturnType<typeof createDirectorySource>): 
 }
 
 describe('custom effect package presets', () => {
-  it('ships the built-in presets with the neon pulse default', () => {
+  it('ships only the parameter demo, transition and blank presets', () => {
     expect(CUSTOM_EFFECT_PRESETS.map((preset) => preset.id)).toEqual([
-      'neon-pulse',
-      'glitch-slice',
-      'vintage-vhs',
-      'teal-orange',
       'parameter-demo',
-      'image-sampler',
-      'lut-grade',
-      'text-layout',
-      'vector-badge',
+      'crossfade-transition',
       'blank',
     ])
     expect(CUSTOM_EFFECT_PRESETS[0].id).toBe(DEFAULT_CUSTOM_EFFECT_PRESET_ID)
-  })
-
-  it('ships a package image asset for the image sampler preset', () => {
-    const preset = getCustomEffectPreset('image-sampler')
-    if (!preset) throw new Error('image-sampler preset missing')
-
-    const assets = createCustomEffectPresetImageAssets(preset)
-    expect(assets).toHaveLength(1)
-    expect(assets[0]).toMatchObject({
-      path: 'assets/test-pattern.png',
-      mimeType: 'image/png',
-    })
-    expect(assets[0].bytes.length).toBeGreaterThan(0)
-
-    const config = parseCustomEffectConfig(createCustomEffectPresetFiles(preset)['config.json'])
-    expect(config.files).toContain('assets/test-pattern.png')
-    expect(config.params?.strength).toMatchObject({ type: 'number', default: 0.6 })
-  })
-
-  it('ships a .cube LUT and assembles it as binary package content', async () => {
-    const preset = getCustomEffectPreset('lut-grade')
-    if (!preset) throw new Error('lut-grade preset missing')
-
-    const assets = createCustomEffectPresetBinaryAssets(preset)
-    expect(assets).toHaveLength(1)
-    expect(assets[0]).toMatchObject({
-      path: 'assets/cinematic.cube',
-      mimeType: 'text/plain',
-    })
-    expect(parseCubeLut(assets[0].bytes)).toMatchObject({
-      format: 'cube',
-      lutType: '3d',
-      size: 8,
-      title: 'Cinematic Teal Orange',
-    })
-    const config = parseCustomEffectConfig(createCustomEffectPresetFiles(preset)['config.json'])
-    expect(config.files).toContain('assets/cinematic.cube')
-    expect(createCustomEffectPresetFiles(preset)['main.lua']).toContain('rg.lut(')
-
-    const fixture = createDirectorySource()
-    addDefaultPresetFiles(fixture, 'lut-grade')
-    const effectPackage = await assembleEffectPackage('dir_effect', fixture.source)
-    expect(effectPackage.files['assets/cinematic.cube']).toBeInstanceOf(Uint8Array)
-  })
-
-  it('ships text and vector presets that exercise the new drawing APIs', () => {
-    const text = getCustomEffectPreset('text-layout')
-    const vector = getCustomEffectPreset('vector-badge')
-    if (!text || !vector) throw new Error('text/vector preset missing')
-
-    const textLua = createCustomEffectPresetFiles(text)['main.lua']
-    expect(textLua).toContain('rg.font(')
-    expect(textLua).toContain('addTextCell(')
-    expect(textLua).toContain('addGlyphRun(')
-    expect(textLua).toContain('setGlyph(')
-
-    const vectorLua = createCustomEffectPresetFiles(vector)['main.lua']
-    expect(vectorLua).toContain('rg.svg(')
-    expect(vectorLua).toContain('rg.path(')
-    expect(vectorLua).toContain('addVectorCell(')
-    expect(vectorLua).toContain('setTransform(')
   })
 
   it.each(CUSTOM_EFFECT_PRESETS.map((preset) => preset.id))(
@@ -307,7 +237,7 @@ describe('custom effect package presets', () => {
         ...imageFiles,
         ...binaryFiles,
       ])
-      if (presetId === DEFAULT_CUSTOM_EFFECT_PRESET_ID) {
+      if (presetId === 'parameter-demo') {
         expect(config.params).toEqual({
           intensity: {
             type: 'number',
@@ -317,31 +247,19 @@ describe('custom effect package presets', () => {
             step: 0.05,
             precision: 2,
           },
-          speed: {
+          lutMix: {
             type: 'number',
-            default: 1,
-            min: 0.1,
-            max: 4,
+            default: 0.6,
+            min: 0,
+            max: 1,
             step: 0.05,
             precision: 2,
           },
-          angle: {
-            type: 'angle',
-            default: 0,
-            min: -180,
-            max: 180,
-            step: 1,
-            precision: 0,
-            unit: '°',
-          },
-        })
-      } else if (presetId === 'parameter-demo') {
-        expect(config.params).toEqual({
-          intensity: {
+          patternMix: {
             type: 'number',
-            default: 1,
+            default: 0.35,
             min: 0,
-            max: 2,
+            max: 1,
             step: 0.05,
             precision: 2,
           },
@@ -373,25 +291,26 @@ describe('custom effect package presets', () => {
             description: 'Hex color, for example #22d3ee',
           },
         })
-      } else if (presetId === 'image-sampler') {
-        expect(config.params).toEqual({
-          strength: {
-            type: 'number',
-            default: 0.6,
-            min: 0,
-            max: 1,
-            step: 0.05,
-            precision: 2,
+      } else if (presetId === 'crossfade-transition') {
+        expect(config.params).toMatchObject({
+          from: { type: 'texture', default: '', label: '起始画面' },
+          to: { type: 'texture', default: '', label: '结束画面' },
+          mode: {
+            type: 'enum',
+            default: 'crossfade',
+            options: [
+              { value: 'crossfade', label: '交叉淡化' },
+              { value: 'slide', label: '横向推拉' },
+              { value: 'wipe', label: '扫除' },
+              { value: 'zoom', label: '缩放溶解' },
+            ],
           },
-        })
-      } else if (presetId === 'lut-grade') {
-        expect(config.params).toEqual({
-          intensity: {
+          softness: {
             type: 'number',
-            default: 1,
+            default: 0.08,
             min: 0,
-            max: 1,
-            step: 0.05,
+            max: 0.5,
+            step: 0.01,
             precision: 2,
           },
         })
@@ -402,13 +321,6 @@ describe('custom effect package presets', () => {
       expect(files[config.entry]).toContain('function render(ctx, state)')
       expect(files['shaders/effect.frag']).toContain('#version 300 es')
       expect(files['shaders/fullscreen.vert']).toContain('#version 300 es')
-      expect(() =>
-        validatePackageHostIo({
-          directoryId: 'dir_effect',
-          config,
-          files,
-        }),
-      ).not.toThrow()
     },
   )
 
@@ -437,7 +349,7 @@ describe('custom effect package from virtual directories', () => {
     fixture.addDirectory('dir_lib', 'lib', 'dir_effect')
     fixture.addTextAsset('asset_lib', 'animation.lua', 'dir_lib', 'return {}\n')
     setPackageConfig(fixture, {
-      schemaVersion: 1,
+      schemaVersion: 2,
       entry: 'main.lua',
       files: ['main.lua', 'lib/animation.lua', 'shaders/fullscreen.vert', 'shaders/effect.frag'],
     })
@@ -462,7 +374,7 @@ describe('custom effect package from virtual directories', () => {
     fixture.addTextAsset('asset_lib', 'animation.lua', 'dir_lib', 'return {}\n')
     fixture.addImageAsset('asset_media', 'noise.png', 'dir_effect', new Uint8Array([1, 2, 3]))
     setPackageConfig(fixture, {
-      schemaVersion: 1,
+      schemaVersion: 2,
       entry: 'main.lua',
       files: ['main.lua', 'shaders/fullscreen.vert', 'shaders/effect.frag'],
     })
@@ -498,7 +410,7 @@ describe('custom effect package from virtual directories', () => {
     const fixture = createDirectorySource()
     addDefaultPresetFiles(fixture)
     setPackageConfig(fixture, {
-      schemaVersion: 1,
+      schemaVersion: 2,
       entry: 'main.lua',
       files: ['main.lua', 'shaders/fullscreen.vert', 'shaders/effect.frag', 'lib/missing.lua'],
     })
@@ -525,7 +437,7 @@ describe('custom effect package from virtual directories', () => {
       'asset_config',
       'config.json',
       'dir_effect',
-      '{"schemaVersion":1,"entry":"main.lua","files":["main.lua"]}',
+      '{"schemaVersion":2,"entry":"main.lua","files":["main.lua"]}',
     )
 
     await expect(assembleEffectPackage('dir_effect', fixture.source)).rejects.toThrow(
@@ -539,7 +451,7 @@ describe('custom effect package from virtual directories', () => {
     const bytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])
     fixture.addImageAsset('asset_media', 'noise.png', 'dir_effect', bytes)
     setPackageConfig(fixture, {
-      schemaVersion: 1,
+      schemaVersion: 2,
       entry: 'main.lua',
       files: ['main.lua', 'shaders/fullscreen.vert', 'shaders/effect.frag', 'noise.png'],
     })
@@ -571,7 +483,7 @@ describe('custom effect package from virtual directories', () => {
     fixture.assets.set(binaryAsset.id, binaryAsset)
     fixture.contents.get('dir_effect')?.push({ id: binaryAsset.id, type: 'asset' })
     setPackageConfig(fixture, {
-      schemaVersion: 1,
+      schemaVersion: 2,
       entry: 'main.lua',
       files: ['main.lua', 'noise.bin'],
     })

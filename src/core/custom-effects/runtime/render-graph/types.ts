@@ -1,4 +1,5 @@
 /** 自定义效果首版 Render Graph 契约。只覆盖 stateless 全屏/网格绘制所需资源。 */
+import type { CustomEffectSlotState } from '../../types'
 
 import type { SvgDocument } from '../svg/document'
 import type { VectorPlan } from '../vector/compiler'
@@ -339,6 +340,8 @@ export interface CustomEffectFrameContext {
   frame: number
   fps: number
   params: Record<string, unknown>
+  /** 纹理槽位状态，key 与 external texture 名一致。 */
+  slots: Record<string, CustomEffectSlotState>
 }
 
 export interface HostTextureBinding {

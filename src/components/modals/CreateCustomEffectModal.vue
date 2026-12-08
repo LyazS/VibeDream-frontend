@@ -126,7 +126,8 @@ watch(
   border: 1px solid rgba(148, 163, 184, 0.28);
   border-radius: 8px;
   background: rgba(15, 23, 42, 0.35);
-  color: inherit;
+  /* 卡片是 button，不能靠 inherit：body 默认文字色是黑色，深色卡片上会看不见。 */
+  color: var(--color-text-primary);
   text-align: left;
   cursor: pointer;
   transition:
@@ -148,6 +149,7 @@ watch(
 .preset-name {
   font-size: 13px;
   font-weight: 600;
+  color: var(--color-text-primary);
 }
 
 .preset-description {

@@ -30,6 +30,14 @@ function createContext() {
   }
 }
 
+function createPass(item: ReturnType<typeof createCustomEffectTimelineItem>, registry: { render: unknown }) {
+  return new CustomEffectPass(
+    item,
+    registry as unknown as CustomEffectRegistry,
+    { bindSlots: () => ({ hostTextures: new Map(), states: {} }) },
+  )
+}
+
 describe('CustomEffectPass', () => {
   it('binds mainTarget.read as MAIN_INPUT and mainTarget.write as output', async () => {
     const item = createCustomEffectTimelineItem({
@@ -39,7 +47,7 @@ describe('CustomEffectPass', () => {
       durationFrames: 20,
     })
     const render = vi.fn().mockResolvedValue(undefined)
-    const pass = new CustomEffectPass(item, { render } as unknown as CustomEffectRegistry)
+    const pass = createPass(item, { render })
     const { ctx, targets, readTexture, writeFramebuffer } = createContext()
 
     await pass.render(ctx)
@@ -65,7 +73,7 @@ describe('CustomEffectPass', () => {
       durationFrames: 20,
     })
     const render = vi.fn().mockRejectedValue(new Error('shader compile failed'))
-    const pass = new CustomEffectPass(item, { render } as unknown as CustomEffectRegistry)
+    const pass = createPass(item, { render })
     const { ctx, targets } = createContext()
     item.timelineStatus = 'error'
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -99,5 +107,34 @@ describe('CustomEffectPass', () => {
     expect(errorSpy).toHaveBeenCalledTimes(2)
 
     errorSpy.mockRestore()
+  })
+
+  it('injects resolved slot bindings into the render request', async () => {
+    const item = createCustomEffectTimelineItem({
+      effectDirectoryId: 'dir_effect',
+      trackId: 'track_effect',
+      startFrame: 10,
+      durationFrames: 20,
+    })
+    const render = vi.fn().mockResolvedValue(undefined)
+    const bindSlots = vi.fn(() => ({
+      hostTextures: new Map([['from', { texture: {}, width: 640, height: 360 }]]),
+      states: {
+        from: { assigned: true, active: true, width: 640, height: 360 },
+      },
+    }))
+    const pass = new CustomEffectPass(
+      item,
+      { render } as unknown as CustomEffectRegistry,
+      { bindSlots },
+    )
+    const { ctx } = createContext()
+    const bindings = [{ paramKey: 'from', sourceItemId: 'clip_a' }] as const
+
+    await pass.render(ctx, bindings)
+
+    expect(bindSlots).toHaveBeenCalledOnce()
+    expect(bindSlots.mock.calls[0][0]).toMatchObject({ bindings })
+    expect(render.mock.calls[0][1].slots.states.from.width).toBe(640)
   })
 })

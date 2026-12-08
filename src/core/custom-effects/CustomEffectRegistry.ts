@@ -6,6 +6,7 @@ import type {
 } from './types'
 import { CustomEffectInstance } from './CustomEffectInstance'
 import { customEffectPackageRepository } from './packageRepository'
+import { getCustomEffectSlotParamKeys } from './textureSlots'
 
 /**
  * 效果包级缓存和效果项实例注册表。
@@ -86,6 +87,7 @@ export class CustomEffectRegistry {
         this.failedInstances.delete(item.id)
         item.runtime.effectInstance = undefined
         item.runtime.error = undefined
+        item.runtime.slotParamKeys = undefined
         item.timelineStatus = 'loading'
       }
 
@@ -93,6 +95,13 @@ export class CustomEffectRegistry {
       try {
         effectPackage = await customEffectPackageRepository.readPackage(directoryId)
         this.packageCache.set(directoryId, Promise.resolve(effectPackage))
+        // 包一读出来就把槽位参数名写进每个项的 runtime：编译失败的项虽然不进渲染队列，
+        // 但「这条包声明了哪些槽位」仍是事实，拖放校验与面板钉住判断都读这个字段。
+        // 写入之后渲染器也不会再为该项等待编译（它只处理尚未写入的项）。
+        const slotParamKeys = getCustomEffectSlotParamKeys(effectPackage.config.params)
+        for (const item of items) {
+          item.runtime.slotParamKeys = slotParamKeys
+        }
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
         for (const item of items) {
@@ -165,6 +174,8 @@ export class CustomEffectRegistry {
       item.runtime.error = undefined
       try {
         const packageContent = effectPackage ?? (await this.loadPackage(item.effectDirectoryId))
+        // 先写槽位参数名再编译：编译失败时项会进 error（不参与接管），但 key 仍然是这条包的事实。
+        item.runtime.slotParamKeys = getCustomEffectSlotParamKeys(packageContent.config.params)
         const instance = new CustomEffectInstance(this.gl, packageContent)
         await instance.ensureCompiled()
         this.instances.set(item.id, instance)

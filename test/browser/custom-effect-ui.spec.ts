@@ -55,11 +55,12 @@ test('selecting an effect clip shows properties without canvas box or in-clip bu
   await expect(properties.getByText('Smoke Effect').first()).toBeVisible()
   await expect(properties.getByText('Custom Effect')).toBeVisible()
   await expect(properties.getByText('Recompile Effect Package')).toHaveCount(0)
-  await expect(properties.getByText('intensity')).toBeVisible()
-  await expect(properties.getByText('speed')).toBeVisible()
-  await expect(properties.getByText('angle')).toBeVisible()
+  for (const label of ['intensity', 'lutMix', 'patternMix', 'angle', 'invert', 'palette', 'tint']) {
+    await expect(properties.getByText(label, { exact: true })).toBeVisible()
+  }
   await expect(properties.locator('.rotation-knob')).toHaveCount(1)
-  await expect(properties.locator('input[type="range"]')).toHaveCount(2)
+  // 三个 number 参数（intensity / lutMix / patternMix）各一个滑杆。
+  await expect(properties.locator('input[type="range"]')).toHaveCount(3)
   // The angle parameter reuses the media rotation knob and commits through history.
   const angleInput = properties.locator('input.rotation-input')
   await angleInput.fill('45')
@@ -108,12 +109,13 @@ test('parameter demo exposes number, angle, boolean, enum and text controls', as
   const properties = page.locator('.custom-effect-properties')
   await expect(properties).toBeVisible()
   await expect(properties.getByText('Parameter Demo').first()).toBeVisible()
-  for (const label of ['intensity', 'angle', 'invert', 'palette', 'tint']) {
+
+  for (const label of ['intensity', 'lutMix', 'patternMix', 'angle', 'invert', 'palette', 'tint']) {
     await expect(properties.getByText(label, { exact: true })).toBeVisible()
   }
 
   await expect(properties.locator('.rotation-knob')).toHaveCount(1)
-  await expect(properties.locator('input[type="range"]')).toHaveCount(1)
+  await expect(properties.locator('input[type="range"]')).toHaveCount(3)
   await expect(properties.locator('.n-switch')).toHaveCount(1)
   await expect(properties.locator('.effect-param-select')).toHaveCount(1)
   await expect(properties.locator('.effect-param-text input')).toHaveCount(1)
@@ -322,42 +324,40 @@ test('imports a PNG into an effect package and assembles its bytes', async ({ pa
   expect(result.packageBytes).toBeGreaterThan(0)
 })
 
-test('creates the image sampler preset with a real media image', async ({ page }) => {
+test('transition preset renders texture slots and writes the slot value through history', async ({
+  page,
+}) => {
   await openWorkspace(page)
   await callHarness(page, 'createEffectProject')
   await expect.poll(() => callHarness(page, 'projectReady')).toBe(true)
 
-  const result = await callHarness<{
+  const fixture = await callHarness<{
+    itemId: string
+    trackId: string
     directoryId: string
-    mediaType: string
-    mediaName: string
-    packageBytes: number
-    configFiles: string[]
-  }>(page, 'createImageSamplerEffect')
+  }>(page, 'createSelectedEffectItem', ['crossfade-transition', 'Crossfade Transition'])
 
-  expect(result.directoryId).toBeTruthy()
-  expect(result.mediaName).toBe('test-pattern.png')
-  expect(result.mediaType).toBe('image')
-  expect(result.packageBytes).toBeGreaterThan(0)
-  expect(result.configFiles).toContain('assets/test-pattern.png')
-})
+  const properties = page.locator('.custom-effect-properties')
+  await expect(properties).toBeVisible()
+  await expect(properties.getByText('起始画面')).toBeVisible()
+  await expect(properties.getByText('结束画面')).toBeVisible()
+  await expect(properties.locator('.effect-slot-dropzone')).toHaveCount(2)
+  // 只支持从时间轴拖入片段，没有"选择片段"这类点选入口。
+  await expect(properties.getByText('Drop a video or image clip')).toHaveCount(2)
+  await expect(properties.locator('.effect-slot-action')).toHaveCount(0)
 
-test('creates the LUT grade preset with a package .cube asset', async ({ page }) => {
-  await openWorkspace(page)
-  await callHarness(page, 'createEffectProject')
-  await expect.poll(() => callHarness(page, 'projectReady')).toBe(true)
+  // 槽位写入走 SetCustomEffectParamsCommand，可撤销回未绑定。
+  const written = await callHarness<string>(page, 'setEffectSlotParam', [
+    fixture.itemId,
+    'from',
+    'clip_slot_probe',
+  ])
+  expect(written).toBe('clip_slot_probe')
+  // 失效绑定（这里指向一个不存在的片段）保持引用并显示失效态，只提供清除。
+  await expect(properties.getByText('Source clip is missing')).toBeVisible()
+  await expect(properties.locator('.effect-slot-action')).toHaveCount(1)
 
-  const result = await callHarness<{
-    directoryId: string
-    assetFamily: string
-    assetName: string
-    packageBytes: number
-    configFiles: string[]
-  }>(page, 'createLutGradeEffect')
-
-  expect(result.directoryId).toBeTruthy()
-  expect(result.assetFamily).toBe('binary')
-  expect(result.assetName).toBe('cinematic.cube')
-  expect(result.packageBytes).toBeGreaterThan(0)
-  expect(result.configFiles).toContain('assets/cinematic.cube')
+  await callHarness(page, 'undo')
+  await expect.poll(() => callHarness(page, 'effectParamValue', [fixture.itemId, 'from'])).toBe('')
+  await expect(properties.getByText('Drop a video or image clip')).toHaveCount(2)
 })
