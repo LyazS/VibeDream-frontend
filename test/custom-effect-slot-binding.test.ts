@@ -118,16 +118,9 @@ describe('SlotTextureBinder', () => {
       bindUnitQuad: vi.fn(),
     } as unknown as ConstructorParameters<typeof SlotTextureBinder>[0]['runtime']
 
-    const sourceUploader = {
-      ensureTextureForItem: vi.fn((item: { id: string }) => `source:${item.id}`),
-      getTextureIdForItem: (itemId: string) => `source:${itemId}`,
-    }
-
     const binder = new SlotTextureBinder({
       runtime,
-      sourceUploader,
       getMediaItem: () => undefined,
-      getTrack: () => (options.visible === false ? { isVisible: false } : { isVisible: true }),
     })
 
     const video = videoItem()
@@ -140,13 +133,13 @@ describe('SlotTextureBinder', () => {
       fps: 30,
       canvasWidth: 1920,
       canvasHeight: 1080,
-      visualFrames: new Map(),
+      sourceTextureIds: new Map([[video.id, 'source:clip_a']]),
       getTimelineItem: (itemId: string) =>
         itemId === video.id ? (video as unknown as UnifiedTimelineItemData<MediaType>) : undefined,
-      getTrack: () => ({ isVisible: true }),
+      getTrack: () => ({ isVisible: options.visible !== false }),
     } as unknown as RenderPassContext
 
-    return { binder, ctx, ensureRenderTarget, sourceUploader, video }
+    return { binder, ctx, ensureRenderTarget, video }
   }
 
   it('binds the rotated source texture and reports slot state', () => {
@@ -155,7 +148,6 @@ describe('SlotTextureBinder', () => {
     const result = binder.bindSlots({
       bindings: [{ paramKey: 'from', sourceItemId: 'clip_a' }],
       ctx,
-      visualFrames: ctx.visualFrames,
     })
 
     expect(result.states.from).toMatchObject({
@@ -176,7 +168,6 @@ describe('SlotTextureBinder', () => {
         { paramKey: 'to', sourceItemId: null },
       ],
       ctx,
-      visualFrames: ctx.visualFrames,
     })
 
     expect(result.states.from).toMatchObject({ assigned: true, active: false, width: 1, height: 1 })
@@ -192,7 +183,6 @@ describe('SlotTextureBinder', () => {
     const outside = binder.bindSlots({
       bindings: [{ paramKey: 'from', sourceItemId: 'clip_a' }],
       ctx: { ...ctx, frame: 400 } as RenderPassContext,
-      visualFrames: ctx.visualFrames,
     })
     expect(outside.states.from.active).toBe(false)
 
@@ -200,7 +190,6 @@ describe('SlotTextureBinder', () => {
     const hidden = hiddenBinder.binder.bindSlots({
       bindings: [{ paramKey: 'from', sourceItemId: 'clip_a' }],
       ctx: hiddenBinder.ctx,
-      visualFrames: hiddenBinder.ctx.visualFrames,
     })
     expect(hidden.states.from).toMatchObject({ assigned: true, active: false })
   })
@@ -218,7 +207,6 @@ describe('SlotTextureBinder', () => {
     const bound = binder.bindSlots({
       bindings: [{ paramKey: 'from', sourceItemId: 'clip_a' }],
       ctx: boundaryCtx,
-      visualFrames: boundaryCtx.visualFrames,
     })
     expect(bound.states.from).toMatchObject({ assigned: true, active: true, width: 1920 })
 
@@ -232,7 +220,6 @@ describe('SlotTextureBinder', () => {
     const fallback = binder.bindSlots({
       bindings: [{ paramKey: 'from', sourceItemId: 'clip_a' }],
       ctx: plainCtx,
-      visualFrames: plainCtx.visualFrames,
     })
     expect(fallback.states.from).toMatchObject({ assigned: true, active: false, width: 1 })
   })
@@ -249,7 +236,6 @@ describe('SlotTextureBinder', () => {
         { paramKey: 'to', sourceItemId: 'clip_a' },
       ],
       ctx,
-      visualFrames: ctx.visualFrames,
     })
     expect(renderSpy).toHaveBeenCalledTimes(1)
 
@@ -257,7 +243,6 @@ describe('SlotTextureBinder', () => {
     binder.bindSlots({
       bindings: [{ paramKey: 'from', sourceItemId: 'clip_a' }],
       ctx,
-      visualFrames: ctx.visualFrames,
     })
     expect(renderSpy).toHaveBeenCalledTimes(1)
 
@@ -267,7 +252,6 @@ describe('SlotTextureBinder', () => {
     binder.bindSlots({
       bindings: [{ paramKey: 'from', sourceItemId: 'clip_a' }],
       ctx,
-      visualFrames: ctx.visualFrames,
     })
     expect(renderSpy).toHaveBeenCalledTimes(2)
 
@@ -286,7 +270,6 @@ describe('SlotTextureBinder', () => {
         { paramKey: 'to', sourceItemId: 'clip_missing' },
       ],
       ctx: failingCtx,
-      visualFrames: failingCtx.visualFrames,
     })
 
     expect(result.states.from.active).toBe(false)
@@ -302,8 +285,7 @@ describe('SlotTextureBinder', () => {
     binder.beginRender()
     const pending = binder.bindSlots({
       bindings: [{ paramKey: 'from', sourceItemId: 'clip_a' }],
-      ctx: { ...ctx, getTimelineItem: () => undefined } as RenderPassContext,
-      visualFrames: ctx.visualFrames,
+      ctx: { ...ctx, sourceTextureIds: new Map() },
     })
     expect(pending.states.from).toMatchObject({ assigned: true, active: false, width: 1 })
 
@@ -312,7 +294,6 @@ describe('SlotTextureBinder', () => {
     const recovered = binder.bindSlots({
       bindings: [{ paramKey: 'from', sourceItemId: 'clip_a' }],
       ctx,
-      visualFrames: ctx.visualFrames,
     })
     expect(recovered.states.from).toMatchObject({ active: true, width: 1920, height: 1080 })
   })
@@ -327,7 +308,6 @@ describe('SlotTextureBinder', () => {
         { paramKey: 'to', sourceItemId: 'clip_a' },
       ],
       ctx,
-      visualFrames: ctx.visualFrames,
     })
     expect(buildRotateSpy).toHaveBeenCalledTimes(1)
 
@@ -335,7 +315,6 @@ describe('SlotTextureBinder', () => {
     binder.bindSlots({
       bindings: [{ paramKey: 'from', sourceItemId: 'clip_a' }],
       ctx,
-      visualFrames: ctx.visualFrames,
     })
     expect(buildRotateSpy).toHaveBeenCalledTimes(2)
 

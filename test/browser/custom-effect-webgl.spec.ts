@@ -94,3 +94,27 @@ test('all presets execute through Lua + WebGL and restore host state', async ({ 
   expect(resourceFeature.outputPixel[3]).toBeGreaterThan(100)
   expect(resourceFeature.srgbRaw[0]).toBeGreaterThanOrEqual(120)
 })
+
+for (const withEffect of [false, true]) {
+  test(`preview consumes borrowed video samples before yielding ${withEffect ? 'with a cold transition' : 'on two media tracks'}`, async ({
+    page,
+  }) => {
+    await page.route('**/preview-frame-lifetime', (route) =>
+      route.fulfill({
+        contentType: 'text/html',
+        body: '<!doctype html><title>WebGL preview</title>',
+      }),
+    )
+    await page.goto('/preview-frame-lifetime')
+
+    const result = await page.evaluate(async (withEffect) => {
+      const entry = '/test/browser/fixtures/preview-frame-lifetime.ts'
+      const { renderBorrowedPreviewFrames } = await import(entry)
+      return renderBorrowedPreviewFrames(withEffect)
+    }, withEffect)
+
+    expect(result.effectError).toBeUndefined()
+    expect(result.left).toEqual([255, 0, 0, 255])
+    expect(result.right).toEqual([0, 0, 255, 255])
+  })
+}

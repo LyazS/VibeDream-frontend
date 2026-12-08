@@ -14,11 +14,11 @@ export class RenderChain {
   ) {}
 
   /**
-   * 串行执行链中的 pass。
+   * 同步执行普通媒体的渲染 pass。
    */
-  async render(ctx: RenderPassContext): Promise<void> {
+  render(ctx: RenderPassContext): void {
     for (const pass of this.passes) {
-      await pass.render(ctx)
+      pass.render(ctx)
     }
   }
 

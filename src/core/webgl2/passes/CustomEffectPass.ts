@@ -1,4 +1,3 @@
-import type { RenderPass } from '@/core/webgl2/renderchain/RenderPass'
 import type { RenderPassContext } from '@/core/webgl2/renderchain/RenderPassContext'
 import type { CustomEffectRegistry } from '@/core/custom-effects/CustomEffectRegistry'
 import type {
@@ -13,7 +12,6 @@ export interface CustomEffectSlotResolver {
   bindSlots(input: {
     bindings: readonly EffectSlotBinding[]
     ctx: RenderPassContext
-    visualFrames: RenderPassContext['visualFrames']
   }): CustomEffectSlotBindings
 }
 
@@ -30,7 +28,7 @@ function createEmptySlotBindings(): CustomEffectSlotBindings {
  * `lastFailureParams` 只用于同一组参数不重复尝试；渲染器已把 `timelineStatus === 'error'`
  * 的项排除出渲染队列，因此参数变化不会再触发这里重试，只有重新编译效果包才会恢复。
  */
-export class CustomEffectPass implements RenderPass {
+export class CustomEffectPass {
   readonly id: string
 
   private lastFailureParams?: string
@@ -65,7 +63,7 @@ export class CustomEffectPass implements RenderPass {
     try {
       const slots =
         slotBindings.length > 0
-          ? this.slots.bindSlots({ bindings: slotBindings, ctx, visualFrames: ctx.visualFrames })
+          ? this.slots.bindSlots({ bindings: slotBindings, ctx })
           : createEmptySlotBindings()
       await this.registry.render(this.item, {
         inputTexture: input.texture,
@@ -85,6 +83,4 @@ export class CustomEffectPass implements RenderPass {
       console.error(`[custom-effect] 效果执行失败，已透传输入主屏: ${this.item.id}`, error)
     }
   }
-
-  dispose(): void {}
 }

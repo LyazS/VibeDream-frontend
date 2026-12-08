@@ -84,7 +84,7 @@ export interface TimelineClipRuntime {
 
   /** 准备片段的解码资源。 */
   prepare(options?: PrepareOptions): Promise<void>
-  /** 非阻塞读取预览帧，优先返回当前缓存帧。 */
+  /** 非阻塞读取预览帧。返回的缓存帧由 runtime 持有，调用方需在异步等待前消费。 */
   peekVisualFrame(timelineFrame: number, options?: PreviewRequestOptions): VisualFrame | null
   /** 等待并返回指定时间轴帧的精确视觉帧。 */
   waitVisualFrame(timelineFrame: number, options?: ExactReadOptions): Promise<VisualFrame | null>

@@ -1,12 +1,10 @@
 import type { MediaType, UnifiedMediaItemData } from '@/core/mediaitem/types'
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
-import type { VisualFrame } from '@/core/timelineitem/runtime/TimelineClipRuntime'
 import type { CustomEffectSlotBindings, CustomEffectSlotState } from '@/core/custom-effects/types'
 import type { BuildableTimelineItem } from '@/core/webgl2/chains/ItemPassBuilder'
 import { ItemPassBuilder, getItemClockwiseRotation } from '@/core/webgl2/chains/ItemPassBuilder'
 import type { RenderPassContext } from '@/core/webgl2/renderchain/RenderPassContext'
 import type { WebGL2Runtime } from '@/core/webgl2/runtime/WebGL2Runtime'
-import type { SourceTextureUploader } from '@/core/webgl2/renderer/SourceTextureUploader'
 import { isSlotSourceItem, type EffectSlotBinding } from '@/core/webgl2/utils/EffectSlotPlan'
 import { TimelineItemQueries } from '@/core/timelineitem/queries'
 import type { RotateSourcePass } from '@/core/webgl2/passes/RotateSourcePass'
@@ -22,16 +20,13 @@ export interface BoundSlotTexture {
 
 export interface SlotTextureBinderDeps {
   runtime: WebGL2Runtime
-  sourceUploader: Pick<SourceTextureUploader, 'ensureTextureForItem' | 'getTextureIdForItem'>
   getMediaItem: (mediaItemId: string) => UnifiedMediaItemData | undefined
-  getTrack: (trackId: string) => { isVisible: boolean } | undefined
 }
 
 /** 单个槽位在当前帧的绑定结果。 */
 export interface SlotResolveInput {
   bindings: readonly EffectSlotBinding[]
   ctx: RenderPassContext
-  visualFrames: ReadonlyMap<string, VisualFrame>
 }
 
 /**
@@ -165,31 +160,28 @@ export class SlotTextureBinder {
     const sourceItem = input.ctx.getTimelineItem(sourceItemId)
     if (!isSlotSourceItem(sourceItem)) return null
 
-    const track = this.deps.getTrack(sourceItem.trackId)
+    const track = input.ctx.getTrack(sourceItem.trackId)
     if (track && !track.isVisible) return null
 
     // 与可见性筛选保持一致：选中片段的结束帧仍算可渲染，沿用同一例外。
     const boundaryFrame = input.ctx.selectedBoundaryItemId === sourceItem.id
     if (!boundaryFrame && !isFrameInItemRange(sourceItem, input.ctx.frame)) return null
 
-    const sourceTextureId = this.deps.sourceUploader.ensureTextureForItem(
-      sourceItem,
-      input.visualFrames,
-    )
+    const sourceTextureId = input.ctx.sourceTextureIds.get(sourceItemId)
     if (!sourceTextureId) return null
 
-    const rotate = this.ensureRotatePass(sourceItem)
+    const rotate = this.ensureRotatePass(sourceItem, sourceTextureId)
     rotate.pass.render(input.ctx)
-    // rotate 在源纹理缺失时会提前返回、不刷新输出 target。
-    // 本链路在上面已确认 `ensureTextureForItem` 成功，因此这里只判断输出 target 是否已建立，
-    // 取不到就按 fallback 处理。
     const rotated = input.ctx.textures.get(rotate.outputTextureId)
     if (!rotated) return null
 
     return { texture: rotated.texture, width: rotated.width, height: rotated.height }
   }
 
-  private ensureRotatePass(item: BuildableTimelineItem): RotateSourcePassEntry {
+  private ensureRotatePass(
+    item: BuildableTimelineItem,
+    sourceTextureId: string,
+  ): RotateSourcePassEntry {
     const rotation = getItemClockwiseRotation(item, this.deps.getMediaItem)
     const cached = this.rotateEntries.get(item.id)
     if (cached && cached.rotation === rotation) return cached
@@ -199,7 +191,7 @@ export class SlotTextureBinder {
     const built = this.itemPassBuilder.buildRotatePass({
       prefix: `item:${item.id}`,
       item,
-      getSourceTextureId: () => this.deps.sourceUploader.getTextureIdForItem(item.id),
+      getSourceTextureId: () => sourceTextureId,
       getRenderConfig: () => TimelineItemQueries.getResolvedRenderConfig(item),
     })
     const entry: RotateSourcePassEntry = {

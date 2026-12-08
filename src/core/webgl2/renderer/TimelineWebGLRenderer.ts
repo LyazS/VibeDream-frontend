@@ -34,7 +34,7 @@ interface TimelineWebGLRendererOptions {
 }
 
 type VisualRenderQueueEntry =
-  | { kind: 'media'; item: UnifiedTimelineItemData<MediaType>; trackIndex: number }
+  | { kind: 'media'; item: VisualTimelineItem; trackIndex: number }
   | {
       kind: 'custom-effect'
       item: CustomEffectTimelineItemData
@@ -66,9 +66,7 @@ export class TimelineWebGLRenderer {
     this.chainAdapter = new TimelineRenderChainAdapter(chainBuilder)
     this.slotBinder = new SlotTextureBinder({
       runtime: this.runtime,
-      sourceUploader: this.sourceUploader,
       getMediaItem: options.getMediaItem,
-      getTrack: options.getTrack,
     })
     this.effectRegistry = new CustomEffectRegistry(this.runtime.gl)
   }
@@ -94,6 +92,8 @@ export class TimelineWebGLRenderer {
             item.id === selectedTimelineItemId && currentFrame === item.timeRange.timelineEndTime,
         ) ?? null)
       : null
+    const trackIndexMap = this.options.trackIndexMap()
+    const sourceTextureIds = new Map<string, string>()
     const ctx: RenderPassContext = {
       gl: this.runtime.gl,
       runtime: this.runtime,
@@ -104,7 +104,7 @@ export class TimelineWebGLRenderer {
       canvasWidth: this.options.canvas.width,
       canvasHeight: this.options.canvas.height,
       mainTarget,
-      visualFrames,
+      sourceTextureIds,
       getTimelineItem: (itemId) => timelineItemsById.get(itemId),
       getTrack: this.options.getTrack,
       selectedBoundaryItemId: selectedBoundaryItem?.id ?? null,
@@ -119,7 +119,7 @@ export class TimelineWebGLRenderer {
       visualFrames,
       getTrack: this.options.getTrack,
       getMediaItem: this.options.getMediaItem,
-      trackIndexMap: this.options.trackIndexMap(),
+      trackIndexMap,
       selectedBoundaryItemId: selectedBoundaryItem?.id ?? null,
       selectedBoundaryTrackId: selectedBoundaryItem?.trackId ?? null,
     })
@@ -136,36 +136,60 @@ export class TimelineWebGLRenderer {
         selectedBoundary: isSelectedBoundary(item),
       }),
     )
-    await this.ensureSlotParamKeys(activeEffectItems)
-    const slotPlan = planEffectSlots({
+    const slotPlanOptions = {
       currentFrame,
       effectItems: activeEffectItems,
       isTrackVisible,
-      getSlotParamKeys: (item) => item.runtime.slotParamKeys ?? [],
-      getTimelineItem: (itemId) => timelineItemsById.get(itemId),
+      getTimelineItem: ctx.getTimelineItem,
       isSelectedBoundary,
-      selectedBoundaryItemId: selectedBoundaryItem?.id ?? null,
+      selectedBoundaryItemId: ctx.selectedBoundaryItemId,
+    }
+    let slotPlan = planEffectSlots({
+      ...slotPlanOptions,
+      // 首次编译前，先把能匹配到片段的参数值当作候选；编译后再按真正的槽位声明接管。
+      getSlotParamKeys: (item) =>
+        item.runtime.slotParamKeys ?? Object.keys(item.effectParams ?? {}),
     })
+
+    // VisualFrame 由片段 runtime 持有。解码器可以在异步等待期间替换并关闭旧样本，
+    // 因此普通轨道与槽位都在这里同步上传，后面的 pass 只读取本轮准备好的纹理。
+    const uploadSource = (item: UnifiedTimelineItemData<MediaType>): void => {
+      if (sourceTextureIds.has(item.id)) return
+      const textureId = this.sourceUploader.ensureTextureForItem(item, visualFrames)
+      if (textureId) sourceTextureIds.set(item.id, textureId)
+    }
+    for (const item of visibleItems) uploadSource(item)
+    for (const itemId of slotPlan.takeoverItemIds) {
+      // 槽位使用源画面，片段摆在主画布之外也仍可采样。
+      const item = timelineItemsById.get(itemId)
+      if (item) uploadSource(item)
+    }
+
+    const pending = activeEffectItems.filter((item) => !item.runtime.slotParamKeys)
+    if (pending.length > 0) {
+      await Promise.all(
+        pending.map((item) => this.effectRegistry.ensureInstance(item).catch(() => undefined)),
+      )
+      slotPlan = planEffectSlots({
+        ...slotPlanOptions,
+        getSlotParamKeys: (item) => item.runtime.slotParamKeys ?? [],
+      })
+    }
 
     // 被接管的片段这一帧完全只在效果 pass 里出现，主屏不再画它，因此不会重影。
     const renderQueue: VisualRenderQueueEntry[] = visibleItems
-      .filter((item) => !slotPlan.takeoverItemIds.has(item.id))
-      .filter(
-        (item) =>
-          TimelineItemQueries.isVideoTimelineItem(item) ||
-          TimelineItemQueries.isImageTimelineItem(item),
-      )
+      .filter((item) => sourceTextureIds.has(item.id) && !slotPlan.takeoverItemIds.has(item.id))
       .map((item) => ({
         kind: 'media' as const,
         item,
-        trackIndex: this.options.trackIndexMap().get(item.trackId) ?? -Infinity,
+        trackIndex: trackIndexMap.get(item.trackId) ?? -Infinity,
       }))
 
     for (const entry of slotPlan.entries) {
       renderQueue.push({
         kind: 'custom-effect',
         item: entry.effectItem,
-        trackIndex: this.options.trackIndexMap().get(entry.effectItem.trackId) ?? -Infinity,
+        trackIndex: trackIndexMap.get(entry.effectItem.trackId) ?? -Infinity,
         slotBindings: entry.bindings,
       })
     }
@@ -180,8 +204,7 @@ export class TimelineWebGLRenderer {
 
     for (const entry of renderQueue) {
       if (entry.kind === 'media') {
-        this.sourceUploader.ensureTextureForItem(entry.item, visualFrames)
-        await this.chainAdapter.getChain(entry.item as VisualTimelineItem).render(ctx)
+        this.chainAdapter.getChain(entry.item).render(ctx)
       } else {
         await this.getEffectPass(entry.item).render(ctx, entry.slotBindings)
       }
@@ -249,26 +272,6 @@ export class TimelineWebGLRenderer {
     this.slotBinder.dispose()
     this.sourceUploader.dispose()
     this.runtime.dispose()
-  }
-
-  /**
-   * 保证本帧活跃效果项的槽位参数名已知。
-   *
-   * 参数名由编译链路写进 `item.runtime.slotParamKeys`；这里只为「活跃但还没编译」的项
-   * 等待编译，因为计划必须在 pass 之前算出来：否则计划会认为这项没有槽位、pass 用空
-   * bindings 执行，Lua 请求的槽位纹理在 `WebGLExecutor` 里找不到宿主纹理而直接报错。
-   *
-   * 等待的是 pass 里本来就要等的同一个编译 Promise；编译失败时项会被标记 error、
-   * 不再进入接管计划，因此这里吞掉错误即可，不单独读 `config.json`。
-   */
-  private async ensureSlotParamKeys(
-    customEffectItems: readonly CustomEffectTimelineItemData[],
-  ): Promise<void> {
-    const pending = customEffectItems.filter((item) => !item.runtime.slotParamKeys)
-    if (pending.length === 0) return
-    await Promise.all(
-      pending.map((item) => this.effectRegistry.ensureInstance(item).catch(() => undefined)),
-    )
   }
 
   private getEffectPass(item: CustomEffectTimelineItemData): CustomEffectPass {

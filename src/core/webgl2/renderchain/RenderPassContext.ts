@@ -1,6 +1,5 @@
 import type { MediaType } from '@/core/mediaitem/types'
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
-import type { VisualFrame } from '@/core/timelineitem/runtime/TimelineClipRuntime'
 import type { MainRenderTarget } from '@/core/webgl2/types'
 import { WebGL2Runtime } from '@/core/webgl2/runtime/WebGL2Runtime'
 import { TextureManager } from '@/core/webgl2/runtime/TextureManager'
@@ -12,8 +11,7 @@ import { RenderTargetPool } from '@/core/webgl2/runtime/RenderTargetPool'
  * 设计原则：
  * - pass 只依赖渲染层，不依赖 `UnifiedMediaBunnyModule`
  * - 所有共享资源都通过 context 显式传入，便于测试和后续扩展
- * - 时间轴上下文按帧快照传入（`visualFrames` / `getTimelineItem` / `getTrack`），
- *   pass 不自己持有会过期的快照；导出和截帧走同一套 renderer
+ * - pass 只消费渲染器为本轮上传的纹理；导出和截帧走同一套 renderer
  */
 export interface RenderPassContext {
   gl: WebGL2RenderingContext
@@ -25,9 +23,9 @@ export interface RenderPassContext {
   canvasWidth: number
   canvasHeight: number
   mainTarget: MainRenderTarget
-  /** 当前帧可用的视觉帧，按时间轴项 id 索引。 */
-  visualFrames: ReadonlyMap<string, VisualFrame>
-  /** 当前帧的时间轴项查询（含效果项），用于槽位等需要时间轴上下文的 pass。 */
+  /** 本轮可用的源纹理 id，按时间轴项 id 索引。 */
+  sourceTextureIds: ReadonlyMap<string, string>
+  /** 当前帧的媒体片段查询，用于槽位解析。 */
   getTimelineItem: (itemId: string) => UnifiedTimelineItemData<MediaType> | undefined
   getTrack: (trackId: string) => { isVisible: boolean } | undefined
   /**
