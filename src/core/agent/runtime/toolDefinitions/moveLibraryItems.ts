@@ -1,5 +1,6 @@
 import type { ModelTool } from '../../transport/AgentClient'
 
+/** @deprecated 由 move 取代，已从 Agent 工具表移除。 */
 export const moveLibraryItemsDefinition: ModelTool = {
   name: 'move_library_items',
   description: `What It Does

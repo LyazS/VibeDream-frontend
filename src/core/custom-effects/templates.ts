@@ -16,7 +16,8 @@ void main() {
 }
 `
 
-const SHARED_MAIN_LUA = `local rg = require("render_graph")
+/** 空白模板：只搭一个直通画面的渲染骨架，参数、素材与着色器逻辑都留给后续写入。 */
+const BLANK_MAIN_LUA = `local rg = require("render_graph")
 
 local vertices = rg.vertexBuffer({
   data = {
@@ -38,15 +39,16 @@ local quad = rg.mesh({
   }
 })
 
-local effectProgram = rg.program("effect", {
+rg.program("effect", {
   vertex = "shaders/fullscreen.vert",
   fragment = "shaders/effect.frag"
 })
 
+-- MAIN_INPUT 是宿主注入的上游画面；空白模板原样输出，不做任何处理。
 local mainInput = rg.externalTexture("MAIN_INPUT")
-local mainOutput = rg.outputTarget()
+local output = rg.outputTarget()
 
-local effectDraw = mainOutput:addDrawCell("effect", {
+local draw = output:addDrawCell("effect", {
   mesh = quad,
   program = "effect",
   textures = {
@@ -54,73 +56,12 @@ local effectDraw = mainOutput:addDrawCell("effect", {
   }
 })
 
-local function numberParam(params, name, fallback)
-  local value = params and params[name]
-  if type(value) == "number" then
-    return value
-  end
-  return fallback
-end
-
-local function booleanParam(params, name, fallback)
-  local value = params and params[name]
-  if type(value) == "boolean" then
-    return value
-  end
-  return fallback
-end
-
-local function stringParam(params, name, fallback)
-  local value = params and params[name]
-  if type(value) == "string" then
-    return value
-  end
-  return fallback
-end
-
-local function parseHexColor(value)
-  local hex = string.gsub(value, "#", "")
-  if #hex ~= 6 then
-    return 0.13, 0.83, 0.93
-  end
-  local r = tonumber(string.sub(hex, 1, 2), 16)
-  local g = tonumber(string.sub(hex, 3, 4), 16)
-  local b = tonumber(string.sub(hex, 5, 6), 16)
-  if not r or not g or not b then
-    return 0.13, 0.83, 0.93
-  end
-  return r / 255.0, g / 255.0, b / 255.0
-end
-
-local function paletteIndex(value)
-  if value == "sunset" then
-    return 1.0
-  end
-  if value == "mono" then
-    return 2.0
-  end
-  return 0.0
-end
-
 function setup()
   return {}
 end
 
 function render(ctx, state)
-  local intensity = numberParam(ctx.params, "intensity", 1.0)
-  local speed = numberParam(ctx.params, "speed", 1.0)
-  local angle = numberParam(ctx.params, "angle", 0.0)
-  local invert = booleanParam(ctx.params, "invert", false)
-  local palette = stringParam(ctx.params, "palette", "neon")
-  local tint = stringParam(ctx.params, "tint", "#22d3ee")
-  local tintR, tintG, tintB = parseHexColor(tint)
-  effectDraw:setUniform("u_progress", { type = "float", value = ctx.progress })
-  effectDraw:setUniform("u_time", { type = "float", value = ctx.time * speed })
-  effectDraw:setUniform("u_intensity", { type = "float", value = intensity })
-  effectDraw:setUniform("u_angle", { type = "float", value = math.rad(angle) })
-  effectDraw:setUniform("u_invert", { type = "float", value = invert and 1.0 or 0.0 })
-  effectDraw:setUniform("u_palette", { type = "float", value = paletteIndex(palette) })
-  effectDraw:setUniform("u_tint", { type = "vec3", value = { tintR, tintG, tintB } })
+  draw:setUniform("u_progress", { type = "float", value = ctx.progress })
 end
 `
 
@@ -732,7 +673,7 @@ export const CUSTOM_EFFECT_PRESETS: readonly CustomEffectPreset[] = [
     id: 'blank',
     nameKey: 'media.customEffectPresets.blank.name',
     descriptionKey: 'media.customEffectPresets.blank.description',
-    mainLua: SHARED_MAIN_LUA,
+    mainLua: BLANK_MAIN_LUA,
     vertexShader: DEFAULT_CUSTOM_EFFECT_FULLSCREEN_VERTEX,
     fragmentShader: BLANK_FRAGMENT,
   },

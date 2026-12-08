@@ -164,11 +164,7 @@ export async function executeSearchMedia(
   ).length
   if (searchableMediaCount === 0) {
     return logSearchMediaResult(
-      buildToolError(
-        'search_media',
-        'no_searchable_media',
-        '当前项目没有可检索的图片或视频素材',
-      ),
+      buildToolError('search_media', 'no_searchable_media', '当前项目没有可检索的图片或视频素材'),
     )
   }
 
@@ -224,9 +220,7 @@ export async function executeSearchMedia(
 
     checkCancelled()
     const currentResults = results.flatMap((item) => {
-      const mediaItem = item.localMediaId
-        ? unifiedStore.getMediaItem(item.localMediaId)
-        : undefined
+      const mediaItem = item.localMediaId ? unifiedStore.getMediaItem(item.localMediaId) : undefined
       return mediaItem ? [{ item, mediaName: mediaItem.name }] : []
     })
     const removedCount = results.length - currentResults.length
@@ -270,6 +264,7 @@ export async function executeSearchMedia(
   }
 }
 
+/** @deprecated 由 grep_files 取代，已从 Agent 工具表移除。 */
 export const searchMediaTool: ToolDefinition = {
   name: 'search_media',
   execute: executeSearchMedia,

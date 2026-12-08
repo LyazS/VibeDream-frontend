@@ -9,6 +9,11 @@ import type { AssetContentStatus, AssetRuntimeState } from './types'
  */
 export class AssetRuntimeStore {
   private readonly states = reactive(new Map<string, AssetRuntimeState>())
+  /**
+   * 正文变更版本：工具写入或撤销后递增，编辑器据此重新读盘。
+   * 它只表示「磁盘正文可能变了」，不承载正文本身。
+   */
+  private readonly contentVersions = reactive(new Map<string, number>())
 
   getState(assetId: string): AssetRuntimeState {
     let state = this.states.get(assetId)
@@ -17,6 +22,15 @@ export class AssetRuntimeStore {
       this.states.set(assetId, state)
     }
     return state
+  }
+
+  /** 通知界面该资产的磁盘正文已变化。 */
+  bumpContentVersion(assetId: string): void {
+    this.contentVersions.set(assetId, (this.contentVersions.get(assetId) ?? 0) + 1)
+  }
+
+  getContentVersion(assetId: string): number {
+    return this.contentVersions.get(assetId) ?? 0
   }
 
   setStatus(assetId: string, status: AssetContentStatus, errorMessage?: string): void {
@@ -29,10 +43,12 @@ export class AssetRuntimeStore {
   /** 资产删除或工程切换后丢弃单条展示状态。 */
   reset(assetId: string): void {
     this.states.delete(assetId)
+    this.contentVersions.delete(assetId)
   }
 
   clear(): void {
     this.states.clear()
+    this.contentVersions.clear()
   }
 }
 

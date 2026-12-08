@@ -627,6 +627,7 @@ export const useUnifiedStore = defineStore('unified', () => {
     effectDirectoryId: string,
     trackId: string,
     startFrame: number,
+    durationFrames: number = CUSTOM_EFFECT_DEFAULT_DURATION_FRAMES,
   ): Promise<CustomEffectTimelineItemData> {
     const directory = unifiedDirectoryModule.getDirectory(effectDirectoryId)
     if (!directory || directory.type !== CUSTOM_EFFECT_DIRECTORY_TYPE) {
@@ -643,7 +644,7 @@ export const useUnifiedStore = defineStore('unified', () => {
       effectDirectoryId,
       trackId,
       startFrame,
-      durationFrames: CUSTOM_EFFECT_DEFAULT_DURATION_FRAMES,
+      durationFrames: Math.max(1, Math.round(durationFrames)),
       effectParams: getCustomEffectParamDefaults(effectPackage.config.params),
     })
     await historyOperations.addCustomEffectItemWithHistory(item)
@@ -823,6 +824,7 @@ export const useUnifiedStore = defineStore('unified', () => {
     renameDirectoryWithHistory: historyOperations.renameDirectoryWithHistory,
     deleteEmptyDirectoryWithHistory: historyOperations.deleteEmptyDirectoryWithHistory,
     renameAssetWithHistory: historyOperations.renameAssetWithHistory,
+    deleteTextAssetWithHistory: historyOperations.deleteTextAssetWithHistory,
     moveLibraryItemsWithHistory: historyOperations.moveLibraryItemsWithHistory,
 
     // ==================== 统一资产模块状态和方法 ====================
@@ -860,6 +862,8 @@ export const useUnifiedStore = defineStore('unified', () => {
     createTextFile,
     ensureTextContent: unifiedTextAssetModule.ensureTextContent,
     saveTextContent: unifiedTextAssetModule.saveTextContent,
+    saveTextContentWithHistory: unifiedTextAssetModule.saveTextContentWithHistory,
+    reloadTextContent: unifiedTextAssetModule.reloadTextContent,
     textEditorAssetId: unifiedTextAssetModule.editorAssetId,
     openTextEditor: unifiedTextAssetModule.openTextEditor,
     closeTextEditor: unifiedTextAssetModule.closeTextEditor,

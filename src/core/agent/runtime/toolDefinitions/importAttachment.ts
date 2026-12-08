@@ -1,5 +1,6 @@
 import type { ModelTool } from '../../transport/AgentClient'
 
+/** @deprecated 由 import_asset 取代，已从 Agent 工具表移除。 */
 export const importAttachmentDefinition: ModelTool = {
   name: 'import_attachment',
   description: `What It Does

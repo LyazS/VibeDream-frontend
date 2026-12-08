@@ -42,6 +42,7 @@ export async function executeRenameLibraryItem(args: Record<string, unknown>) {
   }
 }
 
+/** @deprecated 由 rename 取代，已从 Agent 工具表移除。 */
 export const renameLibraryItemTool: ToolDefinition = {
   name: 'rename_library_item',
   execute: executeRenameLibraryItem,

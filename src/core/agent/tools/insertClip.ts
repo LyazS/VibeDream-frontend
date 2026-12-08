@@ -93,6 +93,7 @@ export async function executeInsertClip(args: Record<string, unknown>) {
   }
 }
 
+/** @deprecated 由 insert_asset 取代，已从 Agent 工具表移除。 */
 export const insertClipTool: ToolDefinition = {
   name: 'insert_clip',
   execute: executeInsertClip,

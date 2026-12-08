@@ -5,9 +5,16 @@ import { AssetOperationError, assetPersistenceService } from '@/core/asset/persi
 import type { ModuleRegistry } from '@/core/modules/ModuleRegistry'
 import { MODULE_NAMES } from '@/core/modules/ModuleRegistry'
 import type { UnifiedDirectoryModule } from '@/core/modules/UnifiedDirectoryModule'
+import type { UnifiedHistoryModule } from '@/core/modules/UnifiedHistoryModule'
 import type { AssetModule } from '@/core/modules/AssetModule'
 import {
+  SaveTextContentCommand,
+  type TextContentOperations,
+} from '@/core/modules/commands/LibraryCommands'
+import { historyLabels } from '@/core/modules/historyLabel'
+import {
   TEXT_FILE_DEFINITIONS,
+  getTextByteLength,
   resolveCreateTextFileName,
   validateTextAssetFileName,
   type TextFileExtension,
@@ -36,8 +43,8 @@ export type TextContentResult =
   | { success: false; error: string; code: string }
 
 export type SaveTextContentResult =
-  | { success: true; revision: string }
-  | { success: false; error: string }
+  | { success: true; revision: string; historyDescription?: string | null }
+  | { success: false; error: string; code: string }
 
 function failure(
   error: unknown,
@@ -132,7 +139,7 @@ export function createUnifiedTextAssetModule(registry: ModuleRegistry) {
     options: { expectedRevision?: string | null } = {},
   ): Promise<SaveTextContentResult> {
     const asset = getTextAsset(assetId)
-    if (!asset) return { success: false, error: '文本资产不存在' }
+    if (!asset) return { success: false, error: '文本资产不存在', code: 'path_not_found' }
 
     const hadContent = assetRuntimeStore.getState(assetId).contentStatus === 'ready'
     assetRuntimeStore.setStatus(assetId, 'saving')
@@ -147,11 +154,82 @@ export function createUnifiedTextAssetModule(registry: ModuleRegistry) {
       return { success: true, revision: saved.revision }
     } catch (error) {
       const message = error instanceof Error ? error.message : '保存正文失败'
+      const code = error instanceof AssetOperationError ? error.code : 'persistence_failed'
       if (getTextAsset(assetId) === asset) {
         assetRuntimeStore.setStatus(assetId, hadContent ? 'ready' : 'error', message)
       }
-      return { success: false, error: message }
+      return { success: false, error: message, code }
     }
+  }
+
+  /**
+   * 带撤销历史的文本保存：payload 保存前后正文与 revision，
+   * 撤销时同样校验 expectedRevision，正文被外部修改则拒绝回滚。
+   */
+  async function saveTextContentWithHistory(
+    assetId: string,
+    content: string,
+    options: { expectedRevision?: string | null } = {},
+  ): Promise<SaveTextContentResult> {
+    const asset = getTextAsset(assetId)
+    if (!asset) {
+      return { success: false, error: '文本资产不存在', code: 'path_not_found' }
+    }
+    // 历史模块可能尚未注册（例如早期单测或极端装配顺序）；此时退化为无历史保存。
+    let history: UnifiedHistoryModule | null = null
+    try {
+      history = registry.get<UnifiedHistoryModule>(MODULE_NAMES.HISTORY)
+    } catch {
+      history = null
+    }
+    // 正文快照超过 1 MiB 时不进撤销栈，避免历史内存随大文件膨胀。
+    const undoable = getTextByteLength(content) <= 1024 * 1024
+    if (!history || !options.expectedRevision || !undoable) {
+      return saveTextContent(assetId, content, options)
+    }
+
+    const operations: TextContentOperations = {
+      getAsset: getTextAsset,
+      addAsset: (next) => assetModule.addAsset(next),
+      removeAsset: (id) => assetModule.removeAsset(id),
+    }
+    const command = new SaveTextContentCommand(
+      assetId,
+      content,
+      options.expectedRevision,
+      operations,
+      historyLabels.saveTextContent(asset.name),
+    )
+    try {
+      await history.executeCommand(command)
+      const revision = command.afterRevisionValue
+      if (!revision) {
+        return { success: false, error: '文本正文缺少内容版本', code: 'persistence_failed' }
+      }
+      const commands = history.getHistorySummary().commands
+      return {
+        success: true,
+        revision,
+        historyDescription: commands[commands.length - 1]?.description ?? null,
+      }
+    } catch (error) {
+      const code =
+        error && typeof error === 'object' && 'toolCode' in error
+          ? String((error as { toolCode?: unknown }).toolCode)
+          : 'persistence_failed'
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : '保存正文失败',
+        code,
+      }
+    }
+  }
+
+  /** 重新读盘，供编辑器在工具写入或撤销后刷新显示。 */
+  async function reloadTextContent(assetId: string): Promise<TextContentResult> {
+    const result = await ensureTextContent(assetId)
+    if (result.success) assetRuntimeStore.bumpContentVersion(assetId)
+    return result
   }
 
   function openTextEditor(assetId: string): boolean {
@@ -186,6 +264,8 @@ export function createUnifiedTextAssetModule(registry: ModuleRegistry) {
     createTextAsset,
     ensureTextContent,
     saveTextContent,
+    saveTextContentWithHistory,
+    reloadTextContent,
     openTextEditor,
     closeTextEditor,
   }

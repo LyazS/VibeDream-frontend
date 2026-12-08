@@ -56,7 +56,10 @@
         "deleteClips": "删除 {count} 个片段",
         "deleteTimelineItems": "删除 {count} 个时间轴项目",
         "updateClipProperties": "更新片段属性",
-        "updateKeyframes": "更新关键帧"
+        "updateKeyframes": "更新关键帧",
+        "saveTextContent": "保存文本：{name}",
+        "deleteTextAsset": "删除文本：{name}",
+        "createCustomEffect": "创建效果包：{name}"
       }
     }
   }

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { executeDirectoryImportPlan } from '../src/core/media-import/DirectoryImportExecutor'
 import {
   isLibraryNameReserved,
@@ -6,6 +6,9 @@ import {
 } from '../src/core/directory/libraryLock'
 import type { DirectoryImportOperations, DirectoryImportPlan } from '../src/core/media-import/types'
 import type { VirtualDirectory } from '../src/core/directory/types'
+
+// 只用到 getDirectoryPlanKey；避免经由 Asset Registry 拉起文件系统适配器（node 环境无 window）。
+vi.mock('../src/core/asset/registryInstance', () => ({ assetRegistry: {} }))
 
 function directory(id: string, name: string, parentId: string | null): VirtualDirectory {
   return {

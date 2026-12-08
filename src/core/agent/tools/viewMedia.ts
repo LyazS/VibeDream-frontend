@@ -1,10 +1,12 @@
 import { useUnifiedStore } from '@/core/unifiedStore'
+import { isMediaAsset } from '@/core/asset/types'
 import { framesToTimecode } from '@/core/utils/timeUtils'
 import { abortable } from '@/core/utils/abortable'
 import { BunnyClip } from '@/core/mediabunny/bunny-clip'
 import { AgentSessionStore } from '../runtime/AgentSessionStore'
 import { readAgentImageSource } from '../services/agentImageService'
 import type { ToolDefinition, ToolExecutionContext, ToolResult } from './types'
+import { resolveLibraryEntry } from './libraryFileView'
 import {
   createViewContactSheet,
   describeViewContactSheet,
@@ -31,7 +33,7 @@ export function executeViewMedia(
     () => store.projectId,
     (view) => ({
       items: parseViewMediaItems(args),
-      identify: ({ source }) => (source.kind === 'media' ? source.mediaId : source.attachmentId),
+      identify: ({ source }) => (source.kind === 'asset' ? source.path : source.attachmentId),
       read: (item) => readMedia(item, view),
     }),
   )
@@ -83,18 +85,20 @@ export function executeViewMedia(
         view,
       )
     }
-    const media = store.getMediaItem(source.mediaId)
-    if (!media) throw viewError('media_not_found', `未找到素材 ${source.mediaId}。`)
+    const entry = resolveLibraryEntry(source.path)
+    if (entry.kind !== 'asset' || !isMediaAsset(entry.asset))
+      throw viewError('unsupported_asset_type', '仅支持图片或视频素材。')
+    const media = entry.asset
     if (media.mediaType !== 'image' && media.mediaType !== 'video')
-      throw viewError('unsupported_media_type', '仅支持图片或视频素材。')
+      throw viewError('unsupported_asset_type', '仅支持图片或视频素材。')
     if (media.mediaType === 'image' && (item.at !== undefined || item.timeRange))
-      throw viewError('invalid_arguments', '静态图片不能指定时间。')
+      throw viewError('invalid_view_range', '静态图片不能指定时间。')
     if (media.mediaType === 'video' && !item.at && !item.timeRange)
-      throw viewError('invalid_arguments', '视频必须指定 at 或 timeRange。')
+      throw viewError('invalid_view_range', '视频必须指定 at 或 timeRange。')
     const name = media.name
     await abortable(store.ensureMediaReady(media.id), signal)
     check()
-    if (store.getMediaItem(source.mediaId) !== media)
+    if (store.getMediaItem(media.id) !== media)
       throw viewError('context_expired', '素材已被替换或移除。')
     if (media.mediaStatus === 'missing') throw viewError('file_missing', '素材原文件已不存在。')
     if (media.mediaType === 'image') {
@@ -103,13 +107,7 @@ export function executeViewMedia(
       if (!bitmap) throw viewError('frame_unavailable', '素材图片未能解码。')
       return {
         images: [
-          await encode(
-            bitmap,
-            bitmap.width,
-            bitmap.height,
-            item,
-            `素材 ${source.mediaId}（${name}）`,
-          ),
+          await encode(bitmap, bitmap.width, bitmap.height, item, `素材 ${source.path}（${name}）`),
         ],
       }
     }
@@ -153,7 +151,7 @@ export function executeViewMedia(
               sample.displayWidth,
               sample.displayHeight,
               item,
-              `素材 ${source.mediaId}（${name}），at=${framesToTimecode(frame)}`,
+              `素材 ${source.path}（${name}），at=${framesToTimecode(frame)}`,
             )
             sample.close()
             return { images: [image] }
@@ -200,7 +198,7 @@ export function executeViewMedia(
               blob: result.blob,
               width: result.width,
               height: result.height,
-              description: `素材 ${source.mediaId}（${name}）视频 contact sheet，${note ?? ''}${describeViewRegion(item.region)}。`,
+              description: `素材 ${source.path}（${name}）视频 contact sheet，${note ?? ''}${describeViewRegion(item.region)}。`,
             },
           ],
           note,

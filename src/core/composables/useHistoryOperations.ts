@@ -52,6 +52,10 @@ import {
 } from '@/core/modules/commands/timelineCommands'
 import { ApplyChangePlanCommand } from '@/core/modules/commands/ApplyChangePlanCommand'
 import {
+  DeleteTextAssetCommand,
+  type TextContentOperations,
+} from '@/core/modules/commands/LibraryCommands'
+import {
   BatchAutoArrangeCustomEffectTrackCommand,
   BatchAutoArrangeTrackCommand,
 } from '@/core/modules/commands/batchCommands'
@@ -70,6 +74,7 @@ import {
   timelineFrameToSourceFrame,
 } from '@/core/utils/timelineMarkerUtils'
 import { historyLabels } from '@/core/modules/historyLabel'
+import { isTextAsset } from '@/core/asset/types'
 import {
   cloneCustomEffectTimelineItem,
   createCustomEffectSplitRight,
@@ -151,6 +156,28 @@ export function useHistoryOperations(
 
   async function renameAssetWithHistory(assetId: string, newName: string): Promise<void> {
     await unifiedHistoryModule.executeCommand(new RenameAssetCommand(assetId, newName, assetModule))
+  }
+
+  /**
+   * 删除文本资产并保留正文快照，撤销时按原路径重建。
+   * 媒体/字体/二进制删除仍走无历史的 removeAsset。
+   */
+  async function deleteTextAssetWithHistory(assetId: string): Promise<void> {
+    const asset = assetModule.getAsset(assetId)
+    if (!asset || !isTextAsset(asset)) {
+      throw Object.assign(new Error('文本资产不存在'), { toolCode: 'path_not_found' })
+    }
+    const operations: TextContentOperations = {
+      getAsset: (id) => {
+        const candidate = assetModule.getAsset(id)
+        return candidate && isTextAsset(candidate) ? candidate : undefined
+      },
+      addAsset: (next) => assetModule.addAsset(next),
+      removeAsset: (id) => assetModule.removeAsset(id),
+    }
+    await unifiedHistoryModule.executeCommand(
+      new DeleteTextAssetCommand(assetId, operations, historyLabels.deleteTextAsset(asset.name)),
+    )
   }
 
   async function moveLibraryItemsWithHistory(
@@ -1020,6 +1047,7 @@ export function useHistoryOperations(
     renameDirectoryWithHistory,
     deleteEmptyDirectoryWithHistory,
     renameAssetWithHistory,
+    deleteTextAssetWithHistory,
     moveLibraryItemsWithHistory,
     addTimelineItemWithHistory,
     removeTimelineItemWithHistory,

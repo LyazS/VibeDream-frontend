@@ -167,6 +167,13 @@ function installBrowserHarness(): AgentEval {
       assertProjectId(input.projectId)
       if (!Array.isArray(input.files)) throw new Error('INVALID_WORKSPACE_FILES')
 
+      // 先重置工程目录：写入 `projects/<id>/assets/*` 要求工程目录已存在，
+      // 同时避免上一次运行遗留的文件混入本次案例。
+      const projectPath = fileSystemService.paths.getProjectPath(input.projectId)
+      if (await fileSystemService.directoryExists(projectPath)) {
+        await fileSystemService.deleteDirectory(projectPath, true)
+      }
+      await fileSystemService.createDirectory(projectPath)
       for (const file of input.files) {
         const path = normalizePath(file.path)
         const response = await fetch(file.url)
@@ -175,10 +182,7 @@ function installBrowserHarness(): AgentEval {
         if (file.sha256 && (await sha256(blob)) !== file.sha256.toLowerCase()) {
           throw new Error(`WORKSPACE_CHECKSUM_MISMATCH:${path}`)
         }
-        const target = fileSystemService.paths.join(
-          fileSystemService.paths.getProjectPath(input.projectId),
-          path,
-        )
+        const target = fileSystemService.paths.join(projectPath, path)
         const parent = fileSystemService.paths.dirname(target)
         if (parent) await fileSystemService.createDirectory(parent)
         await fileSystemService.writeFile(target, blob)

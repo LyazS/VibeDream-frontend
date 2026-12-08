@@ -687,6 +687,7 @@ export async function executeReadMedia(
 /**
  * 工具定义 - 供注册使用
  */
+/** @deprecated 由 read_file 取代，已从 Agent 工具表移除。 */
 export const readMediaTool: ToolDefinition = {
   name: 'read_media',
   execute: executeReadMedia,

@@ -24,6 +24,9 @@ export default defineConfig({
       'test/timeline-clip-runtime.test.ts',
       'test/timeline-frame-capture.test.ts',
       'test/video-thumbnail-runtime.test.ts',
+      'test/library-name.test.ts',
+      'test/timeline-layer-order.test.ts',
+      'test/media-import-names.test.ts',
     ],
   },
 })

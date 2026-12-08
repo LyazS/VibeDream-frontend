@@ -1,6 +1,7 @@
 import type { ModelTool } from '../../transport/AgentClient'
 import { AGENT_SEARCH_TOP_K } from '../../constants/search'
 
+/** @deprecated 由 grep_files 取代，已从 Agent 工具表移除。 */
 export const searchMediaDefinition: ModelTool = {
   name: 'search_media',
   description: `What It Does

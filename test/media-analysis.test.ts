@@ -47,6 +47,9 @@ vi.mock('@/core/ai-tasks/taskApi', () => ({
   submitAiTask: vi.fn(),
   createAiTaskIdempotencyKey: () => 'indexing-test',
 }))
+vi.mock('@/core/datasource/providers/linked-file/LinkedMediaReader', () => ({
+  setLinkedMediaIssue: vi.fn(),
+}))
 
 function context<T>(request: ResourceRequest<T>): ResolveContext<T> {
   return {

@@ -43,6 +43,9 @@ export type HistoryLabelKey =
   | 'notification.history.command.deleteTimelineItems'
   | 'notification.history.command.updateClipProperties'
   | 'notification.history.command.updateKeyframes'
+  | 'notification.history.command.saveTextContent'
+  | 'notification.history.command.deleteTextAsset'
+  | 'notification.history.command.createCustomEffect'
 
 export interface HistoryLabel {
   key: HistoryLabelKey
@@ -118,4 +121,10 @@ export const historyLabels = {
     label('notification.history.command.deleteTimelineItems', { count }),
   updateClipProperties: () => label('notification.history.command.updateClipProperties'),
   updateKeyframes: () => label('notification.history.command.updateKeyframes'),
+  saveTextContent: (name: string) =>
+    label('notification.history.command.saveTextContent', { name }),
+  deleteTextAsset: (name: string) =>
+    label('notification.history.command.deleteTextAsset', { name }),
+  createCustomEffect: (name: string) =>
+    label('notification.history.command.createCustomEffect', { name }),
 }

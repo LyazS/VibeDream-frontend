@@ -18,6 +18,8 @@ export const TEXT_FORMATS: readonly TextFormatDefinition[] = TEXT_FILE_EXTENSION
     textExtension: ext,
     extensions: [ext],
     mimeTypes: [definition.mimeType],
+    /** 文本正文单次写入上限；工具与保存路径共享同一限额。 */
+    maxBytes: 1024 * 1024,
     async validateImport(input) {
       if (input.file.size === 0) return
       const bytes = await input.readBytes()

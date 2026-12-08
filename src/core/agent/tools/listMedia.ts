@@ -239,6 +239,7 @@ export async function executeListMedia(args: Record<string, unknown>): Promise<T
   }
 }
 
+/** @deprecated 由 glob_files 取代，已从 Agent 工具表移除。 */
 export const listMediaTool: ToolDefinition = {
   name: 'list_media',
   execute: executeListMedia,

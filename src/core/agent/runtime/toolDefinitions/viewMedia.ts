@@ -46,27 +46,38 @@ const viewOptionProperties = {
 }
 
 const sourceSchema = {
-  oneOf: ['attachment', 'media'].map((kind) => ({
-    type: 'object',
-    additionalProperties: false,
-    properties: {
-      kind: {
-        const: kind,
-        description: kind === 'attachment' ? '当前会话用户图片附件。' : '当前工程素材库素材。',
+  oneOf: [
+    {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        kind: { const: 'attachment', description: '当前会话用户图片附件。' },
+        attachmentId: {
+          type: 'string',
+          minLength: 1,
+          pattern: '^\\S+$',
+          description: '完整 attachmentId；不能传素材路径或临时 URL。',
+        },
       },
-      [`${kind}Id`]: {
-        type: 'string',
-        minLength: 1,
-        pattern: '^\\S+$',
-        description:
-          kind === 'attachment'
-            ? '完整 attachmentId；不能传 mediaId、路径或临时 URL。'
-            : '完整 mediaId；必须来自 list_media、search_media、read_media 或 import_attachment。',
-      },
+      required: ['kind', 'attachmentId'],
     },
-    required: ['kind', `${kind}Id`],
-  })),
-  description: '观察来源。attachmentId 和 mediaId 是不同身份，不能互换。',
+    {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        kind: { const: 'asset', description: '当前工程素材库中的图片或视频素材。' },
+        path: {
+          type: 'string',
+          minLength: 1,
+          pattern: '^/',
+          description:
+            '素材库绝对路径，例如 /视频/开场.mp4；来自 glob_files、read_file 或 import_asset。',
+        },
+      },
+      required: ['kind', 'path'],
+    },
+  ],
+  description: '观察来源。attachment 用会话附件 ID，asset 用素材库路径，两者不能互换。',
 }
 
 function viewMediaParameters() {
@@ -106,23 +117,23 @@ Use When
 Do NOT Use When
 ---------------
 - 需要查看滤镜、动画、转场或多轨叠加后的最终画面时，应使用 view_timeline
-- 需要读取素材名称、尺寸、时长、摘要或分镜时，应使用 read_media
-- 需要把聊天图片加入素材库时，应使用 import_attachment
+- 需要读取素材名称、尺寸、时长或元数据时，应使用 read_file
+- 需要把聊天图片加入素材库时，应使用 import_asset
 
 Input Semantics
 ---------------
-- source 必须选择 attachment 或 media，使用完整原始 ID；两种身份不能互换。
+- source 必须选择 attachment 或 asset：attachment 用完整 attachmentId，asset 用素材库绝对路径；两种身份不能互换。
 - 静态图片不能提供 at 或 timeRange；视频必须提供其中一个，两者不能同时提供。
 - 视频时间是原素材相对时间，不受时间轴裁切、移动和变速影响。
 - at 视频返回一张单帧图；timeRange 视频每个 item 返回一张带时间码的 contact sheet。
 - 每次 1～${AGENT_VIEW_MAX_ITEMS} 个 items，最多返回 ${AGENT_MAX_IMAGE_COUNT} 张输出图；范围默认采样 ${AGENT_VIEW_DEFAULT_FRAME_COUNT} 帧，允许 ${AGENT_VIEW_MIN_FRAME_COUNT}～${AGENT_VIEW_MAX_FRAME_COUNT} 帧。
 - region 使用完整正常显示画面的归一化坐标，先裁剪再缩放；时间码为 HH:MM:SS+FF，固定 30 FPS，timeRange 为半开区间 [start,end)。
-- 如果不知道视频时长，先调用 read_media 获取 basic.duration；收到时间范围越界错误时，使用错误中返回的有效时长重试。
+- 如果不知道视频时长，先调用 read_file 读取生成的资产文档；收到时间范围越界错误时，使用错误中返回的有效时长重试。
 
 Returns
 -------
 - 工具文本会说明来源、时间范围、采样间隔、网格和裁剪区域。
-- 观察画面以独立图片附件返回；图片 ID 只引用本次观察，不能用于 insert_clip 或 import_attachment。
+- 观察画面以独立图片附件返回；图片 ID 只引用本次观察，不能用于 insert_asset 或素材路径。
 - contact sheet 按行优先排列，每个画面下方标注采样时间码，空白格没有时间码。
 
 Limitations

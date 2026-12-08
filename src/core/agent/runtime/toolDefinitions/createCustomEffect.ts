@@ -1,0 +1,56 @@
+import type { ModelTool } from '../../transport/AgentClient'
+
+export const createCustomEffectDefinition: ModelTool = {
+  name: 'create_custom_effect',
+  description: `What It Does
+-------------
+在指定目录下创建一个自定义效果包（custom-effect 目录）：默认 blank 空白模板，只写入 config.json、main.lua 与全屏着色器并立即组装一次；需要示例内容时可选 parameter-demo / crossfade-transition。创建后可用 write_file / edit_file 写入自己的 Lua 与着色器、用 compile_effect 验证。
+
+Use When
+---------
+- 用户要求新建自定义效果、效果包或着色器效果
+- 需要在效果包内编写 Lua、GLSL 或调整 config.json
+
+Do NOT Use When
+---------------
+- 只需要普通文件夹时，使用 mkdir
+- 只需要修改已有效果包时，直接使用 write_file / edit_file
+
+Input Semantics
+---------------
+- parentPath 是效果包所在目录的绝对路径，必须已存在。
+- name 是效果包目录名；同级不得重名。
+- presetId 可选：blank（默认，空白包）/ parameter-demo（参数与素材演示）/ crossfade-transition（转场模板）。
+- 不允许在另一个效果包内部再创建效果包。
+
+Returns
+-------
+{ tool, path, presetId, createdFiles: string[], historyDescription }
+- createdFiles 是包内相对路径，例如 config.json、main.lua、shaders/effect.frag；空白包只有这 4 个文本文件，不含图片、LUT 或预设参数。
+
+Limitations
+-----------
+创建时按预设原子写入；组装失败会回滚目录并返回错误。之后写入不做效果专用校验。`,
+  parameters: {
+    type: 'object',
+    properties: {
+      parentPath: {
+        type: 'string',
+        minLength: 1,
+        description: '效果包所在目录的绝对路径，必须已存在。',
+      },
+      name: {
+        type: 'string',
+        minLength: 1,
+        description: '效果包目录名，同级不得重名。',
+      },
+      presetId: {
+        type: 'string',
+        enum: ['blank', 'parameter-demo', 'crossfade-transition'],
+        description: '预设模板，默认 blank（空白包）。',
+      },
+    },
+    required: ['parentPath', 'name'],
+    additionalProperties: false,
+  },
+}

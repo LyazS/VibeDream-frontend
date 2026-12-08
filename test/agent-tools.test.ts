@@ -72,9 +72,9 @@ describe('tool runtime', () => {
     ).rejects.toThrow('TOOL_NOT_FOUND')
     expect(mocks.execute).not.toHaveBeenCalled()
   })
-  it('exposes all 32 definitions including complete nested move arguments', () => {
-    expect(agentTools).toHaveLength(30)
-    expect(new Set(agentTools.map((tool) => tool.name)).size).toBe(30)
+  it('exposes all 34 path-first definitions including complete nested move arguments', () => {
+    expect(agentTools).toHaveLength(34)
+    expect(new Set(agentTools.map((tool) => tool.name)).size).toBe(34)
     const move = agentTools.find((tool) => tool.name === 'move_clip')!
     expect(move.parameters).toMatchObject({
       properties: {
@@ -87,27 +87,62 @@ describe('tool runtime', () => {
       },
     })
     expect(move.description).toContain('What It Does')
+    expect(agentTools.map((tool) => tool.name)).toEqual(
+      expect.arrayContaining([
+        'read_file',
+        'write_file',
+        'edit_file',
+        'glob_files',
+        'grep_files',
+        'mkdir',
+        'rename',
+        'move',
+        'delete',
+        'create_custom_effect',
+        'compile_effect',
+        'insert_asset',
+        'import_asset',
+      ]),
+    )
+    expect(agentTools.some((tool) => tool.name === 'insert_clip')).toBe(false)
+    expect(agentTools.some((tool) => tool.name === 'list_media')).toBe(false)
   })
-  it('validates attachment IDs and optional target directories without coercion', () => {
+  it('validates path tools and rejects retired ID tools', () => {
     const runtime = createToolRuntime()
-    for (const args of [{ attachmentId: 'a' }, { attachmentId: 'a', targetDirectoryId: 'dir' }]) {
-      expect(() =>
-        runtime.validate({ id: 'import', name: 'import_attachment', args }),
-      ).not.toThrow()
+    for (const args of [
+      { path: '/notes/分镜.md' },
+      { path: '/notes/分镜.md', offset: 2, limit: 10, view: 'meta' },
+    ]) {
+      expect(() => runtime.validate({ id: 'read', name: 'read_file', args })).not.toThrow()
     }
     for (const args of [
       {},
-      { attachmentId: '' },
-      { attachmentId: 1 },
-      { attachmentId: 'a', mediaId: 'm' },
+      { path: '' },
+      { path: '/notes/分镜.md', offset: 0 },
+      { path: '/notes/分镜.md', limit: 2001 },
+      { path: '/notes/分镜.md', view: 'unknown' },
     ]) {
-      expect(() => runtime.validate({ id: 'import', name: 'import_attachment', args })).toThrow(
+      expect(() => runtime.validate({ id: 'read', name: 'read_file', args })).toThrow(
         'TOOL_ARGUMENTS_INVALID',
       )
     }
-    const insert = agentTools.find((tool) => tool.name === 'insert_clip')!
-    expect(JSON.stringify(insert.parameters)).toContain('import_attachment')
-    expect(systemPrompt).toContain('attachmentId 与素材库 mediaId')
+    for (const retired of [
+      'insert_clip',
+      'list_media',
+      'read_media',
+      'search_media',
+      'import_attachment',
+      'create_folder',
+      'rename_library_item',
+      'move_library_items',
+      'delete_empty_folder',
+    ]) {
+      expect(
+        agentTools.some((tool) => tool.name === retired),
+        retired,
+      ).toBe(false)
+    }
+    expect(systemPrompt).toContain('素材区只有路径一套身份')
   })
   it('only recommends tools present in the current contract', () => {
     const names = new Set(agentTools.map((tool) => tool.name))

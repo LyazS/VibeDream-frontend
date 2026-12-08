@@ -31,6 +31,13 @@ vi.mock('@/core/unifiedStore', () => ({
     createTimelineFrameCaptureSession: mocks.createCapture,
   }),
 }))
+vi.mock('@/core/agent/tools/libraryFileView', () => ({
+  resolveLibraryEntry: (path: string) => {
+    const media = mocks.getMediaItem(path.slice(1))
+    if (!media) throw new Error(`path_not_found: ${path}`)
+    return { kind: 'asset', asset: media, path, parentPath: '/', owner: 'library' }
+  },
+}))
 vi.mock('@/core/managers/filesystem/fileSystemService', async () => ({
   fileSystemService: {
     ...(await import('./helpers/agent-files')).agentFileSystem,
@@ -45,6 +52,7 @@ const bitmap = { width: 4000, height: 2000, close: mocks.bitmapClose }
 function video() {
   return {
     id: 'video',
+    family: 'media',
     mediaType: 'video',
     mediaStatus: 'ready',
     duration: 300,
@@ -117,13 +125,13 @@ afterEach(() => {
 
 it.each([
   { items: [] },
-  { items: [{ source: { kind: 'media', mediaId: 'm', attachmentId: 'a' } }] },
-  { items: [{ source: { kind: 'media', mediaId: 'm' }, unknown: true }] },
-  { items: [{ source: { kind: 'media', mediaId: 'm' }, at: '00:00:00+30' }] },
+  { items: [{ source: { kind: 'asset', path: '/m', attachmentId: 'a' } }] },
+  { items: [{ source: { kind: 'asset', path: '/m' }, unknown: true }] },
+  { items: [{ source: { kind: 'asset', path: '/m' }, at: '00:00:00+30' }] },
   {
     items: [
       {
-        source: { kind: 'media', mediaId: 'm' },
+        source: { kind: 'asset', path: '/m' },
         at: '00:00:00+00',
         timeRange: { start: '00:00:00+00', end: '00:00:01+00' },
       },
@@ -131,7 +139,7 @@ it.each([
   },
   {
     items: [
-      { source: { kind: 'media', mediaId: 'm' }, region: { x: 0.9, y: 0, width: 0.2, height: 1 } },
+      { source: { kind: 'asset', path: '/m' }, region: { x: 0.9, y: 0, width: 0.2, height: 1 } },
     ],
   },
 ])('rejects malformed or ambiguous view arguments before source work: %j', async (args) => {
@@ -192,6 +200,7 @@ it('rounds crop boundaries outward in original oriented display coordinates', as
   const media = {
     id: 'photo',
     name: 'Photo',
+    family: 'media',
     mediaType: 'image',
     mediaStatus: 'ready',
     runtime: { bunny: { imageClip: bitmap } },
@@ -201,7 +210,7 @@ it('rounds crop boundaries outward in original oriented display coordinates', as
     {
       items: [
         {
-          source: { kind: 'media', mediaId: 'photo' },
+          source: { kind: 'asset', path: '/photo' },
           region: { x: 0.5, y: 0.5, width: 0.5, height: 0.5 },
         },
       ],
@@ -254,7 +263,7 @@ it('samples half-open editing ticks, deduplicates actual video frames and labels
     {
       items: [
         {
-          source: { kind: 'media', mediaId: 'video' },
+          source: { kind: 'asset', path: '/video' },
           timeRange: { start: '00:00:00+00', end: '00:00:00+10' },
         },
       ],
@@ -288,7 +297,7 @@ it('rounds decoder duration boundaries before validating an exact end timecode',
     {
       items: [
         {
-          source: { kind: 'media', mediaId: 'video' },
+          source: { kind: 'asset', path: '/video' },
           timeRange: { start: '00:00:00+00', end: '00:00:08+06', frameCount: 2 },
         },
       ],
@@ -319,25 +328,25 @@ it('keeps successful targets but drops an entire range if any necessary frame fa
     {
       items: [
         {
-          source: { kind: 'media', mediaId: 'video' },
+          source: { kind: 'asset', path: '/video' },
           timeRange: { start: '00:00:00+00', end: '00:00:02+00', frameCount: 2 },
         },
-        { source: { kind: 'media', mediaId: 'missing' } },
+        { source: { kind: 'asset', path: '/missing' } },
       ],
     },
     context,
   )
   expect(result.success).toBe(false)
   expect(result.output).toContain('frame_unavailable')
-  expect(result.output).toContain('media_not_found')
+  expect(result.output).toContain('path_not_found')
   expect(staged).toEqual([])
 })
 
 it.each([
-  { source: { kind: 'media', mediaId: 'video' } },
-  { source: { kind: 'media', mediaId: 'video' }, at: '00:00:10+00' },
+  { source: { kind: 'asset', path: '/video' } },
+  { source: { kind: 'asset', path: '/video' }, at: '00:00:10+00' },
   {
-    source: { kind: 'media', mediaId: 'video' },
+    source: { kind: 'asset', path: '/video' },
     timeRange: { start: '00:00:02+00', end: '00:00:01+00' },
   },
 ])('rejects missing time and out-of-range video targets: %j', async (item) => {
@@ -375,7 +384,7 @@ it('cancels a pending native video decode promptly and closes its late sample', 
   media.runtime.bunny.bunnyMedia.videoGetSample = vi.fn(() => vi.fn().mockReturnValue(pending))
   mocks.getMediaItem.mockReturnValue(media)
   const running = executeViewMedia(
-    { items: [{ source: { kind: 'media', mediaId: 'video' }, at: '00:00:00+00' }] },
+    { items: [{ source: { kind: 'asset', path: '/video' }, at: '00:00:00+00' }] },
     context,
   )
   await vi.waitFor(() => expect(media.runtime.bunny.bunnyMedia.videoGetSample).toHaveBeenCalled())

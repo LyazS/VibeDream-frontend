@@ -1,5 +1,6 @@
 import type { ModelTool } from '../../transport/AgentClient'
 
+/** @deprecated 由 insert_asset 取代，已从 Agent 工具表移除。 */
 export const insertClipDefinition: ModelTool = {
   name: 'insert_clip',
   description: `What It Does

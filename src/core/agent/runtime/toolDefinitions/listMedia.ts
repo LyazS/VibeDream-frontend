@@ -1,5 +1,6 @@
 import type { ModelTool } from '../../transport/AgentClient'
 
+/** @deprecated 由 glob_files 取代，已从 Agent 工具表移除。 */
 export const listMediaDefinition: ModelTool = {
   name: 'list_media',
   description: `What It Does

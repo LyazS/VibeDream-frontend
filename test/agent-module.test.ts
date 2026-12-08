@@ -2364,7 +2364,7 @@ describe('text Agent orchestration', () => {
     expect(calls[1].messages.slice(0, 2)).toEqual(calls[0].messages)
     expect(calls[2].messages.slice(0, 2)).toEqual(calls[0].messages)
     expect(new Set(calls.map((call) => call.modelCallId)).size).toBe(3)
-    expect(calls[0].tools).toHaveLength(30)
+    expect(calls[0].tools).toHaveLength(34)
     expect(calls[2].messages.slice(1).map((message) => message.role)).toEqual([
       'user',
       'assistant',
@@ -2746,13 +2746,13 @@ describe('text Agent orchestration', () => {
   })
   it('shares full original schemas and rejects type coercion before executing', () => {
     const runtime = createToolRuntime()
-    expect(agentTools).toHaveLength(30)
+    expect(agentTools).toHaveLength(34)
     expect(agentTools.some((tool) => tool.name === 'inspect_timeline_frames')).toBe(false)
     expect(() =>
       runtime.validate({
         id: '1',
-        name: 'rename_library_item',
-        args: { item: '{"type":"directory"}', name: 'x', match: { name: 'a', parentPath: '/' } },
+        name: 'edit_file',
+        args: { path: '/a.md', expectedRevision: 'r', edits: '{"op":"append","text":"x"}' },
       }),
     ).toThrow('TOOL_ARGUMENTS_INVALID')
     expect(() =>

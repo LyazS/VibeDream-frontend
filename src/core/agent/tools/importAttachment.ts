@@ -89,6 +89,7 @@ export async function executeImportAttachment(
   }
 }
 
+/** @deprecated 由 import_asset 取代，已从 Agent 工具表移除。 */
 export const importAttachmentTool: ToolDefinition = {
   name: 'import_attachment',
   execute: executeImportAttachment,

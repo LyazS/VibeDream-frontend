@@ -4,6 +4,9 @@ import type { DisplayItem, VirtualDirectory } from '@/core/directory/types'
 import type { SimpleCommand } from './types'
 import { HistoryPreconditionError } from './HistoryPreconditionError'
 import { historyLabels, type HistoryLabel } from '@/core/modules/historyLabel'
+import { assetPersistenceService } from '@/core/asset/persistence'
+import { assetRuntimeStore } from '@/core/asset/runtimeStore'
+import type { TextLibraryAssetData } from '@/core/text-assets/types'
 
 type DirectoryMutationResult =
   | { success: true; directory: VirtualDirectory }
@@ -611,5 +614,177 @@ export class MoveLibraryItemsCommand extends LibraryCommandBase {
       }
       throw error
     }
+  }
+}
+
+export interface TextContentOperations {
+  getAsset(assetId: string): TextLibraryAssetData | undefined
+  addAsset(asset: TextLibraryAssetData): void
+  removeAsset(assetId: string): Promise<void>
+}
+
+async function readTextContent(
+  asset: TextLibraryAssetData,
+): Promise<{ content: string; revision: string }> {
+  const result = await assetPersistenceService.readContent(asset)
+  if (result.content.kind !== 'text' || result.revision === null) {
+    throw Object.assign(new HistoryPreconditionError('文本正文缺少内容版本'), {
+      toolCode: 'persistence_failed',
+    })
+  }
+  return { content: result.content.value, revision: result.revision }
+}
+
+async function writeTextContent(
+  asset: TextLibraryAssetData,
+  content: string,
+  expectedRevision: string | null | undefined,
+): Promise<string> {
+  const saved = await assetPersistenceService.saveContent(
+    asset,
+    { kind: 'text', value: content },
+    { expectedRevision },
+  )
+  if (!saved.revision) {
+    throw Object.assign(new HistoryPreconditionError('文本正文缺少内容版本'), {
+      toolCode: 'persistence_failed',
+    })
+  }
+  assetRuntimeStore.setStatus(asset.id, 'ready')
+  assetRuntimeStore.bumpContentVersion(asset.id)
+  return saved.revision
+}
+
+/**
+ * 文本正文保存命令。payload 保存前后正文与两侧 revision；
+ * 撤销时若正文已被别人改过，拒绝回滚而不是强行覆盖。
+ */
+export class SaveTextContentCommand extends LibraryCommandBase {
+  private beforeContent: string | null = null
+  private beforeRevision: string | null = null
+  private afterRevision: string | null = null
+
+  constructor(
+    private readonly assetId: string,
+    private readonly afterContent: string,
+    private readonly expectedRevision: string,
+    private readonly operations: TextContentOperations,
+    historyLabel?: HistoryLabel,
+  ) {
+    super(historyLabel ?? historyLabels.saveTextContent(assetId))
+  }
+
+  async execute(): Promise<void> {
+    const asset = this.operations.getAsset(this.assetId)
+    if (!asset) {
+      throw Object.assign(new HistoryPreconditionError('文本资产不存在，无法保存'), {
+        toolCode: 'path_not_found',
+      })
+    }
+
+    if (this.beforeContent === null) {
+      const current = await readTextContent(asset)
+      if (current.revision !== this.expectedRevision) {
+        throw Object.assign(new HistoryPreconditionError('正文已被其他操作修改'), {
+          toolCode: 'content_conflict',
+        })
+      }
+      this.beforeContent = current.content
+      this.beforeRevision = current.revision
+    } else if (this.beforeRevision === null) {
+      throw new HistoryPreconditionError('文本保存的历史数据不存在')
+    }
+
+    this.afterRevision = await writeTextContent(asset, this.afterContent, this.beforeRevision)
+  }
+
+  /** 最近一次执行或重做后的内容版本。 */
+  get afterRevisionValue(): string | null {
+    return this.afterRevision
+  }
+
+  async undo(): Promise<void> {
+    if (this.beforeContent === null || this.afterRevision === null) {
+      throw new HistoryPreconditionError('文本保存的历史数据不存在')
+    }
+    const asset = this.operations.getAsset(this.assetId)
+    if (!asset) {
+      throw Object.assign(new HistoryPreconditionError('文本资产不存在，无法撤销保存'), {
+        toolCode: 'path_not_found',
+      })
+    }
+    this.beforeRevision = await writeTextContent(asset, this.beforeContent, this.afterRevision)
+  }
+}
+
+/**
+ * 文本资产删除命令。删除前保存正文快照与资产快照；
+ * 撤销时重新登记同一资产、清除删除墓碑并写回正文与 Meta。
+ */
+export class DeleteTextAssetCommand extends LibraryCommandBase {
+  private asset: TextLibraryAssetData | null = null
+  private content: string | null = null
+  private createdAt: string | null = null
+  private updatedAt: string | null = null
+  private removed = false
+
+  constructor(
+    private readonly assetId: string,
+    private readonly operations: TextContentOperations,
+    historyLabel?: HistoryLabel,
+  ) {
+    super(historyLabel ?? historyLabels.deleteTextAsset(assetId))
+  }
+
+  async execute(): Promise<void> {
+    const asset = this.operations.getAsset(this.assetId)
+    if (!asset) {
+      throw Object.assign(new HistoryPreconditionError('文本资产不存在，无法删除'), {
+        toolCode: 'path_not_found',
+      })
+    }
+
+    if (this.asset === null) {
+      const current = await readTextContent(asset)
+      this.asset = asset
+      this.content = current.content
+      this.createdAt = asset.createdAt
+      this.updatedAt = asset.updatedAt
+    }
+
+    await this.operations.removeAsset(this.assetId)
+    this.removed = true
+  }
+
+  async undo(): Promise<void> {
+    if (!this.asset || this.content === null || this.createdAt === null) {
+      throw new HistoryPreconditionError('文本删除的历史数据不存在')
+    }
+    if (this.operations.getAsset(this.assetId)) {
+      throw new HistoryPreconditionError('文本资产已存在，无法撤销删除')
+    }
+
+    assetPersistenceService.clearRemovedAssetMark(this.assetId)
+    if (this.updatedAt) this.asset.updatedAt = this.updatedAt
+    this.operations.addAsset(this.asset)
+    try {
+      await writeTextContent(this.asset, this.content, undefined)
+      this.asset.createdAt = this.createdAt
+      if (this.updatedAt) this.asset.updatedAt = this.updatedAt
+      await assetPersistenceService.saveMeta(this.asset)
+      this.removed = false
+    } catch (error) {
+      await this.operations.removeAsset(this.assetId).catch(() => undefined)
+      throw error
+    }
+  }
+
+  dispose(): void {
+    super.dispose()
+    this.content = null
+  }
+
+  get wasRemoved(): boolean {
+    return this.removed
   }
 }

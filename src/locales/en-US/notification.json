@@ -56,7 +56,10 @@
         "deleteClips": "Delete {count} clips",
         "deleteTimelineItems": "Delete {count} timeline items",
         "updateClipProperties": "Update clip properties",
-        "updateKeyframes": "Update keyframes"
+        "updateKeyframes": "Update keyframes",
+        "saveTextContent": "Save text: {name}",
+        "deleteTextAsset": "Delete text: {name}",
+        "createCustomEffect": "Create effect package: {name}"
       }
     }
   }

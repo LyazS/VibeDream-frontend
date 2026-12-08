@@ -532,8 +532,8 @@ describe('text content read contract', () => {
       })
     }
 
-    // 运行时容器只剩展示状态：没有正文 Map，状态里也没有正文字段。
-    expect(Object.keys(assetRuntimeStore)).toEqual(['states'])
+    // 运行时容器不缓存正文：只有展示状态和正文变更版本，状态里也没有正文字段。
+    expect(Object.keys(assetRuntimeStore).sort()).toEqual(['contentVersions', 'states'])
     const states = (
       assetRuntimeStore as unknown as { states: Map<string, Record<string, unknown>> }
     ).states

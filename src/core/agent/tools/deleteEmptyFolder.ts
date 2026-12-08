@@ -46,6 +46,7 @@ export async function executeDeleteEmptyFolder(args: Record<string, unknown>) {
   }
 }
 
+/** @deprecated 由 delete 取代，已从 Agent 工具表移除。 */
 export const deleteEmptyFolderTool: ToolDefinition = {
   name: 'delete_empty_folder',
   execute: executeDeleteEmptyFolder,

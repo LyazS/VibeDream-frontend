@@ -68,6 +68,7 @@ import UniversalModal from './UniversalModal.vue'
 import HoverButton from '@/components/base/HoverButton.vue'
 import { useAppI18n } from '@/core/composables/useI18n'
 import { useUnifiedStore } from '@/core/unifiedStore'
+import { assetRuntimeStore } from '@/core/asset/runtimeStore'
 import { IconComponents } from '@/constants/iconComponents'
 import { getTextFileTypeLabelKey } from '@/core/text-assets/textFileDefinitions'
 
@@ -93,6 +94,10 @@ let loadToken = 0
 
 const asset = computed(() => (props.assetId ? unifiedStore.getTextAsset(props.assetId) : undefined))
 const dirty = computed(() => draft.value !== baseline.value)
+/** 工具写入或撤销后由运行时递增；编辑器据此重新读盘，但不丢弃未保存草稿。 */
+const contentVersion = computed(() =>
+  props.assetId ? assetRuntimeStore.getContentVersion(props.assetId) : 0,
+)
 const modalTitle = computed(() => {
   if (!asset.value) return t('media.textFile.edit')
   return `${asset.value.name}  ·  ${t(getTextFileTypeLabelKey(asset.value.ext))}${dirty.value ? ' *' : ''}`
@@ -185,6 +190,11 @@ watch(
   },
   { immediate: true },
 )
+
+watch(contentVersion, () => {
+  if (!props.show || !props.assetId || saving.value || dirty.value) return
+  void initialize(props.assetId)
+})
 
 onMounted(() => window.addEventListener('keydown', handleKeydown))
 onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown))

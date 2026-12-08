@@ -38,6 +38,7 @@ export async function executeCreateFolder(args: Record<string, unknown>) {
   }
 }
 
+/** @deprecated 由 mkdir 取代，已从 Agent 工具表移除。 */
 export const createFolderTool: ToolDefinition = {
   name: 'create_folder',
   execute: executeCreateFolder,

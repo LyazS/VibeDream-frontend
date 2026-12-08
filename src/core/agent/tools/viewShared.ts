@@ -23,7 +23,7 @@ export type ViewOptions = {
   timeRange?: { start: string; end: string; frameCount?: number }
 }
 export type ViewMediaItem = ViewOptions & {
-  source: { kind: 'attachment'; attachmentId: string } | { kind: 'media'; mediaId: string }
+  source: { kind: 'attachment'; attachmentId: string } | { kind: 'asset'; path: string }
 }
 
 /** 一个 contact sheet 中的单个视频或时间轴画面。 */

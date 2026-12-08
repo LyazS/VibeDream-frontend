@@ -237,6 +237,14 @@ export class AssetPersistenceService {
     if (this.removedAssetIds.has(asset.id)) throw new Error('素材已删除')
   }
 
+  /**
+   * 撤销删除时需要重新登记同一个素材：删除流程立下的墓碑必须先清除，
+   * 否则重新写入正文和 Meta 会被当成「素材已删除」拒绝。
+   */
+  clearRemovedAssetMark(assetId: string): void {
+    this.removedAssetIds.delete(assetId)
+  }
+
   private async verifyContentWrite(
     asset: LibraryAssetBase,
     context: AssetPersistenceContext,

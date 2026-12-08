@@ -1,5 +1,6 @@
 import type { ModelTool } from '../../transport/AgentClient'
 
+/** @deprecated 由 delete 取代，已从 Agent 工具表移除。 */
 export const deleteEmptyFolderDefinition: ModelTool = {
   name: 'delete_empty_folder',
   description: `What It Does

@@ -4,33 +4,34 @@
  */
 
 import { addTrackTool } from './addTrack'
-import { createFolderTool } from './createFolder'
-import { deleteEmptyFolderTool } from './deleteEmptyFolder'
 import { patchClipKeyframeTool } from './patchClipKeyframe'
-import { listMediaTool } from './listMedia'
 import { listTracksTool } from './listTracks'
 import { modifyProjectInfoTool } from './modifyProjectInfo'
-import { insertClipTool } from './insertClip'
-import { importAttachmentTool } from './importAttachment'
 import { viewMediaTool } from './viewMedia'
 import { viewTimelineTool } from './viewTimeline'
 import { moveClipTool } from './moveClip'
-import { moveLibraryItemsTool } from './moveLibraryItems'
 import { moveTrackTool } from './moveTrack'
 import { updateTrackPropertiesTool } from './updateTrackProperties'
 import { readClipKeyframeTool } from './readClipKeyframe'
-import { readMediaTool } from './readMedia'
-import { renameLibraryItemTool } from './renameLibraryItem'
 import { readProjectInfoTool } from './readProjectInfo'
 import { readTracksTool } from './readTracks'
 import { readItemTool } from './readItem'
 import { updateItemTool } from './updateItem'
 import { removeItemTool } from './removeItem'
 import { removeTrackTool } from './removeTrack'
-import { searchMediaTool } from './searchMedia'
 import { splitClipTool } from './splitClip'
 import { trimClipTool } from './trimClip'
 import { writeClipKeyframeTool } from './writeClipKeyframe'
+import { readFileTool } from './readFile'
+import { writeFileTool } from './writeFile'
+import { editFileTool } from './editFile'
+import { globFilesTool } from './globFiles'
+import { grepFilesTool } from './grepFiles'
+import { deleteTool, mkdirTool, moveTool, renameTool } from './libraryStructure'
+import { createCustomEffectTool } from './createCustomEffect'
+import { compileEffectTool } from './compileEffect'
+import { insertAssetTool } from './insertAsset'
+import { importAssetTool } from './importAsset'
 import type { ToolDefinition, ToolExecutionContext, ToolResult } from './types'
 
 // 工具存储
@@ -80,33 +81,37 @@ function registerTool(tool: ToolDefinition): void {
 
 // 注册内置工具
 registerTool(addTrackTool)
-registerTool(createFolderTool)
-registerTool(deleteEmptyFolderTool)
 registerTool(patchClipKeyframeTool)
-registerTool(listMediaTool)
 registerTool(listTracksTool)
 registerTool(readProjectInfoTool)
 registerTool(modifyProjectInfoTool)
-registerTool(insertClipTool)
-registerTool(importAttachmentTool)
 registerTool(viewMediaTool)
 registerTool(viewTimelineTool)
 registerTool(moveClipTool)
-registerTool(moveLibraryItemsTool)
 registerTool(moveTrackTool)
 registerTool(updateTrackPropertiesTool)
 registerTool(readClipKeyframeTool)
-registerTool(readMediaTool)
-registerTool(renameLibraryItemTool)
 registerTool(readTracksTool)
 registerTool(readItemTool)
 registerTool(updateItemTool)
 registerTool(removeItemTool)
 registerTool(removeTrackTool)
-registerTool(searchMediaTool)
 registerTool(splitClipTool)
 registerTool(trimClipTool)
 registerTool(writeClipKeyframeTool)
+registerTool(readFileTool)
+registerTool(writeFileTool)
+registerTool(editFileTool)
+registerTool(globFilesTool)
+registerTool(grepFilesTool)
+registerTool(mkdirTool)
+registerTool(renameTool)
+registerTool(moveTool)
+registerTool(deleteTool)
+registerTool(createCustomEffectTool)
+registerTool(compileEffectTool)
+registerTool(insertAssetTool)
+registerTool(importAssetTool)
 
 /**
  * 执行工具

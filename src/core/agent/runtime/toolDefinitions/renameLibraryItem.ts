@@ -1,5 +1,6 @@
 import type { ModelTool } from '../../transport/AgentClient'
 
+/** @deprecated 由 rename 取代，已从 Agent 工具表移除。 */
 export const renameLibraryItemDefinition: ModelTool = {
   name: 'rename_library_item',
   description: `What It Does

@@ -2,21 +2,12 @@ import type { ModelTool } from '../../transport/AgentClient'
 import { askUserDefinition } from './askUser'
 import { readProjectInfoDefinition } from './readProjectInfo'
 import { modifyProjectInfoDefinition } from './modifyProjectInfo'
-import { listMediaDefinition } from './listMedia'
-import { readMediaDefinition } from './readMedia'
-import { searchMediaDefinition } from './searchMedia'
-import { createFolderDefinition } from './createFolder'
-import { renameLibraryItemDefinition } from './renameLibraryItem'
-import { moveLibraryItemsDefinition } from './moveLibraryItems'
-import { deleteEmptyFolderDefinition } from './deleteEmptyFolder'
 import { addTrackDefinition } from './addTrack'
 import { listTracksDefinition } from './listTracks'
 import { readTracksDefinition } from './readTracks'
 import { moveTrackDefinition } from './moveTrack'
 import { updateTrackPropertiesDefinition } from './updateTrackProperties'
 import { removeTrackDefinition } from './removeTrack'
-import { insertClipDefinition } from './insertClip'
-import { importAttachmentDefinition } from './importAttachment'
 import { viewMediaDefinition } from './viewMedia'
 import { viewTimelineDefinition } from './viewTimeline'
 import { moveClipDefinition } from './moveClip'
@@ -29,6 +20,28 @@ import { updateItemDefinition } from './updateItem'
 import { readClipKeyframeDefinition } from './readClipKeyframe'
 import { writeClipKeyframeDefinition } from './writeClipKeyframe'
 import { patchClipKeyframeDefinition } from './patchClipKeyframe'
+import { readFileDefinition } from './readFile'
+import { writeFileDefinition } from './writeFile'
+import { editFileDefinition } from './editFile'
+import { globFilesDefinition } from './globFiles'
+import { grepFilesDefinition } from './grepFiles'
+import { mkdirDefinition } from './mkdir'
+import { renameDefinition } from './rename'
+import { moveDefinition } from './move'
+import { deleteDefinition } from './delete'
+import { createCustomEffectDefinition } from './createCustomEffect'
+import { compileEffectDefinition } from './compileEffect'
+import { insertAssetDefinition } from './insertAsset'
+import { importAssetDefinition } from './importAsset'
+import { listMediaDefinition } from './listMedia'
+import { readMediaDefinition } from './readMedia'
+import { searchMediaDefinition } from './searchMedia'
+import { createFolderDefinition } from './createFolder'
+import { renameLibraryItemDefinition } from './renameLibraryItem'
+import { moveLibraryItemsDefinition } from './moveLibraryItems'
+import { deleteEmptyFolderDefinition } from './deleteEmptyFolder'
+import { insertClipDefinition } from './insertClip'
+import { importAttachmentDefinition } from './importAttachment'
 import { AGENT_TOOL_CONTRACT_VERSION } from '../../constants/protocol'
 
 export const toolContractVersion = AGENT_TOOL_CONTRACT_VERSION
@@ -38,22 +51,26 @@ export const agentTools: ModelTool[] = [
   askUserDefinition,
   readProjectInfoDefinition,
   modifyProjectInfoDefinition,
-  listMediaDefinition,
-  readMediaDefinition,
-  searchMediaDefinition,
-  createFolderDefinition,
-  renameLibraryItemDefinition,
-  moveLibraryItemsDefinition,
-  deleteEmptyFolderDefinition,
+  readFileDefinition,
+  writeFileDefinition,
+  editFileDefinition,
+  globFilesDefinition,
+  grepFilesDefinition,
+  mkdirDefinition,
+  renameDefinition,
+  moveDefinition,
+  deleteDefinition,
+  createCustomEffectDefinition,
+  compileEffectDefinition,
+  insertAssetDefinition,
+  importAssetDefinition,
+  viewMediaDefinition,
   addTrackDefinition,
   listTracksDefinition,
   readTracksDefinition,
   moveTrackDefinition,
   updateTrackPropertiesDefinition,
   removeTrackDefinition,
-  insertClipDefinition,
-  importAttachmentDefinition,
-  viewMediaDefinition,
   viewTimelineDefinition,
   moveClipDefinition,
   splitClipDefinition,
@@ -65,4 +82,20 @@ export const agentTools: ModelTool[] = [
   readClipKeyframeDefinition,
   writeClipKeyframeDefinition,
   patchClipKeyframeDefinition,
+]
+
+/**
+ * 已从模型工具表移除的旧 ID 工具。仅保留其 schema 供历史单测回归，
+ * 不会出现在 `agentTools`，也不会注册执行器。
+ */
+export const deprecatedAgentTools: ModelTool[] = [
+  listMediaDefinition,
+  readMediaDefinition,
+  searchMediaDefinition,
+  createFolderDefinition,
+  renameLibraryItemDefinition,
+  moveLibraryItemsDefinition,
+  deleteEmptyFolderDefinition,
+  insertClipDefinition,
+  importAttachmentDefinition,
 ]

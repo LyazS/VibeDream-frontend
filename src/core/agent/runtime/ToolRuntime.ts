@@ -1,5 +1,5 @@
 import Ajv from 'ajv'
-import { agentTools, toolContractVersion } from './toolDefinitions'
+import { agentTools, deprecatedAgentTools, toolContractVersion } from './toolDefinitions'
 import type { ToolCall } from '../transport/AgentClient'
 import type { ToolExecutionContext, ToolResult } from '../tools/types'
 import { describeItemProperties, type ItemPropertyRequest } from '../services/itemPropertyService'
@@ -10,7 +10,14 @@ export { agentTools, toolContractVersion }
 /** 创建工具运行时，执行器按需加载。 */
 export function createToolRuntime() {
   const ajv = new Ajv({ allErrors: true, strict: false })
-  const validators = new Map(agentTools.map((tool) => [tool.name, ajv.compile(tool.parameters)]))
+  // 旧工具的 schema 仍参与校验，保证历史单测能继续验证实现未被误改；
+  // 它们不在 agentTools 中，模型侧看不到，也没有注册执行器。
+  const validators = new Map(
+    [...agentTools, ...deprecatedAgentTools].map((tool) => [
+      tool.name,
+      ajv.compile(tool.parameters),
+    ]),
+  )
 
   /** 使用原 schema 校验参数，不转换类型或填默认值；异常由 Agent 循环转为工具错误结果。 */
   function validate(call: ToolCall) {

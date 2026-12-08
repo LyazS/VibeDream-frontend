@@ -147,7 +147,20 @@
       "update_track_properties": "Update Track Properties",
       "write_clip_keyframe": "Rewrite Clip Keyframe",
       "view_media": "View media",
-      "view_timeline": "View timeline"
+      "view_timeline": "View timeline",
+      "read_file": "Read File",
+      "write_file": "Write File",
+      "edit_file": "Edit File",
+      "glob_files": "Glob Files",
+      "grep_files": "Grep Files",
+      "mkdir": "Create Folder",
+      "rename": "Rename",
+      "move": "Move",
+      "delete": "Delete",
+      "create_custom_effect": "Create Effect Package",
+      "compile_effect": "Compile Effect Package",
+      "insert_asset": "Insert Asset",
+      "import_asset": "Import Image"
     },
     "toolStatus": {
       "queued": "Queued",
