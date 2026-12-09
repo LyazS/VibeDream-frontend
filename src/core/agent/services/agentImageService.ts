@@ -330,6 +330,9 @@ export function visualCrop(width: number, height: number, region?: AgentViewRegi
   }
 }
 
+/** 编码结果超出字节限制时依次尝试的质量；画面尺寸保持不变，只降低这里的质量。 */
+const AGENT_IMAGE_QUALITY_STEPS = [0.9, 0.8, 0.7, 0.6, 0.55] as const
+
 /** 先按显示坐标裁剪，再等比缩放编码；输入资源由调用者管理，本函数只释放临时画布。 */
 export async function encodeAgentVisual(
   source:
@@ -356,8 +359,11 @@ export async function encodeAgentVisual(
     const context = canvas.getContext('2d')
     if (!context) throw new AgentImageProcessingError('imageProcessingFailed')
     const outputMimeType = params?.mimeType ?? 'image/webp'
-    // 历史用户图按保存参数重建；新观察图超出字节限制时逐轮降低质量和尺寸。
-    for (let attempt = 0; attempt < (params ? 1 : 8); attempt++) {
+    // 历史用户图按保存参数重建且只编码一次；新观察图保持最长边 2048，仅逐级降低编码质量。
+    const qualities = params
+      ? [params.quality ?? AGENT_IMAGE_QUALITY_STEPS[0]]
+      : AGENT_IMAGE_QUALITY_STEPS
+    for (const quality of qualities) {
       signal?.throwIfAborted()
       context.clearRect(0, 0, canvas.width, canvas.height)
       if (typeof source === 'function') source(context, crop, canvas.width, canvas.height)
@@ -374,7 +380,6 @@ export async function encodeAgentVisual(
           canvas.width,
           canvas.height,
         )
-      const quality = params?.quality ?? Math.max(0.55, 0.9 - attempt * 0.1)
       const blob = await abortable(
         new Promise<Blob>((resolve, reject) => {
           canvas.toBlob(
@@ -401,8 +406,6 @@ export async function encodeAgentVisual(
             quality,
           },
         }
-      canvas.width = Math.max(1, Math.round(canvas.width * 0.8))
-      canvas.height = Math.max(1, Math.round(canvas.height * 0.8))
     }
     throw new AgentImageProcessingError('imageEncodedSizeLimit')
   } finally {

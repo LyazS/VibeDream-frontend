@@ -1,4 +1,6 @@
 import type { MediaType, UnifiedMediaItemData } from '@/core/mediaitem/types'
+import type { CustomEffectTimelineItemData } from '@/core/custom-effects/types'
+import { useUnifiedStore } from '@/core/unifiedStore'
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
 import { framesToTimecode } from '@/core/utils/timeUtils'
 import type { ToolDefinition } from './types'
@@ -6,6 +8,7 @@ import { buildToolError, buildToolSuccess } from './utils/result'
 import {
   createTimelineCommandHelpers,
   executeSingleCommand,
+  findCustomEffectTrackConflict,
   findTrackConflict,
   parseRequiredTimecode,
 } from './timelineEditShared'
@@ -107,11 +110,11 @@ function validateSourceBoundary(params: {
         clip.id,
         side,
         newValue,
-        'newValue 超出素材可用范围，开始边界不能再向前扩展。',
+        'newValue 超出源文件可用范围，开始边界无法继续向前扩展。',
       )
     }
     if (nextClipStart >= current.clipEndTime) {
-      return buildInvalidRangeError(clip.id, side, newValue, '裁切后素材区间无效。')
+      return buildInvalidRangeError(clip.id, side, newValue, '裁切后的源文件区间无效。')
     }
     return null
   }
@@ -127,14 +130,76 @@ function validateSourceBoundary(params: {
       clip.id,
       side,
       newValue,
-      'newValue 超出素材可用范围，结束边界不能再向后扩展。',
+      'newValue 超出源文件可用范围，结束边界无法继续向后扩展。',
     )
   }
   if (nextClipEnd <= current.clipStartTime) {
-    return buildInvalidRangeError(clip.id, side, newValue, '裁切后素材区间无效。')
+    return buildInvalidRangeError(clip.id, side, newValue, '裁切后的源文件区间无效。')
   }
 
   return null
+}
+
+async function trimCustomEffectClip(params: {
+  store: ReturnType<typeof useUnifiedStore>
+  clip: CustomEffectTimelineItemData
+  clipId: string
+  side: 'start' | 'end'
+  targetFrame: number
+  timecode: string
+}) {
+  const { store, clip, clipId, side, targetFrame, timecode } = params
+  const current = clip.timeRange
+  if (side === 'start' && (targetFrame < 0 || targetFrame >= current.timelineEndTime)) {
+    return buildInvalidRangeError(
+      clipId,
+      side,
+      timecode,
+      'newValue 必须位于片段开始与结束边界之间。',
+    )
+  }
+  if (side === 'end' && targetFrame <= current.timelineStartTime) {
+    return buildInvalidRangeError(clipId, side, timecode, 'newValue 必须晚于当前片段开始时间。')
+  }
+
+  const nextStart = side === 'start' ? targetFrame : current.timelineStartTime
+  const nextEnd = side === 'end' ? targetFrame : current.timelineEndTime
+  const conflictClipIds: string[] = []
+  const firstConflict = findCustomEffectTrackConflict({
+    trackId: clip.trackId,
+    start: nextStart,
+    end: nextEnd,
+    excludeClipIds: [clipId],
+  })
+  if (firstConflict) conflictClipIds.push(firstConflict.id)
+
+  const before = buildTrimState({
+    timelineStartTime: current.timelineStartTime,
+    timelineEndTime: current.timelineEndTime,
+    includeSource: false,
+  })
+  await store.trimCustomEffectItem(clipId, side === 'start' ? 'left' : 'right', targetFrame)
+  const afterClip = store.getCustomEffectItem(clipId)
+  if (!afterClip) {
+    return buildToolError('trim_clip', 'internal_error', `片段 ${clipId} 裁切后未能重新读取。`)
+  }
+
+  return buildToolSuccess('trim_clip', {
+    clipId,
+    side,
+    before,
+    after: buildTrimState({
+      timelineStartTime: afterClip.timeRange.timelineStartTime,
+      timelineEndTime: afterClip.timeRange.timelineEndTime,
+      includeSource: false,
+    }),
+    ...(conflictClipIds.length > 0
+      ? {
+          warning: `已执行，但与同轨片段发生重叠：${conflictClipIds.join(', ')}`,
+          overlapClipIds: conflictClipIds,
+        }
+      : {}),
+  })
 }
 
 export async function executeTrimClip(args: Record<string, unknown>) {
@@ -156,7 +221,17 @@ export async function executeTrimClip(args: Record<string, unknown>) {
   try {
     const { store, createTrimTimelineItemCommand } = createTimelineCommandHelpers()
     const clip = store.getTimelineItem(clipId)
-
+    const effectClip = store.getCustomEffectItem(clipId)
+    if (!clip && effectClip) {
+      return trimCustomEffectClip({
+        store,
+        clip: effectClip,
+        clipId,
+        side,
+        targetFrame: parsed.frames,
+        timecode: parsed.timecode,
+      })
+    }
     if (!clip) {
       return buildToolError(
         'trim_clip',

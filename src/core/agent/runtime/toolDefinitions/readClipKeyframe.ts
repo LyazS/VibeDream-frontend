@@ -9,14 +9,14 @@ export const readClipKeyframeDefinition: ModelTool = {
 Use When
 ---------
 - 准备为 clip 写入、重写或局部修改关键帧动画
-- 已先通过 describe_item_property(propertyIds=["visual.position.x"], usage='keyframe_edit') 解析出正确的 propertyId
+- 关键帧通道和 value 形态可用 read_file 读取 /__internal__/skills/clip-properties/SKILL.md 确认
 - 需要先查看当前关键帧状态
 
 Do NOT Use When
 ---------------
 - 用户只要修改静态属性，应使用 update_item
 - 需要先在轨道中定位目标片段时，应使用 read_tracks
-- 用户只是查看素材详情，应使用 read_media
+- 只需查看资产库文件的正文或元数据时，应按路径使用 read_file
 
 Returns
 --------
@@ -35,7 +35,7 @@ Returns
       "time": "<timecode>",              // 时间轴绝对时间
       "relativeTime": "<timecode>",      // 相对片段起点的时间
       "position": "<position>",          // 在片段时长中的归一化位置
-      "value": "<value>",                // 关键帧值；其具体结构应以 describe_item_property 和当前读取结果为准
+      "value": "<value>",                // 通道的当前关键帧值，按此形态构造编辑参数
       "easing": { "type": "linear" }     // 当前仅支持 linear
     }
   ]
@@ -48,19 +48,19 @@ Returns
 
 Limitations
 -----------
-一次读取单个 propertyId。关键帧场景下的 propertyId 必须是可动画属性；静态字段不能直接用于关键帧工具。describe_item_property 已升级为批量接口，即使只查询一个属性，也应传单元素 \`propertyIds\` 数组。`,
+每次读取一个关键帧通道，例如 visual.position。`,
   parameters: {
     type: 'object',
     properties: {
       clipId: {
         type: 'string',
         description:
-          '时间轴片段 ID，也就是 clipId。如果还没有 clipId，应先通过 read_tracks 或 read_item 定位。必须使用 read_tracks/read_item 返回的 clipId。',
+          '媒体时间轴片段 ID（clipId），取自 read_tracks 或 read_item 返回的 itemId。自定义效果片段不支持关键帧工具。',
       },
       propertyId: {
         type: 'string',
         description:
-          '关键帧场景下的属性 ID。必须与用户要动画化的属性一致；不能传 visual.position.x 这类静态字段，应先通过 describe_item_property(propertyIds=["visual.position.x"], usage=\'keyframe_edit\') 解析。',
+          '可动画通道 ID，例如 visual.position。通道清单见 /__internal__/skills/clip-properties/SKILL.md。',
       },
     },
     required: ['clipId', 'propertyId'],

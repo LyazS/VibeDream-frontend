@@ -124,23 +124,18 @@ afterEach(() => {
 })
 
 it.each([
-  { items: [] },
-  { items: [{ source: { kind: 'asset', path: '/m', attachmentId: 'a' } }] },
-  { items: [{ source: { kind: 'asset', path: '/m' }, unknown: true }] },
-  { items: [{ source: { kind: 'asset', path: '/m' }, at: '00:00:00+30' }] },
+  {},
+  { source: { kind: 'asset', path: '/m', attachmentId: 'a' } },
+  { source: { kind: 'asset', path: '/m' }, unknown: true },
+  { source: { kind: 'asset', path: '/m' }, at: '00:00:00+30' },
   {
-    items: [
-      {
-        source: { kind: 'asset', path: '/m' },
-        at: '00:00:00+00',
-        timeRange: { start: '00:00:00+00', end: '00:00:01+00' },
-      },
-    ],
+    source: { kind: 'asset', path: '/m' },
+    at: '00:00:00+00',
+    timeRange: { start: '00:00:00+00', end: '00:00:01+00' },
   },
   {
-    items: [
-      { source: { kind: 'asset', path: '/m' }, region: { x: 0.9, y: 0, width: 0.2, height: 1 } },
-    ],
+    source: { kind: 'asset', path: '/m' },
+    region: { x: 0.9, y: 0, width: 0.2, height: 1 },
   },
 ])('rejects malformed or ambiguous view arguments before source work: %j', async (args) => {
   const result = await executeViewMedia(args, context)
@@ -149,26 +144,26 @@ it.each([
   expect(mocks.ensureMediaReady).not.toHaveBeenCalled()
 })
 
-it('enforces a strict shared schema and validates the output item budget before decoding', async () => {
+it('rejects the legacy items array and ambiguous timing for both view tools', async () => {
   const runtime = createToolRuntime()
-  expect(() =>
-    runtime.validate({ id: 'c', name: 'view_timeline', args: { items: [{}] } }),
-  ).toThrow()
+  for (const name of ['view_media', 'view_timeline'])
+    expect(() =>
+      runtime.validate({ id: 'c', name, args: { items: [{ at: '00:00:00+00' }] } }),
+    ).toThrow()
   expect(() =>
     runtime.validate({
       id: 'c',
       name: 'view_timeline',
-      args: {
-        items: [{ at: '00:00:00+00', timeRange: { start: '00:00:00+00', end: '00:00:01+00' } }],
-      },
+      args: { at: '00:00:00+00', timeRange: { start: '00:00:00+00', end: '00:00:01+00' } },
     }),
   ).toThrow()
+  expect(() => runtime.validate({ id: 'c', name: 'view_timeline', args: {} })).toThrow()
+  expect(() =>
+    runtime.validate({ id: 'c', name: 'view_timeline', args: { at: '00:00:00+00' } }),
+  ).not.toThrow()
+  // 旧的 items 数组现在是未知字段，必须在读取来源前被拒绝。
   const result = await executeViewMedia(
-    {
-      items: Array.from({ length: 10 }, (_, index) => ({
-        source: { kind: 'attachment', attachmentId: `a${index}` },
-      })),
-    },
+    { items: [{ source: { kind: 'attachment', attachmentId: 'a' } }] },
     context,
   )
   expect(result.output).toContain('invalid_arguments')
@@ -181,13 +176,40 @@ it('uses a near-square grid and labels each rendered frame below its tile', asyn
   expect(viewContactSheetGrid(25)).toEqual({ rows: 5, columns: 5 })
 
   await executeViewTimeline(
-    {
-      items: [{ timeRange: { start: '00:00:01+00', end: '00:00:02+00', frameCount: 2 } }],
-    },
+    { timeRange: { start: '00:00:01+00', end: '00:00:02+00', frameCount: 2 } },
     context,
   )
   expect(mocks.fillText).toHaveBeenCalledWith('00:00:01+00', expect.any(Number), expect.any(Number))
   expect(mocks.fillText).toHaveBeenCalledWith('00:00:01+29', expect.any(Number), expect.any(Number))
+})
+
+/** 派生规则：近正方形优先、空格有轻微惩罚、并列取更多列；用来守住 1～25 的查表结果。 */
+function deriveContactSheetGrid(frameCount: number): { rows: number; columns: number } {
+  let best: { rows: number; columns: number; score: number; unused: number } | undefined
+  for (let rows = 1; rows <= 5; rows += 1) {
+    for (let columns = 1; columns <= 5; columns += 1) {
+      const cells = rows * columns
+      if (cells < frameCount) continue
+      const unused = cells - frameCount
+      const score = Math.abs(Math.log(columns / rows)) + unused * 0.22
+      if (
+        !best ||
+        score < best.score - 1e-9 ||
+        (Math.abs(score - best.score) <= 1e-9 &&
+          (unused < best.unused || (unused === best.unused && columns > best.columns)))
+      )
+        best = { rows, columns, score, unused }
+    }
+  }
+  return { rows: best!.rows, columns: best!.columns }
+}
+
+it('keeps the contact sheet grid table consistent with its derivation rule', () => {
+  for (let frameCount = 1; frameCount <= 25; frameCount += 1)
+    expect(viewContactSheetGrid(frameCount)).toEqual(deriveContactSheetGrid(frameCount))
+  expect(() => viewContactSheetGrid(0)).toThrow()
+  expect(() => viewContactSheetGrid(26)).toThrow()
+  expect(() => viewContactSheetGrid(3.5)).toThrow()
 })
 
 it('rounds crop boundaries outward in original oriented display coordinates', async () => {
@@ -208,12 +230,8 @@ it('rounds crop boundaries outward in original oriented display coordinates', as
   mocks.getMediaItem.mockReturnValue(media)
   const result = await executeViewMedia(
     {
-      items: [
-        {
-          source: { kind: 'asset', path: '/photo' },
-          region: { x: 0.5, y: 0.5, width: 0.5, height: 0.5 },
-        },
-      ],
+      source: { kind: 'asset', path: '/photo' },
+      region: { x: 0.5, y: 0.5, width: 0.5, height: 0.5 },
     },
     context,
   )
@@ -234,7 +252,7 @@ it('uses committed user references and original orientation for attachment obser
     .mockResolvedValue({ ...image, recordKind: 'user_attachment' } as never)
   mocks.readAttachment.mockResolvedValue(new Blob(['original'], { type: 'image/jpeg' }))
   const result = await executeViewMedia(
-    { items: [{ source: { kind: 'attachment', attachmentId: 'a' } }] },
+    { source: { kind: 'attachment', attachmentId: 'a' } },
     context,
   )
   expect(result.success).toBe(true)
@@ -261,12 +279,8 @@ it('samples half-open editing ticks, deduplicates actual video frames and labels
   mocks.getMediaItem.mockReturnValue(video())
   const result = await executeViewMedia(
     {
-      items: [
-        {
-          source: { kind: 'asset', path: '/video' },
-          timeRange: { start: '00:00:00+00', end: '00:00:00+10' },
-        },
-      ],
+      source: { kind: 'asset', path: '/video' },
+      timeRange: { start: '00:00:00+00', end: '00:00:00+10' },
     },
     context,
   )
@@ -295,12 +309,8 @@ it('rounds decoder duration boundaries before validating an exact end timecode',
   mocks.getMediaItem.mockReturnValue(media)
   const result = await executeViewMedia(
     {
-      items: [
-        {
-          source: { kind: 'asset', path: '/video' },
-          timeRange: { start: '00:00:00+00', end: '00:00:08+06', frameCount: 2 },
-        },
-      ],
+      source: { kind: 'asset', path: '/video' },
+      timeRange: { start: '00:00:00+00', end: '00:00:08+06', frameCount: 2 },
     },
     context,
   )
@@ -308,7 +318,7 @@ it('rounds decoder duration boundaries before validating an exact end timecode',
   expect(result.output).not.toContain('time_out_of_range')
 })
 
-it('keeps successful targets but drops an entire range if any necessary frame fails', async () => {
+it('drops the whole range when any necessary frame fails', async () => {
   const media = video(),
     bunny = media.runtime.bunny.bunnyMedia
   bunny.videoGetSample = () =>
@@ -323,21 +333,23 @@ it('keeps successful targets but drops an entire range if any necessary frame fa
         close: mocks.sampleClose,
       })
       .mockResolvedValue(null)
-  mocks.getMediaItem.mockImplementation((id) => (id === 'video' ? media : undefined))
+  mocks.getMediaItem.mockReturnValue(media)
   const result = await executeViewMedia(
     {
-      items: [
-        {
-          source: { kind: 'asset', path: '/video' },
-          timeRange: { start: '00:00:00+00', end: '00:00:02+00', frameCount: 2 },
-        },
-        { source: { kind: 'asset', path: '/missing' } },
-      ],
+      source: { kind: 'asset', path: '/video' },
+      timeRange: { start: '00:00:00+00', end: '00:00:02+00', frameCount: 2 },
     },
     context,
   )
   expect(result.success).toBe(false)
   expect(result.output).toContain('frame_unavailable')
+  expect(staged).toEqual([])
+})
+
+it('reports an unreadable target as a single failure without staging an image', async () => {
+  mocks.getMediaItem.mockReturnValue(undefined)
+  const result = await executeViewMedia({ source: { kind: 'asset', path: '/missing' } }, context)
+  expect(result.success).toBe(false)
   expect(result.output).toContain('path_not_found')
   expect(staged).toEqual([])
 })
@@ -349,29 +361,31 @@ it.each([
     source: { kind: 'asset', path: '/video' },
     timeRange: { start: '00:00:02+00', end: '00:00:01+00' },
   },
-])('rejects missing time and out-of-range video targets: %j', async (item) => {
+])('rejects missing time and out-of-range video targets: %j', async (args) => {
   mocks.getMediaItem.mockReturnValue(video())
-  expect((await executeViewMedia({ items: [item] }, context)).success).toBe(false)
+  expect((await executeViewMedia(args, context)).success).toBe(false)
   expect(staged).toEqual([])
 })
 
-it('shares one timeline snapshot across items without deduplicating composition frames', async () => {
+it('observes one timeline range per call from a single composition snapshot', async () => {
   const result = await executeViewTimeline(
-    {
-      items: [
-        { at: '00:00:00+00' },
-        { timeRange: { start: '00:00:01+00', end: '00:00:02+00', frameCount: 2 } },
-      ],
-    },
+    { timeRange: { start: '00:00:01+00', end: '00:00:02+00', frameCount: 2 } },
     context,
   )
-  expect(result.attachIds).toHaveLength(2)
+  expect(result.attachIds).toHaveLength(1)
   expect(mocks.createCapture).toHaveBeenCalledOnce()
-  expect(mocks.render.mock.calls.map(([frame]) => frame)).toEqual([0, 30, 59])
-  expect(staged[0]!.description).toContain('当前工程时间轴，at=00:00:00+00')
-  expect(staged[1]!.description).toContain('当前工程时间轴 contact sheet')
+  expect(mocks.render.mock.calls.map(([frame]) => frame)).toEqual([30, 59])
+  expect(staged[0]!.description).toContain('当前工程时间轴 contact sheet')
   expect(result.output).toContain('时间范围 [00:00:01+00, 00:00:02+00)')
   expect(result.output).toContain('网格 2×2')
+  expect(mocks.dispose).toHaveBeenCalledOnce()
+})
+
+it('returns one composed frame for a timeline point observation', async () => {
+  const result = await executeViewTimeline({ at: '00:00:00+00' }, context)
+  expect(result.attachIds).toHaveLength(1)
+  expect(mocks.render.mock.calls.map(([frame]) => frame)).toEqual([0])
+  expect(staged[0]!.description).toContain('当前工程时间轴，at=00:00:00+00')
   expect(mocks.dispose).toHaveBeenCalledOnce()
 })
 
@@ -384,7 +398,7 @@ it('cancels a pending native video decode promptly and closes its late sample', 
   media.runtime.bunny.bunnyMedia.videoGetSample = vi.fn(() => vi.fn().mockReturnValue(pending))
   mocks.getMediaItem.mockReturnValue(media)
   const running = executeViewMedia(
-    { items: [{ source: { kind: 'asset', path: '/video' }, at: '00:00:00+00' }] },
+    { source: { kind: 'asset', path: '/video' }, at: '00:00:00+00' },
     context,
   )
   await vi.waitFor(() => expect(media.runtime.bunny.bunnyMedia.videoGetSample).toHaveBeenCalled())

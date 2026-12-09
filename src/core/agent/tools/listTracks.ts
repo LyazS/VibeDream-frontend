@@ -4,7 +4,6 @@
  */
 
 import { useUnifiedStore } from '@/core/unifiedStore'
-import { getTimelineItemsByTrack } from '@/core/utils/timelineSearchUtils'
 import type { ToolDefinition } from './types'
 import { buildToolError, buildToolSuccess } from './utils/result'
 
@@ -20,13 +19,19 @@ export async function executeListTracks(args: Record<string, unknown>) {
     void args
     const store = useUnifiedStore()
     const tracks = store.tracks || []
-    const timelineItems = store.timelineItems || []
 
     if (tracks.length === 0) {
       return buildToolSuccess('list_tracks', {
         tracks: [],
         total: 0,
       })
+    }
+
+    const clipCounts = new Map<string, number>()
+    for (const items of [store.timelineItems || [], store.customEffectItems || []]) {
+      for (const { trackId } of items) {
+        clipCounts.set(trackId, (clipCounts.get(trackId) ?? 0) + 1)
+      }
     }
 
     const trackInfos = tracks.map((track, index) => ({
@@ -36,7 +41,7 @@ export async function executeListTracks(args: Record<string, unknown>) {
       index,
       visible: track.isVisible,
       muted: track.isMuted,
-      clipCount: getTimelineItemsByTrack(track.id, timelineItems).length,
+      clipCount: clipCounts.get(track.id) ?? 0,
     }))
 
     return buildToolSuccess('list_tracks', {

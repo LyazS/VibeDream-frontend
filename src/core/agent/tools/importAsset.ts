@@ -1,4 +1,4 @@
-/** import_asset：把会话用户图片导入素材库并返回路径。 */
+/** import_asset 将用户图片附件导入资产库并返回文件路径。 */
 
 import { useUnifiedStore } from '@/core/unifiedStore'
 import { createMediaFileImportService } from '@/core/media-import/MediaFileImportService'
@@ -43,7 +43,7 @@ export async function executeImportAsset(
       assertWritableLibraryPath(targetDirPath)
       const target = resolveLibraryEntry(targetDirPath as string)
       if (target.kind !== 'directory') {
-        throw new LibraryToolError('directory_not_found', '目标路径不是文件夹。', {
+        throw new LibraryToolError('directory_not_found', '导入目标须指向目录。', {
           path: target.path,
         })
       }

@@ -15,7 +15,6 @@ import { splitClipDefinition } from './splitClip'
 import { trimClipDefinition } from './trimClip'
 import { removeItemDefinition } from './removeItem'
 import { readItemDefinition } from './readItem'
-import { describeItemPropertyDefinition } from './describeItemProperty'
 import { updateItemDefinition } from './updateItem'
 import { readClipKeyframeDefinition } from './readClipKeyframe'
 import { writeClipKeyframeDefinition } from './writeClipKeyframe'
@@ -45,6 +44,12 @@ import { importAttachmentDefinition } from './importAttachment'
 import { AGENT_TOOL_CONTRACT_VERSION } from '../../constants/protocol'
 
 export const toolContractVersion = AGENT_TOOL_CONTRACT_VERSION
+
+/**
+ * 只读观察工具之间没有前置依赖：同批中其中一个失败（含参数非法）时只记录本次结果，
+ * 不跳过其余调用。其他工具失败仍会跳过同批后续调用，避免在未知状态上继续编辑。
+ */
+export const independentToolNames: ReadonlySet<string> = new Set(['view_media', 'view_timeline'])
 
 /** 模型调用和本地参数校验共享的公开工具契约。 */
 export const agentTools: ModelTool[] = [
@@ -77,7 +82,6 @@ export const agentTools: ModelTool[] = [
   trimClipDefinition,
   removeItemDefinition,
   readItemDefinition,
-  describeItemPropertyDefinition,
   updateItemDefinition,
   readClipKeyframeDefinition,
   writeClipKeyframeDefinition,

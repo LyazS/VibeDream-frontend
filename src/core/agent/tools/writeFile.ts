@@ -69,7 +69,7 @@ export async function executeWriteFile(
     const target = resolveLibraryTarget(path)
 
     if (target.kind === 'directory') {
-      throw new LibraryToolError('is_directory', '路径指向文件夹，不能作为文件写入。', {
+      throw new LibraryToolError('is_directory', '写入目标须指向文件路径。', {
         path: target.path,
         suggestion: 'glob_files',
       })

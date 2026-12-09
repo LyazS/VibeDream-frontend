@@ -10,8 +10,8 @@ import {
   visualCrop,
   type AgentViewRegion,
 } from '../services/agentImageService'
-import { AGENT_MAX_IMAGE_COUNT, AGENT_MAX_IMAGE_EDGE } from '../services/agentImageValidation'
-import { AGENT_VIEW_DEFAULT_FRAME_COUNT } from '../constants/visual'
+import { AGENT_MAX_IMAGE_EDGE } from '../services/agentImageValidation'
+import { AGENT_VIEW_DEFAULT_FRAME_COUNT, AGENT_VIEW_MAX_FRAME_COUNT } from '../constants/visual'
 import type { ToolExecutionContext, ToolImageInput, ToolResult } from './types'
 import { buildToolException } from './utils/result'
 import { isValidAgentToolTimecode, parseAgentToolTimecode } from './utils/timecode'
@@ -62,28 +62,46 @@ function requestedFrameCount({ timeRange }: ViewOptions): number {
   return timeRange ? (timeRange.frameCount ?? AGENT_VIEW_DEFAULT_FRAME_COUNT) : 1
 }
 
-/** 选择尽量接近正方形、同时尽量少留空格的网格；最多支持 5×5。 */
+/**
+ * 1～25 帧对应的 contact sheet 网格：索引是帧数减一，值为 [列数, 行数]。
+ * 生成规则见 test/agent-view-tools.test.ts 的派生用例：优先接近正方形，空格有轻微惩罚，
+ * 并列时取更多列；不在这里计算是因为取值域固定，查表比浮点打分更易读、也不会有并列抖动。
+ */
+const CONTACT_SHEET_GRIDS: readonly (readonly [columns: number, rows: number])[] = [
+  [1, 1], // 1
+  [2, 2], // 2
+  [2, 2], // 3
+  [2, 2], // 4
+  [3, 2], // 5
+  [3, 2], // 6
+  [3, 3], // 7
+  [3, 3], // 8
+  [3, 3], // 9
+  [4, 3], // 10
+  [4, 3], // 11
+  [4, 3], // 12
+  [4, 4], // 13
+  [4, 4], // 14
+  [4, 4], // 15
+  [4, 4], // 16
+  [5, 4], // 17
+  [5, 4], // 18
+  [5, 4], // 19
+  [5, 4], // 20
+  [5, 5], // 21
+  [5, 5], // 22
+  [5, 5], // 23
+  [5, 5], // 24
+  [5, 5], // 25
+]
+
+/** 按帧数查询近正方形网格；帧数超出 1～25 说明调用方传了无效的采样结果。 */
 export function viewContactSheetGrid(frameCount: number): { rows: number; columns: number } {
-  if (!Number.isInteger(frameCount) || frameCount < 1 || frameCount > 25)
-    throw new Error('contact sheet frame count must be between 1 and 25')
-  let best: { rows: number; columns: number; score: number; unused: number } | undefined
-  for (let rows = 1; rows <= 5; rows++) {
-    for (let columns = 1; columns <= 5; columns++) {
-      const cells = rows * columns
-      if (cells < frameCount) continue
-      const unused = cells - frameCount
-      // 空格有轻微惩罚，避免 5 帧为了正方形变成 3×3，同时优先接近正方形。
-      const score = Math.abs(Math.log(columns / rows)) + unused * 0.22
-      if (
-        !best ||
-        score < best.score - 1e-9 ||
-        (Math.abs(score - best.score) <= 1e-9 &&
-          (unused < best.unused || (unused === best.unused && columns > best.columns)))
-      )
-        best = { rows, columns, score, unused }
-    }
+  const grid = Number.isInteger(frameCount) ? CONTACT_SHEET_GRIDS[frameCount - 1] : undefined
+  if (!grid) {
+    throw new Error(`contact sheet frame count must be between 1 and ${AGENT_VIEW_MAX_FRAME_COUNT}`)
   }
-  return { rows: best!.rows, columns: best!.columns }
+  return { rows: grid[1], columns: grid[0] }
 }
 
 /** 将完整帧中的 crop 等比放入 tile，避免 contact sheet 改变源画面宽高比。 */
@@ -235,39 +253,33 @@ export function describeViewContactSheet(
   return `时间范围 [${item.timeRange.start}, ${item.timeRange.end})，请求 ${requested} 帧${dedupe}，采样间隔约 ${framesToTimecode(step)}，网格 ${grid.columns}×${grid.rows}；时间码位于每个画面下方，空白格没有时间码。`
 }
 
-/** 先校验完整参数和输出图片预算，避免解码开始后才发现目标总数超限。 */
-function parseViewItems<T extends ViewOptions>(
-  args: Record<string, unknown>,
-  tool: keyof typeof validators,
-): T[] {
-  if (!validators[tool](args))
-    throw viewError('invalid_arguments', ajv.errorsText(validators[tool].errors))
-  const items = args.items as T[]
-  for (const { region: r } of items) {
-    if (
-      r &&
-      (![r.x, r.y, r.width, r.height].every(Number.isFinite) ||
-        r.x + r.width > 1 ||
-        r.y + r.height > 1)
-    )
-      throw viewError('invalid_arguments', '裁剪区域越界。')
-  }
-  if (items.length > AGENT_MAX_IMAGE_COUNT)
-    throw viewError(
-      'visual_budget_exceeded',
-      `每次调用最多输出 ${AGENT_MAX_IMAGE_COUNT} 张图片，请减少目标数量。`,
-    )
-  return items
+/** 归一化裁剪必须落在画面内；画面尺寸与来源归属由各工具的读取分支负责。 */
+function assertViewRegion(region?: AgentViewRegion) {
+  if (
+    region &&
+    (![region.x, region.y, region.width, region.height].every(Number.isFinite) ||
+      region.x + region.width > 1 ||
+      region.y + region.height > 1)
+  )
+    throw viewError('invalid_arguments', '裁剪区域越界。')
 }
 
-/** 按素材工具自身的契约解析参数，并校验跨目标的图片预算。 */
-export function parseViewMediaItems(args: Record<string, unknown>): ViewMediaItem[] {
-  return parseViewItems<ViewMediaItem>(args, 'view_media')
+/** 素材观察只有一个目标：按工具自身的契约校验后直接返回该目标。 */
+export function parseViewMediaItem(args: Record<string, unknown>): ViewMediaItem {
+  if (!validators.view_media(args))
+    throw viewError('invalid_arguments', ajv.errorsText(validators.view_media.errors))
+  const item = args as ViewMediaItem
+  assertViewRegion(item.region)
+  return item
 }
 
-/** 按时间轴工具自身的契约解析参数，并校验跨目标的图片预算。 */
-export function parseViewTimelineItems(args: Record<string, unknown>): ViewOptions[] {
-  return parseViewItems<ViewOptions>(args, 'view_timeline')
+/** 时间轴观察只有一个目标：按工具自身的契约校验后直接返回该目标。 */
+export function parseViewTimelineItem(args: Record<string, unknown>): ViewOptions {
+  if (!validators.view_timeline(args))
+    throw viewError('invalid_arguments', ajv.errorsText(validators.view_timeline.errors))
+  const item = args as ViewOptions
+  assertViewRegion(item.region)
+  return item
 }
 
 /** 按统一帧率生成观察帧号；duration 使用同一帧单位，时间范围为左闭右开区间。 */
@@ -329,20 +341,20 @@ export interface ViewExecution {
   ) => Promise<ToolImageInput>
 }
 
-/** 各工具负责来源读取和资源释放，执行器统一处理多目标结果。 */
-interface ViewBatch<T extends ViewOptions> {
-  items: T[]
+/** 各工具负责来源读取和资源释放，执行器统一处理结果、暂存与失败说明。 */
+interface ViewTarget<T extends ViewOptions> {
+  item: T
   identify: (item: T) => string
   read: (item: T) => Promise<ViewReadResult>
   dispose?: () => Promise<void>
 }
 
-/** 视觉工具共用预算、取消、部分成功和暂存规则，来源读取由各工具负责。 */
+/** 视觉工具共用取消、超时、暂存和失败说明规则，来源读取由各工具负责。 */
 export async function runViewTool<T extends ViewOptions>(
   tool: 'view_media' | 'view_timeline',
   context: ToolExecutionContext,
   projectId: () => string,
-  prepare: (execution: ViewExecution) => ViewBatch<T>,
+  prepare: (execution: ViewExecution) => ViewTarget<T>,
 ): Promise<ToolResult> {
   const deadline = AbortSignal.timeout(60_000)
   const signal = AbortSignal.any([context.signal, deadline])
@@ -377,35 +389,29 @@ export async function runViewTool<T extends ViewOptions>(
       }
     },
   }
-  let batch: ViewBatch<T> | undefined
+  let target: ViewTarget<T> | undefined
   try {
     check()
-    // 准备阶段同步解析所有参数及图片预算，并固定该工具需要的执行快照。
-    batch = prepare(execution)
-    const observations: ToolImageInput[] = [],
-      notes: string[] = []
-    for (const [index, item] of batch.items.entries()) {
+    // 准备阶段同步解析参数，并固定该工具需要的执行快照。
+    target = prepare(execution)
+    const label = target.identify(target.item)
+    let observation: ViewReadResult
+    try {
+      observation = await target.read(target.item)
       check()
-      try {
-        const result = await batch.read(item)
-        check()
-        observations.push(...result.images)
-        if (result.note) notes.push(`items[${index}] ${batch.identify(item)}：${result.note}`)
-      } catch (error) {
-        // 单个目标失败时保留其他目标；取消或归属失效则由复核中止整个调用。
-        check()
-        notes.push(`items[${index}] ${batch.identify(item)}：${failure(error)}`)
-      }
+    } catch (error) {
+      // 失败以工具文本返回；取消或归属失效时由下面的复核中止整个调用。
+      check()
+      const output = `${label}：${failure(error)}`
+      return { success: false, output, error: output }
     }
-    check()
-    if (!observations.length)
-      return { success: false, output: notes.join('\n'), error: notes.join('\n') }
-    // 所有读取结束并通过归属复核后才暂存，避免中途失败留下半组图片引用。
+    if (!observation.images.length) throw viewError('frame_unavailable', '没有可提交的观察画面。')
+    // 读取结束并通过归属复核后才暂存，避免失败留下图片引用。
     if (!context.stageImage) throw viewError('context_expired', '工具图片暂存入口不可用。')
     return {
       success: true,
-      output: notes.join('\n'),
-      attachIds: observations.map(context.stageImage),
+      output: observation.note ? `${label}：${observation.note}` : '',
+      attachIds: observation.images.map(context.stageImage),
     }
   } catch (error) {
     if (signal.aborted) {
@@ -414,6 +420,6 @@ export async function runViewTool<T extends ViewOptions>(
     }
     return buildToolException(tool, error)
   } finally {
-    await batch?.dispose?.()
+    await target?.dispose?.()
   }
 }

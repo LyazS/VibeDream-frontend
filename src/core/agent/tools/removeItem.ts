@@ -9,21 +9,32 @@ export async function executeRemoveItem(args: Record<string, unknown>) {
     }
 
     const itemIds = Array.from(
-      new Set(args.itemIds.filter((itemId): itemId is string => typeof itemId === 'string' && itemId.length > 0)),
+      new Set(
+        args.itemIds.map((itemId) => {
+          if (typeof itemId !== 'string' || itemId.length === 0) {
+            throw new Error('itemIds 只能包含非空字符串。')
+          }
+          return itemId
+        }),
+      ),
     )
-    if (itemIds.length !== args.itemIds.length) {
-      throw new Error('itemIds 只能包含非空字符串。')
-    }
-
     const store = useUnifiedStore()
-    for (const itemId of itemIds) {
-      if (!store.getTimelineItem(itemId)) {
-        throw new Error(`未找到时间轴片段 ${itemId}。`)
+    const items = itemIds.map((itemId) => {
+      if (store.getTimelineItem(itemId)) {
+        return { itemId, type: 'media' as const }
       }
-    }
+      if (store.getCustomEffectItem(itemId)) {
+        return { itemId, type: 'custom-effect' as const }
+      }
+      throw new Error(`未找到时间轴片段 ${itemId}。`)
+    })
 
-    for (const itemId of itemIds) {
-      await store.removeTimelineItemWithHistory(itemId)
+    for (const item of items) {
+      if (item.type === 'custom-effect') {
+        await store.removeCustomEffectItem(item.itemId)
+      } else {
+        await store.removeTimelineItemWithHistory(item.itemId)
+      }
     }
 
     return buildToolSuccess('remove_item', { removedItemIds: itemIds })

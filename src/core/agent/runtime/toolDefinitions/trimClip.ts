@@ -40,8 +40,8 @@ Returns
   "before": {                             // 裁切前状态
     "start": "<timecode>",                // 片段在时间轴上的开始时间
     "end": "<timecode>",                  // 片段在时间轴上的结束时间
-    "clipStart": "<timecode>",            // video/audio 的素材起始时间
-    "clipEnd": "<timecode>"               // video/audio 的素材结束时间
+    "clipStart": "<timecode>",            // video/audio 在源文件中的起始时间
+    "clipEnd": "<timecode>"               // video/audio 在源文件中的结束时间
   },
   "after": {                              // 裁切后状态
     "start": "<timecode>",
@@ -62,16 +62,16 @@ Returns
 Limitations
 -----------
 一次只调整一侧边界。
-newValue 是由 side 指定的时间轴边界新值，不是素材 source 时间。
-video/audio 保持当前播放倍速并同步 source 区间；
-image 只调整 timeline 边界。
-超出素材可用范围或时间轴合法边界会报错。`,
+newValue 是由 side 指定的时间轴边界新值，使用时间轴时间。
+video/audio 保持当前播放倍速并同步源文件内的时间范围。image 和自定义效果片段只调整时间轴边界。
+超出源文件可用范围或时间轴合法边界会报错。`,
   parameters: {
     type: 'object',
     properties: {
       clipId: {
         type: 'string',
-        description: '要调整边界的时间轴片段 ID。必须来自 read_tracks/read_item 返回的 clipId。',
+        minLength: 1,
+        description: '要裁切的时间轴片段 ID（clipId），取自 read_tracks 或 read_item 的 itemId。',
       },
       side: {
         type: 'string',
@@ -80,9 +80,11 @@ image 只调整 timeline 边界。
       },
       newValue: {
         type: 'string',
-        description: '由 side 指定的时间轴边界新值，格式 HH:MM:SS+FF。不是素材 source 内部时间。',
+        pattern: '^\\d{2}:[0-5]\\d:[0-5]\\d\\+[0-2]\\d$',
+        description: '由 side 指定的时间轴边界新值，格式 HH:MM:SS+FF（30 fps）。',
       },
     },
     required: ['clipId', 'side', 'newValue'],
+    additionalProperties: false,
   },
 }

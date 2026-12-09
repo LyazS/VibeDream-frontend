@@ -11,7 +11,7 @@ import {
   createViewContactSheet,
   describeViewContactSheet,
   describeViewRegion,
-  parseViewMediaItems,
+  parseViewMediaItem,
   runViewTool,
   viewError,
   viewSampleFrames,
@@ -21,7 +21,7 @@ import {
   type ViewOptions,
 } from './viewShared'
 
-/** 查看原始附件或素材；时间、解码及素材归属都以执行上下文为准。 */
+/** 每次调用按执行上下文查看一个图片附件或资产库文件的原始画面。 */
 export function executeViewMedia(
   args: Record<string, unknown>,
   context: ToolExecutionContext,
@@ -32,7 +32,7 @@ export function executeViewMedia(
     context,
     () => store.projectId,
     (view) => ({
-      items: parseViewMediaItems(args),
+      item: parseViewMediaItem(args),
       identify: ({ source }) => (source.kind === 'asset' ? source.path : source.attachmentId),
       read: (item) => readMedia(item, view),
     }),
@@ -57,7 +57,7 @@ export function executeViewMedia(
     }
   }
 
-  /** 每个目标独立读取；任意必要帧失败时丢弃该目标此前编码的所有帧。 */
+  /** 读取这个唯一目标；任意必要帧失败时丢弃此前编码的所有帧。 */
   async function readMedia(item: ViewMediaItem, view: ViewExecution): Promise<ViewReadResult> {
     const { signal, check, encode } = view
     const source = item.source
@@ -87,10 +87,10 @@ export function executeViewMedia(
     }
     const entry = resolveLibraryEntry(source.path)
     if (entry.kind !== 'asset' || !isMediaAsset(entry.asset))
-      throw viewError('unsupported_asset_type', '仅支持图片或视频素材。')
+      throw viewError('unsupported_asset_type', '请选择图片或视频文件。')
     const media = entry.asset
     if (media.mediaType !== 'image' && media.mediaType !== 'video')
-      throw viewError('unsupported_asset_type', '仅支持图片或视频素材。')
+      throw viewError('unsupported_asset_type', '请选择图片或视频文件。')
     if (media.mediaType === 'image' && (item.at !== undefined || item.timeRange))
       throw viewError('invalid_view_range', '静态图片不能指定时间。')
     if (media.mediaType === 'video' && !item.at && !item.timeRange)
@@ -98,29 +98,30 @@ export function executeViewMedia(
     const name = media.name
     await abortable(store.ensureMediaReady(media.id), signal)
     check()
-    if (store.getMediaItem(media.id) !== media)
-      throw viewError('context_expired', '素材已被替换或移除。')
-    if (media.mediaStatus === 'missing') throw viewError('file_missing', '素材原文件已不存在。')
+    if (store.getMediaItem(media.id) !== media) {
+      throw viewError('context_expired', '文件已被替换或移除。')
+    }
+    if (media.mediaStatus === 'missing') throw viewError('file_missing', '媒体文件已不存在。')
     if (media.mediaType === 'image') {
-      // 素材库位图由素材运行时持有，此处仅借用绘制，不关闭共享资源。
+      // 资产库位图由媒体运行时持有，仅在此借用绘制。
       const bitmap = media.runtime.bunny?.imageClip
-      if (!bitmap) throw viewError('frame_unavailable', '素材图片未能解码。')
+      if (!bitmap) throw viewError('frame_unavailable', '图片文件解码失败。')
       return {
         images: [
-          await encode(bitmap, bitmap.width, bitmap.height, item, `素材 ${source.path}（${name}）`),
+          await encode(bitmap, bitmap.width, bitmap.height, item, `文件 ${source.path}（${name}）`),
         ],
       }
     }
     const bunny = media.runtime.bunny?.bunnyMedia
     if (!bunny) throw viewError('frame_unavailable', '视频解码器不可用。')
-    // 素材时长已经由导入/解码阶段写入 media.duration（统一帧数），是编辑器配置的权威值。
+    // 导入或解码时写入 media.duration，单位为统一帧数。
     const durationFrames = media.duration
     if (
       typeof durationFrames !== 'number' ||
       !Number.isFinite(durationFrames) ||
       durationFrames <= 0
     )
-      throw viewError('frame_unavailable', '素材没有可用的帧数时长。')
+      throw viewError('frame_unavailable', '视频文件的时长不可用。')
     const frames = viewSampleFrames(item, durationFrames)
     const clip = new BunnyClip(bunny)
     const timestamps = new Set<number>(),
@@ -131,7 +132,7 @@ export function executeViewMedia(
     try {
       for (const frame of frames) {
         check()
-        // 与编辑器其他取帧路径一致：frame 是素材相对时间的统一帧号。
+        // frame 是以视频文件起点为基准的统一帧号。
         const sampleResult = await abortable(clip.getSampleN(BigInt(frame)), signal, (late) =>
           late?.video?.close(),
         )
@@ -151,7 +152,7 @@ export function executeViewMedia(
               sample.displayWidth,
               sample.displayHeight,
               item,
-              `素材 ${source.path}（${name}），at=${framesToTimecode(frame)}`,
+              `文件 ${source.path}（${name}），at=${framesToTimecode(frame)}`,
             )
             sample.close()
             return { images: [image] }
@@ -198,7 +199,7 @@ export function executeViewMedia(
               blob: result.blob,
               width: result.width,
               height: result.height,
-              description: `素材 ${source.path}（${name}）视频 contact sheet，${note ?? ''}${describeViewRegion(item.region)}。`,
+              description: `文件 ${source.path}（${name}）视频 contact sheet，${note ?? ''}${describeViewRegion(item.region)}。`,
             },
           ],
           note,

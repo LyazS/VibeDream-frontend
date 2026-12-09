@@ -1,4 +1,4 @@
-/** grep_files：逐行搜索文本资产、生成文档与 `/__internal__` 技能文档。 */
+/** grep_files 逐行搜索文本文件、生成文档和 `/__internal__` 技能文档。 */
 
 import { isTextAsset, type UnifiedLibraryAssetData } from '@/core/asset/types'
 import { getTextByteLength } from '@/core/text-assets/textFileDefinitions'
@@ -101,7 +101,7 @@ async function readSearchableContent(
   }
 }
 
-/** 素材库分支：按目录遍历收集可搜索文件；`include` 与文本/生成文档语义一致。 */
+/** 资产库分支按目录收集可搜索的文件，include 区分正文和生成文档。 */
 function collectLibrarySources(
   root: Parameters<typeof traverseLibraryDirectory>[0],
   include: GrepInclude,
@@ -156,7 +156,7 @@ interface GrepScanResult {
   stopReason: string | null
 }
 
-/** 逐文件扫描；素材库与内部目录共用同一套上限、超时与输出语义。 */
+/** 资产库与内部目录共用同一套逐文件扫描上限、超时和输出规则。 */
 async function scanSources(
   sources: GrepFileSource[],
   options: GrepScanOptions,
@@ -287,7 +287,7 @@ export async function executeGrepFiles(
     } else {
       const root = resolveLibraryEntry(startPath)
       if (root.kind !== 'directory') {
-        throw new LibraryToolError('path_invalid', 'grep 起点必须是文件夹路径。', {
+        throw new LibraryToolError('path_invalid', 'grep 起点须指向目录。', {
           path: root.path,
         })
       }

@@ -1,8 +1,7 @@
 /**
- * 路径版素材库结构工具：mkdir / rename / move / delete。
+ * 基于路径的资产库结构工具：mkdir / rename / move / delete。
  *
- * 路径只在调用栈内解析成目录或资产；结果只返回路径、类型与计数，
- * 不暴露目录 ID、素材 ID 或片段 ID。
+ * 使用路径定位目录和文件，返回路径、类型与计数。删除预检以轨道名和时间码表示引用片段。
  */
 
 import {
@@ -216,7 +215,7 @@ async function executeMkdir(args: Record<string, unknown>, context: ToolExecutio
   const store = useUnifiedStore()
   const rootEntry = resolveLibraryEntry('/')
   if (rootEntry.kind !== 'directory') {
-    throw new LibraryToolError('path_not_found', '素材库根目录不存在。')
+    throw new LibraryToolError('path_not_found', '资产库根目录不存在。')
   }
 
   let current = rootEntry.directory
@@ -228,7 +227,7 @@ async function executeMkdir(args: Record<string, unknown>, context: ToolExecutio
     const child = findChildDirectoryByName(current, segment)
     if (child) {
       if (isLast) {
-        throw new LibraryToolError('path_exists', '目标文件夹已存在。', {
+        throw new LibraryToolError('path_exists', '目标目录已存在。', {
           path: formatDirectoryPath(child.id),
         })
       }
@@ -255,7 +254,7 @@ async function executeMkdir(args: Record<string, unknown>, context: ToolExecutio
       )
     }
     if (!isValidLibraryDirectoryName(segment)) {
-      throw new LibraryToolError('invalid_name', `文件夹名称不合法：${segment}`)
+      throw new LibraryToolError('invalid_name', `目录名称不合法：${segment}`)
     }
 
     const created = await store.createDirectoryWithHistory(segment, current.id)
@@ -292,7 +291,7 @@ async function executeRename(args: Record<string, unknown>, context: ToolExecuti
   const store = useUnifiedStore()
   if (entry.kind === 'directory') {
     if (!isValidLibraryDirectoryName(normalizedName)) {
-      throw new LibraryToolError('invalid_name', '文件夹名称不合法。')
+      throw new LibraryToolError('invalid_name', '目录名称不合法。')
     }
     if (entry.directory.name === normalizedName) {
       return buildToolSuccess('rename', {
@@ -373,7 +372,7 @@ async function executeMove(args: Record<string, unknown>, context: ToolExecution
   for (const value of paths) assertWritableLibraryPath(value)
   const targetEntry = resolveLibraryEntry(targetDirPath)
   if (targetEntry.kind !== 'directory') {
-    throw new LibraryToolError('directory_not_found', '目标路径不是文件夹。', {
+    throw new LibraryToolError('directory_not_found', '目标路径须指向目录。', {
       path: targetEntry.path,
     })
   }
@@ -517,7 +516,7 @@ async function executeDelete(args: Record<string, unknown>, context: ToolExecuti
   }
 
   if (!recursive) {
-    throw new LibraryToolError('directory_not_empty', '文件夹非空，删除需显式 recursive=true。', {
+    throw new LibraryToolError('directory_not_empty', '删除非空目录需要传入 recursive=true。', {
       path: entry.path,
       assets: subtree.assets.length,
       directories: subtree.directories.length,
@@ -531,7 +530,7 @@ async function executeDelete(args: Record<string, unknown>, context: ToolExecuti
   const removed = await store.deleteDirectory(directory.id)
   assertCurrent(context)
   if (!removed.success) {
-    throw new LibraryToolError('persistence_failed', removed.error || '删除文件夹失败。')
+    throw new LibraryToolError('persistence_failed', removed.error || '删除目录失败。')
   }
   result.deletedAssets = removed.deletedMediaIds.length
   result.removedTimelineClips = removedMediaRefs

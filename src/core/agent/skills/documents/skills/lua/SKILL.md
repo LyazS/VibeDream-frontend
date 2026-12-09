@@ -176,7 +176,14 @@ void main() {
 
 fragment 用 `#version 300 es`、`precision highp float;`，声明 `in vec2 v_uv;`、`out vec4 outColor;`。
 `MAIN_INPUT` 是上游画面，采样得到的是上游颜色；透传效果就是 `outColor = texture(u_input, v_uv);`。
-`v_uv` 的原点在左下角，`y` 向上增长。
+默认全屏顶点着色器将裁剪空间映射为 `[0,1]` 的 `v_uv`。左下角是 `(0, 0)`，右上角是 `(1, 1)`，X 向右、Y 向上。片段的 `visual.position.x` 和 `visual.position.y` 方向相同，以画布中心为原点，单位为像素。对于同一尺寸的画布，可以这样换算。
+
+```glsl
+vec2 uv = vec2(0.5) + positionPx / canvasSize;
+vec2 positionPxFromUv = (uv - vec2(0.5)) * canvasSize;
+```
+
+`canvasSize` 是该画布的像素宽高。通过 Shader 采样平移整张画面时，从 `v_uv` 减去 `offsetPx / canvasSize` 再采样，正的 `offsetPx.y` 会让画面向上移动。
 
 ## 8. 常见效果片段
 

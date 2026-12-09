@@ -1,0 +1,343 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { createToolRuntime } from '@/core/agent/runtime/ToolRuntime'
+import { executeReadItem } from '@/core/agent/tools/readItem'
+import { executeUpdateItem } from '@/core/agent/tools/updateItem'
+import type { ToolResult } from '@/core/agent/tools/types'
+
+const hoisted = vi.hoisted(() => ({ store: null as Record<string, unknown> | null }))
+vi.mock('@/core/unifiedStore', () => ({ useUnifiedStore: () => hoisted.store }))
+
+type ToolPayload = {
+  itemId?: string
+  itemType?: string
+  code?: string
+  error?: string
+  changed?: boolean
+  before?: Record<string, unknown>
+  after?: Record<string, unknown>
+  groups?: Record<string, Record<string, unknown>>
+}
+
+const DEFINITIONS = {
+  strength: { type: 'number', min: 0, max: 1, precision: 2, default: 0.5 },
+  mode: { type: 'enum', options: [{ value: 'add' }, { value: 'screen' }], default: 'add' },
+  invert: { type: 'boolean', default: false },
+  label: { type: 'text', default: '' },
+  source: { type: 'texture' },
+}
+
+function range(start: number, end: number) {
+  return {
+    timelineStartTime: start,
+    timelineEndTime: end,
+    clipStartTime: 0,
+    clipEndTime: end - start,
+  }
+}
+
+function setupStore(effectParams: Record<string, unknown> = {}) {
+  const effectItem = {
+    id: 'effect_1',
+    itemKind: 'custom-effect' as const,
+    effectDirectoryId: 'dir_effect',
+    trackId: 'track_effect',
+    timeRange: range(30, 120),
+    effectParams: { ...effectParams },
+    runtime: { isInitialized: false },
+  }
+  const videoItem = {
+    id: 'clip_video',
+    mediaType: 'video' as const,
+    mediaItemId: 'media_video',
+    trackId: 'track_video',
+    timeRange: range(0, 90),
+  }
+  const audioItem = {
+    id: 'clip_audio',
+    mediaType: 'audio' as const,
+    mediaItemId: 'media_audio',
+    trackId: 'track_audio',
+    timeRange: range(0, 90),
+  }
+  const setCustomEffectParams = vi.fn(async () => undefined)
+
+  hoisted.store = {
+    directories: new Map([
+      [
+        'dir_root',
+        {
+          id: 'dir_root',
+          name: '素材库',
+          parentId: null,
+          type: 'base',
+          childDirIds: ['dir_effect'],
+        },
+      ],
+      [
+        'dir_effect',
+        {
+          id: 'dir_effect',
+          name: '光晕',
+          parentId: 'dir_root',
+          type: 'custom-effect',
+          childDirIds: [],
+        },
+      ],
+    ]),
+    currentFrame: 0,
+    getTimelineItem: (id: string) => [videoItem, audioItem].find((item) => item.id === id),
+    getCustomEffectItem: (id: string) => (id === effectItem.id ? effectItem : undefined),
+    getCustomEffectParamDefinitions: async () => DEFINITIONS,
+    setCustomEffectParams,
+  }
+
+  return { effectItem, videoItem, audioItem, setCustomEffectParams }
+}
+
+function payload(result: ToolResult): ToolPayload {
+  return JSON.parse(result.output) as ToolPayload
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  hoisted.store = null
+})
+
+describe('read_item on custom effect clips', () => {
+  it('returns the timeline group and the resolved effect params with their definitions', async () => {
+    const { effectItem } = setupStore({ strength: 0.25, source: 'clip_video' })
+
+    const result = await executeReadItem({
+      itemId: effectItem.id,
+      propertyGroups: ['timeline', 'effect'],
+    })
+    const data = payload(result)
+
+    expect(result.success).toBe(true)
+    expect(data.itemId).toBe('effect_1')
+    expect(data.itemType).toBe('custom-effect')
+    expect(data.groups?.timeline).toMatchObject({
+      trackId: 'track_effect',
+      start: '00:00:01+00',
+      end: '00:00:04+00',
+      duration: '00:00:03+00',
+    })
+    expect(data.groups?.effect.effectDirectoryPath).toBe('/光晕')
+    expect(data.groups?.effect.params).toMatchObject({
+      strength: 0.25,
+      source: 'clip_video',
+      // 存储缺失的参数按 config.json 定义回落默认值。
+      mode: 'add',
+      invert: false,
+    })
+    expect(data.groups?.effect.definitions).toHaveProperty('strength')
+  })
+
+  it('rejects visual groups and sampleTime because effect clips have no animatable properties', async () => {
+    const { effectItem } = setupStore()
+
+    const visual = payload(
+      await executeReadItem({ itemId: effectItem.id, propertyGroups: ['visual'] }),
+    )
+    expect(visual.code).toBe('group_not_supported')
+    expect(visual.groups).toBeUndefined()
+
+    const sampled = payload(
+      await executeReadItem({
+        itemId: effectItem.id,
+        propertyGroups: ['timeline'],
+        sampleTime: '00:00:02+00',
+      }),
+    )
+    expect(sampled.code).toBe('invalid_arguments')
+  })
+
+  it('keeps media clips out of the effect group', async () => {
+    setupStore()
+
+    const result = payload(
+      await executeReadItem({ itemId: 'clip_video', propertyGroups: ['effect'] }),
+    )
+    expect(result.code).toBe('group_not_supported')
+  })
+})
+
+describe('update_item on custom effect clips', () => {
+  it('writes the matched effect param through the custom effect write path', async () => {
+    const { effectItem, setCustomEffectParams } = setupStore({ strength: 0.25, mode: 'add' })
+
+    const result = await executeUpdateItem({
+      itemId: effectItem.id,
+      match: { 'effect.strength': 0.25 },
+      apply: { 'effect.strength': 0.9 },
+    })
+    const data = payload(result)
+
+    expect(result.success).toBe(true)
+    expect(data.itemType).toBe('custom-effect')
+    expect(data.changed).toBe(true)
+    expect(data.before).toEqual({ 'effect.strength': 0.25 })
+    expect(data.after).toEqual({ 'effect.strength': 0.9 })
+    expect(setCustomEffectParams).toHaveBeenCalledTimes(1)
+    expect(setCustomEffectParams).toHaveBeenCalledWith(
+      'effect_1',
+      expect.objectContaining({ strength: 0.9, mode: 'add' }),
+      { strength: 0.25, mode: 'add' },
+    )
+  })
+
+  it('rejects a stale match, an undeclared param and media-style paths without writing', async () => {
+    const { effectItem, setCustomEffectParams } = setupStore({ strength: 0.25 })
+
+    const mismatch = payload(
+      await executeUpdateItem({
+        itemId: effectItem.id,
+        match: { 'effect.strength': 0.4 },
+        apply: { 'effect.strength': 0.6 },
+      }),
+    )
+    expect(mismatch.code).toBe('match_failed')
+
+    const undeclared = payload(
+      await executeUpdateItem({
+        itemId: effectItem.id,
+        match: { 'effect.glow': 0 },
+        apply: { 'effect.glow': 1 },
+      }),
+    )
+    expect(undeclared.code).toBe('effect_param_not_found')
+
+    const mediaPath = payload(
+      await executeUpdateItem({
+        itemId: effectItem.id,
+        match: { 'visual.rotation': 0 },
+        apply: { 'visual.rotation': 15 },
+      }),
+    )
+    expect(mediaPath.code).toBe('invalid_patch_path')
+    expect(mediaPath.error).toContain('effect.<参数名>')
+    expect(setCustomEffectParams).not.toHaveBeenCalled()
+  })
+
+  it('rejects out-of-range numbers, wrong enum values and no-op writes', async () => {
+    const { effectItem, setCustomEffectParams } = setupStore({ strength: 0.25, mode: 'add' })
+
+    const outOfRange = payload(
+      await executeUpdateItem({
+        itemId: effectItem.id,
+        match: { 'effect.strength': 0.25 },
+        apply: { 'effect.strength': 1.5 },
+      }),
+    )
+    expect(outOfRange.code).toBe('invalid_value_type')
+
+    const wrongEnum = payload(
+      await executeUpdateItem({
+        itemId: effectItem.id,
+        match: { 'effect.mode': 'add' },
+        apply: { 'effect.mode': 'multiply' },
+      }),
+    )
+    expect(wrongEnum.code).toBe('invalid_enum_value')
+
+    const noop = payload(
+      await executeUpdateItem({
+        itemId: effectItem.id,
+        match: { 'effect.strength': 0.25 },
+        apply: { 'effect.strength': 0.25 },
+      }),
+    )
+    expect(noop.changed).toBe(false)
+    expect(setCustomEffectParams).not.toHaveBeenCalled()
+  })
+
+  it('validates texture slot bindings against visual clips', async () => {
+    const { effectItem, setCustomEffectParams } = setupStore({ source: '' })
+
+    const bound = payload(
+      await executeUpdateItem({
+        itemId: effectItem.id,
+        match: { 'effect.source': '' },
+        apply: { 'effect.source': 'clip_video' },
+      }),
+    )
+    expect(bound.after).toEqual({ 'effect.source': 'clip_video' })
+
+    const missing = payload(
+      await executeUpdateItem({
+        itemId: effectItem.id,
+        match: { 'effect.source': '' },
+        apply: { 'effect.source': 'clip_missing' },
+      }),
+    )
+    expect(missing.code).toBe('effect_slot_source_invalid')
+
+    const audioSource = payload(
+      await executeUpdateItem({
+        itemId: effectItem.id,
+        match: { 'effect.source': '' },
+        apply: { 'effect.source': 'clip_audio' },
+      }),
+    )
+    expect(audioSource.code).toBe('effect_slot_source_invalid')
+
+    const self = payload(
+      await executeUpdateItem({
+        itemId: effectItem.id,
+        match: { 'effect.source': '' },
+        apply: { 'effect.source': effectItem.id },
+      }),
+    )
+    expect(self.code).toBe('effect_slot_source_invalid')
+    expect(setCustomEffectParams).toHaveBeenCalledTimes(1)
+  })
+
+  it('still reports unknown ids as clip_not_found', async () => {
+    setupStore()
+
+    const result = payload(
+      await executeUpdateItem({
+        itemId: 'missing',
+        match: { 'effect.strength': 0 },
+        apply: { 'effect.strength': 1 },
+      }),
+    )
+    expect(result.code).toBe('clip_not_found')
+  })
+})
+
+describe('effect property schema', () => {
+  const runtime = createToolRuntime()
+
+  it('accepts the effect read group and effect param paths', () => {
+    expect(() =>
+      runtime.validate({
+        id: 'read-effect',
+        name: 'read_item',
+        args: { itemId: 'effect_1', propertyGroups: ['timeline', 'effect'] },
+      }),
+    ).not.toThrow()
+
+    expect(() =>
+      runtime.validate({
+        id: 'update-effect',
+        name: 'update_item',
+        args: {
+          itemId: 'effect_1',
+          match: { 'effect.strength': 0.5 },
+          apply: { 'effect.strength': 0.8 },
+        },
+      }),
+    ).not.toThrow()
+  })
+
+  it('rejects unknown property groups', () => {
+    expect(() =>
+      runtime.validate({
+        id: 'read-unknown-group',
+        name: 'read_item',
+        args: { itemId: 'effect_1', propertyGroups: ['params'] },
+      }),
+    ).toThrow('TOOL_ARGUMENTS_INVALID')
+  })
+})

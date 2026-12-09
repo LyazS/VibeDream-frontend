@@ -220,7 +220,11 @@ export class KeyframePropertyEditService {
     if (!clipId || typeof clipId !== 'string') {
       throw toolError('invalid_arguments', 'clipId 必须是非空字符串', { field: 'clipId', clipId })
     }
-    const item = useUnifiedStore().getTimelineItem(clipId)
+    const store = useUnifiedStore()
+    const item = store.getTimelineItem(clipId)
+    if (!item && store.getCustomEffectItem(clipId)) {
+      throw toolError('item_type_unsupported', '关键帧工具只支持媒体片段。', { clipId })
+    }
     if (!item) {
       throw toolError('clip_not_found', '未找到该时间轴片段。', { clipId })
     }

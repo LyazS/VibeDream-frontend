@@ -1,10 +1,13 @@
 import { framesToTimecode } from '@/core/utils/timeUtils'
 import { isRecord } from '@/utils/typeGuards'
 import type { ToolDefinition } from './types'
+import type { CustomEffectTimelineItemData } from '@/core/custom-effects/types'
+import { useUnifiedStore } from '@/core/unifiedStore'
 import { buildToolError, buildToolSuccess } from './utils/result'
 import {
   createTimelineCommandHelpers,
   executeSingleCommand,
+  findCustomEffectTrackConflict,
   findTrackConflict,
   getExpectedTrackTypeForMedia,
   parseRequiredTimecode,
@@ -21,6 +24,108 @@ function buildMoveState(params: {
     ...(params.includeTrackId ? { trackId: params.trackId } : {}),
     ...(params.includeStart ? { start: framesToTimecode(params.startFrames) } : {}),
   }
+}
+
+async function moveCustomEffectClip(params: {
+  store: ReturnType<typeof useUnifiedStore>
+  clip: CustomEffectTimelineItemData
+  clipId: string
+  startFromFrames: number
+  startFromTimecode: string
+  startToFrames: number
+  trackFromId: string | null
+  trackToId: string | null
+}) {
+  const {
+    store,
+    clip,
+    clipId,
+    startFromFrames,
+    startFromTimecode,
+    startToFrames,
+    trackFromId,
+    trackToId,
+  } = params
+  const beforeTrackId = clip.trackId
+  if (clip.timeRange.timelineStartTime !== startFromFrames) {
+    return buildToolError(
+      'move_clip',
+      'clip_state_mismatch',
+      `片段 ${clipId} 当前开始时间与 start.from 不一致。`,
+      {
+        clipId,
+        expectedStart: startFromTimecode,
+        actualStart: framesToTimecode(clip.timeRange.timelineStartTime),
+      },
+    )
+  }
+  if (trackFromId !== null && beforeTrackId !== trackFromId) {
+    return buildToolError(
+      'move_clip',
+      'clip_state_mismatch',
+      `片段 ${clipId} 当前轨道与 trackId.from 不一致。`,
+      {
+        clipId,
+        expectedTrackId: trackFromId,
+        actualTrackId: beforeTrackId,
+      },
+    )
+  }
+
+  const targetTrackId = trackToId ?? beforeTrackId
+  const targetTrack = store.getTrack(targetTrackId)
+  if (!targetTrack) {
+    return buildToolError('move_clip', 'track_not_found', `未找到目标轨道 ${targetTrackId}。`, {
+      trackId: targetTrackId,
+    })
+  }
+  if (targetTrack.type !== 'effect') {
+    return buildToolError(
+      'move_clip',
+      'track_type_mismatch',
+      '自定义效果片段只能放入 effect 轨道。',
+      {
+        clipId,
+        targetTrackId,
+        targetTrackType: targetTrack.type,
+      },
+    )
+  }
+
+  const duration = clip.timeRange.timelineEndTime - clip.timeRange.timelineStartTime
+  const overlapClipIds: string[] = []
+  const firstConflict = findCustomEffectTrackConflict({
+    trackId: targetTrackId,
+    start: startToFrames,
+    end: startToFrames + duration,
+    excludeClipIds: [clipId],
+  })
+  if (firstConflict) overlapClipIds.push(firstConflict.id)
+
+  await store.moveCustomEffectItem(clipId, startToFrames, targetTrackId)
+  const afterClip = store.getCustomEffectItem(clipId)
+  if (!afterClip) {
+    return buildToolError('move_clip', 'internal_error', `片段 ${clipId} 移动后未能重新读取。`)
+  }
+
+  const includeTrackId = beforeTrackId !== afterClip.trackId
+  const includeStart = startFromFrames !== afterClip.timeRange.timelineStartTime
+  return buildToolSuccess('move_clip', {
+    clipId,
+    before: buildMoveState({
+      trackId: beforeTrackId,
+      startFrames: startFromFrames,
+      includeTrackId,
+      includeStart,
+    }),
+    after: buildMoveState({
+      trackId: afterClip.trackId,
+      startFrames: afterClip.timeRange.timelineStartTime,
+      includeTrackId,
+      includeStart,
+    }),
+    ...(overlapClipIds.length > 0 ? { warning: '发生同轨重叠', overlapClipIds } : {}),
+  })
 }
 
 export async function executeMoveClip(args: Record<string, unknown>) {
@@ -82,6 +187,19 @@ export async function executeMoveClip(args: Record<string, unknown>) {
   try {
     const { store, createMoveTimelineItemCommand } = createTimelineCommandHelpers()
     const clip = store.getTimelineItem(clipId)
+    const effectClip = store.getCustomEffectItem(clipId)
+    if (!clip && effectClip) {
+      return moveCustomEffectClip({
+        store,
+        clip: effectClip,
+        clipId,
+        startFromFrames: startFromParsed.frames,
+        startFromTimecode: startFromParsed.timecode,
+        startToFrames: startToParsed.frames,
+        trackFromId,
+        trackToId,
+      })
+    }
 
     if (!clip) {
       return buildToolError(

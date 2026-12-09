@@ -1,4 +1,4 @@
-/** insert_asset：按路径把媒体素材或效果包插入时间轴。 */
+/** insert_asset 按路径把媒体文件或效果包插入时间轴。 */
 
 import { isMediaAsset } from '@/core/asset/types'
 import { customEffectPackageRepository } from '@/core/custom-effects/packageRepository'
@@ -159,7 +159,7 @@ export async function executeInsertAsset(
       if (!isCustomEffectDirectory(entry.directory)) {
         throw new LibraryToolError(
           'is_directory',
-          '普通文件夹不能直接插入，请先用 glob_files 定位文件。',
+          '请先用 glob_files 在目录中定位媒体文件，再传入文件路径。',
           {
             path: entry.path,
           },
@@ -177,7 +177,7 @@ export async function executeInsertAsset(
 
     const asset = entry.asset
     if (!isMediaAsset(asset)) {
-      throw new LibraryToolError('unsupported_asset_type', '只有媒体素材或效果包可以插入时间轴。', {
+      throw new LibraryToolError('unsupported_asset_type', '可插入的条目为媒体文件和效果包目录。', {
         path: entry.path,
         family: asset.family,
       })
@@ -190,14 +190,10 @@ export async function executeInsertAsset(
     }
     const expectedTrackType = asset.mediaType === 'audio' ? 'audio' : 'video'
     if (track.type !== expectedTrackType) {
-      throw new LibraryToolError('invalid_track_type', '素材类型与目标轨道类型不匹配。', {
+      throw new LibraryToolError('invalid_track_type', '媒体文件类型与目标轨道类型不匹配。', {
         mediaType: asset.mediaType,
         trackType: track.type,
       })
-    }
-
-    if ((clipStart === null) !== (clipEnd === null)) {
-      throw new LibraryToolError('invalid_source_range', 'clipStart 与 clipEnd 必须成对出现。')
     }
 
     let mediaItem
@@ -206,22 +202,22 @@ export async function executeInsertAsset(
     } catch (error) {
       throw new LibraryToolError(
         'asset_not_ready',
-        error instanceof Error ? error.message : '素材尚未就绪。',
+        error instanceof Error ? error.message : '媒体文件尚未就绪。',
       )
     }
     assertCurrent(context)
     if (mediaItem.mediaStatus !== 'ready') {
-      throw new LibraryToolError('asset_not_ready', `素材尚未就绪：${mediaItem.mediaStatus}`)
+      throw new LibraryToolError('asset_not_ready', `媒体文件当前状态为 ${mediaItem.mediaStatus}。`)
     }
 
     const availableDuration = mediaItem.duration
     if (typeof availableDuration !== 'number' || availableDuration <= 0) {
-      throw new LibraryToolError('asset_not_ready', '素材时长不可用。')
+      throw new LibraryToolError('asset_not_ready', '媒体文件时长不可用。')
     }
     const sourceStart = clipStart?.frames ?? 0
     const sourceEnd = clipEnd?.frames ?? availableDuration
     if (sourceStart < 0 || sourceEnd <= sourceStart || sourceEnd > availableDuration) {
-      throw new LibraryToolError('invalid_source_range', '源素材区间无效或超出素材时长。', {
+      throw new LibraryToolError('invalid_source_range', '源文件区间无效或超出文件时长。', {
         availableDuration,
         clipStart: clipStart?.timecode ?? null,
         clipEnd: clipEnd?.timecode ?? null,

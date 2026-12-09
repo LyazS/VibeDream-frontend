@@ -9,13 +9,13 @@ export const listTracksDefinition: ModelTool = {
 Use When
 ---------
 - 需要查看时间轴结构或当前有哪些轨道
-- 需要选择 video/audio 目标轨道
+- 需要选择 video、audio 或 effect 目标轨道
 
 Do NOT Use When
 ---------------
 - 需要读取一个或多个轨道上的片段时，应使用 read_tracks
-- 需要读取某个 clip 详情，应使用 read_item
-- 需要浏览素材库，应使用 list_media
+- 需要读取某个媒体 clip 详情，应使用 read_item
+- 需要浏览资产库中的目录和文件时，应使用 glob_files
 
 Returns
 --------
@@ -29,7 +29,7 @@ Returns
       "index": "<trackIndex>",            // 轨道在时间轴中的 0-based 层级索引，越大越靠上
       "visible": "<visible>",             // 轨道是否可见
       "muted": "<muted>",                 // 轨道是否静音
-      "clipCount": "<clipCount>"          // 当前轨道上的片段数量
+      "clipCount": "<clipCount>"          // 当前轨道上的片段数量，包含自定义效果片段
     }
   ],
   "total": "<total>"                      // 当前时间轴轨道总数

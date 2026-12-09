@@ -4,11 +4,11 @@ export const readTracksDefinition: ModelTool = {
   name: 'read_tracks',
   description: `What It Does
 -------------
-批量读取一个或多个轨道上的时间轴 clip 列表。
+批量读取一个或多个轨道上的片段列表，包含媒体片段和自定义效果片段。
 
 Use When
 ---------
-- 需要定位 clip ID、mediaId、轨道归属或时间范围
+- 需要定位时间轴片段 ID、轨道归属或时间范围
 - 需要查看某个时间点或时间段内有哪些 clip
 
 Filter Semantics
@@ -40,6 +40,9 @@ Returns
   "total": 1,
   "failedTotal": 0
 }
+- itemId 是时间轴片段 ID（clipId）。mediaId 若存在，是片段引用的源媒体文件的内部 ID。浏览和读取资产库文件请用 glob_files 和 read_file 按路径操作。
+- 自定义效果片段的 itemType 为 custom-effect，附带 itemId、start 和 end。
+- read_item 仅支持媒体片段（itemType 为 clip）。
 
 Limitations
 -----------

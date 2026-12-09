@@ -68,21 +68,21 @@ export const editFileDefinition: ModelTool = {
   name: 'edit_file',
   description: `What It Does
 -------------
-按行锚点局部编辑一个文本资产。单次调用应用 1–20 条编辑，只写一次盘、只校验一次 expectedRevision，返回 unified diff。
+按行锚点局部编辑一个文本文件。单次调用应用 1–20 条编辑，只写一次盘、只校验一次 expectedRevision，返回 unified diff。
 
 Use When
 ---------
-- 只修改文本资产的少数行，例如替换一段、插入一行、删除几行或追加内容
+- 只修改文本文件的少数行，例如替换一段、插入一行、删除几行或追加内容
 - 需要防止行号漂移改错位置时，使用 expect 守卫
 
 Do NOT Use When
 ---------------
-- 整篇重写或新建文本资产时，使用 write_file
-- 目标是媒体、字体、二进制或效果包图片时，正文只读
+- 整篇重写或新建文本文件时，使用 write_file
+- 目标是媒体文件、字体文件、二进制文件或效果包图片时，改用 read_file 查看文件说明
 
 Input Semantics
 ---------------
-- path 必须是已存在的文本资产路径；expectedRevision 必填，来自最近一次 read_file。
+- path 必须是资产库中已存在的文本文件的绝对路径。expectedRevision 必填，来自最近一次 read_file。
 - 行号 1-based，startLine ≤ endLine，范围必须落在 1..totalLines。
 - edits 之间不得重叠或同行竞争；工具内部按行号降序应用。
 - 保留文件原有换行风格与末尾是否有换行。
@@ -102,7 +102,7 @@ Limitations
       path: {
         type: 'string',
         minLength: 1,
-        description: '已存在的文本资产绝对路径。',
+        description: '资产库中已存在的文本文件的绝对路径。',
       },
       expectedRevision: {
         type: 'string',

@@ -28,6 +28,7 @@ vi.mock('@/core/custom-effects/packageRepository', () => ({
 
 const README = '/__internal__/README.md'
 const LUA_SKILL = '/__internal__/skills/lua/SKILL.md'
+const CLIP_PROPERTIES_SKILL = '/__internal__/skills/clip-properties/SKILL.md'
 
 let fixture: LibraryFixture
 
@@ -82,10 +83,12 @@ it('detects internal paths and resolves the bundled document tree', () => {
   expect(listing.entries.map((entry) => entry.path)).toEqual([
     README,
     '/__internal__/skills',
+    '/__internal__/skills/clip-properties',
+    CLIP_PROPERTIES_SKILL,
     '/__internal__/skills/lua',
     LUA_SKILL,
   ])
-  expect(listing.scannedDirectories).toBe(3)
+  expect(listing.scannedDirectories).toBe(4)
 
   expect(() => resolveInternalEntry('/__internal__/missing.md')).toThrow(/路径不存在/)
   expect(() => resolveInternalEntry('/__internal__/README.md/nested.md')).toThrow(/中间段是文件/)
@@ -130,6 +133,14 @@ it('reads internal documents through read_file with pagination and no revision',
   expect(content).toContain('## 4. `rg` 资源 API')
   expect(content).toContain('compile_effect')
 
+  const clipSkill = await executeReadFile({ path: CLIP_PROPERTIES_SKILL }, context())
+  expect(clipSkill.success).toBe(true)
+  expect(payload(clipSkill)).toMatchObject({ path: CLIP_PROPERTIES_SKILL, internal: true, revision: null })
+  expect(readAllLines(clipSkill)).toContain('`visual.position.x`')
+  expect(readAllLines(clipSkill)).toContain('`visual.position`')
+  expect(readAllLines(clipSkill)).toContain('`audio.volume`')
+  expect(readAllLines(await executeReadFile({ path: README }, context()))).toContain(CLIP_PROPERTIES_SKILL)
+
   const directory = await executeReadFile({ path: '/__internal__' }, context())
   expect(directory.success).toBe(false)
   expect(payload(directory).code).toBe('is_directory')
@@ -147,6 +158,8 @@ it('enumerates internal documents with glob_files but never surfaces them from t
   expect((all.entries as Array<Record<string, unknown>>).map((entry) => entry.path)).toEqual([
     README,
     '/__internal__/skills',
+    '/__internal__/skills/clip-properties',
+    CLIP_PROPERTIES_SKILL,
     '/__internal__/skills/lua',
     LUA_SKILL,
   ])
@@ -160,7 +173,7 @@ it('enumerates internal documents with glob_files but never surfaces them from t
     await executeGlobFiles({ path: '/__internal__', pattern: 'skills/**' }, context()),
   )
   expect((skillsOnly.entries as Array<Record<string, unknown>>).map((entry) => entry.path)).toEqual(
-    [LUA_SKILL],
+    [CLIP_PROPERTIES_SKILL, LUA_SKILL],
   )
 
   const nonText = payload(

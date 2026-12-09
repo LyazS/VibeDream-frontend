@@ -1,4 +1,4 @@
-/** edit_file：按行锚点局部编辑文本资产。 */
+/** edit_file 按行锚点局部编辑文本文件。 */
 
 import { isTextAsset } from '@/core/asset/types'
 import { useUnifiedStore } from '@/core/unifiedStore'
@@ -49,7 +49,7 @@ export async function executeEditFile(
 
     const entry = resolveLibraryEntry(path)
     if (entry.kind === 'directory') {
-      throw new LibraryToolError('is_directory', '路径指向文件夹，不能编辑。', {
+      throw new LibraryToolError('is_directory', '编辑目标须指向文本文件。', {
         path: entry.path,
       })
     }

@@ -1,8 +1,6 @@
 import {
-  AGENT_MAX_IMAGE_COUNT,
   AGENT_VIEW_DEFAULT_FRAME_COUNT,
   AGENT_VIEW_MAX_FRAME_COUNT,
-  AGENT_VIEW_MAX_ITEMS,
   AGENT_VIEW_MIN_FRAME_COUNT,
 } from '../../constants/visual'
 import type { ModelTool } from '../../transport/AgentClient'
@@ -49,21 +47,8 @@ function viewTimelineParameters() {
   return {
     type: 'object',
     additionalProperties: false,
-    properties: {
-      items: {
-        type: 'array',
-        minItems: 1,
-        maxItems: AGENT_VIEW_MAX_ITEMS,
-        description: `观察目标数组，最多 ${AGENT_VIEW_MAX_ITEMS} 项；每项最多产生一张输出图。`,
-        items: {
-          type: 'object',
-          additionalProperties: false,
-          properties: viewOptionProperties,
-          oneOf: [{ required: ['at'] }, { required: ['timeRange'] }],
-        },
-      },
-    },
-    required: ['items'],
+    properties: viewOptionProperties,
+    oneOf: [{ required: ['at'] }, { required: ['timeRange'] }],
   }
 }
 
@@ -71,7 +56,7 @@ export const viewTimelineDefinition: ModelTool = {
   name: 'view_timeline',
   description: `What It Does
 -------------
-查看当前工程时间轴的最终合成画面，包含可见轨道、动画、滤镜和转场。
+查看当前工程时间轴的最终合成画面，包含可见轨道、动画、滤镜和转场。每次调用只观察一个时间点或时间段。
 
 Use When
 ---------
@@ -81,22 +66,21 @@ Use When
 
 Do NOT Use When
 ---------------
-- 需要查看素材原始画面时，应使用 view_media
+- 需要查看源文件的原始画面时，应使用 view_media
 - 需要读取轨道、clip 或属性结构时，应使用 list_tracks、read_tracks 或 read_item
 
 Input Semantics
 ---------------
-- items 不带 source；时间使用时间轴绝对时间。
-- 每项必须选择 at 或 timeRange，不能同时提供。
-- at 返回一张单帧图；timeRange 每个 item 返回一张带时间轴时间码的 contact sheet。
-- 每次 1～${AGENT_VIEW_MAX_ITEMS} 个 items，最多返回 ${AGENT_MAX_IMAGE_COUNT} 张输出图；范围默认采样 ${AGENT_VIEW_DEFAULT_FRAME_COUNT} 帧，允许 ${AGENT_VIEW_MIN_FRAME_COUNT}～${AGENT_VIEW_MAX_FRAME_COUNT} 帧。
+- 每次调用只观察一个时间点或时间段，不带 source；时间使用时间轴绝对时间。
+- 必须选择 at 或 timeRange，不能同时提供。
+- at 返回一张单帧图；timeRange 返回一张带时间轴时间码的 contact sheet，范围默认采样 ${AGENT_VIEW_DEFAULT_FRAME_COUNT} 帧，允许 ${AGENT_VIEW_MIN_FRAME_COUNT}～${AGENT_VIEW_MAX_FRAME_COUNT} 帧。
 - region 使用完整工程画布的归一化坐标，先裁剪再缩放；时间码为 HH:MM:SS+FF，固定 30 FPS，timeRange 为半开区间 [start,end)。
-- 所有帧来自同一份固定工程快照；工具不会改变播放头、播放状态、素材或时间轴。
+- 所有帧来自同一份固定工程快照。播放头、播放状态、资产库文件和时间轴保持原样。
 
 Returns
 -------
-- 工具文本会说明时间范围、采样间隔、网格和裁剪区域。
-- 最终合成画面以独立图片附件返回；图片 ID 只引用本次观察，不能用于 insert_clip 或 import_attachment。
+- 每次调用返回 1 张观察图，工具文本说明时间范围、采样间隔、网格和裁剪区域。
+- 最终合成画面以独立图片附件返回，图片 ID 仅用于引用本次观察，不能作为 insert_asset 的文件路径或 import_asset 的用户附件 ID。
 - contact sheet 按行优先排列，每个画面下方标注时间轴绝对时间码，空白格没有时间码。
 
 Limitations

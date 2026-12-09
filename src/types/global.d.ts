@@ -19,8 +19,10 @@ export interface EvalSnapshot {
     directories: unknown[]
     tracks: unknown[]
     timelineItems: unknown[]
+    customEffectItems: unknown[]
     mediaItems: unknown[]
   }
+  history: { applied: number }
   agent: {
     sessionId: string | null
     messages: unknown[]
@@ -83,6 +85,21 @@ export interface EvalWarmupDiagnostic {
   message?: string
 }
 
+export interface EvalImagePoint {
+  index: number
+  x: number
+  y: number
+}
+
+export interface EvalToolImage {
+  width: number
+  height: number
+  mimeType: string
+  description: string
+  base64: string
+  samples: Array<{ x: number; y: number; rgba: number[] }>
+}
+
 export interface AgentEval {
   version: 1
   prepare(input: {
@@ -91,6 +108,11 @@ export interface AgentEval {
   }): Promise<{ projectId: string; sessionId: string; snapshot: EvalSnapshot }>
   warmupIndex(): Promise<EvalIndexWarmupResult>
   exportWorkspace(): Promise<Array<{ path: string; base64: string }>>
+  executeLibraryTool(input: {
+    name: string
+    args: Record<string, unknown>
+    imagePoints?: EvalImagePoint[]
+  }): Promise<{ success: boolean; output: string; error?: string; images?: EvalToolImage[] }>
   send(
     text: string,
     attachments?: Array<{ url: string; sha256?: string }>,

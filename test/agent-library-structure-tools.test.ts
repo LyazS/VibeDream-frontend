@@ -347,6 +347,50 @@ it('inserts media by path with track and source range validation', async () => {
   expect(payload(directory).code).toBe('is_directory')
 })
 
+it.each([
+  {
+    omitted: 'clipEnd',
+    sourceRange: { clipStart: '00:00:02+00' },
+    clipStartTime: 60,
+    clipEndTime: 150,
+    timelineEndTime: 120,
+    end: '00:00:04+00',
+  },
+  {
+    omitted: 'clipStart',
+    sourceRange: { clipEnd: '00:00:01+15' },
+    clipStartTime: 0,
+    clipEndTime: 45,
+    timelineEndTime: 75,
+    end: '00:00:02+15',
+  },
+])('uses the source boundary when insert_asset omits $omitted', async (expected) => {
+  const media = fixture.addMediaAsset('开场.mp4', fixture.root.id, 'video', { duration: 150 })
+  const trackId = 'track_video'
+  fixture.addTrack({ id: trackId, name: '视频 1', type: 'video' })
+
+  const result = await executeInsertAsset(
+    { path: '/开场.mp4', trackId, start: '00:00:01+00', ...expected.sourceRange },
+    context(),
+  )
+
+  expect(result.success).toBe(true)
+  expect(payload(result)).toMatchObject({ start: '00:00:01+00', end: expected.end })
+  expect(fixture.timelineItems).toMatchObject([
+    {
+      id: payload(result).clipId,
+      mediaItemId: media.id,
+      trackId,
+      timeRange: {
+        timelineStartTime: 30,
+        timelineEndTime: expected.timelineEndTime,
+        clipStartTime: expected.clipStartTime,
+        clipEndTime: expected.clipEndTime,
+      },
+    },
+  ])
+})
+
 it('creates an effect track and inserts a package with the default 90-frame duration', async () => {
   const effect = fixture.addDirectory('城市霓虹', fixture.root.id, 'custom-effect')
   fixture.addTrack({ id: 'track_video', name: '视频 1', type: 'video' })

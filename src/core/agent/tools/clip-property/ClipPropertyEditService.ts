@@ -1,6 +1,12 @@
 import { useUnifiedStore } from '@/core/unifiedStore'
 import { TimelineItemQueries } from '@/core/timelineitem/queries'
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
+import { coerceCustomEffectParamValue } from '@/core/custom-effects/config'
+import type {
+  CustomEffectParamDefinition,
+  CustomEffectParamValue,
+  CustomEffectTimelineItemData,
+} from '@/core/custom-effects/types'
 import { isBlendMode, type BlendMode } from '@/core/timelineitem/model/blendMode'
 import { framesToTimecode } from '@/core/utils/timeUtils'
 import { getCurrentGroupValue, hasAnimation } from '@/core/animation/engine'
@@ -17,11 +23,18 @@ import {
   type ClipPropertyPath,
 } from '@/core/property-system'
 import { isValidAgentToolTimecode, parseAgentToolTimecode } from '../utils/timecode'
+import { formatDirectoryPath } from '../libraryFileView'
 
 const NUMERIC_MATCH_EPSILON = 0.01
 const NUMERIC_DISPLAY_DECIMALS = 2
 
-type ReadGroupId = ClipPropertyGroupId | 'timeline'
+/** 自定义效果片段的参数路径前缀：`effect.<参数名>`。 */
+const EFFECT_PROPERTY_PATH_PREFIX = 'effect.'
+
+/** 自定义效果片段支持的读取属性组。 */
+const EFFECT_READ_GROUPS: readonly ReadGroupId[] = ['timeline', 'effect']
+
+type ReadGroupId = ClipPropertyGroupId | 'timeline' | 'effect'
 
 type ReadClipPropertiesArgs = {
   clipId: string
@@ -75,7 +88,12 @@ const PATH_DEFINITIONS = Object.fromEntries(
 
 export class ClipPropertyEditService {
   async readClipProperties(args: ReadClipPropertiesArgs) {
-    const item = this.requireClip(args.clipId)
+    const target = this.resolveItem(args.clipId)
+    if (target.kind === 'custom-effect') {
+      return this.readCustomEffectProperties(target.item, args)
+    }
+
+    const item = target.item
     const groupIds = normalizeReadGroupIds(args.propertyGroups)
     const sampleContext = this.resolveReadSampleContext(item, args.sampleTime)
     const groups: Partial<Record<ReadGroupId, Record<string, unknown>>> = {}
@@ -91,6 +109,7 @@ export class ClipPropertyEditService {
 
     return {
       clipId: item.id,
+      itemType: 'clip' as const,
       mediaType: item.mediaType,
       sampleTime: sampleContext.requestedSampleTimecode,
       groups,
@@ -98,7 +117,12 @@ export class ClipPropertyEditService {
   }
 
   async updateClipProperties(args: UpdateClipPropertiesArgs) {
-    const item = this.requireClip(args.clipId)
+    const target = this.resolveItem(args.clipId)
+    if (target.kind === 'custom-effect') {
+      return this.updateCustomEffectProperties(target.item, args)
+    }
+
+    const item = target.item
     validateApplyPayload(args.match, args.apply)
 
     const keys = Object.keys(args.apply) as ClipPropertyPath[]
@@ -134,6 +158,7 @@ export class ClipPropertyEditService {
 
     return {
       clipId: item.id,
+      itemType: 'clip' as const,
       before,
       after,
     }
@@ -179,16 +204,149 @@ export class ClipPropertyEditService {
     )
   }
 
-  private requireClip(clipId: string) {
+  /** 按 id 解析时间轴项：媒体片段或自定义效果片段。 */
+  private resolveItem(
+    clipId: string,
+  ):
+    | { kind: 'clip'; item: UnifiedTimelineItemData }
+    | { kind: 'custom-effect'; item: CustomEffectTimelineItemData } {
     if (!clipId || typeof clipId !== 'string') {
       throw toolError('invalid_arguments', 'clipId 必须是非空字符串')
     }
 
-    const item = useUnifiedStore().getTimelineItem(clipId)
-    if (!item) {
-      throw toolError('clip_not_found', '未找到该时间轴片段。', { clipId })
+    const store = useUnifiedStore()
+    const item = store.getTimelineItem(clipId)
+    if (item) return { kind: 'clip', item }
+
+    const effectItem = store.getCustomEffectItem(clipId)
+    if (effectItem) return { kind: 'custom-effect', item: effectItem }
+
+    throw toolError('clip_not_found', '未找到该时间轴片段。', { clipId })
+  }
+
+  /** 读取自定义效果片段：只有 timeline 与 effect 两个属性组。 */
+  private async readCustomEffectProperties(
+    item: CustomEffectTimelineItemData,
+    args: ReadClipPropertiesArgs,
+  ) {
+    if (args.sampleTime !== undefined) {
+      throw toolError(
+        'invalid_arguments',
+        'sampleTime 只用于媒体片段：自定义效果片段没有可采样的关键帧属性。',
+        { clipId: item.id, itemType: 'custom-effect' },
+      )
     }
-    return item
+
+    const groupIds = normalizeReadGroupIds(args.propertyGroups)
+    const store = useUnifiedStore()
+    const definitions: Record<string, CustomEffectParamDefinition> = groupIds.includes('effect')
+      ? await store.getCustomEffectParamDefinitions(item.effectDirectoryId)
+      : {}
+    const groups: Partial<Record<ReadGroupId, Record<string, unknown>>> = {}
+
+    for (const groupId of groupIds) {
+      if (groupId === 'timeline') {
+        groups.timeline = buildEffectTimelineGroup(item)
+        continue
+      }
+      if (groupId === 'effect') {
+        groups.effect = {
+          effectDirectoryId: item.effectDirectoryId,
+          effectDirectoryPath: formatDirectoryPath(item.effectDirectoryId),
+          params: resolveEffectParams(definitions, item.effectParams),
+          definitions,
+        }
+        continue
+      }
+      throw toolError('group_not_supported', `自定义效果片段不支持属性组 ${groupId}`, {
+        clipId: item.id,
+        itemType: 'custom-effect',
+        groupId,
+        supportedGroups: [...EFFECT_READ_GROUPS],
+      })
+    }
+
+    return {
+      clipId: item.id,
+      itemType: 'custom-effect' as const,
+      effectDirectoryId: item.effectDirectoryId,
+      groups,
+    }
+  }
+
+  /** 更新自定义效果片段：属性路径是 effect.<参数名>，按效果包 config.json 定义校验。 */
+  private async updateCustomEffectProperties(
+    item: CustomEffectTimelineItemData,
+    args: UpdateClipPropertiesArgs,
+  ) {
+    validateApplyPayload(args.match, args.apply)
+
+    const store = useUnifiedStore()
+    const paths = Object.keys(args.apply)
+    const definitions = await store.getCustomEffectParamDefinitions(item.effectDirectoryId)
+    const currentParams = resolveEffectParams(definitions, item.effectParams)
+    const patch: Record<string, CustomEffectParamValue> = {}
+    const before: Record<string, unknown> = {}
+    const after: Record<string, unknown> = {}
+
+    for (const path of paths) {
+      if (!path.startsWith(EFFECT_PROPERTY_PATH_PREFIX)) {
+        throw toolError(
+          'invalid_patch_path',
+          `自定义效果片段只支持 effect.<参数名> 属性路径：${path}`,
+          { path, itemType: 'custom-effect', availableParams: Object.keys(definitions) },
+        )
+      }
+
+      const paramKey = path.slice(EFFECT_PROPERTY_PATH_PREFIX.length)
+      const definition = definitions[paramKey]
+      if (!paramKey || !definition) {
+        throw toolError('effect_param_not_found', `效果包 config.json 未声明参数 ${paramKey}`, {
+          path,
+          paramKey,
+          availableParams: Object.keys(definitions),
+        })
+      }
+
+      const currentValue = currentParams[paramKey]
+      if (!isEqualValue(currentValue, args.match[path])) {
+        throw toolError('match_failed', `属性匹配失败: ${path}`, {
+          path,
+          expected: args.match[path],
+          actual: currentValue,
+        })
+      }
+
+      patch[paramKey] = validateEffectParamValue({
+        definition,
+        paramKey,
+        path,
+        itemId: item.id,
+        value: args.apply[path],
+      })
+      before[path] = currentValue
+      after[path] = patch[paramKey]
+    }
+
+    const changed = paths.some((path) => !isEqualValue(before[path], after[path]))
+    if (changed) {
+      // before 传原始存储值，撤销回到操作前的真实状态，而不是回落到默认值的解析结果。
+      await store.setCustomEffectParams(
+        item.id,
+        { ...currentParams, ...patch },
+        {
+          ...(item.effectParams ?? {}),
+        },
+      )
+    }
+
+    return {
+      clipId: item.id,
+      itemType: 'custom-effect' as const,
+      changed,
+      before,
+      after,
+    }
   }
 
   private ensureGroupSupported(item: UnifiedTimelineItemData, groupId: ClipPropertyGroupId) {
@@ -209,6 +367,14 @@ export class ClipPropertyEditService {
   private ensureReadGroupSupported(item: UnifiedTimelineItemData, groupId: ReadGroupId) {
     if (groupId === 'timeline') {
       return
+    }
+    if (groupId === 'effect') {
+      throw toolError('group_not_supported', 'effect 属性组只用于自定义效果片段', {
+        clipId: item.id,
+        itemType: 'clip',
+        groupId,
+        supportedGroups: [...getSupportedGroups(item.mediaType), 'timeline'],
+      })
     }
     this.ensureGroupSupported(item, groupId)
   }
@@ -234,6 +400,13 @@ export class ClipPropertyEditService {
             }
           : {}),
       }
+    }
+    if (groupId === 'effect') {
+      throw toolError('group_not_supported', 'effect 属性组只用于自定义效果片段', {
+        clipId: item.id,
+        itemType: 'clip',
+        groupId,
+      })
     }
 
     return this.buildGroupProperties(item, groupId, frame)
@@ -437,7 +610,7 @@ function normalizeReadGroupIds(groupIds: unknown): ReadGroupId[] {
   }
 
   for (const groupId of groupIds) {
-    if (!['visual', 'audio', 'timeline'].includes(groupId)) {
+    if (!['visual', 'audio', 'timeline', 'effect'].includes(groupId)) {
       throw toolError('invalid_group', `无效的属性组: ${groupId}`, { groupId })
     }
   }
@@ -678,4 +851,142 @@ function toolError(code: string, message: string, details?: Record<string, unkno
   error.toolCode = code
   error.toolDetails = details
   return error
+}
+
+/** 自定义效果片段时间轴组的字段，与媒体片段的 timeline 组保持同名。 */
+function buildEffectTimelineGroup(item: CustomEffectTimelineItemData) {
+  const timelineStart = item.timeRange.timelineStartTime
+  const timelineEnd = item.timeRange.timelineEndTime
+  return {
+    trackId: item.trackId,
+    start: framesToTimecode(timelineStart),
+    end: framesToTimecode(timelineEnd),
+    duration: framesToTimecode(timelineEnd - timelineStart),
+  }
+}
+
+/**
+ * 按效果包 config.json 的定义解析一份完整的效果参数。
+ *
+ * 存储值先按定义纠偏（范围、精度、枚举），缺失时回落到定义默认值；
+ * config.json 已删除但片段上仍有存储值的参数原样保留，避免整份回写时静默丢数据。
+ */
+function resolveEffectParams(
+  definitions: Record<string, CustomEffectParamDefinition>,
+  raw: Record<string, unknown> | undefined,
+): Record<string, unknown> {
+  const resolved: Record<string, unknown> = {}
+
+  for (const [key, definition] of Object.entries(definitions)) {
+    const coerced = coerceCustomEffectParamValue(definition, raw?.[key])
+    resolved[key] = coerced ?? (definition.type === 'texture' ? '' : (definition.default ?? ''))
+  }
+
+  for (const [key, value] of Object.entries(raw ?? {})) {
+    if (!(key in resolved)) resolved[key] = value
+  }
+
+  return resolved
+}
+
+/**
+ * 按参数定义校验并纠偏单个效果参数的提交值。
+ *
+ * 数值越界直接拒绝而不是静默截断；精度按定义格式化后返回，调用方拿到的 after 即落盘值。
+ * `texture` 槽位存的是源片段 id：空串表示解除绑定，非空必须是存在的视频或图片片段。
+ */
+function validateEffectParamValue(params: {
+  definition: CustomEffectParamDefinition
+  paramKey: string
+  path: string
+  itemId: string
+  value: unknown
+}): CustomEffectParamValue {
+  const { definition, paramKey, path, itemId, value } = params
+  const label = definition.label?.trim() || paramKey
+
+  switch (definition.type) {
+    case 'number':
+    case 'angle': {
+      if (typeof value !== 'number' || !Number.isFinite(value)) {
+        throw toolError('invalid_value_type', `${label} 必须是有限数字`, { path })
+      }
+      if (definition.min !== undefined && value < definition.min) {
+        throw toolError('invalid_value_type', `${label} 不能小于 ${definition.min}`, {
+          path,
+          min: definition.min,
+        })
+      }
+      if (definition.max !== undefined && value > definition.max) {
+        throw toolError('invalid_value_type', `${label} 不能大于 ${definition.max}`, {
+          path,
+          max: definition.max,
+        })
+      }
+      const coerced = coerceCustomEffectParamValue(definition, value)
+      if (coerced === undefined) {
+        throw toolError('invalid_value_type', `${label} 不是有效数字`, { path })
+      }
+      return coerced
+    }
+    case 'boolean': {
+      if (typeof value !== 'boolean') {
+        throw toolError('invalid_value_type', `${label} 必须是布尔值`, { path })
+      }
+      return value
+    }
+    case 'enum': {
+      const options = (definition.options ?? []).map((option) => option.value)
+      if (typeof value !== 'string' || !options.includes(value)) {
+        throw toolError('invalid_enum_value', `${label} 必须是 ${options.join(' / ')} 之一`, {
+          path,
+          options,
+        })
+      }
+      return value
+    }
+    case 'text': {
+      if (typeof value !== 'string') {
+        throw toolError('invalid_value_type', `${label} 必须是字符串`, { path })
+      }
+      return value
+    }
+    case 'texture': {
+      if (typeof value !== 'string') {
+        throw toolError('invalid_value_type', `${label} 必须是片段 id 字符串，空串表示解除绑定`, {
+          path,
+        })
+      }
+      const sourceItemId = value.trim()
+      if (!sourceItemId) return ''
+      if (sourceItemId === itemId) {
+        throw toolError('effect_slot_source_invalid', `${label} 不能绑定效果片段自身`, {
+          path,
+          sourceItemId,
+        })
+      }
+      const source = useUnifiedStore().getTimelineItem(sourceItemId)
+      if (!source) {
+        throw toolError(
+          'effect_slot_source_invalid',
+          `${label} 绑定的时间轴片段不存在: ${sourceItemId}`,
+          { path, sourceItemId },
+        )
+      }
+      if (
+        !TimelineItemQueries.isVideoTimelineItem(source) &&
+        !TimelineItemQueries.isImageTimelineItem(source)
+      ) {
+        throw toolError(
+          'effect_slot_source_invalid',
+          `${label} 只能绑定视频或图片片段: ${sourceItemId}`,
+          {
+            path,
+            sourceItemId,
+          },
+        )
+      }
+      return sourceItemId
+    }
+  }
 }

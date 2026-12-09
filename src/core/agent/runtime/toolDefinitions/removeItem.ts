@@ -4,27 +4,27 @@ export const removeItemDefinition: ModelTool = {
   name: 'remove_item',
   description: `What It Does
 -------------
-删除一个或多个时间轴 clip，并作为一次撤销/重做操作提交。
+删除一个或多个时间轴片段，并作为撤销/重做操作提交。
 
 Use When
 ---------
-- 需要删除时间轴 clip
+- 需要删除时间轴媒体片段或自定义效果片段
 
 Do Not Use When
 ---------------
-- 需要删除素材库素材时，应使用素材库工具
+- 需要按路径删除资产库中的文件或目录时，应使用 delete
 - 需要删除整条轨道时，应使用 remove_track
 
 Returns
 --------
 {
   "tool": "remove_item",
-  "removedItemIds": ["<clipId>"]
+  "removedItemIds": ["<itemId>"]
 }
 
 Limitations
 -----------
-itemIds 必须是来自 read_tracks 或用户明确提供的 clip ID 数组。重复 ID 会自动去重。`,
+itemIds 必须是来自 read_tracks 或用户明确提供的时间轴片段 ID 数组。媒体片段和自定义效果片段都支持删除。重复 ID 会自动去重。`,
   parameters: {
     type: 'object',
     properties: {
@@ -32,7 +32,7 @@ itemIds 必须是来自 read_tracks 或用户明确提供的 clip ID 数组。�
         type: 'array',
         items: { type: 'string' },
         minItems: 1,
-        description: '要删除的时间轴 clip ID 数组。',
+        description: '要删除的时间轴片段 ID 数组，支持媒体片段和自定义效果片段。',
       },
     },
     required: ['itemIds'],

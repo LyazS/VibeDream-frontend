@@ -1,4 +1,4 @@
-/** read_file：按素材库路径读取文本正文或生成的资产文档。 */
+/** read_file 按资产库路径读取文本正文或文件说明文档。 */
 
 import { isTextAsset } from '@/core/asset/types'
 import { useUnifiedStore } from '@/core/unifiedStore'
@@ -104,7 +104,7 @@ export async function readTextAssetContent(
       throw new LibraryToolError('workspace_changed', result.error)
     }
     if (result.code === 'item_not_found') {
-      throw new LibraryToolError('path_not_found', '素材在读取时已不存在。')
+      throw new LibraryToolError('path_not_found', '读取期间文件已被移除。')
     }
     throw new LibraryToolError('read_failed', result.error || '读取正文失败。')
   }
@@ -117,7 +117,7 @@ function readInternalFileEnvelope(
 ) {
   const entry = resolveInternalEntry(input)
   if (entry.kind === 'directory') {
-    throw new LibraryToolError('is_directory', '路径指向内部文件夹，请改用 glob_files 浏览。', {
+    throw new LibraryToolError('is_directory', '路径指向内部目录，请用 glob_files 浏览。', {
       path: entry.path,
       suggestion: 'glob_files',
     })
@@ -176,7 +176,7 @@ export async function executeReadFile(
     const entry = resolveLibraryEntry(requestPath)
 
     if (entry.kind === 'directory') {
-      throw new LibraryToolError('is_directory', '路径指向文件夹，请改用 glob_files 浏览。', {
+      throw new LibraryToolError('is_directory', '路径指向目录，请用 glob_files 浏览。', {
         path: entry.path,
         suggestion: 'glob_files',
       })

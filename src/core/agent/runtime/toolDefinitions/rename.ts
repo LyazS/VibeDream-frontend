@@ -4,21 +4,21 @@ export const renameDefinition: ModelTool = {
   name: 'rename',
   description: `What It Does
 -------------
-按路径重命名素材库中的文件或文件夹，只改名称、不换父目录，并写一条撤销历史。
+按路径重命名资产库中的文件或目录，只改名称，保留父目录，并写一条撤销历史。
 
 Use When
 ---------
-- 用户要求给素材、文本文件、效果包目录或普通文件夹改名
+- 用户要求给媒体文件、文本文件、效果包目录或普通目录改名
 
 Do NOT Use When
 ---------------
 - 需要换目录时，使用 move
-- 名称未变或目标名已被同级条目占用时，先确认再调用
+- 名称未变或目标名已被同级文件或目录占用时，先确认再调用
 
 Input Semantics
 ---------------
-- path 是待重命名条目的绝对路径。
-- newName 是新名称：文本资产必须保留原扩展名；其他资产沿用自身格式；文件夹不能含路径分隔符。
+- path 是待重命名文件或目录在资产库中的绝对路径。
+- newName 是新名称。文本文件必须保留原扩展名，其他文件沿用自身格式，目录名不能含路径分隔符。
 - 同级名称不区分大小写且不可重复。
 
 Returns
@@ -28,19 +28,19 @@ Returns
 
 Limitations
 -----------
-根目录不可改名；一次只处理一个条目。`,
+根目录不可改名，一次只处理一个文件或目录。`,
   parameters: {
     type: 'object',
     properties: {
       path: {
         type: 'string',
         minLength: 1,
-        description: '待重命名文件或文件夹的绝对路径。',
+        description: '待重命名文件或目录在资产库中的绝对路径。',
       },
       newName: {
         type: 'string',
         minLength: 1,
-        description: '新名称；文本资产必须保留原扩展名。',
+        description: '新名称。文本文件必须保留原扩展名。',
       },
     },
     required: ['path', 'newName'],

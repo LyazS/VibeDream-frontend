@@ -1,13 +1,13 @@
 /**
  * Agent 内部目录：`/__internal__/` 的只读虚拟文档树。
  *
- * 它只对路径工具（`read_file` / `glob_files` / `grep_files`）可见，不进入目录模型，
- * 因此素材区界面、工程文件、导出与撤销历史都看不到它；任何写入工具一律返回
- * `internal_read_only`。文档内容随应用发布，源文件位于 `documents/` 下。
+ * 文档随应用发布，通过 `read_file`、`glob_files`、`grep_files` 访问。
+ * 内部目录在工程资产库之外。写入工具访问内部路径时返回 `internal_read_only`。
  */
 
 import README_DOCUMENT from './documents/README.md?raw'
 import LUA_SKILL_DOCUMENT from './documents/skills/lua/SKILL.md?raw'
+import CLIP_PROPERTIES_SKILL_DOCUMENT from './documents/skills/clip-properties/SKILL.md?raw'
 import { LibraryToolError } from '../tools/libraryEditShared'
 
 export const INTERNAL_ROOT_SEGMENT = '__internal__'
@@ -44,6 +44,12 @@ const DOCUMENTS: readonly InternalDocument[] = [
   {
     path: `${INTERNAL_ROOT_PATH}/skills/lua/SKILL.md`,
     content: LUA_SKILL_DOCUMENT,
+    format: 'text.md',
+    mimeType: 'text/markdown',
+  },
+  {
+    path: `${INTERNAL_ROOT_PATH}/skills/clip-properties/SKILL.md`,
+    content: CLIP_PROPERTIES_SKILL_DOCUMENT,
     format: 'text.md',
     mimeType: 'text/markdown',
   },

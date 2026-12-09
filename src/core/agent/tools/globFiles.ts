@@ -1,4 +1,4 @@
-/** glob_files：按 glob 模式列出素材库文件与文件夹。 */
+/** glob_files 按 glob 模式列出资产库的目录和文件。 */
 
 import type { UnifiedLibraryAssetData } from '@/core/asset/types'
 import type { ToolDefinition, ToolExecutionContext } from './types'
@@ -56,7 +56,7 @@ function buildEntry(entry: LibraryTraversalEntry, asset: UnifiedLibraryAssetData
 }
 
 /**
- * `/__internal__` 只读文档树：复用素材库的 pattern / include / family / limit 语义，
+ * `/__internal__` 只读文档树复用资产库的 pattern / include / family / limit 语义，
  * 只是条目全部来自内部目录，并带 `internal: true` 标记。
  */
 function globInternalListing(
@@ -106,7 +106,7 @@ function globInternalListing(
     truncated,
     ...(truncated
       ? {
-          hint: `结果超过 ${options.limit} 条，请缩小 path 或使用更具体的 pattern，或用 limit 分页。`,
+          hint: `结果超过 ${options.limit} 条，请缩小 path 或使用更具体的 pattern。`,
         }
       : {}),
   })
@@ -147,7 +147,7 @@ export async function executeGlobFiles(
 
     const root = resolveLibraryEntry(startPath)
     if (root.kind !== 'directory') {
-      throw new LibraryToolError('path_invalid', 'glob 起点必须是文件夹路径。', {
+      throw new LibraryToolError('path_invalid', 'glob 起点须指向目录。', {
         path: root.path,
       })
     }
@@ -197,7 +197,7 @@ export async function executeGlobFiles(
       truncated,
       ...(truncated
         ? {
-            hint: `结果超过 ${limit} 条，请缩小 path 或使用更具体的 pattern，或用 limit 分页。`,
+            hint: `结果超过 ${limit} 条，请缩小 path 或使用更具体的 pattern。`,
           }
         : {}),
     })

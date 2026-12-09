@@ -2,10 +2,43 @@ import { isRef, toRaw } from 'vue'
 import router from '@/router'
 import { fileSystemService } from '@/core/managers'
 import { useUnifiedStore } from '@/core/unifiedStore'
-import type { EvalSnapshot, AgentEval } from '@/types/global'
+import type { EvalSnapshot, AgentEval, EvalImagePoint, EvalToolImage } from '@/types/global'
 import type { EvalIndexWarmupResult } from '@/types/global'
 import { verifyOnnxWasmAssets } from '@/core/onnx/loader'
 import { verifyTransNetV2Backend } from '@/core/utils/transnetv2/modelRunner'
+import { createToolRuntime } from '@/core/agent/runtime/ToolRuntime'
+import type { ToolImageInput } from '@/core/agent/tools/types'
+
+const READ_ONLY_EVAL_TOOLS = new Set([
+  'glob_files',
+  'read_file',
+  'grep_files',
+  'list_tracks',
+  'read_tracks',
+  'read_item',
+  'read_clip_keyframe',
+  'view_timeline',
+])
+const WRITE_EVAL_TOOLS = new Set([
+  'write_file',
+  'edit_file',
+  'mkdir',
+  'rename',
+  'move',
+  'delete',
+  'move_clip',
+  'split_clip',
+  'remove_item',
+  'remove_track',
+  'add_track',
+  'move_track',
+  'update_track_properties',
+  'update_item',
+  'write_clip_keyframe',
+  'patch_clip_keyframe',
+  'trim_clip',
+  'insert_asset',
+])
 
 const DEFAULT_TIMEOUT_MS = 120_000
 const POLL_INTERVAL_MS = 50
@@ -83,8 +116,10 @@ function createSnapshot(store: ReturnType<typeof useUnifiedStore>): EvalSnapshot
       directories: stable(Array.from(store.directories.values())) as unknown[],
       tracks: stable(store.tracks) as unknown[],
       timelineItems: stable(store.timelineItems) as unknown[],
+      customEffectItems: stable(store.customEffectItems) as unknown[],
       mediaItems: stable(store.mediaItems) as unknown[],
     },
+    history: { applied: store.getHistorySummary().currentIndex + 1 },
     agent: {
       sessionId: store.agentSessionId ?? null,
       messages: stable(store.agentMessages) as unknown[],
@@ -110,6 +145,38 @@ async function blobToBase64(blob: Blob): Promise<string> {
     binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize))
   }
   return btoa(binary)
+}
+
+async function exportToolImage(
+  image: ToolImageInput,
+  points: EvalImagePoint[],
+): Promise<EvalToolImage> {
+  const samples: EvalToolImage['samples'] = []
+  if (points.length > 0) {
+    const bitmap = await createImageBitmap(image.blob)
+    try {
+      const canvas = new OffscreenCanvas(bitmap.width, bitmap.height)
+      const context = canvas.getContext('2d')
+      if (!context) throw new Error('EVAL_IMAGE_CANVAS_UNAVAILABLE')
+      context.drawImage(bitmap, 0, 0)
+      for (const { x, y } of points) {
+        if (!(x >= 0 && x <= 1 && y >= 0 && y <= 1)) throw new Error('EVAL_IMAGE_POINT_INVALID')
+        const column = Math.min(bitmap.width - 1, Math.floor(x * bitmap.width))
+        const row = Math.min(bitmap.height - 1, Math.floor(y * bitmap.height))
+        samples.push({ x, y, rgba: Array.from(context.getImageData(column, row, 1, 1).data) })
+      }
+    } finally {
+      bitmap.close()
+    }
+  }
+  return {
+    width: image.width,
+    height: image.height,
+    mimeType: image.blob.type,
+    description: image.description,
+    base64: await blobToBase64(image.blob),
+    samples,
+  }
 }
 
 async function collectWorkspaceFiles(
@@ -158,12 +225,13 @@ function lastMessageId(store: ReturnType<typeof useUnifiedStore>): string {
 
 function installBrowserHarness(): AgentEval {
   const store = useUnifiedStore()
-  let prepared = false
+  let preparedProjectId: string | undefined
+  const toolRuntime = createToolRuntime()
 
   const api: AgentEval = {
     version: 1,
     async prepare(input) {
-      if (prepared) throw new Error('PREPARE_ALREADY_USED')
+      if (preparedProjectId) throw new Error('PREPARE_ALREADY_USED')
       assertProjectId(input.projectId)
       if (!Array.isArray(input.files)) throw new Error('INVALID_WORKSPACE_FILES')
 
@@ -188,7 +256,7 @@ function installBrowserHarness(): AgentEval {
         await fileSystemService.writeFile(target, blob)
       }
 
-      prepared = true
+      preparedProjectId = input.projectId
       await router.push(`/editor/${input.projectId}`)
       await waitUntil(
         () =>
@@ -207,7 +275,7 @@ function installBrowserHarness(): AgentEval {
       }
     },
     async warmupIndex() {
-      if (!prepared) throw new Error('PREPARE_REQUIRED')
+      if (!preparedProjectId) throw new Error('PREPARE_REQUIRED')
       const startedAt = new Date().toISOString()
       const started = Date.now()
       const diagnostics: NonNullable<EvalIndexWarmupResult['diagnostics']> = []
@@ -298,8 +366,70 @@ function installBrowserHarness(): AgentEval {
       return result
     },
     async exportWorkspace() {
-      if (!prepared) throw new Error('PREPARE_REQUIRED')
+      if (!preparedProjectId) throw new Error('PREPARE_REQUIRED')
+      await waitUntil(
+        () => {
+          const { configChanged, contentChanged, directoryChanged } = store.autoSaveState
+          return !configChanged && !contentChanged && !directoryChanged
+        },
+        15_000,
+        'EVAL_AUTOSAVE_TIMEOUT',
+      )
       return collectWorkspaceFiles(fileSystemService.paths.getProjectPath(store.projectId))
+    },
+    async executeLibraryTool({ name, args, imagePoints = [] }) {
+      const canWrite =
+        WRITE_EVAL_TOOLS.has(name) &&
+        preparedProjectId?.startsWith('eval-') &&
+        import.meta.env.VITE_FILE_SYSTEM_ADAPTER === 'opfs' &&
+        import.meta.env.VITE_OPFS_WORKSPACE_ID === 'agent-eval'
+      if (!READ_ONLY_EVAL_TOOLS.has(name) && !canWrite) throw new Error('EVAL_TOOL_NOT_ALLOWED')
+      const { projectId, agentSessionId } = store
+      if (
+        !preparedProjectId ||
+        projectId !== preparedProjectId ||
+        !store.isProjectTimelineReady ||
+        !store.agentReady ||
+        !agentSessionId ||
+        store.agentBusy
+      ) {
+        throw new Error('EVAL_PROJECT_NOT_READY')
+      }
+      const id = crypto.randomUUID()
+      const stagedImages: ToolImageInput[] = []
+      const result = await toolRuntime.execute(
+        { id, name, args },
+        {
+          toolCallId: id,
+          userId: 'agent-eval',
+          projectId,
+          sessionId: agentSessionId,
+          modelCallId: id,
+          signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
+          isCurrent: () => store.projectId === projectId && store.agentSessionId === agentSessionId,
+          ...(name === 'view_timeline'
+            ? {
+                stageImage: (image: ToolImageInput) => {
+                  stagedImages.push(image)
+                  return {
+                    type: 'image' as const,
+                    image: { id: `eval-image-${stagedImages.length}` },
+                  }
+                },
+              }
+            : {}),
+        },
+      )
+      if (stagedImages.length === 0) return result
+      const images = await Promise.all(
+        stagedImages.map((image, index) =>
+          exportToolImage(
+            image,
+            imagePoints.filter((point) => point.index === index),
+          ),
+        ),
+      )
+      return { ...result, images }
     },
     async send(text, attachments = []) {
       if (!text.trim() && attachments.length === 0) throw new Error('EMPTY_AGENT_MESSAGE')
@@ -316,8 +446,13 @@ function installBrowserHarness(): AgentEval {
       const attachmentDeadline = Date.now() + DEFAULT_TIMEOUT_MS
       while (attachments.length > 0) {
         const images = store.agentDraft?.images ?? []
-        if (images.some((image) => image.status === 'failed')) throw new Error('ATTACHMENT_PROCESS_FAILED')
-        if (images.length >= attachments.length && images.every((image) => image.status === 'ready')) break
+        if (images.some((image) => image.status === 'failed'))
+          throw new Error('ATTACHMENT_PROCESS_FAILED')
+        if (
+          images.length >= attachments.length &&
+          images.every((image) => image.status === 'ready')
+        )
+          break
         if (Date.now() >= attachmentDeadline) throw new Error('ATTACHMENT_PROCESS_TIMEOUT')
         await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS))
       }
@@ -402,10 +537,14 @@ function installBrowserHarness(): AgentEval {
   return api
 }
 
-async function waitUntil(predicate: () => boolean, timeoutMs: number): Promise<void> {
+async function waitUntil(
+  predicate: () => boolean,
+  timeoutMs: number,
+  error = 'PREPARE_TIMEOUT',
+): Promise<void> {
   const startedAt = Date.now()
   while (!predicate()) {
-    if (Date.now() - startedAt >= timeoutMs) throw new Error('PREPARE_TIMEOUT')
+    if (Date.now() - startedAt >= timeoutMs) throw new Error(error)
     await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS))
   }
 }

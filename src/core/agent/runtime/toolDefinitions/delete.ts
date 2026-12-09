@@ -4,26 +4,27 @@ export const deleteDefinition: ModelTool = {
   name: 'delete',
   description: `What It Does
 -------------
-按路径删除素材库条目，分两步：默认只做预检，confirm=true 才真正执行。预检列出将删除的条目与被连带删除的时间轴片段（只给轨道名与时间码）。
+按路径删除资产库中的文件或目录。默认预检将删除的文件、目录及受影响的时间轴片段，设置 confirm=true 后执行删除。
 
 Use When
 ---------
-- 用户要求删除文件、空文件夹或整个文件夹
-- 删除前需要先确认影响面（哪些时间轴片段会被连带删除）
+- 用户要求删除文件、空目录或整个目录
+- 需要在删除前查看受影响的时间轴片段
 
 Do NOT Use When
 ---------------
-- 只是移除时间轴片段时，使用时间轴工具
+- 只是移除时间轴片段时，使用 remove_item
 - 需要改名或移动时，使用 rename / move
 
 Input Semantics
 ---------------
-- path 是待删除条目的绝对路径。
-- recursive 默认 false；删除非空文件夹必须显式 true。
+- path 是待删除文件或目录在资产库中的绝对路径。
+- recursive 默认 false。删除非空目录必须显式设为 true。
 - confirm 默认 false：只预检、不删除；true 才真正执行。
 - 根目录不可删除。
-- 文本资产与空文件夹删除可撤销；媒体/字体/二进制/递归目录删除不可撤销。
-- 删除效果包目录不会清理引用它的效果片段，结果会给 warning。
+- 删除文本文件或空目录可撤销。删除媒体文件、字体文件、二进制文件或递归删除目录不可撤销。
+- 确认删除媒体文件时，引用该文件的时间轴片段也会删除，递归删除目录内的媒体文件时同样适用。
+- 删除效果包目录会保留引用该包的效果片段，并返回 warning。
 
 Returns
 -------
@@ -32,18 +33,18 @@ Returns
 
 Limitations
 -----------
-预检明细最多 20 条，超出只给数量；不自动清理时间轴引用。`,
+预检以轨道名与时间码标识受影响的片段。明细最多返回 20 条，并提供总数。`,
   parameters: {
     type: 'object',
     properties: {
       path: {
         type: 'string',
         minLength: 1,
-        description: '待删除条目的绝对路径。',
+        description: '待删除文件或目录在资产库中的绝对路径。',
       },
       recursive: {
         type: 'boolean',
-        description: '删除非空文件夹时必填 true，默认 false。',
+        description: '删除非空目录时必填 true，默认 false。',
       },
       confirm: {
         type: 'boolean',

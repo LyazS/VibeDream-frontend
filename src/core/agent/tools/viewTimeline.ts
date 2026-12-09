@@ -6,14 +6,14 @@ import {
   describeViewContactSheet,
   describeViewRegion,
   drawViewCanvasContained,
-  parseViewTimelineItems,
+  parseViewTimelineItem,
   runViewTool,
   viewSampleFrames,
   type ViewReadResult,
   type ViewOptions,
 } from './viewShared'
 
-/** 同一次调用中的所有画面共享一个固定的离屏合成快照。 */
+/** 本次观察的画面来自一份固定的离屏合成快照。 */
 export function executeViewTimeline(
   args: Record<string, unknown>,
   context: ToolExecutionContext,
@@ -24,15 +24,14 @@ export function executeViewTimeline(
     context,
     () => store.projectId,
     (view) => {
-      const items = parseViewTimelineItems(args)
       const duration = store.totalDurationFrames
-      // 在首次异步读取前固定工程快照，同次调用的所有目标复用该会话。
+      // 在首次异步读取前固定工程快照，整次观察复用该会话。
       const capture = store.createTimelineFrameCaptureSession({
         signal: view.signal,
         prepareMedia: store.ensureMediaReady,
       })
       return {
-        items,
+        item: parseViewTimelineItem(args),
         identify: () => '当前工程时间轴',
         async read(item): Promise<ViewReadResult> {
           const frames = viewSampleFrames(item, duration)

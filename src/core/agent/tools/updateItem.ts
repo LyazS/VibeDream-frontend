@@ -17,7 +17,6 @@ export async function executeUpdateItem(args: Record<string, unknown>) {
     return buildToolSuccess('update_item', {
       ...data,
       itemId: args.itemId,
-      itemType: 'clip',
     })
   } catch (error) {
     return buildToolException('update_item', error)

@@ -355,14 +355,28 @@ it('saves byte-identical originals before encoding and records the exact convers
   expect(upload).not.toHaveBeenCalled()
 })
 
-it('records the successful bounded conversion after an oversized first encoding', async () => {
+it('keeps the bounded dimensions and lowers only the quality after an oversized encoding', async () => {
   const { canvas } = stubEncoding(4000, 3000)
   canvas.toBlob.mockImplementationOnce((done) =>
     done(new Blob([new Uint8Array(2 * 1024 * 1024 + 1)], { type: 'image/webp' })),
   )
   const image = await processAgentImage(new Blob([png(4000, 3000)]), undefined, target)
-  expect(image.conversionParams).toMatchObject({ width: 1638, height: 1229, quality: 0.8 })
+  expect(image.conversionParams).toMatchObject({ width: 2048, height: 1536, quality: 0.8 })
   expect(canvas.toBlob).toHaveBeenCalledTimes(2)
+})
+
+it('fails instead of shrinking the bounded dimensions when no quality fits', async () => {
+  const { canvas } = stubEncoding(4000, 3000)
+  canvas.toBlob.mockImplementation((done) =>
+    done(new Blob([new Uint8Array(2 * 1024 * 1024 + 1)], { type: 'image/webp' })),
+  )
+  await expect(
+    processAgentImage(new Blob([png(4000, 3000)]), undefined, target),
+  ).rejects.toMatchObject({ code: 'imageEncodedSizeLimit' })
+  // 质量阶梯共 5 档，画面尺寸始终保持 2048×1536；失败后画布仍按约定清零。
+  expect(canvas.toBlob).toHaveBeenCalledTimes(5)
+  expect(canvas.width).toBe(0)
+  expect(canvas.height).toBe(0)
 })
 
 it('prevents preparation when original persistence fails and removes a partial write', async () => {

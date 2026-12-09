@@ -9,7 +9,7 @@ export const addTrackDefinition: ModelTool = {
 Use When
 ---------
 - 需要新增轨道
-- 插入素材或自定义效果包前发现没有合适类型的目标轨道，且用户意图允许创建
+- 插入媒体文件或自定义效果包前发现没有合适类型的目标轨道，且用户意图允许创建
 
 Do NOT Use When
 ---------------

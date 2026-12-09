@@ -4,31 +4,31 @@ export const importAssetDefinition: ModelTool = {
   name: 'import_asset',
   description: `What It Does
 -------------
-把当前执行会话中用户发送的图片附件完整原图导入素材库，等待解码与落盘完成后返回素材路径。取代 import_attachment 的 ID 口径。
+把当前会话中用户发送的图片附件原图完整导入资产库，等待解码与落盘后返回文件路径。
 
 Use When
 ---------
-- 用户要求把聊天图片加入素材库
+- 用户要求把聊天图片加入资产库
 - 用户要求将聊天图片用于剪辑：先导入，再用返回路径调用 insert_asset
 
 Do NOT Use When
 ---------------
 - 用户仅要求查看、描述或讨论图片，无需导入
-- 素材已经在素材库中，应先用 glob_files 找到已有路径
+- 图片文件已在资产库中，先用 glob_files 查找已有路径
 
 Input Semantics
 ---------------
-- attachmentId 是当前会话用户图片附件的完整 ID；不能用素材路径、mediaId 或 URL 代替。
-- targetDirPath 可选，目标目录绝对路径，默认 /；允许导入效果包目录（贴图可用）。
+- attachmentId 是当前会话用户图片附件的完整 ID，文件路径、内部 ID 和 URL 均不适用。
+- targetDirPath 可选，为资产库中目标目录的绝对路径，默认 /。可以导入到效果包目录作为贴图。
 
 Returns
 -------
 { tool, path, mediaType, width, height }
-- 只负责入库，不插时间轴；插入用 insert_asset + 返回路径。
+- 导入只写入资产库。需要插入时间轴时，将返回的 path 传给 insert_asset。
 
 Limitations
 -----------
-仅支持当前执行会话实际引用的用户图片附件；每次调用创建独立素材，不复用上次结果。`,
+仅支持当前会话实际引用的用户图片附件。每次导入创建一个独立文件。`,
   parameters: {
     type: 'object',
     properties: {
@@ -40,7 +40,7 @@ Limitations
       targetDirPath: {
         type: 'string',
         minLength: 1,
-        description: '可选目标目录绝对路径，默认 /。',
+        description: '可选，目标目录在资产库中的绝对路径，默认 /。',
       },
     },
     required: ['attachmentId'],

@@ -13,7 +13,6 @@ export async function executeReadItem(args: Record<string, unknown>) {
     return buildToolSuccess('read_item', {
       ...data,
       itemId: data.clipId,
-      itemType: 'clip',
     })
   } catch (error) {
     return buildToolException('read_item', error)

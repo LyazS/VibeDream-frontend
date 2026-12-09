@@ -10,7 +10,7 @@ Use When
 ---------
 - 需要生成一段新的动画，例如位置移动、淡入淡出、旋转或缩放
 - 需要重写整条关键帧曲线
-- 已先通过 describe_item_property(propertyIds=["visual.position.x"], usage='keyframe_edit') 解析出正确的 propertyId
+- 用 read_file 读取 /__internal__/skills/clip-properties/SKILL.md 确认通道 ID 和 value 形态
 - 已先调用 read_clip_keyframe 了解当前状态和 value shape
 
 Do NOT Use When
@@ -42,12 +42,12 @@ keyframes 表示写入后的完整目标状态，默认 entire-channel 整体替
       clipId: {
         type: 'string',
         description:
-          '时间轴片段 ID，也就是 clipId。必须来自 read_tracks/read_item/read_clip_keyframe 返回结果。',
+          '媒体时间轴片段 ID，也就是 clipId。必须来自 read_tracks/read_item/read_clip_keyframe 返回结果。自定义效果片段不支持关键帧工具。',
       },
       propertyId: {
         type: 'string',
         description:
-          '关键帧场景下的属性 ID。必须与用户要修改的动画属性一致；不能传 visual.position.x 这类静态字段，应先用 describe_item_property(propertyIds=["visual.position.x"], usage=\'keyframe_edit\') 解析，再用 read_clip_keyframe 确认当前属性和值形态。',
+          '可动画通道 ID，例如 visual.position。以内部片段属性技能的通道清单与 read_clip_keyframe 的结果为准。',
       },
       keyframes: {
         type: 'array',

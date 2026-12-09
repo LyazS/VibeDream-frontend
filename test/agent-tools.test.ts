@@ -3,11 +3,8 @@ import { agentTools, createToolRuntime } from '../src/core/agent/runtime/ToolRun
 import type { ToolExecutionContext } from '../src/core/agent/tools/types'
 import systemPrompt from '../src/core/agent/prompts/system-prompt.txt?raw'
 
-const mocks = vi.hoisted(() => ({ execute: vi.fn(), describe: vi.fn() }))
+const mocks = vi.hoisted(() => ({ execute: vi.fn() }))
 vi.mock('../src/core/agent/tools', () => ({ executeTool: mocks.execute }))
-vi.mock('../src/core/agent/services/itemPropertyService', () => ({
-  describeItemProperties: mocks.describe,
-}))
 beforeEach(() => vi.clearAllMocks())
 
 function context(toolCallId = 'c1'): ToolExecutionContext {
@@ -36,27 +33,25 @@ describe('tool runtime', () => {
     expect(await runtime.execute(call, ctx)).toBe(result)
     expect(mocks.execute).toHaveBeenCalledWith(call.name, call.args, ctx)
   })
-  it('routes property descriptions through the authenticated independent service', async () => {
+  it('directs clip property tools to the internal skill and rejects the retired tool', async () => {
     const runtime = createToolRuntime()
-    const call = {
-      id: 'c2',
-      name: 'describe_item_property',
-      args: { propertyIds: ['visual.position.x'], usage: 'static_edit' },
+    const skillPath = '/__internal__/skills/clip-properties/SKILL.md'
+    const toolNames = [
+      'read_item',
+      'update_item',
+      'read_clip_keyframe',
+      'write_clip_keyframe',
+      'patch_clip_keyframe',
+    ]
+    for (const name of toolNames) {
+      const tool = agentTools.find((item) => item.name === name)
+      expect(tool?.description).toContain(skillPath)
     }
-    const data = {
-      tool: 'describe_item_property',
-      propertyDescriptions: [
-        { requestedPropertyId: 'visual.position.x', success: true, description: '原属性说明' },
-      ],
-    }
-    mocks.describe.mockResolvedValueOnce({ data, success: true })
-    const ctx = context('c2')
-    expect(await runtime.execute(call, ctx)).toEqual({
-      success: true,
-      output: JSON.stringify(data, null, 2),
-      error: undefined,
-    })
-    expect(mocks.describe).toHaveBeenCalledWith(call.args, { signal: ctx.signal })
+    expect(systemPrompt).toContain(skillPath)
+    expect(agentTools.some((tool) => tool.name === 'describe_item_property')).toBe(false)
+    await expect(
+      runtime.execute({ id: 'c2', name: 'describe_item_property', args: {} }, context('c2')),
+    ).rejects.toThrow('TOOL_NOT_FOUND: describe_item_property')
     expect(mocks.execute).not.toHaveBeenCalled()
   })
   it('accepts an effect track in the add_track schema', () => {
@@ -81,9 +76,34 @@ describe('tool runtime', () => {
     ).rejects.toThrow('TOOL_NOT_FOUND')
     expect(mocks.execute).not.toHaveBeenCalled()
   })
-  it('exposes all 34 path-first definitions including complete nested move arguments', () => {
-    expect(agentTools).toHaveLength(34)
-    expect(new Set(agentTools.map((tool) => tool.name)).size).toBe(34)
+
+  it('rejects invalid trim_clip timecodes and unexpected arguments before execution', async () => {
+    const runtime = createToolRuntime()
+    const call = {
+      id: 'trim',
+      name: 'trim_clip',
+      args: { clipId: 'clip_1', side: 'end', newValue: '00:00:01+29' },
+    }
+    expect(() => runtime.validate(call)).not.toThrow()
+
+    for (const args of [
+      { ...call.args, newValue: '00:00:01+30' },
+      { ...call.args, newValue: '00:60:00+00' },
+      { ...call.args, newValue: '00:00:60+00' },
+      { ...call.args, newValue: '00:00:01' },
+      { ...call.args, clipId: '' },
+      { ...call.args, offset: 7 },
+    ]) {
+      await expect(runtime.execute({ ...call, args }, context(call.id))).rejects.toThrow(
+        'TOOL_ARGUMENTS_INVALID',
+      )
+    }
+    expect(mocks.execute).not.toHaveBeenCalled()
+  })
+
+  it('exposes all 33 path-first definitions including complete nested move arguments', () => {
+    expect(agentTools).toHaveLength(33)
+    expect(new Set(agentTools.map((tool) => tool.name)).size).toBe(33)
     const move = agentTools.find((tool) => tool.name === 'move_clip')!
     expect(move.parameters).toMatchObject({
       properties: {
@@ -151,7 +171,8 @@ describe('tool runtime', () => {
         retired,
       ).toBe(false)
     }
-    expect(systemPrompt).toContain('素材区只有路径一套身份')
+    expect(systemPrompt).toContain('资产库只按路径定位目录和文件')
+    expect(systemPrompt).not.toMatch(/素材库|素材区/)
   })
   it('only recommends tools present in the current contract', () => {
     const names = new Set(agentTools.map((tool) => tool.name))

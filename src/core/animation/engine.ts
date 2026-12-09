@@ -1,14 +1,16 @@
 import type { MediaType } from '@/core/mediaitem'
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
 import { normalizeAnimationGroupId, type AnimateKeyframe, type AnimationChannelKey, type AnimationGroupTrack, type PropertyAnimationGroupId, type PropertyAnimationValueByGroup, type GetAnimation } from '@/core/timelineitem/model/render'
+import { cloneDeep } from 'lodash'
 import { AnimationRegistry } from './registry'
 
 export type AnimationButtonState = 'none' | 'on-keyframe' | 'between-keyframes'
 
+/** 时间轴条目来自 store 的深响应式代理，structuredClone 会抛 DataCloneError，必须用 cloneDeep。 */
 function cloneValue<G extends PropertyAnimationGroupId>(
   value: PropertyAnimationValueByGroup<G>,
 ): PropertyAnimationValueByGroup<G> {
-  return structuredClone(value)
+  return cloneDeep(value)
 }
 
 function createKeyframeValueAlias<G extends PropertyAnimationGroupId>(

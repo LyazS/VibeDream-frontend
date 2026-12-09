@@ -1,4 +1,4 @@
-/** 素材库目录遍历：glob / grep 共用的条目枚举。 */
+/** 枚举资产库的目录和文件，供 glob 与 grep 共用。 */
 
 import type { VirtualDirectory } from '@/core/directory/types'
 import type { UnifiedLibraryAssetData } from '@/core/asset/types'
@@ -39,7 +39,6 @@ export function traverseLibraryDirectory(
   options: TraverseLibraryOptions,
 ): TraverseLibraryResult {
   const store = useUnifiedStore()
-  const rootPath = formatDirectoryPath(rootDirectory.id)
   let scannedDirectories = 0
   let stopped = false
 
@@ -89,6 +88,6 @@ export function traverseLibraryDirectory(
     }
   }
 
-  walk(rootDirectory, rootPath === '/' ? '' : rootPath.replace(/^\//, ''))
+  walk(rootDirectory, '')
   return { scannedDirectories, stopped }
 }

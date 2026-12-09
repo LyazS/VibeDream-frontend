@@ -32,7 +32,9 @@ export async function executeSingleTrackCommand(command: SimpleCommand): Promise
 
 export function getTrackClipCount(trackId: string): number {
   const store = useUnifiedStore()
-  return store.timelineItems.filter((item) => item.trackId === trackId).length
+  return [...store.timelineItems, ...(store.customEffectItems || [])].filter(
+    (item) => item.trackId === trackId,
+  ).length
 }
 
 export function findTrackIndex(trackId: string): number {

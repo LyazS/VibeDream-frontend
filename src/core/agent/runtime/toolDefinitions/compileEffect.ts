@@ -8,7 +8,7 @@ export const compileEffectDefinition: ModelTool = {
 
 Use When
 ---------
-- 用 write_file / edit_file 改完效果包的 config.json、Lua 或着色器后验证
+- 用 write_file 或 edit_file 修改效果包内的 config.json、Lua 或着色器源文件后验证
 - 需要查看效果包组装或编译的具体报错
 
 Do NOT Use When
@@ -18,7 +18,7 @@ Do NOT Use When
 
 Input Semantics
 ---------------
-- path 是效果包根目录的绝对路径，必须指向 custom-effect 目录。
+- path 是效果包在资产库中的绝对路径，必须指向包的根目录（custom-effect）。
 
 Returns
 -------
@@ -28,14 +28,14 @@ Returns
 
 Limitations
 -----------
-只触发编译，不修改素材或时间轴；不调用时，时间轴渲染同样会报错。`,
+只触发编译，资产库文件和时间轴保持原样。时间轴渲染时同样会显示编译错误。`,
   parameters: {
     type: 'object',
     properties: {
       path: {
         type: 'string',
         minLength: 1,
-        description: '效果包根目录的绝对路径。',
+        description: '效果包根目录在资产库中的绝对路径。',
       },
     },
     required: ['path'],

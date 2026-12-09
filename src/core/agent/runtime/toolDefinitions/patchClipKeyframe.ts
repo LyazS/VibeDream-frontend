@@ -10,7 +10,7 @@ Use When
 ---------
 - 需要局部精修已有动画
 - 只需要替换某个连续关键帧片段，保留其他关键帧
-- 已先通过 describe_item_property(propertyIds=["visual.position.x"], usage='keyframe_edit') 解析出正确的 propertyId
+- 用 read_file 读取 /__internal__/skills/clip-properties/SKILL.md 确认通道 ID 和 value 形态
 
 Do NOT Use When
 ---------------
@@ -130,12 +130,12 @@ match 必须非空，其首尾时间共同定义本次替换片段。只有当�
     properties: {
       clipId: {
         type: 'string',
-        description: '时间轴片段 ID，也就是 clipId。',
+        description: '媒体时间轴片段 ID，也就是 clipId。自定义效果片段不支持关键帧工具。',
       },
       propertyId: {
         type: 'string',
         description:
-          '关键帧场景下的属性 ID。必须与用户要修改的动画属性一致；不能传 visual.position.x 这类静态字段，应先用 describe_item_property(propertyIds=["visual.position.x"], usage=\'keyframe_edit\') 解析，再用 read_clip_keyframe 确认当前属性和值形态。',
+          '可动画通道 ID，例如 visual.position。以内部片段属性技能的通道清单与 read_clip_keyframe 的结果为准。',
       },
       match: {
         type: 'array',

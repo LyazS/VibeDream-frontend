@@ -4,23 +4,23 @@ export const writeFileDefinition: ModelTool = {
   name: 'write_file',
   description: `What It Does
 -------------
-按路径写入完整文本正文：目标不存在时新建文本资产，已存在时覆盖写。覆盖写必须提供 expectedRevision，不一致返回 content_conflict，不静默覆盖用户改动。
+按路径写入完整文本正文：目标不存在时新建文本文件，已存在时覆盖写。覆盖写必须提供 expectedRevision，不一致返回 content_conflict，不静默覆盖用户改动。
 
 Use When
 ---------
-- 新建 .md / .txt / .json / .lua / .glsl / .vert / .frag / .svg 文本资产
-- 需要整篇改写文本资产，包括自定义效果包内的 config.json、Lua 与着色器
+- 新建 .md / .txt / .json / .lua / .glsl / .vert / .frag / .svg 文本文件
+- 需要整篇改写文本文件，包括自定义效果包内的 config.json、Lua 与着色器
 
 Do NOT Use When
 ---------------
 - 只改几行时，使用 edit_file（行锚点、返回 diff）
 - 目标是不存在的父目录时，先用 mkdir
-- 目标是媒体、字体、二进制或效果包图片时，正文只读，改用 read_file 查看
+- 目标是媒体文件、字体文件、二进制文件或效果包图片时，改用 read_file 查看文件说明
 
 Input Semantics
 ---------------
-- path 是素材库绝对路径；已存在时覆盖，不存在时新建。
-- 覆盖已有文本资产必须带 expectedRevision，来自最近一次 read_file 或上一次写入返回值。
+- path 是资产库中文件的绝对路径。文件已存在时覆盖，不存在时新建。
+- 覆盖已有文本文件必须带 expectedRevision，来自最近一次 read_file 或上一次写入返回值。
 - 新建要求父目录已存在；扩展名必须是 TEXT_FILE_EXTENSIONS 之一。
 - 不做 JSON/Lua/效果包清单语法校验：写坏由属性面板、渲染或 compile_effect 呈现。
 
@@ -38,7 +38,7 @@ Limitations
       path: {
         type: 'string',
         minLength: 1,
-        description: '素材库绝对路径；已存在则覆盖，不存在则新建文本资产。',
+        description: '资产库中文件的绝对路径。文件已存在则覆盖，不存在则新建文本文件。',
       },
       content: {
         type: 'string',
@@ -47,7 +47,7 @@ Limitations
       expectedRevision: {
         type: 'string',
         minLength: 1,
-        description: '覆盖已有文本资产时必填，来自上次 read_file 返回的 revision。',
+        description: '覆盖已有文本文件时必填，来自上次 read_file 返回的 revision。',
       },
     },
     required: ['path', 'content'],

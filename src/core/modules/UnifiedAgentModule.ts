@@ -1269,7 +1269,8 @@ export function createUnifiedAgentModule(registry: ModuleRegistry) {
               toolSignal,
             )
             if (!isRunCurrent()) return
-            if (!execution.result?.success) {
+            // 只读观察工具互不依赖：单个失败不跳过同批其余观察，模型本轮仍能拿到其余画面。
+            if (!execution.result?.success && !toolRuntime.isIndependentOfSiblings(call.name)) {
               closeToolBatch(session, current.id, 'failed')
               await persistSession(session)
               break

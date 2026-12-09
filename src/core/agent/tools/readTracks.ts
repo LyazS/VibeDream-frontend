@@ -4,7 +4,6 @@
  */
 
 import { useUnifiedStore } from '@/core/unifiedStore'
-import { getTimelineItemsByTrack } from '@/core/utils/timelineSearchUtils'
 import { framesToTimecode } from '@/core/utils/timeUtils'
 import type { ToolDefinition } from './types'
 import { isValidAgentToolTimecode, parseAgentToolTimecode } from './utils/timecode'
@@ -100,7 +99,7 @@ export async function executeReadTracks(args: Record<string, unknown>) {
     }
 
     const store = useUnifiedStore()
-    const timelineItems = store.timelineItems || []
+    const timelineItems = [...(store.timelineItems || []), ...(store.customEffectItems || [])]
 
     const tracks: ReadTracksEntry[] = normalizedTrackIds.map((trackId) => {
       const track = store.getTrack(trackId)
@@ -111,29 +110,29 @@ export async function executeReadTracks(args: Record<string, unknown>) {
         }
       }
 
-      const filteredItems = getTimelineItemsByTrack(trackId, timelineItems)
+      const items = timelineItems
         .filter((item) => {
-          const itemStart = item.timeRange.timelineStartTime
-          const itemEnd = item.timeRange.timelineEndTime
+          const { timelineStartTime, timelineEndTime } = item.timeRange
           // Overlap match: any clip intersecting the filter window should be included.
-          return startFrames < itemEnd && endFrames > itemStart
+          return (
+            trackId === item.trackId &&
+            startFrames < timelineEndTime &&
+            endFrames > timelineStartTime
+          )
         })
         .sort((left, right) => left.timeRange.timelineStartTime - right.timeRange.timelineStartTime)
-
-      const clips = filteredItems.map((item) => ({
-        item: {
+        .map((item) => ({
           itemId: item.id,
-          itemType: 'clip' as const,
-          mediaId: item.mediaItemId || undefined,
           start: framesToTimecode(item.timeRange.timelineStartTime),
           end: framesToTimecode(item.timeRange.timelineEndTime),
-          mediaType: item.mediaType,
-        },
-        sortFrame: item.timeRange.timelineStartTime,
-        sortOrder: 1,
-      }))
-
-      const items = clips.map((entry) => entry.item)
+          ...(item.itemKind === 'custom-effect'
+            ? { itemType: 'custom-effect' }
+            : {
+                itemType: 'clip',
+                mediaId: item.mediaItemId || undefined,
+                mediaType: item.mediaType,
+              }),
+        }))
       return {
         trackId: track.id,
         items,

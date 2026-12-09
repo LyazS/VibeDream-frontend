@@ -49,6 +49,21 @@ interface FixtureTimelineItem {
   }
 }
 
+interface FixtureCustomEffectItem {
+  id: string
+  itemKind: 'custom-effect'
+  effectDirectoryId: string
+  trackId: string
+  timeRange: {
+    timelineStartTime: number
+    timelineEndTime: number
+    clipStartTime: number
+    clipEndTime: number
+  }
+  effectParams: Record<string, unknown>
+  runtime: { isInitialized: boolean }
+}
+
 export function createLibraryFixture() {
   const directories = reactive(new Map<string, FixtureDirectory>())
   const assets = reactive<FixtureAsset[]>([])
@@ -57,7 +72,7 @@ export function createLibraryFixture() {
   const history: string[] = []
   const tracks = new Map<string, FixtureTrack>()
   const timelineItems = reactive<FixtureTimelineItem[]>([])
-  const customEffectItems = reactive<Array<Record<string, unknown>>>([])
+  const customEffectItems = reactive<FixtureCustomEffectItem[]>([])
   let idCounter = 0
   const now = '2026-12-08T00:00:00.000Z'
 
@@ -486,7 +501,62 @@ export function createLibraryFixture() {
       const index = timelineItems.findIndex((item) => item.id === id)
       if (index >= 0) timelineItems.splice(index, 1)
     },
+    removeTimelineItemWithHistory: async (id: string) => {
+      const index = timelineItems.findIndex((item) => item.id === id)
+      if (index >= 0) timelineItems.splice(index, 1)
+    },
     getTimelineItem: (id: string) => timelineItems.find((item) => item.id === id),
+    getCustomEffectItem: (id: string) => customEffectItems.find((item) => item.id === id),
+    moveCustomEffectItem: async (id: string, start: number, trackId: string) => {
+      const item = customEffectItems.find((candidate) => candidate.id === id)
+      if (!item) return
+      const duration = item.timeRange.timelineEndTime - item.timeRange.timelineStartTime
+      item.timeRange.timelineStartTime = start
+      item.timeRange.timelineEndTime = start + duration
+      item.timeRange.clipStartTime = 0
+      item.timeRange.clipEndTime = duration
+      item.trackId = trackId
+    },
+    trimCustomEffectItem: async (id: string, side: 'left' | 'right', frame: number) => {
+      const item = customEffectItems.find((candidate) => candidate.id === id)
+      if (!item) return
+      if (side === 'left') item.timeRange.timelineStartTime = frame
+      else item.timeRange.timelineEndTime = frame
+      item.timeRange.clipStartTime = 0
+      item.timeRange.clipEndTime = item.timeRange.timelineEndTime - item.timeRange.timelineStartTime
+    },
+    splitCustomEffectItem: async (id: string, frame: number) => {
+      const item = customEffectItems.find((candidate) => candidate.id === id)
+      if (
+        !item ||
+        frame <= item.timeRange.timelineStartTime ||
+        frame >= item.timeRange.timelineEndTime
+      ) {
+        return false
+      }
+      const originalEnd = item.timeRange.timelineEndTime
+      const originalStart = item.timeRange.timelineStartTime
+      const right = {
+        ...item,
+        id: nextId('effect'),
+        runtime: { isInitialized: false },
+        timeRange: {
+          ...item.timeRange,
+          timelineStartTime: frame,
+          clipStartTime: 0,
+          clipEndTime: originalEnd - frame,
+        },
+      }
+      item.timeRange.timelineEndTime = frame
+      item.timeRange.clipStartTime = 0
+      item.timeRange.clipEndTime = frame - originalStart
+      customEffectItems.push(right)
+      return true
+    },
+    removeCustomEffectItem: async (id: string) => {
+      const index = customEffectItems.findIndex((item) => item.id === id)
+      if (index >= 0) customEffectItems.splice(index, 1)
+    },
     updateTimelineItemPosition: (id: string, start: number, trackId: string) => {
       const item = timelineItems.find((candidate) => candidate.id === id)
       if (item) {

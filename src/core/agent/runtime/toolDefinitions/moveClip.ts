@@ -12,7 +12,7 @@ Use When
 
 Do NOT Use When
 ---------------
-- 需要插入新素材时，应使用 insert_clip
+- 需要按路径把资产库中的媒体文件或效果包插入时间轴时，应使用 insert_asset
 - 需要调整片段边界/时长时，应使用 trim_clip
 
 Returns
@@ -39,16 +39,15 @@ Returns
 
 Limitations
 -----------
-只修改 clip 在 timeline 位置与轨道归属，不修改素材源区间。
-只能移动到与该 clip 媒体类型兼容的轨道。
+只修改片段在时间轴上的位置和所属轨道。媒体片段保留源文件时间范围，自定义效果片段保留效果内容。
+媒体片段只能移动到兼容轨道，自定义效果片段只能移动到 effect 轨道。
 如果实际当前 start 或 trackId 与传入的 from 值不一致，不会执行移动并会返回错误。`,
   parameters: {
     type: 'object',
     properties: {
       clipId: {
         type: 'string',
-        description:
-          '要移动的时间轴片段 ID。必须来自 read_tracks/read_item 返回的 clipId，不要传 mediaId。',
+        description: '要移动的时间轴片段 ID（clipId），取自 read_tracks 或 read_item 的 itemId。',
       },
       start: {
         type: 'object',

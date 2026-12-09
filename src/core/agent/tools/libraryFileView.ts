@@ -1,8 +1,8 @@
 /**
- * 素材库路径视图：路径解析、行窗口切片、换行风格保持与行锚点编辑。
+ * 资产库路径视图：路径解析、行窗口切片、换行风格保持与行锚点编辑。
  *
- * 本模块只通过统一仓库（目录模块与资产模块）访问素材库，不读写真实磁盘；
- * 路径是路径工具唯一的素材身份，内部 ID 只在调用栈内使用。
+ * 本模块通过统一仓库（目录模块与资产模块）访问资产库。
+ * 路径用于定位资产库的目录和文件，内部 ID 只在调用栈内使用。
  */
 
 import type { VirtualDirectory } from '@/core/directory/types'
@@ -59,7 +59,7 @@ function findRootDirectory(): VirtualDirectory | undefined {
   return Array.from(getDirectories().values()).find((directory) => directory.parentId === null)
 }
 
-/** 素材库展示用目录路径：根为 `/`，其余去掉末尾斜杠。 */
+/** 资产库目录路径：根为 `/`，其余去掉末尾斜杠。 */
 export function formatDirectoryPath(directoryId: string): string {
   const canonical = buildDirectoryPath(directoryId, getDirectories())
   if (!canonical || canonical === '/') return '/'
@@ -99,7 +99,7 @@ function isControlCharacter(segment: string): boolean {
 }
 
 /**
- * 解析绝对素材库路径。拒绝相对路径、反斜杠、空段、`.`、`..` 与控制字符；
+ * 解析资产库绝对路径。拒绝相对路径、反斜杠、空段、`.`、`..` 与控制字符；
  * 目录末尾斜杠可有可无。
  */
 export function parseLibraryPath(input: string): ParsedLibraryPath {
@@ -187,7 +187,7 @@ export function resolveLibraryEntry(input: string): ResolvedLibraryEntry {
   const parsed = parseLibraryPath(input)
   const root = findRootDirectory()
   if (!root) {
-    throw new LibraryToolError('path_not_found', '素材库根目录不存在。', { path: input })
+    throw new LibraryToolError('path_not_found', '资产库根目录不存在。', { path: input })
   }
   if (parsed.segments.length === 0) {
     return {
@@ -244,7 +244,7 @@ export function resolveLibraryTarget(input: string): ResolvedLibraryEntry | Miss
 
   const root = findRootDirectory()
   if (!root) {
-    throw new LibraryToolError('path_not_found', '素材库根目录不存在。', { path: input })
+    throw new LibraryToolError('path_not_found', '资产库根目录不存在。', { path: input })
   }
 
   let current = root

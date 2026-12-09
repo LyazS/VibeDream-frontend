@@ -448,6 +448,30 @@ describe('sequential tool batches', () => {
     },
   )
 
+  it('keeps observing the rest of the batch after one observation call fails', async () => {
+    const batch = ['a', 'b', 'c'].map((id) => ({
+      id,
+      name: 'view_media',
+      args: { source: { kind: 'asset', path: `/${id}` }, at: '00:00:00+00' },
+    }))
+    // 中间一次观察的参数非法：只读观察互不依赖，同批其余调用仍须执行。
+    batch[1] = { id: 'b', name: 'view_media', args: {} }
+    batchReply(batch)
+    toolExecution.mockImplementation(async () => ({ success: true, output: 'observed' }))
+    await agent.send('observe three shots')
+    expect(toolExecution.mock.calls.map((call) => call[2].toolCallId)).toEqual(['a', 'c'])
+    expect(
+      agent.currentMessages.value[1].parts
+        .filter((part) => part.type === 'tool_call')
+        .map((part) => part.status),
+    ).toEqual(['completed', 'failed', 'completed'])
+    const history = (transport.calls.mock.calls[1][0] as StreamParams).messages
+    expect(history.at(-1)).toMatchObject({
+      tool_call_id: 'c',
+      content: [{ type: 'text', text: 'observed' }],
+    })
+  })
+
   it.each(['first', 'last', 'twice'])(
     'rejects ask_user mixed batches before any execution (%s)',
     async (position) => {
@@ -2364,7 +2388,7 @@ describe('text Agent orchestration', () => {
     expect(calls[1].messages.slice(0, 2)).toEqual(calls[0].messages)
     expect(calls[2].messages.slice(0, 2)).toEqual(calls[0].messages)
     expect(new Set(calls.map((call) => call.modelCallId)).size).toBe(3)
-    expect(calls[0].tools).toHaveLength(34)
+    expect(calls[0].tools).toEqual(agentTools)
     expect(calls[2].messages.slice(1).map((message) => message.role)).toEqual([
       'user',
       'assistant',
@@ -2746,7 +2770,7 @@ describe('text Agent orchestration', () => {
   })
   it('shares full original schemas and rejects type coercion before executing', () => {
     const runtime = createToolRuntime()
-    expect(agentTools).toHaveLength(34)
+    expect(agentTools).toHaveLength(33)
     expect(agentTools.some((tool) => tool.name === 'inspect_timeline_frames')).toBe(false)
     expect(() =>
       runtime.validate({
