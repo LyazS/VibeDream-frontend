@@ -25,7 +25,6 @@ import {
   type AgentSession,
 } from '../src/core/agent/types'
 import { assertApiCapabilityEnabled } from '../src/config/apiCapabilities'
-import { sanitizeLog } from '../src/core/agent/telemetry/agent-log'
 import {
   agentFiles,
   agentImageFixture,
@@ -283,7 +282,7 @@ it('rolls back both stores when deletion fails and refuses late upload cache cre
   expect(await store.readImage(original, 'image')).toBeUndefined()
 })
 
-it('allows image policies with only agent enabled, and redacts temporary image URLs from logs', () => {
+it('allows image policies with only agent enabled', () => {
   expect(() => assertApiCapabilityEnabled('/api/providers/dashscope/agent/uploads')).not.toThrow()
   expect(() =>
     assertApiCapabilityEnabled(
@@ -291,17 +290,6 @@ it('allows image policies with only agent enabled, and redacts temporary image U
       JSON.stringify({ capability: 'indexing' }),
     ),
   ).toThrow()
-  expect(
-    sanitizeLog({
-      content: [
-        { type: 'image_url', image_url: { url: 'oss://dashscope-instant/private/file.webp' } },
-      ],
-    }),
-  ).toEqual({
-    value: { content: [{ type: 'image_url', image_url: { url: '[REDACTED]' } }] },
-    redacted: true,
-    truncated: false,
-  })
 })
 
 function stubEncoding(width = 100, height = 80) {

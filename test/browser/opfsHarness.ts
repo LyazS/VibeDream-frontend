@@ -85,7 +85,7 @@ export async function writeCheckpoint() {
     'image/png',
     image,
   )
-  await indexedDBService.transaction('agentLogs', 'readwrite', (store) =>
+  await indexedDBService.transaction('handles', 'readwrite', (store) =>
     store.put({ key: 'opfs-isolation', owner: 'fixture', sessionKey: 'fixture', marker: 'saved' }),
   )
   localStorage.setItem('opfs-isolation', 'saved')
@@ -99,7 +99,7 @@ export async function readCheckpoint(projectId: string, attachmentPath: string) 
 
 export async function isolationState() {
   const record = await indexedDBService.transaction<{ marker?: string } | undefined>(
-    'agentLogs',
+    'handles',
     'readonly',
     (store) => store.get('opfs-isolation'),
   )

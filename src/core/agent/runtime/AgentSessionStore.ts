@@ -9,7 +9,6 @@ import {
   type AgentToolImage,
   type AgentUserAttachmentRecord,
 } from '../types'
-import { toolContractVersion } from './ToolRuntime'
 import { PathResolver } from '@/core/filesystem/core/PathResolver'
 import {
   AGENT_MAX_IMAGE_EDGE,
@@ -97,13 +96,13 @@ function imageReferenceKey(ref: ReturnType<typeof imageReferences>[number]): str
   return JSON.stringify([ref.messageId, ref.id, ref.kind])
 }
 
-/** 会话快照与图片原子提交；诊断日志由 AgentTelemetry 独立管理。 */
+/** 会话快照与图片原子提交。 */
 export class AgentSessionStore {
   private queue: Promise<void> = Promise.resolve()
 
-  /** 账户、工程及工具契约共同组成分区，旧工具契约的历史不会被当前实现读取。 */
+  /** 账户与工程组成会话分区；同一工程的会话跨工具契约变更继续沿用。 */
   owner(userId: string, projectId: string) {
-    return JSON.stringify([userId, projectId, toolContractVersion])
+    return JSON.stringify([userId, projectId])
   }
 
   save(

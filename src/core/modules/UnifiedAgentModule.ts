@@ -29,8 +29,6 @@ import {
   type ResolvedAgentImage,
 } from '@/core/agent/services/agentImageService'
 import { getAgentContextUsage, summarizeAgentUsage } from '@/core/agent/runtime/AgentUsage'
-import { AgentTelemetry, newLogSource } from '@/core/agent/runtime/AgentTelemetry'
-import { toolLogMetadata, type LogSource, type StopStatus } from '@/core/agent/telemetry/agent-log'
 import type { ToolResult } from '@/core/agent/tools/types'
 import {
   AgentClient,
@@ -131,8 +129,6 @@ export function createUnifiedAgentModule(registry: ModuleRegistry) {
   const draftImageTasks = new Map<string, DraftImageTask>()
   let draftImageWorker: object | null = null
   const localSubmission = shallowRef<LocalSubmission | null>(null)
-  // 日志独立于聊天存储；读取实时账号，供后台补传在切号时立即停止。
-  const telemetry = new AgentTelemetry(() => user.currentUser.value?.id)
   // 仅缓存当前账户工程分区；账户变化清空，IndexedDB 中其他分区仍保留。
   const sessions = ref<Record<string, AgentSession>>({})
   // 历史读取完成前阻止发送，避免新输入覆盖尚未加载的会话。
@@ -546,10 +542,7 @@ export function createUnifiedAgentModule(registry: ModuleRegistry) {
     pendingImages.delete(id)
     forgetAgentImages(sessionStore, session)
     if (currentSessionId.value === id) newChat()
-    const [attachments] = await Promise.all([
-      sessionStore.delete(session),
-      telemetry.delete(session),
-    ])
+    const attachments = await sessionStore.delete(session)
     await Promise.all(
       attachments
         .filter((image) => image.recordKind === 'user_attachment')
@@ -712,7 +705,6 @@ export function createUnifiedAgentModule(registry: ModuleRegistry) {
     execution: ToolExecution,
     result: ToolResult,
     prepared?: AgentMessage,
-    recordTelemetry = true,
   ) {
     // 调用 ID 已有结果就不再提交，重复回调不能追加结果或图片。
     if (
@@ -737,36 +729,6 @@ export function createUnifiedAgentModule(registry: ModuleRegistry) {
     const content = result.success
       ? result.output
       : result.output || result.error || 'TOOL_EXECUTION_FAILED'
-    if (recordTelemetry) {
-      const source = newLogSource(execution.status, {
-        name: execution.call.name,
-        args: execution.call.args,
-      })
-      source.ended_at = new Date().toISOString()
-      if (execution.startedAt) {
-        source.started_at = execution.startedAt
-        if (execution.status !== 'interrupted')
-          source.duration_ms = Date.parse(source.ended_at) - Date.parse(source.started_at)
-      }
-      source.output = {
-        content,
-        result,
-        executed: execution.startedAt ? true : execution.status === 'interrupted' ? null : false,
-        synthetic: ['skipped', 'cancelled', 'interrupted'].includes(execution.status),
-        ...(assistant.interaction?.result ? { interaction: assistant.interaction.result } : {}),
-      }
-      source.error = result.success ? null : (result.error ?? content)
-      // 工具结果固定使用同一节点 ID；重复提交或恢复执行只更新该节点版本。
-      execution.resultSpanId ??= crypto.randomUUID()
-      void telemetry.record(
-        session,
-        execution.resultSpanId,
-        'tool_result',
-        source,
-        execution.modelCallId,
-        execution.call.id,
-      )
-    }
     // 新建独立的 tool 角色消息；其消息 ID 与调用 ID 不同，调用 ID 用于关联原助手的工具调用。
     // ask_user 的回答也走这里，content 已由回答入口构造成 [ASK_RESULT] 正文。
     const message = prepared ?? buildDisplayMessage(crypto.randomUUID(), 'tool', content)
@@ -828,7 +790,7 @@ export function createUnifiedAgentModule(registry: ModuleRegistry) {
         toolExecutions: { ...session.toolExecutions },
       }
       const draftExecution = { ...execution }
-      commitToolResult(draft, draftExecution, value, undefined, false)
+      commitToolResult(draft, draftExecution, value)
       const message = draft.messages.find(
         (m) => m.role === 'tool' && m.toolCallId === execution.call.id,
       )!
@@ -916,8 +878,7 @@ export function createUnifiedAgentModule(registry: ModuleRegistry) {
   /** 入队固定快照后立即释放活动位；原异步调用不能再次发布或提交工具结果。 */
   function finalizeRun(
     run: AgentRun,
-    status: StopStatus,
-    finishes: { id: string; changes: Partial<LogSource> }[] = [],
+    status: 'completed' | 'waiting' | 'cancelled' | 'failed',
   ) {
     if (run.finalized) return
     run.finalized = true
@@ -930,27 +891,6 @@ export function createUnifiedAgentModule(registry: ModuleRegistry) {
         closeToolBatch(session, current.id, status === 'failed' ? 'failed' : 'cancelled')
       const message = session.messages.find((m) => m.id === current?.assistantMessageId)
       if (message && current) message.modelCallStatus = current.status
-      if (current && run.awaitingCompletion)
-        finishes.push({
-          id: current.id,
-          changes: {
-            status: current.status,
-            error: current.error,
-            output: {
-              message: {
-                role: 'assistant',
-                ...(message?.reasoning_content !== undefined
-                  ? { reasoning_content: message.reasoning_content }
-                  : {}),
-                content: message
-                  ? getMessageTextParts(message)
-                      .map((p) => p.text)
-                      .join('')
-                  : '',
-              },
-            },
-          },
-        })
       session.messages = session.messages.filter(
         (message) =>
           message.id !== current?.assistantMessageId ||
@@ -959,16 +899,6 @@ export function createUnifiedAgentModule(registry: ModuleRegistry) {
           message.parts.some((part) => part.type !== MessagePartType.TEXT || part.text.trim()),
       )
       void persistSession(session).catch(() => {})
-      void telemetry.finishAndPublish(
-        session,
-        status,
-        getMessageTextParts(
-          session.messages.find((m) => m.role === AgentMessageRole.USER) ?? run.trigger,
-        )
-          .map((p) => p.text)
-          .join(''),
-        finishes,
-      )
     }
     if (activeRun.value === run) activeRun.value = null
   }
@@ -1010,21 +940,6 @@ export function createUnifiedAgentModule(registry: ModuleRegistry) {
       submission?.commit()
       // 保存期间收到停止请求时，先记录已提交输入，再由 finally 完成取消收口。
       if (!ownsSession(control) || activeRun.value !== control) return
-      const trigger = control.trigger
-      void telemetry.activity(session, session.messages.length > 1)
-      // 回答交互后由工具结果触发续轮，不再把该回答重复记录为用户输入节点。
-      if (trigger.role === AgentMessageRole.USER)
-        void telemetry.record(
-          session,
-          trigger.id,
-          'user_message',
-          newLogSource('completed', {
-            content: getMessageTextParts(trigger).map((part) => ({
-              type: 'text',
-              text: part.text,
-            })),
-          }),
-        )
       let provider: AgentProviderSnapshot | undefined
       while (isRunCurrent()) {
         // 1. 等待旧模型调用释放槽位，再复核归属；只等待收口，不重放旧请求。
@@ -1064,20 +979,7 @@ export function createUnifiedAgentModule(registry: ModuleRegistry) {
         }
         control.awaitingCompletion = true
         session.usageRecords[current.id] = { usage: null, chargedAmount: null }
-        // 调用前记录实际请求输入，并把同一日志身份交给服务端关联供应商请求。
-        const logIdentity = await telemetry.record(
-          session,
-          current.id,
-          'model_call',
-          newLogSource('running', {
-            messages: request.messages,
-            tools: request.tools,
-          }),
-          current.id,
-        )
-        if (!isRunCurrent()) return
-        if (logIdentity) request.telemetry = logIdentity
-        // 调用摘要在发送前落盘；完整请求已经写入诊断日志。
+        // 调用摘要在发送前落盘。
         await persistSession(session)
         if (!isRunCurrent()) return
         const output = await client.stream(request, { signal: control.model.signal })
@@ -1122,27 +1024,9 @@ export function createUnifiedAgentModule(registry: ModuleRegistry) {
           contextWindowTokens: completion.contextWindowTokens,
         }
         current.status = 'completed'
-        // 完成信息更新原模型节点；交互工具的分类只用于日志展示，不改变调用参数。
-        const modelChanges: Partial<LogSource> = {
-          status: 'completed',
-          output: {
-            message: {
-              ...completion.message,
-              ...(completion.message.tool_calls
-                ? {
-                    tool_calls: completion.message.tool_calls.map((tool) => ({
-                      ...tool,
-                      ...toolLogMetadata(tool.name),
-                    })),
-                  }
-                : {}),
-            },
-            usage: completion.usage,
-          },
-        }
-        // 最终回复同步交接，不等待保存或日志落盘。
+        // 最终回复同步交接，不等待保存落盘。
         if (!calls.length) {
-          finalizeRun(control, 'completed', [{ id: current.id, changes: modelChanges }])
+          finalizeRun(control, 'completed')
           return
         }
         session.toolExecutions = {
@@ -1164,9 +1048,7 @@ export function createUnifiedAgentModule(registry: ModuleRegistry) {
             ]),
           ),
         }
-        const modelLog = telemetry.finish(session, current.id, modelChanges)
         await persistSession(session)
-        await modelLog
         if (!isRunCurrent()) return
         if (calls.length > 1 && calls.some((call) => call.name === 'ask_user')) {
           for (const call of calls) {
@@ -1295,10 +1177,6 @@ export function createUnifiedAgentModule(registry: ModuleRegistry) {
         ).catch((storageFailure: unknown) => reportStorageError(session, storageFailure))
         if (!ownsSession(control) || activeRun.value !== control || control.finalized) return
       }
-      const diagnostic = newLogSource('failed', { phase: 'orchestration' })
-      diagnostic.error =
-        error instanceof Error ? { name: error.name, message: error.message } : String(error)
-      void telemetry.record(session, crypto.randomUUID(), 'diagnostic', diagnostic)
       if (control.modelCall?.status === 'running') {
         control.modelCall.error = error instanceof Error ? error.message : String(error)
         if (error instanceof Error && 'code' in error && typeof error.code === 'string')
@@ -1560,7 +1438,6 @@ export function createUnifiedAgentModule(registry: ModuleRegistry) {
           if (!current) return
         }
         newChat()
-        void telemetry.resume(userId, projectId)
       } catch (error) {
         if (current) storageError.value = error instanceof Error ? error.message : String(error)
       } finally {
@@ -1584,12 +1461,6 @@ export function createUnifiedAgentModule(registry: ModuleRegistry) {
     { flush: 'sync' },
   )
   globalThis.window?.addEventListener('pagehide', leaveProject)
-  // 断网期间的快照已保存在 IndexedDB，网络恢复后仅补传当前账号和工程的数据。
-  const resumeLogs = () => {
-    const userId = user.currentUser.value?.id
-    if (userId && config.projectId.value) void telemetry.resume(userId, config.projectId.value)
-  }
-  globalThis.window?.addEventListener('online', resumeLogs)
   onScopeDispose(
     /** 作用域释放时停止运行，移除所有监听和订阅，最终销毁客户端并禁止发送。 */ () => {
       leaveProject()
@@ -1602,8 +1473,6 @@ export function createUnifiedAgentModule(registry: ModuleRegistry) {
       unsubscribeConnection()
       globalThis.window?.removeEventListener('pagehide', leaveProject)
       client.dispose()
-      telemetry.dispose()
-      globalThis.window?.removeEventListener('online', resumeLogs)
     },
   )
   return {

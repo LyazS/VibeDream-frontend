@@ -3,8 +3,6 @@ import { effectScope, ref, toRaw, type EffectScope } from 'vue'
 import { IDBFactory } from 'fake-indexeddb'
 import { indexedDBService } from '../src/core/storage/IndexedDBService'
 import { AgentSessionStore } from '../src/core/agent/runtime/AgentSessionStore'
-import { AgentTelemetry, type LocalAgentLog } from '../src/core/agent/runtime/AgentTelemetry'
-import { sanitizeLog } from '../src/core/agent/telemetry/agent-log'
 import { enabledApiCapabilities } from '../src/config/apiCapabilities'
 import { ModuleRegistry } from '../src/core/modules/ModuleRegistry'
 import { createUnifiedAgentModule } from '../src/core/modules/UnifiedAgentModule'
@@ -62,8 +60,6 @@ vi.mock('../src/core/agent/transport/AgentClient', () => ({
 let scope: EffectScope
 let backgroundWrites: Promise<unknown>[]
 const saveSession = AgentSessionStore.prototype.save
-const recordLog = AgentTelemetry.prototype.record
-const finishLog = AgentTelemetry.prototype.finish
 let agent: ReturnType<typeof createUnifiedAgentModule>
 let windowTarget: EventTarget
 let user: { currentUser: ReturnType<typeof ref<{ id: string; balance: string } | null>> }
@@ -95,10 +91,6 @@ function userContent(text: string) {
     { type: 'text', text },
     { type: 'text', text: expect.stringMatching(/^\[BACKGROUND_CONTEXT\]\n/) },
   ]
-}
-
-async function sessionLogs(): Promise<LocalAgentLog[]> {
-  return indexedDBService.transaction('agentLogs', 'readonly', (store) => store.getAll())
 }
 
 function deferred<T = void>() {
@@ -184,12 +176,6 @@ beforeEach(async () => {
   backgroundWrites = []
   vi.spyOn(AgentSessionStore.prototype, 'save').mockImplementation(function (session, images) {
     const pending = saveSession.call(this, session, images)
-    backgroundWrites.push(pending)
-    return pending
-  })
-  const publish = AgentTelemetry.prototype.finishAndPublish
-  vi.spyOn(AgentTelemetry.prototype, 'finishAndPublish').mockImplementation(function (...args) {
-    const pending = publish.apply(this, args)
     backgroundWrites.push(pending)
     return pending
   })
@@ -374,10 +360,6 @@ describe('sequential tool batches', () => {
       history.slice(1).map((message) => message.role === 'tool' && message.tool_call_id),
     ).toEqual(['a', 'b', 'c'])
     expect(agent.toolExecutions.value).toEqual({})
-    const log = (await sessionLogs())[0]
-    const spans = log.spans.filter((span) => span.kind === 'tool_result')
-    expect(spans.map((span) => span.tool_call_id)).toEqual(['a', 'b', 'c'])
-    expect(new Set(spans.map((span) => span.model_call_id)).size).toBe(1)
   })
 
   it('executes a large batch without truncating or mutating arguments', async () => {
@@ -442,9 +424,6 @@ describe('sequential tool batches', () => {
           content: [{ type: 'text', text: expect.stringContaining('TOOL_SKIPPED') }],
         },
       ])
-      const skipped = (await sessionLogs())[0].spans.find((span) => span.tool_call_id === 'c')!
-      expect(skipped.source).toMatchObject({ status: 'skipped', output: { executed: false } })
-      expect(skipped.source.duration_ms).toBeUndefined()
     },
   )
 
@@ -523,16 +502,6 @@ describe('sequential tool batches', () => {
     await pending
     expect(JSON.stringify(agent.toolResults.value)).toBe(original)
     expect(transport.calls).toHaveBeenCalledOnce()
-    await vi.waitFor(async () => {
-      const source = (await sessionLogs())[0].spans.find(
-        (span) => span.tool_call_id === 'a',
-      )!.source
-      expect(source).toMatchObject({
-        status: 'interrupted',
-        output: { executed: true, synthetic: true },
-      })
-      expect(source.duration_ms).toBeUndefined()
-    })
     await agent.send('continue')
     expect(
       (transport.calls.mock.calls[1][0] as StreamParams).messages
@@ -730,7 +699,6 @@ describe('manual attachment orphan cleanup only', () => {
     scope.stop()
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     vi.spyOn(AgentSessionStore.prototype, 'load').mockResolvedValue([])
-    vi.spyOn(AgentTelemetry.prototype, 'resume').mockResolvedValue(undefined)
     const reclaim = vi.spyOn(imageService, 'reclaimAgentImageOrphans').mockResolvedValue(undefined)
     const reclaimWorkspace = vi
       .spyOn(imageService, 'reclaimWorkspaceAgentImageOrphans')
@@ -919,7 +887,6 @@ describe('shared Agent draft', () => {
     expect(agent.busy.value).toBe(false)
     expect(await storedImages()).toEqual([])
     expect(await new AgentSessionStore().load('u1', 'p1')).toEqual([])
-    expect(await sessionLogs()).toEqual([])
     agent.newChat()
     const retryTarget = agent.currentSessionId.value
     expect(await agent.sendDraft()).toBe(true)
@@ -1058,7 +1025,7 @@ describe('shared Agent draft', () => {
   })
 
   it.each([false, true])(
-    'waits for local commit before completing stop and preserves later logs (existing log: %s)',
+    'waits for local commit before completing stop (existing call: %s)',
     async (existingLog) => {
       if (existingLog) {
         await agent.send('earlier input')
@@ -1081,11 +1048,8 @@ describe('shared Agent draft', () => {
           return saveSession.call(this, session, images)
         },
       )
-      const publish = vi.mocked(AgentTelemetry.prototype.finishAndPublish)
-      const publishedCount = publish.mock.calls.length
       const target = agent.currentSessionId.value
       const sending = agent.sendDraft()
-      const messageId = agent.currentMessages.value.at(-1)!.id
       agent.stop()
       agent.stop()
       expect(agent.busy.value).toBe(true)
@@ -1093,7 +1057,6 @@ describe('shared Agent draft', () => {
       expect(agent.draft.value.submitting).toBe(true)
       expect(await agent.send('bypass pending stop')).toBe(false)
       expect(await agent.deleteSession(target)).toBe(false)
-      expect(publish).toHaveBeenCalledTimes(publishedCount)
       saved.resolve()
       expect(await sending).toBe(true)
       await Promise.allSettled(backgroundWrites)
@@ -1102,36 +1065,12 @@ describe('shared Agent draft', () => {
       expect(upload).not.toHaveBeenCalled()
       expect(transport.calls).toHaveBeenCalledTimes(existingLog ? 1 : 0)
       expect((await storedImages()).map((record) => record.id)).toEqual([attachment.id])
-      let log = (await sessionLogs())[0]!
-      expect(log.spans.find((span) => span.span_id === messageId)).toMatchObject({
-        kind: 'user_message',
-        source: { input: { content: [{ type: 'text', text: 'saved before stopping' }] } },
-      })
-      expect(log.published?.summary).toMatchObject({
-        stop_status: 'cancelled',
-        path_incomplete: false,
-        missing: [],
-      })
-      expect(publish).toHaveBeenCalledTimes(publishedCount + 1)
       expect(await agent.send('next input')).toBe(true)
       await Promise.allSettled(backgroundWrites)
-      log = (await sessionLogs())[0]!
-      expect(log.spans.filter((span) => span.kind === 'user_message')).toHaveLength(
-        existingLog ? 3 : 2,
-      )
-      expect(log.published?.summary).toMatchObject({
-        stop_status: 'completed',
-        path_incomplete: false,
-        missing: [],
-      })
-      const request = transport.calls.mock.lastCall![0] as StreamParams
-      expect(log.spans.find((span) => span.span_id === request.modelCallId)?.source.input).toEqual(
-        sanitizeLog({ messages: request.messages, tools: request.tools }).value,
-      )
     },
   )
 
-  it('waits for a failed local commit before releasing stop and restores the draft without logs', async () => {
+  it('waits for a failed local commit before releasing stop and restores the draft', async () => {
     const saved = deferred()
     vi.mocked(AgentSessionStore.prototype.save).mockReturnValueOnce(saved.promise)
     agent.setDraftText('retry after failed stop')
@@ -1139,7 +1078,6 @@ describe('shared Agent draft', () => {
     agent.stop()
     expect(agent.busy.value).toBe(true)
     expect(agent.draft.value.submitting).toBe(true)
-    expect(AgentTelemetry.prototype.finishAndPublish).not.toHaveBeenCalled()
     saved.reject(new Error('LOCAL_SAVE_FAILED'))
     expect(await sending).toBe(false)
     expect(agent.busy.value).toBe(false)
@@ -1151,12 +1089,8 @@ describe('shared Agent draft', () => {
     expect(agent.currentMessages.value).toEqual([])
     expect(agent.ready.value).toBe(true)
     expect(transport.calls).not.toHaveBeenCalled()
-    expect(await sessionLogs()).toEqual([])
     expect(await agent.sendDraft()).toBe(true)
     await Promise.allSettled(backgroundWrites)
-    expect(
-      (await sessionLogs())[0]?.spans.filter((span) => span.kind === 'user_message'),
-    ).toHaveLength(1)
   })
 
   it.each(['account', 'project'] as const)(
@@ -1187,7 +1121,6 @@ describe('shared Agent draft', () => {
       expect(agent.currentMessages.value).toEqual([])
       expect(agent.busy.value).toBe(false)
       expect(transport.calls).not.toHaveBeenCalled()
-      expect(await sessionLogs()).toEqual([])
     },
   )
 
@@ -1878,31 +1811,7 @@ describe('persisted Agent sessions', () => {
       ])
     },
   )
-  it('preserves complete diagnostic output when saving the completed session fails', async () => {
-    const original = saveSession
-    let failed = false
-    const save = vi
-      .spyOn(AgentSessionStore.prototype, 'save')
-      .mockImplementation(function (session) {
-        if (!failed && session.latestModelCall?.status === 'completed') {
-          failed = true
-          return Promise.reject(new Error('STORAGE_FAILED'))
-        }
-        return original.call(this, session)
-      })
-    try {
-      await agent.send('hello')
-      expect(agent.storageError.value).toBe('STORAGE_FAILED')
-      await vi.waitFor(async () => {
-        const call = (await sessionLogs())[0]?.spans.find((span) => span.kind === 'model_call')
-        expect(call?.source.output).toMatchObject({ message: { content: 'complete reply' } })
-        expect(call?.source.status).toBe('completed')
-      })
-    } finally {
-      save.mockRestore()
-    }
-  })
-  it('restores paired history from one session store and keeps diagnostics in telemetry', async () => {
+  it('restores paired history from one session store', async () => {
     transport.calls.mockImplementationOnce(async (request: StreamParams) =>
       output(
         request,
@@ -1938,25 +1847,6 @@ describe('persisted Agent sessions', () => {
     const db = await indexedDBService.openDB()
     expect(db.objectStoreNames.contains('agentModelCalls')).toBe(false)
     expect(db.objectStoreNames.contains('agentTools')).toBe(false)
-    const logs = await indexedDBService.transaction('agentLogs', 'readonly', (store) =>
-      store.getAll(),
-    )
-    const spans = logs[0].spans
-    const modelCalls = spans.filter((span: { kind: string }) => span.kind === 'model_call')
-    expect(modelCalls).toHaveLength(2)
-    expect(modelCalls[1].source.input.messages).toEqual(transport.calls.mock.calls[1][0].messages)
-    expect(modelCalls[1].source.output.message.content).toBe('complete reply')
-    expect(spans).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          kind: 'tool_result',
-          source: expect.objectContaining({
-            status: 'completed',
-            output: expect.objectContaining({ content: 'original tool output' }),
-          }),
-        }),
-      ]),
-    )
     scope.stop()
     mountAgent()
     await vi.waitFor(() => expect(agent.ready.value).toBe(true))
@@ -1971,9 +1861,6 @@ describe('persisted Agent sessions', () => {
     ).toEqual(['user', 'assistant', 'tool', 'assistant', 'user'])
     await agent.deleteSession(id)
     expect(await new AgentSessionStore().load('u1', 'p1')).toEqual([])
-    expect(
-      await indexedDBService.transaction('agentLogs', 'readonly', (store) => store.getAll()),
-    ).toEqual([])
   })
 
   it.each(['option', 'custom_input'] as const)(
@@ -2125,7 +2012,7 @@ describe('persisted Agent sessions', () => {
     expect(await agent.answerQuestion('好')).toBe(true)
   })
 
-  it('isolates users, projects and tool contracts without creating legacy storage', async () => {
+  it('isolates users and projects without creating legacy storage', async () => {
     await agent.send('u1 p1 历史')
     const id = agent.currentSessionId.value
     const store = new AgentSessionStore()
@@ -2133,16 +2020,6 @@ describe('persisted Agent sessions', () => {
     expect(await store.load('u1', 'p2')).toEqual([])
     const db = await indexedDBService.openDB()
     expect(db.objectStoreNames.contains('sessions')).toBe(false)
-    const tx = db.transaction('agentSessions', 'readwrite')
-    tx.objectStore('agentSessions').put({
-      key: 'old-contract',
-      sessionKey: 'old-contract',
-      owner: JSON.stringify(['u1', 'p1', 'editor-tools-v0']),
-      data: { id: 'old' },
-    })
-    await new Promise<void>((resolve) => {
-      tx.oncomplete = () => resolve()
-    })
     scope.stop()
     mountAgent()
     await vi.waitFor(() => expect(agent.ready.value).toBe(true))
@@ -2866,19 +2743,6 @@ describe('text Agent orchestration', () => {
     expect(agent.currentMessages.value[1].parts).toContainEqual(
       expect.objectContaining({ type: 'tool_call', status: 'interrupted' }),
     )
-    await vi.waitFor(async () =>
-      expect((await sessionLogs())[0]?.spans).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            kind: 'tool_result',
-            source: expect.objectContaining({
-              status: 'interrupted',
-              error: 'TOOL_INTERRUPTED',
-            }),
-          }),
-        ]),
-      ),
-    )
 
     scope.stop()
     mountAgent()
@@ -2973,26 +2837,19 @@ describe('text Agent orchestration', () => {
       expect.objectContaining({ tool_call_id: 'edit', status: 'interrupted' }),
     )
     expect(agent.latestModelCall.value?.status).toBe('completed')
-    const publish = vi.spyOn(AgentTelemetry.prototype, 'finishAndPublish')
     await agent.send('继续')
     expect(transport.calls).toHaveBeenCalledTimes(2)
     const newCall = agent.latestModelCall.value!.id
     const logsBefore = await new AgentSessionStore().load('u1', 'p1')
     const savedCalls = vi.spyOn(AgentSessionStore.prototype, 'save')
-    const recorded = vi.spyOn(AgentTelemetry.prototype, 'record')
-    publish.mockClear()
     savedCalls.mockClear()
     finish({ success: true, output: '轨道已创建' })
     await pending
     expect(agent.running.value).toBe(false)
     expect(agent.toolExecutions.value).toEqual({})
     expect(agent.latestModelCall.value?.id).toBe(newCall)
-    expect(publish).not.toHaveBeenCalled()
-    expect(recorded).not.toHaveBeenCalled()
     expect(savedCalls).not.toHaveBeenCalled()
     expect(await new AgentSessionStore().load('u1', 'p1')).toEqual(logsBefore)
-    publish.mockRestore()
-    recorded.mockRestore()
     savedCalls.mockRestore()
     expect(toolExecution).toHaveBeenCalledOnce()
     const history = (transport.calls.mock.calls[1][0] as StreamParams).messages.slice(1)
@@ -3092,7 +2949,7 @@ describe('text Agent orchestration', () => {
     expect(agent.running.value).toBe(false)
     expect(agent.currentMessages.value[1].parts).toEqual([{ type: 'text', text: 'partial draft' }])
   })
-  it('saves and publishes cancellation before the backend terminal arrives, independently of chat storage failure', async () => {
+  it('saves cancellation before the backend terminal arrives, independently of chat storage failure', async () => {
     const completion = deferred<Completion>()
     const failedSave = deferred<void>()
     transport.calls.mockImplementationOnce(async (request: StreamParams) =>
@@ -3105,14 +2962,6 @@ describe('text Agent orchestration', () => {
     vi.spyOn(AgentSessionStore.prototype, 'save').mockImplementationOnce(() => failedSave.promise)
     agent.stop()
     expect(agent.activeSessionId.value).toBeNull()
-    await vi.waitFor(async () => {
-      const log = (await sessionLogs()).find((log) => log.chat_session_id === id)!
-      expect(log.published?.summary.stop_status).toBe('cancelled')
-      expect(log.published?.spans.find((span) => span.span_id === callId)?.source).toMatchObject({
-        status: 'cancelled',
-        output: { message: { content: 'partial draft' } },
-      })
-    })
     const idle = deferred()
     transport.idle.mockReturnValueOnce(idle.promise)
     const next = agent.send('accepted before storage failure')
@@ -3166,13 +3015,6 @@ describe('text Agent orchestration', () => {
     expect(agent.busy.value).toBe(false)
     expect(agent.storageError.value).toBe('TOOL_SAVE_FAILED')
     expect(toolExecution).not.toHaveBeenCalled()
-    await vi.waitFor(async () => {
-      const log = (await sessionLogs())[0]
-      expect(log.published?.summary.stop_status).toBe('failed')
-      expect(log.spans.find((span) => span.kind === 'model_call')?.source).toMatchObject({
-        status: 'completed',
-      })
-    })
   })
 
   it('only advances the newest run after repeated stops while the old model slot is occupied', async () => {
@@ -3234,19 +3076,14 @@ describe('text Agent orchestration', () => {
       ])
       expect(saved.usageRecords[oldCall]).toEqual(record)
       expect(saved.latestModelCall?.id).toBe(newestCall)
-      const log = (await sessionLogs()).find((log) => log.chat_session_id === saved.id)!
-      expect(log.spans.filter((s) => s.kind === 'diagnostic')).toEqual([])
-      expect(log.spans.filter((s) => s.kind === 'model_call')).toHaveLength(2)
     })
   })
 
   it.each([
     'initial_save',
-    'model_log',
     'model_save',
     'stream_start',
     'stream_delta',
-    'tool_preparation',
     'tool_save',
   ] as const)('does not advance a stopped run after its pending %s resumes', async (phase) => {
     const entered = deferred()
@@ -3273,16 +3110,6 @@ describe('text Agent orchestration', () => {
         if (!blocked && target) await block()
         await saved
       })
-    vi.spyOn(AgentTelemetry.prototype, 'record').mockImplementation(async function (...args) {
-      const recorded = recordLog.apply(this, args)
-      if (phase === 'model_log' && args[2] === 'model_call' && !blocked) await block()
-      return recorded
-    })
-    vi.spyOn(AgentTelemetry.prototype, 'finish').mockImplementation(async function (...args) {
-      const finished = finishLog.apply(this, args)
-      if (phase === 'tool_preparation' && !blocked) await block()
-      await finished
-    })
     transport.calls.mockImplementationOnce(async (request: StreamParams) => {
       if (phase === 'stream_start') await block()
       return {
@@ -3325,7 +3152,7 @@ describe('text Agent orchestration', () => {
       ),
     ).toBe(false)
     expect(transport.calls).toHaveBeenCalledTimes(
-      ['initial_save', 'model_log', 'model_save'].includes(phase) ? 0 : 1,
+      ['initial_save', 'model_save'].includes(phase) ? 0 : 1,
     )
     gateSave.mockRestore()
   })
@@ -3420,7 +3247,6 @@ describe('text Agent orchestration', () => {
     expect(save).not.toHaveBeenCalled()
     expect(agent.selectSession(id)).toBe(false)
     expect(await new AgentSessionStore().load('u1', 'p1')).toEqual([])
-    expect(await sessionLogs()).toEqual([])
     expect(agent.currentMessages.value).toEqual([])
   })
 

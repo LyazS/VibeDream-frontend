@@ -2,7 +2,6 @@ import {
   validAgentProviderSnapshot,
   type AgentProviderSnapshot,
 } from '../services/agentProviderService'
-import type { LogIdentity } from '../telemetry/agent-log'
 import type { AgentTokenUsage, AgentUsageRecord } from '../runtime/AgentUsage'
 import type { ProviderUpload } from '../types'
 import { AGENT_MODEL_CALL_PROTOCOL_VERSION } from '../constants/protocol'
@@ -61,8 +60,6 @@ export type Completion = {
   contextWindowTokens?: number
 }
 export type StreamParams = {
-  /** 关联浏览器与服务端日志的身份；本地日志不可用时仍允许正常发起模型调用。 */
-  telemetry?: LogIdentity
   modelCallId: string
   provider: AgentProviderSnapshot
   messages: ModelMessage[]
@@ -345,7 +342,6 @@ export class AgentClient {
       provider: params.provider,
       messages: params.messages,
       tools: params.tools ?? [],
-      ...(params.telemetry ? { telemetry: params.telemetry } : {}),
     })
     call.sent = true
     this.socket!.send(frame)

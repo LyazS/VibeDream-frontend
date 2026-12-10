@@ -3,13 +3,12 @@ import {
   agentTools,
   deprecatedAgentTools,
   independentToolNames,
-  toolContractVersion,
 } from './toolDefinitions'
 import type { ToolCall } from '../transport/AgentClient'
 import type { ToolExecutionContext, ToolResult } from '../tools/types'
 
 /** 前端维护的公开工具契约，模型和本地校验共享同一份 schema；独立工具集合标注同批失败互不影响的只读工具。 */
-export { agentTools, independentToolNames, toolContractVersion }
+export { agentTools, independentToolNames }
 
 /** 创建工具运行时，执行器按需加载。 */
 export function createToolRuntime() {

@@ -9,40 +9,49 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('isolates v3 sessions without loading or deleting v2 history, questions or attachments', async () => {
+it('rebuilds v9 session tables when upgrading to the account/project partition', async () => {
   indexedDBService.close()
   vi.stubGlobal('indexedDB', new IDBFactory())
   const store = new AgentSessionStore()
-  const owner = JSON.stringify(['user', 'project', 'editor-tools-v2'])
+  // v9 的分区键还带工具契约版本，升级后已不可读，因此新版本直接清空两张会话表。
+  const owner = JSON.stringify(['user', 'project', 'editor-tools-v5'])
   const sessionKey = JSON.stringify([owner, 'old'])
-  const old = {
-    key: sessionKey,
-    owner,
-    sessionKey,
-    data: {
-      id: 'old',
-      userId: 'user',
-      projectId: 'project',
-      messages: [
-        {
-          id: 'assistant',
-          interaction: { interrupt: { interaction_id: 'old-ask' }, result: null },
-        },
-      ],
-      toolExecutions: {
-        assistant: { call: { id: 'old-ask', name: 'ask_user' }, status: 'pending' },
-      },
-    },
-  }
+  const old = { key: sessionKey, owner, sessionKey, data: { id: 'old', messages: [] } }
   const attachment = { key: JSON.stringify([sessionKey, 'image']), owner, sessionKey, id: 'image' }
-  await indexedDBService.transaction('agentSessions', 'readwrite', (table) => table.put(old))
-  await indexedDBService.transaction('agentAttachments', 'readwrite', (table) =>
-    table.put(attachment),
-  )
-  expect(store.owner('user', 'project')).toBe(
-    JSON.stringify(['user', 'project', 'editor-tools-v5']),
-  )
-  expect(await store.load('user', 'project')).toEqual([])
+  await new Promise<void>((resolve, reject) => {
+    const request = indexedDB.open('VideoEditorDB', 9)
+    request.onerror = () => reject(request.error)
+    request.onupgradeneeded = () => {
+      const db = request.result
+      db.createObjectStore('handles').put('original handle', 'project')
+      for (const name of ['agentSessions', 'agentAttachments']) {
+        const table = db.createObjectStore(name, { keyPath: 'key' })
+        table.createIndex('owner', 'owner')
+        table.createIndex('session', 'sessionKey')
+      }
+      // 版本升级期间只能复用当前 versionchange 事务，不能另开新事务。
+      request.transaction!.objectStore('agentSessions').put(old)
+      request.transaction!.objectStore('agentAttachments').put(attachment)
+    }
+    request.onsuccess = () => {
+      request.result.close()
+      resolve()
+    }
+  })
+
+  const db = await indexedDBService.openDB()
+  expect(db.version).toBe(10)
+  expect(
+    await indexedDBService.transaction('agentSessions', 'readonly', (table) => table.getAll()),
+  ).toEqual([])
+  expect(
+    await indexedDBService.transaction('agentAttachments', 'readonly', (table) => table.getAll()),
+  ).toEqual([])
+  expect(
+    await indexedDBService.transaction('handles', 'readonly', (table) => table.get('project')),
+  ).toBe('original handle')
+
+  expect(store.owner('user', 'project')).toBe(JSON.stringify(['user', 'project']))
   const session: AgentSession = {
     id: 'new',
     userId: 'user',
@@ -57,23 +66,13 @@ it('isolates v3 sessions without loading or deleting v2 history, questions or at
   await store.save(session)
   expect(await store.load('user', 'project')).toEqual([session])
   expect(await store.load('other', 'project')).toEqual([])
-  expect(
-    await indexedDBService.transaction('agentSessions', 'readonly', (table) =>
-      table.get(sessionKey),
-    ),
-  ).toEqual(old)
-  expect(
-    await indexedDBService.transaction('agentAttachments', 'readonly', (table) =>
-      table.get(attachment.key),
-    ),
-  ).toEqual(attachment)
 })
 
 it('initializes the final attachment table directly in an empty database', async () => {
   indexedDBService.close()
   vi.stubGlobal('indexedDB', new IDBFactory())
   const db = await indexedDBService.openDB()
-  expect(db.version).toBe(9)
+  expect(db.version).toBe(10)
   expect(db.objectStoreNames.contains('linkedMediaHandles')).toBe(true)
   expect(db.objectStoreNames.contains('workspaceIdentities')).toBe(true)
   expect(db.objectStoreNames.contains('agentAttachments')).toBe(true)
@@ -86,7 +85,7 @@ it('initializes the final attachment table directly in an empty database', async
   ).toEqual([])
 })
 
-it('adds the image table to v6 without removing existing text conversations', async () => {
+it('rebuilds pre-v10 chat history while adding the image table', async () => {
   indexedDBService.close()
   vi.stubGlobal('indexedDB', new IDBFactory())
   const record = {
@@ -115,15 +114,14 @@ it('adds the image table to v6 without removing existing text conversations', as
     await indexedDBService.transaction('agentSessions', 'readonly', (store) =>
       store.get('text-session'),
     ),
-  ).toEqual(record)
+  ).toBeUndefined()
 })
 
 it.each([3, 4, 5])(
-  'clears v%s chat history and diagnostic stores while preserving handles and queued logs',
+  'clears v%s chat history stores while preserving handles',
   async (version) => {
     indexedDBService.close()
     vi.stubGlobal('indexedDB', new IDBFactory())
-    const queuedLog = { key: 'log', spans: [{ source: { input: 'pending upload' } }] }
     await new Promise<void>((resolve, reject) => {
       const request = indexedDB.open('VideoEditorDB', version)
       request.onerror = () => reject(request.error)
@@ -141,12 +139,6 @@ it.each([3, 4, 5])(
           store.createIndex('session', 'sessionKey')
           store.put({ key: 'old-record', owner: 'owner', sessionKey: 'session', data: 'old' })
         }
-        if (version >= 4) {
-          const logs = db.createObjectStore('agentLogs', { keyPath: 'key' })
-          logs.createIndex('owner', 'owner')
-          logs.createIndex('session', 'sessionKey')
-          logs.put(queuedLog)
-        }
       }
       request.onsuccess = () => {
         request.result.close()
@@ -155,15 +147,12 @@ it.each([3, 4, 5])(
     })
 
     const db = await indexedDBService.openDB()
-    expect(db.version).toBe(9)
+    expect(db.version).toBe(10)
     for (const name of ['agentTurns', 'agentModelCalls', 'agentTools'])
       expect(db.objectStoreNames.contains(name)).toBe(false)
     expect(
       await indexedDBService.transaction('agentSessions', 'readonly', (store) => store.getAll()),
     ).toEqual([])
-    expect(
-      await indexedDBService.transaction('agentLogs', 'readonly', (store) => store.getAll()),
-    ).toEqual(version >= 4 ? [queuedLog] : [])
     expect(
       await indexedDBService.transaction('handles', 'readonly', (store) => store.get('project')),
     ).toBe('original handle')

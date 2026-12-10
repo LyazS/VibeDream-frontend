@@ -41,9 +41,6 @@ import { moveLibraryItemsDefinition } from './moveLibraryItems'
 import { deleteEmptyFolderDefinition } from './deleteEmptyFolder'
 import { insertClipDefinition } from './insertClip'
 import { importAttachmentDefinition } from './importAttachment'
-import { AGENT_TOOL_CONTRACT_VERSION } from '../../constants/protocol'
-
-export const toolContractVersion = AGENT_TOOL_CONTRACT_VERSION
 
 /**
  * 只读观察工具之间没有前置依赖：同批中其中一个失败（含参数非法）时只记录本次结果，
