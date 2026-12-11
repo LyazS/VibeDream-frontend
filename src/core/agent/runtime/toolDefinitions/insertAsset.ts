@@ -13,8 +13,6 @@ Use When
 
 Do NOT Use When
 ---------------
-- 需要先把聊天图片加入资产库时，使用 import_asset
-- 需要看画面时，使用 view_media
 - 路径指向普通目录时，先用 glob_files 找到具体文件
 
 Input Semantics

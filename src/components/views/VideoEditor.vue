@@ -2,10 +2,6 @@
   <div class="video-editor-view">
     <!-- 顶部栏组件 -->
     <EditorTopBar />
-    <button v-if="isAgentEval" class="eval-workspace-export" @click="exportEvalWorkspace">
-      导出评估工程
-    </button>
-
     <!-- 视频编辑器主体 -->
     <div
       class="editor-content"
@@ -55,18 +51,12 @@ import { useAppI18n } from '@/core/composables/useI18n'
 const route = useRoute()
 const unifiedStore = useUnifiedStore()
 const { t } = useAppI18n()
-const isAgentEval = import.meta.env.VITE_AGENT_EVAL === 'true'
 
 // 打开工程是整页跳转，一个页面只对应一个工程；路由参数即本次加载的唯一工程 ID。
 const routeProjectId = route.params.projectId
 const projectId = typeof routeProjectId === 'string' ? routeProjectId : ''
 const loadError = ref('')
 
-function exportEvalWorkspace() {
-  void import('@/core/evaluation/browserHarness').then(({ downloadEvalWorkspace }) =>
-    downloadEvalWorkspace(projectId),
-  )
-}
 
 function backToProjects() {
   window.location.href = '/'
@@ -111,7 +101,6 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
-  unifiedStore.leaveAgentProject()
   // 禁用自动保存（模块化版本）
   unifiedStore.disableAutoSave()
   // 清理键盘快捷键
@@ -129,20 +118,6 @@ onUnmounted(() => {
   color: var(--color-text-primary);
   position: relative;
 }
-
-.eval-workspace-export {
-  position: fixed;
-  top: 8px;
-  left: 180px;
-  z-index: 20;
-  padding: 4px 8px;
-  border: 1px solid var(--color-border-primary);
-  border-radius: 4px;
-  background: var(--color-bg-secondary);
-  color: var(--color-text-primary);
-  cursor: pointer;
-}
-
 .editor-content {
   flex: 1;
   overflow: hidden;

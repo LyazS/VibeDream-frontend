@@ -7,8 +7,6 @@ import { addTrackTool } from './addTrack'
 import { patchClipKeyframeTool } from './patchClipKeyframe'
 import { listTracksTool } from './listTracks'
 import { modifyProjectInfoTool } from './modifyProjectInfo'
-import { viewMediaTool } from './viewMedia'
-import { viewTimelineTool } from './viewTimeline'
 import { moveClipTool } from './moveClip'
 import { moveTrackTool } from './moveTrack'
 import { updateTrackPropertiesTool } from './updateTrackProperties'
@@ -31,7 +29,6 @@ import { deleteTool, mkdirTool, moveTool, renameTool } from './libraryStructure'
 import { createCustomEffectTool } from './createCustomEffect'
 import { compileEffectTool } from './compileEffect'
 import { insertAssetTool } from './insertAsset'
-import { importAssetTool } from './importAsset'
 import type { ToolDefinition, ToolExecutionContext, ToolResult } from './types'
 
 // 工具存储
@@ -85,8 +82,6 @@ registerTool(patchClipKeyframeTool)
 registerTool(listTracksTool)
 registerTool(readProjectInfoTool)
 registerTool(modifyProjectInfoTool)
-registerTool(viewMediaTool)
-registerTool(viewTimelineTool)
 registerTool(moveClipTool)
 registerTool(moveTrackTool)
 registerTool(updateTrackPropertiesTool)
@@ -111,7 +106,6 @@ registerTool(deleteTool)
 registerTool(createCustomEffectTool)
 registerTool(compileEffectTool)
 registerTool(insertAssetTool)
-registerTool(importAssetTool)
 
 /**
  * 执行工具

@@ -12,8 +12,6 @@ function context(toolCallId = 'c1'): ToolExecutionContext {
     toolCallId,
     userId: 'u1',
     projectId: 'p1',
-    sessionId: 's1',
-    modelCallId: 't1',
     signal: new AbortController().signal,
     isCurrent: () => true,
   }
@@ -101,9 +99,9 @@ describe('tool runtime', () => {
     expect(mocks.execute).not.toHaveBeenCalled()
   })
 
-  it('exposes all 33 path-first definitions including complete nested move arguments', () => {
-    expect(agentTools).toHaveLength(33)
-    expect(new Set(agentTools.map((tool) => tool.name)).size).toBe(33)
+  it('exposes all 29 path-first definitions including complete nested move arguments', () => {
+    expect(agentTools).toHaveLength(29)
+    expect(new Set(agentTools.map((tool) => tool.name)).size).toBe(29)
     const move = agentTools.find((tool) => tool.name === 'move_clip')!
     expect(move.parameters).toMatchObject({
       properties: {
@@ -130,7 +128,6 @@ describe('tool runtime', () => {
         'create_custom_effect',
         'compile_effect',
         'insert_asset',
-        'import_asset',
       ]),
     )
     expect(agentTools.some((tool) => tool.name === 'insert_clip')).toBe(false)
@@ -165,6 +162,10 @@ describe('tool runtime', () => {
       'rename_library_item',
       'move_library_items',
       'delete_empty_folder',
+      'view_media',
+      'view_timeline',
+      'import_asset',
+      'ask_user',
     ]) {
       expect(
         agentTools.some((tool) => tool.name === retired),

@@ -28,7 +28,6 @@ import {
 } from '@/core/modules/UnifiedTextAssetModule'
 import { createUnifiedMediaBunnyModule } from '@/core/modules/UnifiedMediaBunnyModule'
 import { createUnifiedUIModule } from '@/core/modules/UnifiedUIModule'
-import { createUnifiedAgentModule } from '@/core/modules/UnifiedAgentModule'
 import {
   createMediaIndexMetadataWritebackRequest,
   createMediaIndexMetadataWritebackResolver,
@@ -234,8 +233,6 @@ export const useUnifiedStore = defineStore('unified', () => {
 
   const unifiedUIModule = createUnifiedUIModule(registry)
   registry.register(MODULE_NAMES.UI, unifiedUIModule)
-  const unifiedAgentModule = createUnifiedAgentModule(registry)
-  registry.register(MODULE_NAMES.AGENT, unifiedAgentModule)
 
   const jobRuntime = createJobRuntime()
   jobRuntime.registerResolver(createMediaFileAvailableResolver(unifiedMediaModule))
@@ -756,39 +753,6 @@ export const useUnifiedStore = defineStore('unified', () => {
     return slotParamKeys.length > 0
   }
   return {
-    agentReady: unifiedAgentModule.ready,
-    agentRunning: unifiedAgentModule.running,
-    agentBusy: unifiedAgentModule.busy,
-    agentActiveSessionId: unifiedAgentModule.activeSessionId,
-    agentSessionHistory: unifiedAgentModule.sessionHistory,
-    agentHistoryLoading: unifiedAgentModule.historyLoading,
-    agentStorageError: unifiedAgentModule.storageError,
-    agentSessionId: unifiedAgentModule.currentSessionId,
-    agentMessages: unifiedAgentModule.currentMessages,
-    agentModelCall: unifiedAgentModule.latestModelCall,
-    agentUsage: unifiedAgentModule.usage,
-    agentContextUsage: unifiedAgentModule.contextUsage,
-    agentToolExecutions: unifiedAgentModule.toolExecutions,
-    agentToolResults: unifiedAgentModule.toolResults,
-    agentPendingInteraction: unifiedAgentModule.pendingInteraction,
-    answerAgentQuestion: unifiedAgentModule.answerQuestion,
-    agentConnection: unifiedAgentModule.connection,
-    sendAgentMessage: unifiedAgentModule.send,
-    agentDraft: unifiedAgentModule.draft,
-    agentDraftEditable: unifiedAgentModule.draftEditable,
-    agentDraftSendable: unifiedAgentModule.draftSendable,
-    setAgentDraftText: unifiedAgentModule.setDraftText,
-    addAgentDraftImages: unifiedAgentModule.addDraftImages,
-    removeAgentDraftImage: unifiedAgentModule.removeDraftImage,
-    retryAgentDraftImage: unifiedAgentModule.retryDraftImage,
-    clearAgentDraft: unifiedAgentModule.clearDraft,
-    sendAgentDraft: unifiedAgentModule.sendDraft,
-    getAgentImage: unifiedAgentModule.getImage,
-    stopAgent: unifiedAgentModule.stop,
-    newAgentChat: unifiedAgentModule.newChat,
-    selectAgentSession: unifiedAgentModule.selectSession,
-    deleteAgentSession: unifiedAgentModule.deleteSession,
-    leaveAgentProject: unifiedAgentModule.leaveProject,
     // ==================== 历史记录包装方法导出 ====================
 
     // 时间轴项目历史记录方法

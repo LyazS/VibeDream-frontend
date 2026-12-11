@@ -42,21 +42,9 @@
               @click="toggleChatPanel"
               :title="t('editor.toggleChatPanel')"
               :active="unifiedStore.isChatPanelVisible"
-              :class="unifiedStore.agentConnection.status === 'connected' ? 'agent-connected' : ''"
             >
               <template #icon>
-                <span
-                  class="agent-icon"
-                  :class="{ 'agent-icon--running': unifiedStore.agentBusy }"
-                  aria-hidden="true"
-                >
-                  <component
-                    :is="IconComponents.CHAT_AI_LINE"
-                    size="16px"
-                    class="agent-icon-line"
-                  />
-                  <component :is="IconComponents.CHAT_AI" size="16px" class="agent-icon-fill" />
-                </span>
+                <component :is="IconComponents.CHAT_AI_LINE" size="16px" />
               </template>
             </HoverButton>
 
@@ -379,54 +367,6 @@ defineExpose({
 </script>
 
 <style scoped>
-.status-right .agent-connected,
-.status-right .agent-connected:hover {
-  color: var(--color-success);
-  background-color: var(--color-success-alpha);
-}
-
-.agent-icon {
-  position: relative;
-  display: inline-flex;
-  width: 16px;
-  height: 16px;
-}
-
-.agent-icon-line,
-.agent-icon-fill {
-  position: absolute;
-  inset: 0;
-}
-
-.agent-icon-line {
-  opacity: 0;
-}
-
-.agent-icon--running .agent-icon-fill {
-  animation: agent-heartbeat 1.6s ease-in-out infinite;
-}
-
-.agent-icon--running .agent-icon-line {
-  animation: agent-heartbeat 1.6s ease-in-out -0.8s infinite;
-}
-
-@keyframes agent-heartbeat {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .agent-icon--running .agent-icon-line,
-  .agent-icon--running .agent-icon-fill {
-    animation: none;
-  }
-}
-
 .status-bar-container {
   padding: var(--spacing-sm) var(--spacing-sm) 0 var(--spacing-sm);
   flex-shrink: 0;

@@ -1,6 +1,5 @@
 {
   "aiPanel": {
-    "agent": "Agent",
     "errors": {
       "requestFailed": "The request failed. Please try again.",
       "connectionFailed": "Unable to connect to the Agent. Check your connection and try again.",
@@ -29,9 +28,6 @@
       "requestInvalid": "The request is invalid. Check your input and try again.",
       "projectNotReady": "Open a project before using the Agent.",
       "originNotAllowed": "This site is not authorized to access the Agent."
-    },
-    "history": {
-      "daysAgo": "{count} days ago"
     },
     "devtools": {
       "resultLimit": "Result limit",
@@ -103,101 +99,6 @@
           "missing": "Missing template"
         }
       }
-    },
-    "usage": {
-      "label": "Token usage and cost",
-      "session": "Session total",
-      "context": "Context utilization",
-      "contextTokens": "Context usage",
-      "unknown": "Not yet measured",
-      "input": "Input tokens",
-      "output": "Output tokens",
-      "cached": "Cached input tokens",
-      "cost": "Cost",
-      "incomplete": "Some usage is unavailable; known totals are shown"
-    },
-    "tools": {
-      "unknown": "Unknown Tool",
-      "ask_user": "Ask User",
-      "read_project_info": "Read Project Info",
-      "modify_project_info": "Modify Project Info",
-      "create_folder": "Create Folder",
-      "rename_library_item": "Rename Library Item",
-      "move_library_items": "Move Library Items",
-      "delete_empty_folder": "Delete Empty Folder",
-      "describe_item_property": "Describe Item Property",
-      "remove_item": "Remove Item",
-      "add_track": "Add Track",
-      "insert_clip": "Insert Clip",
-      "import_attachment": "Import Image Attachment",
-      "list_media": "List Media",
-      "list_tracks": "List Tracks",
-      "move_clip": "Move Clip",
-      "move_track": "Move Track",
-      "patch_clip_keyframe": "Patch Clip Keyframe",
-      "read_clip_keyframe": "Read Clip Keyframe",
-      "read_item": "Read Item",
-      "read_media": "Read Media",
-      "read_tracks": "Read Tracks",
-      "remove_track": "Remove Track",
-      "search_media": "Search Media",
-      "split_clip": "Split Clip",
-      "trim_clip": "Trim Clip",
-      "update_item": "Update Item",
-      "update_track_properties": "Update Track Properties",
-      "write_clip_keyframe": "Rewrite Clip Keyframe",
-      "view_media": "View media",
-      "view_timeline": "View timeline",
-      "read_file": "Read File",
-      "write_file": "Write File",
-      "edit_file": "Edit File",
-      "glob_files": "Glob Files",
-      "grep_files": "Grep Files",
-      "mkdir": "Create Folder",
-      "rename": "Rename",
-      "move": "Move",
-      "delete": "Delete",
-      "create_custom_effect": "Create Effect Package",
-      "compile_effect": "Compile Effect Package",
-      "insert_asset": "Insert Asset",
-      "import_asset": "Import Image"
-    },
-    "toolStatus": {
-      "queued": "Queued",
-      "running": "Running",
-      "waiting": "Waiting for answer",
-      "completed": "Completed",
-      "failed": "Failed",
-      "skipped": "Skipped",
-      "cancelled": "Cancelled",
-      "interrupted": "Effect unknown"
-    },
-    "toolsState": {
-      "stop": "Stop",
-      "indexing": "Indexing",
-      "indexingPreparing": "Preparing indexing",
-      "indexingRunning": "Backfilling index",
-      "indexingIdle": "No indexing needed",
-      "indexingStopping": "Stopping indexing",
-      "indexingStopped": "Indexing stopped",
-      "indexingFinished": "Indexing finished",
-      "indexingFinishedWithFailure": "Indexing finished, {count} failed",
-      "running": "Running",
-      "finished": "Finished",
-      "completed": "Completed {count}",
-      "failed": "Failed {count}",
-      "cancelled": "Cancelled"
-    },
-    "interaction": {
-      "submitCustom": "Submit",
-      "customPlaceholder": "Other, enter a custom response",
-      "pausedNote": "Choose an option from the card above, or enter a custom response and submit it."
-    },
-    "agentStatus": {
-      "thinking": "Thinking",
-      "running": "Running",
-      "waiting": "Awaiting answer",
-      "completed": "Completed"
     },
     "indexAllMediaSuccess": "Submitted indexing tasks for {count} media items",
     "indexAllMediaNoItems": "No media items to index",

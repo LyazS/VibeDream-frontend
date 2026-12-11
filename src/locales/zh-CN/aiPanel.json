@@ -1,6 +1,5 @@
 {
   "aiPanel": {
-    "agent": "智能助手",
     "errors": {
       "requestFailed": "请求失败，请重试。",
       "connectionFailed": "无法连接智能助手，请检查网络后重试。",
@@ -29,9 +28,6 @@
       "requestInvalid": "请求无效，请检查输入后重试。",
       "projectNotReady": "请先打开项目，再使用智能助手。",
       "originNotAllowed": "当前站点无权访问智能助手。"
-    },
-    "history": {
-      "daysAgo": "{count} 天前"
     },
     "devtools": {
       "resultLimit": "返回条数",
@@ -103,101 +99,6 @@
           "missing": "不存在的模板"
         }
       }
-    },
-    "usage": {
-      "label": "Token 用量和费用",
-      "session": "会话累计",
-      "context": "上下文占用",
-      "contextTokens": "上下文用量",
-      "unknown": "待统计",
-      "input": "输入 Token",
-      "output": "输出 Token",
-      "cached": "缓存命中 Token",
-      "cost": "费用",
-      "incomplete": "部分用量尚未返回，显示已知累计值"
-    },
-    "tools": {
-      "unknown": "未知工具",
-      "ask_user": "向用户提问",
-      "read_project_info": "读取工程信息",
-      "modify_project_info": "修改工程信息",
-      "create_folder": "创建文件夹",
-      "rename_library_item": "重命名素材库项目",
-      "move_library_items": "移动素材库项目",
-      "delete_empty_folder": "删除空文件夹",
-      "describe_item_property": "查看属性说明",
-      "remove_item": "删除时间轴项目",
-      "add_track": "新增轨道",
-      "insert_clip": "插入片段",
-      "import_attachment": "导入图片附件",
-      "list_media": "读取素材列表",
-      "list_tracks": "读取轨道列表",
-      "move_clip": "移动片段",
-      "move_track": "移动轨道",
-      "patch_clip_keyframe": "局部更新关键帧",
-      "read_clip_keyframe": "读取关键帧",
-      "read_item": "读取时间轴项目",
-      "read_media": "查看素材",
-      "read_tracks": "读取多个轨道",
-      "remove_track": "删除轨道",
-      "search_media": "检索素材",
-      "split_clip": "分割片段",
-      "trim_clip": "裁剪片段",
-      "update_item": "修改时间轴项目",
-      "update_track_properties": "修改轨道属性",
-      "write_clip_keyframe": "重写关键帧",
-      "view_media": "查看素材画面",
-      "view_timeline": "查看时间轴画面",
-      "read_file": "读取文件",
-      "write_file": "写入文件",
-      "edit_file": "编辑文件",
-      "glob_files": "查找文件",
-      "grep_files": "搜索文件内容",
-      "mkdir": "新建文件夹",
-      "rename": "重命名",
-      "move": "移动",
-      "delete": "删除",
-      "create_custom_effect": "创建效果包",
-      "compile_effect": "编译效果包",
-      "insert_asset": "插入素材",
-      "import_asset": "导入图片"
-    },
-    "toolStatus": {
-      "queued": "排队中",
-      "running": "执行中",
-      "waiting": "等待回答",
-      "completed": "已完成",
-      "failed": "失败",
-      "skipped": "已跳过",
-      "cancelled": "已取消",
-      "interrupted": "效果未知"
-    },
-    "toolsState": {
-      "stop": "停止",
-      "indexing": "索引中",
-      "indexingPreparing": "准备索引",
-      "indexingRunning": "正在补齐索引",
-      "indexingIdle": "无需补齐索引",
-      "indexingStopping": "停止索引中",
-      "indexingStopped": "索引已停止",
-      "indexingFinished": "索引已完成",
-      "indexingFinishedWithFailure": "索引完成，失败 {count} 个",
-      "running": "运行中",
-      "finished": "已完成",
-      "completed": "成功 {count}",
-      "failed": "失败 {count}",
-      "cancelled": "已取消"
-    },
-    "interaction": {
-      "submitCustom": "提交",
-      "customPlaceholder": "其他，请输入你的自定义回复",
-      "pausedNote": "请在上方问题卡片中选择一个选项，或直接填写自定义回复后提交。"
-    },
-    "agentStatus": {
-      "thinking": "思考中",
-      "running": "运行中",
-      "waiting": "等待回答",
-      "completed": "已完成"
     },
     "indexAllMediaSuccess": "已提交 {count} 个素材的索引任务",
     "indexAllMediaNoItems": "没有可索引的素材",

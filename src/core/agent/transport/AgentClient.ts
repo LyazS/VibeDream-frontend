@@ -1,10 +1,40 @@
-import {
-  validAgentProviderSnapshot,
-  type AgentProviderSnapshot,
-} from '../services/agentProviderService'
-import type { AgentTokenUsage, AgentUsageRecord } from '../runtime/AgentUsage'
-import type { ProviderUpload } from '../types'
 import { AGENT_MODEL_CALL_PROTOCOL_VERSION } from '../constants/protocol'
+
+/** 本轮模型调用使用的供应商快照；与后端 `/api/agent/provider` 返回值一致。 */
+export type AgentProviderSnapshot = { id: string; route_hash: string }
+
+/** 图片引用的临时供应商地址；当前不产生图片，仅保留协议类型。 */
+export type ProviderUpload = {
+  providerId: string
+  reference: string
+  expiresAt: string
+  metadata?: Record<string, unknown>
+}
+
+export type AgentTokenUsage = {
+  inputTokens: number
+  outputTokens: number
+  totalTokens: number
+  cachedInputTokens?: number
+}
+
+export type AgentUsageRecord = {
+  usage: AgentTokenUsage | null
+  chargedAmount: string | null
+  contextWindowTokens?: number
+}
+
+function validAgentProviderSnapshot(value: unknown): value is AgentProviderSnapshot {
+  if (!value || typeof value !== 'object') return false
+  const v = value as Record<string, unknown>
+  return (
+    typeof v.id === 'string' &&
+    /^[A-Za-z0-9._:-]{1,128}$/.test(v.id) &&
+    typeof v.route_hash === 'string' &&
+    /^[a-f0-9]{64}$/.test(v.route_hash)
+  )
+}
+
 // 单轮文本及工具协议，客户端与服务端必须使用同一版本。
 export const AGENT_PROTOCOL_VERSION = AGENT_MODEL_CALL_PROTOCOL_VERSION
 export type Acceptance = 'not_accepted' | 'accepted' | 'unknown'

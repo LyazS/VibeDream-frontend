@@ -3,7 +3,7 @@ import type { ModuleRegistry } from './ModuleRegistry'
 
 export type PropertyTabKey = 'basic' | 'animation'
 export type LibrarySectionKey = 'media'
-export type AIPanelTabKey = 'agent' | 'media-search-test' | 'item-property-test'
+export type AIPanelTabKey = 'media-search-test' | 'item-property-test'
 
 export interface LibraryRevealRequest {
   assetId: string
@@ -21,8 +21,8 @@ export function createUnifiedUIModule(_registry: ModuleRegistry): {
   requestLibraryAssetReveal: (assetId: string) => void
   setActivePropertyTab: (tab: PropertyTabKey) => void
 } {
-  const isChatPanelVisible = ref(true)
-  const aiPanelActiveTab = ref<AIPanelTabKey>('agent')
+  const isChatPanelVisible = ref(false)
+  const aiPanelActiveTab = ref<AIPanelTabKey>('media-search-test')
   const librarySection = ref<LibrarySectionKey>('media')
   const libraryRevealRequest = ref<LibraryRevealRequest | null>(null)
   let libraryRevealRequestId = 0

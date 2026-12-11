@@ -22,18 +22,6 @@
           </HoverButton>
           <LanguageSelector />
           <HoverButton
-            v-if="hasWorkspaceAccess && workspaceInfo"
-            class="workspace-config-button"
-            :title="t('project.workspaceSettings.title')"
-            :aria-label="t('project.workspaceSettings.title')"
-            :disabled="isLoading || isCleaningAttachments"
-            @click="showWorkspaceSettings = true"
-          >
-            <template #icon>
-              <component :is="IconComponents.SETTINGS" size="20px" />
-            </template>
-          </HoverButton>
-          <HoverButton
             @click="handleUserClick"
             :title="isUserLogin ? t('user.userInfo') : t('user.login')"
           >
@@ -49,7 +37,6 @@
             v-if="workspaceInfo && workspaceInfo.canChangeWorkspace !== false"
             @click="changeWorkspace"
             :title="t('workspace.change')"
-            :disabled="isCleaningAttachments"
           >
             <template #icon>
               <component :is="IconComponents.HomeOfficeFill" size="16px" />
@@ -296,13 +283,6 @@
     @save="handleSaveProjectEdit"
   />
 
-  <WorkspaceSettingsModal
-    :show="showWorkspaceSettings"
-    :workspace-name="workspaceInfo?.name || ''"
-    @close="showWorkspaceSettings = false"
-    @running-change="isCleaningAttachments = $event"
-  />
-
   <!-- 登录对话框 -->
   <LoginModal :show="showLoginDialog" @close="showLoginDialog = false" />
 
@@ -325,7 +305,6 @@ import type { UnifiedProjectConfig } from '@/core/project'
 import type { WorkspaceInfo } from '@/core/filesystem/core/types'
 import { ContextMenu, ContextMenuItem } from '@imengyu/vue3-context-menu'
 import EditProjectModal from '@/components/modals/EditProjectModal.vue'
-import WorkspaceSettingsModal from '@/components/modals/WorkspaceSettingsModal.vue'
 import LanguageSelector from '@/components/utils/LanguageSelector.vue'
 import { IconComponents, getUserStatusIcon } from '@/constants/iconComponents'
 import HoverButton from '@/components/base/HoverButton.vue'
@@ -358,8 +337,6 @@ const isLoading = ref(false)
 const hasWorkspaceAccess = ref(false)
 const workspaceInfo = ref<WorkspaceInfo | null>(null)
 const permissionError = ref(false)
-const showWorkspaceSettings = ref(false)
-const isCleaningAttachments = ref(false)
 
 // 用户相关状态
 const showLoginDialog = ref(false)
@@ -464,7 +441,7 @@ async function setupWorkspace() {
 }
 
 async function changeWorkspace() {
-  if (isCleaningAttachments.value || workspaceInfo.value?.canChangeWorkspace === false) return
+  if (workspaceInfo.value?.canChangeWorkspace === false) return
   try {
     // 强制弹窗让用户选择新的工作空间
     const result = await fileSystemService.checkPermission(true)

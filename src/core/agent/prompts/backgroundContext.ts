@@ -3,7 +3,9 @@ import { MODULE_NAMES, type ModuleMap, type ModuleRegistry } from '@/core/module
 import { calculateVisibleFrameRange } from '@/core/utils/timelineScaleUtils'
 import { framesToTimecode } from '@/core/utils/timeUtils'
 import { buildCanonicalDirectoryPath } from '@/core/directory/directoryPath'
-import { MessagePartType, type BackgroundContextPart } from '../types'
+
+/** 用户发送时固定的工程上下文快照，作为该轮输入的一部分随消息发送给模型。 */
+export type BackgroundContextPart = { type: 'background_context'; text: string }
 
 /** Capture synchronously on user input; tool continuations and reloads reuse the snapshot. */
 export function captureBackgroundContext(registry: ModuleRegistry): BackgroundContextPart {
@@ -42,7 +44,7 @@ export function captureBackgroundContext(registry: ModuleRegistry): BackgroundCo
   const visibleStart = timecode(startFrames)
   const visibleEnd = timecode(endFrames)
   return {
-    type: MessagePartType.BACKGROUND_CONTEXT,
+    type: 'background_context',
     text: JSON.stringify({
       captured_at: new Date().toISOString(),
       project_id: config.projectId.value,

@@ -1,5 +1,4 @@
 import type { ModelTool } from '../../transport/AgentClient'
-import { askUserDefinition } from './askUser'
 import { readProjectInfoDefinition } from './readProjectInfo'
 import { modifyProjectInfoDefinition } from './modifyProjectInfo'
 import { addTrackDefinition } from './addTrack'
@@ -8,8 +7,6 @@ import { readTracksDefinition } from './readTracks'
 import { moveTrackDefinition } from './moveTrack'
 import { updateTrackPropertiesDefinition } from './updateTrackProperties'
 import { removeTrackDefinition } from './removeTrack'
-import { viewMediaDefinition } from './viewMedia'
-import { viewTimelineDefinition } from './viewTimeline'
 import { moveClipDefinition } from './moveClip'
 import { splitClipDefinition } from './splitClip'
 import { trimClipDefinition } from './trimClip'
@@ -31,26 +28,9 @@ import { deleteDefinition } from './delete'
 import { createCustomEffectDefinition } from './createCustomEffect'
 import { compileEffectDefinition } from './compileEffect'
 import { insertAssetDefinition } from './insertAsset'
-import { importAssetDefinition } from './importAsset'
-import { listMediaDefinition } from './listMedia'
-import { readMediaDefinition } from './readMedia'
-import { searchMediaDefinition } from './searchMedia'
-import { createFolderDefinition } from './createFolder'
-import { renameLibraryItemDefinition } from './renameLibraryItem'
-import { moveLibraryItemsDefinition } from './moveLibraryItems'
-import { deleteEmptyFolderDefinition } from './deleteEmptyFolder'
-import { insertClipDefinition } from './insertClip'
-import { importAttachmentDefinition } from './importAttachment'
-
-/**
- * 只读观察工具之间没有前置依赖：同批中其中一个失败（含参数非法）时只记录本次结果，
- * 不跳过其余调用。其他工具失败仍会跳过同批后续调用，避免在未知状态上继续编辑。
- */
-export const independentToolNames: ReadonlySet<string> = new Set(['view_media', 'view_timeline'])
 
 /** 模型调用和本地参数校验共享的公开工具契约。 */
 export const agentTools: ModelTool[] = [
-  askUserDefinition,
   readProjectInfoDefinition,
   modifyProjectInfoDefinition,
   readFileDefinition,
@@ -65,15 +45,12 @@ export const agentTools: ModelTool[] = [
   createCustomEffectDefinition,
   compileEffectDefinition,
   insertAssetDefinition,
-  importAssetDefinition,
-  viewMediaDefinition,
   addTrackDefinition,
   listTracksDefinition,
   readTracksDefinition,
   moveTrackDefinition,
   updateTrackPropertiesDefinition,
   removeTrackDefinition,
-  viewTimelineDefinition,
   moveClipDefinition,
   splitClipDefinition,
   trimClipDefinition,
@@ -83,20 +60,4 @@ export const agentTools: ModelTool[] = [
   readClipKeyframeDefinition,
   writeClipKeyframeDefinition,
   patchClipKeyframeDefinition,
-]
-
-/**
- * 已从模型工具表移除的旧 ID 工具。仅保留其 schema 供历史单测回归，
- * 不会出现在 `agentTools`，也不会注册执行器。
- */
-export const deprecatedAgentTools: ModelTool[] = [
-  listMediaDefinition,
-  readMediaDefinition,
-  searchMediaDefinition,
-  createFolderDefinition,
-  renameLibraryItemDefinition,
-  moveLibraryItemsDefinition,
-  deleteEmptyFolderDefinition,
-  insertClipDefinition,
-  importAttachmentDefinition,
 ]

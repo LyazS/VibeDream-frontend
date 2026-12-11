@@ -9,7 +9,6 @@
       <template #prefix>
         <component :is="IconComponents.SPARKLING" size="16px" style="padding: 0" />
       </template>
-      <n-tab v-if="showAgent" name="agent" :tab="t('aiPanel.agent')"> </n-tab>
       <n-tab
         v-if="showItemPropertyTest"
         name="item-property-test"
@@ -24,18 +23,6 @@
       </n-tab>
       <template #suffix>
         <div class="header-buttons">
-          <template v-if="showAgent && unifiedStore.aiPanelActiveTab === 'agent'">
-            <HoverButton @click="handleNewChat" :title="t('common.chat.new')">
-              <template #icon>
-                <component :is="IconComponents.ADD" size="18px" />
-              </template>
-            </HoverButton>
-            <HoverButton @click="showHistory = !showHistory" :title="t('common.chat.history')">
-              <template #icon>
-                <component :is="IconComponents.HISTORY" size="18px" />
-              </template>
-            </HoverButton>
-          </template>
           <HoverButton @click="$emit('close')" :title="t('common.close')">
             <template #icon>
               <component :is="IconComponents.CLOSE" size="18px" />
@@ -44,13 +31,6 @@
         </div>
       </template>
     </n-tabs>
-    <div
-      v-if="showAgent"
-      v-show="unifiedStore.aiPanelActiveTab === 'agent'"
-      style="flex: 1; display: flex; flex-direction: column; overflow: hidden"
-    >
-      <AgentPanel v-model:showHistory="showHistory" />
-    </div>
     <div
       v-if="showMediaSearchTest"
       v-show="unifiedStore.aiPanelActiveTab === 'media-search-test'"
@@ -69,11 +49,9 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
 import { NTab, NTabs } from 'naive-ui'
 import { IconComponents } from '@/constants/iconComponents'
 import HoverButton from '@/components/base/HoverButton.vue'
-import AgentPanel from '../agent/AgentPanel.vue'
 import MediaSearchTestPanel from '../devtools/MediaSearchTestPanel.vue'
 import ItemPropertyTestPanel from '../devtools/ItemPropertyTestPanel.vue'
 import { useAppI18n } from '@/core/composables/useI18n'
@@ -86,7 +64,6 @@ import { enabledApiCapabilities } from '@/config/apiCapabilities'
 
 const { t } = useAppI18n()
 const unifiedStore = useUnifiedStore()
-const showAgent = enabledApiCapabilities.has('agent')
 const showMediaSearchTest =
   SHOW_MEDIA_SEARCH_TEST &&
   enabledApiCapabilities.has('ai-tasks') &&
@@ -101,18 +78,10 @@ const showItemPropertyTest =
 defineEmits<{
   close: []
 }>()
-
-// 是否显示历史记录面板
-const showHistory = ref(false)
-
-const handleNewChat = () => {
-  showHistory.value = false
-  unifiedStore.newAgentChat()
-}
 </script>
 
 <style scoped>
-/* 确保聊天面板占满整个高度 */
+/* 确保面板占满整个高度 */
 .panel {
   width: 100%;
   height: 100%;

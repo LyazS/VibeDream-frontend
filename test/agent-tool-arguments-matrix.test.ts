@@ -14,13 +14,11 @@ const clipId = 'clip_1'
 const trackId = 'track_1'
 const propertyId = 'visual.opacity'
 const keyframe = { time: start, value: 1 }
-const timeRange = { start, end }
 const revision = 'a'.repeat(64)
 const asset = { kind: 'asset', path: '/素材/开场.mp4' }
 
 // These fixtures encode the public contract independently of the runtime's JSON Schema.
 const fixtures: Record<string, Fixture> = {
-  ask_user: { required: { question: '使用哪个镜头？', suggested_options: ['开场'] } },
   read_project_info: { required: {} },
   modify_project_info: { required: { match: { name: '旧标题' }, apply: { name: '新标题' } } },
   read_file: { required: { path }, optional: { offset: 1, limit: 10, view: 'content' } },
@@ -57,11 +55,6 @@ const fixtures: Record<string, Fixture> = {
     required: { path: asset.path, trackId, start },
     optional: { clipStart: start, clipEnd: end, duration: end },
   },
-  import_asset: {
-    required: { attachmentId: 'attachment_1' },
-    optional: { targetDirPath: '/素材' },
-  },
-  view_media: { required: { source: asset }, optional: { timeRange } },
   add_track: { required: { trackType: 'video' }, optional: { position: 0 } },
   list_tracks: { required: {} },
   read_tracks: { required: { trackIds: [trackId] }, optional: { start, end } },
@@ -70,7 +63,6 @@ const fixtures: Record<string, Fixture> = {
     required: { trackId, match: { name: 'V1' }, apply: { name: '主轨' } },
   },
   remove_track: { required: { trackId } },
-  view_timeline: { required: { at: start } },
   move_clip: {
     required: { clipId, start: { from: start, to: end } },
     optional: { trackId: { from: trackId, to: 'track_2' } },
@@ -246,37 +238,6 @@ describe('argument boundaries and nested alternatives', () => {
           `${side} ${newValue}`,
         )
       }
-    }
-  })
-
-  it.each(['view_media', 'view_timeline'])(
-    '%s validates combinations of at and timeRange',
-    (name) => {
-      for (const timing of optionalCombinations({ at: start, timeRange })) {
-        const fieldCount = Object.keys(timing).length
-        check(
-          name,
-          name === 'view_media' ? { source: asset, ...timing } : { ...timing },
-          name === 'view_media' ? fieldCount < 2 : fieldCount === 1,
-          `timing fields: ${Object.keys(timing).join(', ')}`,
-        )
-      }
-    },
-  )
-
-  it.each([
-    { kind: 'asset', idKey: 'path', identity: asset.path },
-    { kind: 'attachment', idKey: 'attachmentId', identity: 'attachment_1' },
-  ])('view_media validates source identity for $kind', ({ kind, idKey, identity }) => {
-    const otherKey = idKey === 'path' ? 'attachmentId' : 'path'
-    const otherValue = otherKey === 'path' ? asset.path : 'attachment_1'
-    for (const fields of optionalCombinations({ [idKey]: identity, [otherKey]: otherValue })) {
-      check(
-        'view_media',
-        { source: { kind, ...fields } },
-        idKey in fields && !(otherKey in fields),
-        `source=${kind} fields=${Object.keys(fields).join(', ')}`,
-      )
     }
   })
 

@@ -16,7 +16,6 @@ Do NOT Use When
 ---------------
 - 不知道路径，需要按名称或扩展名查找时，先使用 glob_files
 - 需要按文字内容搜索多个文件时，使用 grep_files
-- 需要查看图片或视频画面时，使用 view_media
 - 路径指向目录时，改用 glob_files 列出子项
 
 Input Semantics

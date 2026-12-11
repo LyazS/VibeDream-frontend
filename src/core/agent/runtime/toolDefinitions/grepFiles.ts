@@ -15,7 +15,6 @@ Use When
 Do NOT Use When
 ---------------
 - 只有文件名线索、不知道内容时，使用 glob_files
-- 需要查看图片或视频画面时，使用 view_media
 - 需要在媒体文件字节里做二进制匹配时，本工具不支持
 
 Input Semantics

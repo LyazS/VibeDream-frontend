@@ -59,5 +59,3 @@ export { createUnifiedAutoSaveModule, type UnifiedAutoSaveModule } from './Unifi
 
 // ==================== 统一吸附模块 ====================
 export { createUnifiedSnapModule, type UnifiedSnapModule } from './UnifiedSnapModule'
-
-export { createUnifiedAgentModule, type UnifiedAgentModule } from './UnifiedAgentModule'

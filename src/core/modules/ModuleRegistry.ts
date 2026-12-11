@@ -17,7 +17,6 @@ import type { UnifiedUserModule } from './UnifiedUserModule'
 import type { UnifiedDirectoryModule } from './UnifiedDirectoryModule'
 import type { UnifiedMediaBunnyModule } from './UnifiedMediaBunnyModule'
 import type { UnifiedUIModule } from './UnifiedUIModule'
-import type { UnifiedAgentModule } from './UnifiedAgentModule'
 import type { UnifiedTextAssetModule } from './UnifiedTextAssetModule'
 // 模块名称常量
 export const MODULE_NAMES = {
@@ -39,13 +38,11 @@ export const MODULE_NAMES = {
   DIRECTORY: 'directory',
   MEDIABUNNY: 'mediabunny',
   UI: 'ui',
-  AGENT: 'agent',
   TEXT_ASSET: 'text-asset',
 } as const
 
 // 模块类型映射
 export type ModuleMap = {
-  [MODULE_NAMES.AGENT]: UnifiedAgentModule
   [MODULE_NAMES.CONFIG]: UnifiedConfigModule
   [MODULE_NAMES.ASSET]: AssetModule
   [MODULE_NAMES.MEDIA_ASSET]: UnifiedMediaModule
