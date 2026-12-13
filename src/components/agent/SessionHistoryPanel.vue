@@ -16,6 +16,7 @@
       <!-- 完成按钮 -->
       <HoverButton
         @click="handleBack"
+        :disabled="selecting"
         variant="default"
         :title="t('common.done')"
         class="done-button"
@@ -113,11 +114,12 @@ const emit = defineEmits<{
 const searchQuery = ref('')
 
 // 加载状态
-const isLoading = computed(() => store.agentHistoryLoading)
-const deleteError = ref<string | null>(null)
+const selecting = ref(false)
+const isLoading = computed(() => store.agentHistoryLoading || selecting.value)
+const historyError = ref<string | null>(null)
 const error = computed(
   () =>
-    deleteError.value ||
+    historyError.value ||
     (store.agentStorageError
       ? getAgentErrorKey(store.agentStorageError, 'aiPanel.errors.storageFailed')
       : null),
@@ -154,17 +156,25 @@ const formatTime = (dateString: string): string => {
 }
 
 // 加载历史记录
-const loadHistory = (sessionId: string) => {
-  if (store.selectAgentSession(sessionId)) emit('close')
+const loadHistory = async (sessionId: string) => {
+  if (selecting.value) return
+  selecting.value = true
+  try {
+    if (await store.selectAgentSession(sessionId)) emit('close')
+  } catch (error) {
+    historyError.value = getAgentErrorKey(error, 'aiPanel.errors.storageFailed')
+  } finally {
+    selecting.value = false
+  }
 }
 
 // 删除历史记录
 const deleteHistory = async (sessionId: string) => {
   try {
-    deleteError.value = null
+    historyError.value = null
     await store.deleteAgentSession(sessionId)
   } catch (err) {
-    deleteError.value = getAgentErrorKey(err, 'aiPanel.errors.deleteSessionFailed')
+    historyError.value = getAgentErrorKey(err, 'aiPanel.errors.deleteSessionFailed')
     console.error('删除会话失败:', err)
   }
 }

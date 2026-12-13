@@ -1,5 +1,6 @@
+import { seedSession, readSessions } from './helpers/agent-history'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { effectScope, ref, toRaw, type EffectScope } from 'vue'
+import { effectScope, ref, toRaw, watch, type EffectScope } from 'vue'
 import { IDBFactory } from 'fake-indexeddb'
 import { indexedDBService } from '../src/core/storage/IndexedDBService'
 import { AgentSessionStore } from '../src/core/agent/runtime/AgentSessionStore'
@@ -8,7 +9,15 @@ import { ModuleRegistry } from '../src/core/modules/ModuleRegistry'
 import { createUnifiedAgentModule } from '../src/core/modules/UnifiedAgentModule'
 import type { Completion, StreamParams } from '../src/core/agent/transport/AgentClient'
 import { createToolRuntime, agentTools } from '../src/core/agent/runtime/ToolRuntime'
-import { MessagePartType, type AgentMessagePart } from '../src/core/agent/types'
+import { buildModelHistory } from '../src/core/agent/session/modelHistory'
+import { toolResultMessage, textMessage, toolCalls } from '../src/core/agent/session/messages'
+import {
+  AgentMessageRole,
+  emptyAgentDraft,
+  MessagePartType,
+  type AgentMessagePart,
+  type AgentSession,
+} from '../src/core/agent/types'
 import type { AgentUsageRecord } from '../src/core/agent/runtime/AgentUsage'
 import type { VirtualDirectory } from '../src/core/directory/types'
 import systemPrompt from '../src/core/agent/prompts/system-prompt.txt?raw'
@@ -59,7 +68,7 @@ vi.mock('../src/core/agent/transport/AgentClient', () => ({
 }))
 let scope: EffectScope
 let backgroundWrites: Promise<unknown>[]
-const saveSession = AgentSessionStore.prototype.save
+const appendMessage = AgentSessionStore.prototype.append
 let agent: ReturnType<typeof createUnifiedAgentModule>
 let windowTarget: EventTarget
 let user: { currentUser: ReturnType<typeof ref<{ id: string; balance: string } | null>> }
@@ -174,8 +183,8 @@ beforeEach(async () => {
   transport.idle.mockReset()
   toolExecution.mockReset()
   backgroundWrites = []
-  vi.spyOn(AgentSessionStore.prototype, 'save').mockImplementation(function (session, images) {
-    const pending = saveSession.call(this, session, images)
+  vi.spyOn(AgentSessionStore.prototype, 'append').mockImplementation(function (input, signal) {
+    const pending = appendMessage.call(this, input, signal)
     backgroundWrites.push(pending)
     return pending
   })
@@ -217,6 +226,85 @@ afterEach(async () => {
 })
 
 describe('thinking message lifecycle', () => {
+  it('writes only the input and final reply for a burst of deltas and late settlement', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    transport.calls.mockImplementationOnce(async (request: StreamParams) => ({
+      async *[Symbol.asyncIterator]() {
+        for (let i = 0; i < 100; i++) yield { delta: 'x' }
+      },
+      finalCompletion: async () => ({
+        modelCallId: request.modelCallId,
+        message: { role: 'assistant', content: 'done' },
+        usage: null,
+      }),
+    }))
+    await agent.send('hello')
+    await Promise.all(backgroundWrites)
+    const call = agent.latestModelCall.value!
+    const updatedAt = agent.sessionHistory.value[0].updatedAt
+    transport.settlement!(call.id, { usage: null, chargedAmount: '0.02' })
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(agent.usage.value.chargedAmount.value).toBe('0.02')
+    expect(agent.sessionHistory.value[0].updatedAt).toBe(updatedAt)
+    expect(AgentSessionStore.prototype.append).toHaveBeenCalledTimes(2)
+    const [saved] = await readSessions(new AgentSessionStore(), 'u1', 'p1')
+    expect(saved.messages[1]).toMatchObject({
+      modelCallStatus: 'completed',
+      parts: [{ type: 'text', text: 'done' }],
+    })
+  })
+
+  it('keeps deltas in memory and writes one terminal snapshot on explicit stop', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const first = deferred()
+    const next = deferred()
+    const second = deferred()
+    const finish = deferred()
+    transport.calls.mockImplementationOnce(async () => ({
+      async *[Symbol.asyncIterator]() {
+        yield { type: 'reasoning.delta', delta: 'thinking' }
+        yield { delta: 'one' }
+        first.resolve()
+        await next.promise
+        yield { delta: ' two' }
+        second.resolve()
+        await finish.promise
+        yield { delta: ' late' }
+      },
+      finalCompletion: vi.fn(),
+    }))
+    const sending = agent.send('stream')
+    await first.promise
+    expect(AgentSessionStore.prototype.append).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(2000)
+    await Promise.all(backgroundWrites)
+    const sessionStore = new AgentSessionStore()
+    expect((await readSessions(sessionStore, 'u1', 'p1'))[0].messages).toHaveLength(1)
+    expect(agent.currentMessages.value[1]).toMatchObject({
+      reasoning_content: 'thinking',
+      modelCallStatus: 'running',
+      parts: [{ type: 'text', text: 'one' }],
+    })
+    const visible = agent.currentMessages.value
+    next.resolve()
+    await second.promise
+    // 同一条流式回复更新正文，不需要重建历史消息列表。
+    expect(agent.currentMessages.value).toBe(visible)
+    expect(visible[1].parts[0]).toEqual({ type: 'text', text: 'one two' })
+    agent.stop()
+    expect(agent.busy.value).toBe(false)
+    await vi.advanceTimersByTimeAsync(1000)
+    finish.resolve()
+    await sending
+    await Promise.all(backgroundWrites)
+    expect(AgentSessionStore.prototype.append).toHaveBeenCalledTimes(2)
+    expect((await readSessions(sessionStore, 'u1', 'p1'))[0].messages[1]).toMatchObject({
+      modelCallStatus: 'cancelled',
+      reasoning_content: 'thinking',
+      parts: [{ type: 'text', text: 'one two' }],
+    })
+  })
+
   it('preserves full reasoning through multiple tools, new user turns, refresh and provider changes', async () => {
     for (let index = 0; index < 3; index++) {
       transport.calls.mockImplementationOnce(async (request: StreamParams) => ({
@@ -259,7 +347,7 @@ describe('thinking message lifecycle', () => {
     scope.stop()
     mountAgent()
     await vi.waitFor(() => expect(agent.ready.value).toBe(true))
-    agent.selectSession(id)
+    await agent.selectSession(id)
     vi.mocked(agentProvider.getAgentProvider).mockResolvedValue({
       id: 'deepseek',
       route_hash: 'b'.repeat(64),
@@ -297,7 +385,7 @@ describe('thinking message lifecycle', () => {
       scope.stop()
       mountAgent()
       await vi.waitFor(() => expect(agent.ready.value).toBe(true))
-      agent.selectSession(id)
+      await agent.selectSession(id)
       expect(agent.currentMessages.value[1].reasoning_content).toBe('未完成思考')
       await agent.send('继续')
       expect(
@@ -315,18 +403,16 @@ describe('sequential tool batches', () => {
     const entered = deferred()
     const release = deferred()
     const save = vi
-      .spyOn(AgentSessionStore.prototype, 'save')
-      .mockImplementation(function (session, images, isCurrent, signal) {
-        if (session.messages.some((message) => message.toolCallId === 'a')) {
+      .spyOn(AgentSessionStore.prototype, 'append')
+      .mockImplementation(function (input, signal) {
+        if (input.message.toolCallId === 'a') {
           entered.resolve()
-          return release.promise.then(() =>
-            saveSession.call(this, session, images, isCurrent, signal),
-          )
+          return release.promise.then(() => appendMessage.call(this, input, signal))
         }
-        return saveSession.call(this, session, images, isCurrent, signal)
+        return appendMessage.call(this, input, signal)
       })
     toolExecution.mockImplementation(async (_name, _args, context) => {
-      const saved = (await new AgentSessionStore().load('u1', 'p1'))[0]
+      const saved = (await readSessions(new AgentSessionStore(), 'u1', 'p1'))[0]
       const index = calls().findIndex((call) => call.id === context.toolCallId)
       expect(
         saved.messages[1].parts
@@ -338,7 +424,9 @@ describe('sequential tool batches', () => {
           .filter((message) => message.role === 'tool')
           .map((message) => message.toolCallId),
       ).toEqual(['a', 'b', 'c'].slice(0, index))
-      expect(saved.toolExecutions[context.toolCallId].status).toBe('running')
+      // 已落盘的是原始调用。界面可显示排队与执行进度，数据库不含这些状态。
+      for (const part of toolCalls(saved.messages[1])) expect(part).not.toHaveProperty('status')
+      expect(agent.toolExecutions.value[context.toolCallId].status).toBe('running')
       return { success: true, output: context.toolCallId }
     })
     const pending = agent.send('batch')
@@ -352,6 +440,8 @@ describe('sequential tool batches', () => {
     ).toEqual(['running', 'queued', 'queued'])
     release.resolve()
     await pending
+    // 用户消息、整批调用、三个真实结果、最终回复各写一次。
+    expect(save).toHaveBeenCalledTimes(6)
     save.mockRestore()
     expect(toolExecution.mock.calls.map((call) => call[2].toolCallId)).toEqual(['a', 'b', 'c'])
     const history = (transport.calls.mock.calls[1][0] as StreamParams).messages.slice(2)
@@ -404,7 +494,7 @@ describe('sequential tool batches', () => {
         agent.currentMessages.value[1].parts
           .filter((part) => part.type === 'tool_call')
           .map((part) => part.status),
-      ).toEqual(['completed', 'failed', 'skipped'])
+      ).toEqual(['completed', 'failed', 'unknown'])
       const history = (transport.calls.mock.calls[1][0] as StreamParams).messages
       expect(history.slice(-3)).toMatchObject([
         { tool_call_id: 'a', content: [{ type: 'text', text: 'kept' }] },
@@ -421,7 +511,7 @@ describe('sequential tool batches', () => {
         },
         {
           tool_call_id: 'c',
-          content: [{ type: 'text', text: expect.stringContaining('TOOL_SKIPPED') }],
+          content: [{ type: 'text', text: expect.stringContaining('未提供工具调用结果') }],
         },
       ])
     },
@@ -480,7 +570,7 @@ describe('sequential tool batches', () => {
         agent.currentMessages.value[1].parts
           .filter((part) => part.type === 'tool_call')
           .map((part) => part.status),
-      ).toEqual(batch.map((call) => (call.name === 'ask_user' ? 'failed' : 'skipped')))
+      ).toEqual(batch.map((call) => (call.name === 'ask_user' ? 'failed' : 'unknown')))
     },
   )
 
@@ -496,11 +586,12 @@ describe('sequential tool batches', () => {
       agent.currentMessages.value[1].parts
         .filter((part) => part.type === 'tool_call')
         .map((part) => part.status),
-    ).toEqual(['interrupted', 'cancelled', 'cancelled'])
-    const original = JSON.stringify(agent.toolResults.value)
+    ).toEqual(['unknown', 'unknown', 'unknown'])
+    expect(agent.toolResults.value).toEqual({})
+    expect(AgentSessionStore.prototype.append).toHaveBeenCalledTimes(2)
     late.resolve({ success: true, output: 'late effect' })
     await pending
-    expect(JSON.stringify(agent.toolResults.value)).toBe(original)
+    expect(agent.toolResults.value).toEqual({})
     expect(transport.calls).toHaveBeenCalledOnce()
     await agent.send('continue')
     expect(
@@ -511,15 +602,42 @@ describe('sequential tool batches', () => {
     expect(toolExecution).toHaveBeenCalledOnce()
   })
 
-  it('blocks the next tool and model when saving a result fails', async () => {
+  it('does not publish a stale result when stopped during its transaction', async () => {
     batchReply(calls())
-    vi.spyOn(AgentSessionStore.prototype, 'save').mockImplementation(
-      function (session, images, isCurrent, signal) {
-        if (session.messages.some((message) => message.role === 'tool'))
-          return Promise.reject(new Error('RESULT_SAVE_FAILED'))
-        return saveSession.call(this, session, images, isCurrent, signal)
+    const started = deferred()
+    const resume = deferred()
+    vi.mocked(AgentSessionStore.prototype.append).mockImplementation(
+      async function (input, signal) {
+        if (signal && input.message.toolCallId === 'a') {
+          started.resolve()
+          await resume.promise
+        }
+        return appendMessage.call(this, input, signal)
       },
     )
+    const pending = agent.send('edit')
+    await started.promise
+    expect(agent.toolResults.value).toEqual({})
+    agent.stop()
+    await agent.send('continue')
+    resume.resolve()
+    await pending
+    expect(agent.storageError.value).toBeNull()
+    expect(toolExecution).toHaveBeenCalledOnce()
+    expect(agent.toolResults.value).toEqual({})
+    await vi.waitFor(async () => {
+      const [session] = await readSessions(new AgentSessionStore(), 'u1', 'p1')
+      expect(session.messages.at(-1)?.modelCallStatus).toBe('completed')
+      expect(session.messages.filter((m) => m.toolCallId === 'a')).toEqual([])
+    })
+  })
+
+  it('blocks the next tool and model when saving a result fails', async () => {
+    batchReply(calls())
+    vi.spyOn(AgentSessionStore.prototype, 'append').mockImplementation(function (input, signal) {
+      if (input.message.role === 'tool') return Promise.reject(new Error('RESULT_SAVE_FAILED'))
+      return appendMessage.call(this, input, signal)
+    })
     await agent.send('save failure')
     expect(toolExecution).toHaveBeenCalledOnce()
     expect(transport.calls).toHaveBeenCalledOnce()
@@ -527,22 +645,18 @@ describe('sequential tool batches', () => {
     expect(await agent.send('blocked')).toBe(false)
   })
 
-  it('marks a call cancelled when stopped during the running save before execution', async () => {
+  it('stops during the batch save without starting tools or writing placeholder results', async () => {
     batchReply(calls())
     const entered = deferred()
     const release = deferred()
-    vi.spyOn(AgentSessionStore.prototype, 'save').mockImplementation(
-      function (session, images, isCurrent, signal) {
-        const pending = saveSession.call(this, session, images, isCurrent, signal)
-        if (
-          Object.values(session.toolExecutions).some((execution) => execution.status === 'running')
-        ) {
-          entered.resolve()
-          return release.promise.then(() => pending)
-        }
-        return pending
-      },
-    )
+    vi.spyOn(AgentSessionStore.prototype, 'append').mockImplementation(function (input, signal) {
+      const pending = appendMessage.call(this, input, signal)
+      if (toolCalls(input.message).length) {
+        entered.resolve()
+        return release.promise.then(() => pending)
+      }
+      return pending
+    })
     const pending = agent.send('stop before executor')
     await entered.promise
     agent.stop()
@@ -554,57 +668,98 @@ describe('sequential tool batches', () => {
       agent.currentMessages.value[1].parts
         .filter((part) => part.type === 'tool_call')
         .map((part) => part.status),
-    ).toEqual(['cancelled', 'cancelled', 'cancelled'])
+    ).toEqual(['unknown', 'unknown', 'unknown'])
+    expect(agent.toolResults.value).toEqual({})
+    const [stored] = await readSessions(new AgentSessionStore(), 'u1', 'p1')
+    expect(stored!.messages.map((m) => m.role)).toEqual(['user', 'assistant'])
+    for (const part of toolCalls(stored!.messages[1]!)) expect(part).not.toHaveProperty('status')
   })
 
-  it.each([false, true])(
-    'recovers running and queued records without replaying edits (save failure: %s)',
-    async (saveFailure) => {
-      batchReply(calls())
-      const late = deferred<{ success: boolean; output: string }>()
-      toolExecution
-        .mockResolvedValueOnce({ success: true, output: 'saved result' })
-        .mockReturnValueOnce(late.promise)
-      const pending = agent.send('crash')
-      await vi.waitFor(() => expect(toolExecution).toHaveBeenCalledTimes(2))
-      const saved = (await new AgentSessionStore().load('u1', 'p1'))[0]
-      const sessionId = saved.id
-      scope.stop()
-      late.resolve({ success: true, output: 'ignored' })
-      await pending
-      vi.spyOn(AgentSessionStore.prototype, 'load').mockResolvedValueOnce([saved])
-      if (saveFailure)
-        vi.spyOn(AgentSessionStore.prototype, 'save').mockRejectedValue(
-          new Error('RECOVERY_SAVE_FAILED'),
-        )
-      mountAgent()
-      await vi.waitFor(() => expect(agent.historyLoading.value).toBe(false))
-      agent.selectSession(sessionId)
-      expect(agent.toolExecutions.value).toEqual({})
-      expect(
-        agent.currentMessages.value[1].parts
-          .filter((part) => part.type === 'tool_call')
-          .map((part) => part.status),
-      ).toEqual(['completed', 'interrupted', 'cancelled'])
-      expect(agent.toolResults.value.a.parts).toEqual([{ type: 'text', text: 'saved result' }])
-      if (saveFailure) {
-        expect(agent.storageError.value).toBe('RECOVERY_SAVE_FAILED')
-        expect(await agent.send('blocked by recovery save')).toBe(false)
-        expect(toolExecution).toHaveBeenCalledTimes(2)
-        expect(transport.calls).toHaveBeenCalledOnce()
-        return
-      }
-      const restored = (await new AgentSessionStore().load('u1', 'p1'))[0]
-      expect(restored.messages.filter((message) => message.role === 'tool')).toHaveLength(3)
-      await agent.send('continue after crash')
-      expect(toolExecution).toHaveBeenCalledTimes(2)
-      expect(
-        (transport.calls.mock.calls[1][0] as StreamParams).messages.filter(
-          (message) => message.role === 'tool',
-        ),
-      ).toHaveLength(3)
-    },
-  )
+  it('reloads a partial batch without replaying edits or inventing tool results', async () => {
+    batchReply(calls())
+    const late = deferred<{ success: boolean; output: string }>()
+    toolExecution
+      .mockResolvedValueOnce({ success: true, output: 'saved result' })
+      .mockReturnValueOnce(late.promise)
+    const pending = agent.send('crash')
+    await vi.waitFor(() => expect(toolExecution).toHaveBeenCalledTimes(2))
+    const saved = (await readSessions(new AgentSessionStore(), 'u1', 'p1'))[0]
+    const sessionId = saved.id
+    scope.stop()
+    late.resolve({ success: true, output: 'ignored' })
+    await pending
+    mountAgent()
+    await vi.waitFor(() => expect(agent.historyLoading.value).toBe(false))
+    await agent.selectSession(sessionId)
+    expect(agent.toolExecutions.value).toEqual({})
+    // 刷新时仅已提交的工具有确定结果，未提交的调用都显示为未知。
+    expect(
+      agent.currentMessages.value[1].parts
+        .filter((part) => part.type === 'tool_call')
+        .map((part) => part.status),
+    ).toEqual(['completed', 'unknown', 'unknown'])
+    expect(agent.toolResults.value.a.parts).toEqual([{ type: 'text', text: 'saved result' }])
+    // 恢复不补写结果：内存里只有真实提交过的 a，其余两条等请求边界再合成。
+    expect(Object.keys(agent.toolResults.value)).toEqual(['a'])
+    await agent.send('continue after crash')
+    expect(toolExecution).toHaveBeenCalledTimes(2)
+    const request = (transport.calls.mock.calls[1][0] as StreamParams).messages.filter(
+      (message) => message.role === 'tool',
+    )
+    // 缺失的两条结果在请求边界合成，顺序与调用一致，键集合满足后端的精确校验。
+    expect(request.map((message) => message.tool_call_id)).toEqual(['a', 'b', 'c'])
+    expect(Object.keys(request[1]).sort()).toEqual(['content', 'name', 'role', 'tool_call_id'])
+    expect(request[1]).toMatchObject({
+      tool_call_id: 'b',
+      content: [{ type: 'text', text: expect.stringContaining('未提供工具调用结果') }],
+    })
+    expect(request[2]).toMatchObject({
+      tool_call_id: 'c',
+      content: [{ type: 'text', text: expect.stringContaining('未提供工具调用结果') }],
+    })
+  })
+
+  it('drops an orphan tool result so the next request stays protocol-valid', async () => {
+    const store = new AgentSessionStore()
+    const now = new Date().toISOString()
+    await seedSession(store, {
+      id: 'orphan',
+      userId: 'u1',
+      projectId: 'p1',
+      createdAt: now,
+      updatedAt: now,
+      latestModelCall: null,
+      draft: emptyAgentDraft(),
+      usageRecords: {},
+      messages: [
+        {
+          id: 'input',
+          role: 'user',
+          created_at: now,
+          parts: [{ type: MessagePartType.TEXT, text: '孤儿结果' }],
+        },
+        {
+          id: 'stray',
+          role: 'tool',
+          created_at: now,
+          toolCallId: 'missing-call',
+          toolName: 'read_project_info',
+          parts: [{ type: MessagePartType.TEXT, text: '没有对应调用' }],
+        },
+      ],
+    })
+    scope.stop()
+    mountAgent()
+    await vi.waitFor(() => expect(agent.ready.value).toBe(true))
+    expect(await agent.selectSession('orphan')).toBe(true)
+    await agent.send('继续')
+    // 没有助手调用可配对的结果不能进入请求，否则后端会整帧拒绝。
+    expect(
+      (transport.calls.mock.calls[0][0] as StreamParams).messages
+        .slice(1)
+        .map((message) => message.role),
+    ).toEqual(['user', 'user'])
+  })
 
   it('stops the entire batch from the single-tool cancellation entry', async () => {
     batchReply(calls())
@@ -624,7 +779,7 @@ describe('sequential tool batches', () => {
     await pending
     expect(toolExecution).toHaveBeenCalledOnce()
     expect(transport.calls).toHaveBeenCalledOnce()
-    expect(Object.keys(agent.toolResults.value)).toEqual(['a', 'b', 'c'])
+    expect(agent.toolResults.value).toEqual({})
   })
 
   it('commits independent images and captions with each tool result', async () => {
@@ -686,10 +841,7 @@ describe('sequential tool batches', () => {
     expect(agent.toolResults.value.b.parts).toEqual([
       { type: 'text', text: 'INVALID_TOOL_IMAGE_REFERENCES' },
     ])
-    expect(agent.toolResults.value.c.parts).toContainEqual({
-      type: 'text',
-      text: expect.stringContaining('TOOL_SKIPPED'),
-    })
+    expect(agent.toolResults.value.c).toBeUndefined()
     await expect(agent.getImage(uncommitted)).rejects.toThrow('AGENT_IMAGE_RECORD_MISSING')
   })
 })
@@ -698,7 +850,7 @@ describe('manual attachment orphan cleanup only', () => {
   it('never schedules cleanup on project readiness, history loading, identity changes or elapsed time', async () => {
     scope.stop()
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    vi.spyOn(AgentSessionStore.prototype, 'load').mockResolvedValue([])
+    vi.spyOn(AgentSessionStore.prototype, 'list').mockResolvedValue([])
     const reclaim = vi.spyOn(imageService, 'reclaimAgentImageOrphans').mockResolvedValue(undefined)
     const reclaimWorkspace = vi
       .spyOn(imageService, 'reclaimWorkspaceAgentImageOrphans')
@@ -725,41 +877,165 @@ describe('manual attachment orphan cleanup only', () => {
   })
 })
 
-describe('shared Agent draft', () => {
+// 和真实编码器一样，使用草稿入队时分配的 ID 写入原图。
+function mockDraftImages() {
+  vi.spyOn(imageService, 'processAgentImage').mockImplementation(async (_file, _signal, target) =>
+    agentImageFixture(target.id, target.userId, target.projectId),
+  )
+}
+
+describe('per-session Agent draft', () => {
   const image = (): AgentImage => agentImageFixture()
   const storedImages = () =>
     indexedDBService.transaction<AgentAttachmentRecord[]>('agentAttachments', 'readonly', (store) =>
       store.getAll(),
     )
 
-  it('keeps text, ordered preparation and errors across new, selected and deleted sessions', async () => {
+  it('uses one normalized draft for the button and the submitted text', async () => {
+    agent.setDraftText('  \n ')
+    expect(agent.draftSendable.value).toBe(false)
+    expect(await agent.sendDraft()).toBe(false)
+    expect(await agent.send('  \n ')).toBe(false)
+    expect(AgentSessionStore.prototype.append).not.toHaveBeenCalled()
+    expect(agent.activeSessionId.value).toBeNull()
+
+    agent.setDraftText('   你好   ')
+    expect(agent.draftSendable.value).toBe(true)
+    const sending = agent.sendDraft()
+    expect(agent.draftSendable.value).toBe(false)
+    expect(await agent.sendDraft()).toBe(false)
+    expect(await sending).toBe(true)
+    expect(transport.calls).toHaveBeenCalledOnce()
+    expect(transport.calls.mock.calls[0]![0].messages[1].content).toEqual(userContent('你好'))
+    expect(agent.draft.value).toEqual({ text: '', images: [] })
+  })
+
+  it('blocks the whole input when a ready image belongs to another account', async () => {
+    const foreign = agentImageFixture('foreign', 'u2', 'p1')
+    vi.spyOn(imageService, 'processAgentImage').mockResolvedValueOnce(foreign)
+    agent.setDraftText('do not silently drop images')
+    agent.addDraftImages([new Blob(['source'])])
+    await vi.waitFor(() => expect(agent.draft.value.images[0]?.status).toBe('ready'))
+    expect(agent.draftSendable.value).toBe(false)
+    expect(await agent.sendDraft()).toBe(false)
+    expect(await agent.send('direct input', [foreign])).toBe(false)
+    expect(agent.currentMessages.value).toEqual([])
+    expect(AgentSessionStore.prototype.append).not.toHaveBeenCalled()
+    expect(transport.calls).not.toHaveBeenCalled()
+    expect(agent.draft.value.text).toBe('do not silently drop images')
+  })
+
+  it('keeps each session draft apart across new, selected and deleted sessions', async () => {
     const pending = deferred<AgentImage>()
     const prepare = vi
       .spyOn(imageService, 'processAgentImage')
       .mockReturnValueOnce(pending.promise)
       .mockRejectedValueOnce(new imageService.AgentImageProcessingError('imageInvalid'))
-    agent.setDraftText('shared input')
+    agent.setDraftText('first input')
     agent.addDraftImages([new Blob(['first']), new Blob(['second'])])
     const original = agent.currentSessionId.value
-    const draft = agent.draft.value
-    expect(draft.images.map((item) => item.status)).toEqual(['processing', 'queued'])
+    expect(agent.draft.value.images.map((item) => item.status)).toEqual(['processing', 'queued'])
     agent.newChat()
     const other = agent.currentSessionId.value
-    expect(agent.draft.value).toBe(draft)
-    expect(agent.selectSession(original)).toBe(true)
-    expect(await agent.deleteSession(other)).toBe(true)
-    expect(await agent.deleteSession(original)).toBe(true)
-    expect(prepare).toHaveBeenCalledOnce()
+    // 新会话是空草稿，不继承上一个会话的输入和图片。
+    expect(agent.draft.value).toMatchObject({ text: '', images: [] })
+    expect(await agent.selectSession(original)).toBe(true)
+    expect(agent.draft.value.text).toBe('first input')
+    expect(agent.draft.value.images).toHaveLength(2)
+    // 切换会话不会打断图片编码。
     expect(prepare.mock.calls[0]![1]?.aborted).toBe(false)
+    // 两个会话各写各的，互不覆盖。
+    await agent.selectSession(other)
+    agent.setDraftText('second input')
+    expect(await agent.selectSession(original)).toBe(true)
+    expect(agent.draft.value.text).toBe('first input')
     pending.resolve(image())
     await vi.waitFor(() => expect(agent.draft.value.images[1]?.status).toBe('failed'))
-    expect(agent.draft.value.text).toBe('shared input')
     expect(agent.draft.value.images[0]?.status).toBe('ready')
-    const failed = agent.draft.value
+    const settled = agent.draft.value
+    // 离开再回来，内容还是原来那一份。
     agent.newChat()
-    expect(agent.draft.value).toBe(failed)
-    expect(failed.images[1]?.error).toBe('imageInvalid')
+    expect(agent.draft.value).toMatchObject({ text: '', images: [] })
+    expect(await agent.selectSession(original)).toBe(true)
+    expect(agent.draft.value).toBe(settled)
+    expect(settled.images[1]?.error).toBe('imageInvalid')
+    // 删除会话会连同它的草稿一起丢掉。
+    expect(await agent.deleteSession(original)).toBe(true)
+    expect(agent.draft.value).toMatchObject({ text: '', images: [] })
     expect(prepare).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps encoding the current queue when another session with a ready image is deleted', async () => {
+    const pending = deferred<AgentImage>()
+    const prepare = vi
+      .spyOn(imageService, 'processAgentImage')
+      .mockResolvedValueOnce(image())
+      .mockReturnValueOnce(pending.promise)
+      .mockResolvedValueOnce(image())
+    const other = agent.currentSessionId.value
+    agent.addDraftImages([new Blob(['other'])])
+    await vi.waitFor(() => expect(agent.draftSendable.value).toBe(true))
+    agent.newChat()
+    agent.addDraftImages([new Blob(['first']), new Blob(['second'])])
+    expect(agent.draft.value.images.map((item) => item.status)).toEqual(['processing', 'queued'])
+    expect(await agent.deleteSession(other)).toBe(true)
+    expect(prepare.mock.calls[1]![1]?.aborted).toBe(false)
+    pending.resolve(image())
+    await vi.waitFor(() =>
+      expect(agent.draft.value.images.map((item) => item.status)).toEqual(['ready', 'ready']),
+    )
+    expect(prepare).toHaveBeenCalledTimes(3)
+  })
+
+  it('immediately starts the next session when the encoding session is cleared', async () => {
+    const pending = deferred<AgentImage>()
+    const prepare = vi
+      .spyOn(imageService, 'processAgentImage')
+      .mockReturnValueOnce(pending.promise)
+      .mockResolvedValueOnce(image())
+    const first = agent.currentSessionId.value
+    agent.addDraftImages([new Blob(['cancel']), new Blob(['never start'])])
+    agent.newChat()
+    const next = agent.currentSessionId.value
+    const file = new Blob(['keep'])
+    agent.addDraftImages([file])
+    expect(prepare).toHaveBeenCalledOnce()
+    await agent.selectSession(first)
+    agent.clearDraft()
+    expect(prepare.mock.calls[0]![1]?.aborted).toBe(true)
+    await agent.selectSession(next)
+    await vi.waitFor(() => expect(agent.draftSendable.value).toBe(true))
+    expect(prepare.mock.calls[1]![0]).toBe(file)
+    const draft = agent.draft.value
+    pending.resolve(image())
+    await pending.promise
+    expect(agent.draft.value).toBe(draft)
+    expect(prepare).toHaveBeenCalledTimes(2)
+  })
+
+  it('ignores a stale image removal from a different session', async () => {
+    const pending = deferred<AgentImage>()
+    const prepare = vi.spyOn(imageService, 'processAgentImage').mockReturnValueOnce(pending.promise)
+    const owner = agent.currentSessionId.value
+    agent.addDraftImages([new Blob(['first'])])
+    const id = agent.draft.value.images[0]!.id
+    agent.newChat()
+    agent.removeDraftImage(id)
+    expect(prepare.mock.calls[0]![1]?.aborted).toBe(false)
+    pending.resolve(image())
+    await agent.selectSession(owner)
+    await vi.waitFor(() => expect(agent.draftSendable.value).toBe(true))
+  })
+
+  it('reports overflow per batch and accepts images again after freeing a slot', () => {
+    vi.spyOn(imageService, 'processAgentImage').mockResolvedValue(image())
+    const file = new Blob(['source'])
+    expect(agent.addDraftImages(Array(9).fill(file))).toEqual({ exceededLimit: false })
+    expect(agent.addDraftImages([file])).toEqual({ exceededLimit: true })
+    expect(agent.draft.value.images).toHaveLength(9)
+    agent.removeDraftImage(agent.draft.value.images[8]!.id)
+    expect(agent.addDraftImages([file])).toEqual({ exceededLimit: false })
+    expect(agent.draft.value.images).toHaveLength(9)
   })
 
   it('counts queued, processing and failed images and retries the original input', async () => {
@@ -770,9 +1046,8 @@ describe('shared Agent draft', () => {
       .mockResolvedValue(image())
     const files = Array.from({ length: 10 }, () => new Blob(['original']))
     agent.setDraftText('inspect all')
-    agent.addDraftImages(files)
+    expect(agent.addDraftImages(files)).toEqual({ exceededLimit: true })
     expect(agent.draft.value.images).toHaveLength(9)
-    expect(agent.draft.value.imageError).toBe('imageCountLimit')
     expect(agent.draftSendable.value).toBe(false)
     expect(await agent.sendDraft()).toBe(false)
     pending.reject(new Error('decode failure'))
@@ -829,7 +1104,7 @@ describe('shared Agent draft', () => {
       if (event === 'identity') transport.identity!()
       if (event === 'dispose') scope.stop()
       expect(prepare.mock.calls[0]![1]?.aborted).toBe(true)
-      expect(agent.draft.value).toMatchObject({ text: '', images: [], submitError: null })
+      expect(agent.draft.value).toEqual({ text: '', images: [] })
       if (event === 'notReady') project.isProjectTimelineReady.value = true
       if (event === 'identity') user.currentUser.value = { id: 'u2', balance: '0' }
       if (event !== 'dispose') {
@@ -847,9 +1122,8 @@ describe('shared Agent draft', () => {
     },
   )
 
-  it('preserves a rejected draft and rolls back a failed commit before retrying in the selected session', async () => {
-    const attachment = image()
-    vi.spyOn(imageService, 'processAgentImage').mockResolvedValue(attachment)
+  it('preserves a rejected draft and rolls back a failed commit before retrying', async () => {
+    mockDraftImages()
     vi.spyOn(agentProvider, 'uploadAgentImage').mockResolvedValue({
       providerId: 'dashscope',
       reference: 'oss://dashscope-instant/draft.webp',
@@ -858,48 +1132,47 @@ describe('shared Agent draft', () => {
     agent.setDraftText('retry me')
     agent.addDraftImages([new Blob(['source'])])
     await vi.waitFor(() => expect(agent.draftSendable.value).toBe(true))
+    const attachment = agent.draft.value.images[0]!.image!
     const idle = deferred()
     transport.idle.mockReturnValueOnce(idle.promise)
     const previousRun = agent.send('previous instruction')
     const originalDraft = agent.draft.value
+    // 运行态挡住发送：草稿一个字都不动。
     expect(await agent.sendDraft()).toBe(false)
     expect(agent.draft.value).toBe(originalDraft)
     agent.stop()
     idle.resolve()
     await previousRun
     await Promise.allSettled(backgroundWrites)
-    await agent.deleteSession(agent.currentSessionId.value)
+    // 会话没有被删除：草稿仍在原会话里，可以直接重试。
     expect(agent.draftSendable.value).toBe(true)
     const target = agent.currentSessionId.value
-    vi.mocked(AgentSessionStore.prototype.save).mockRejectedValueOnce(
-      new Error('LOCAL_SAVE_FAILED'),
-    )
-    expect(await agent.sendDraft()).toBe(false)
-    expect(agent.draft.value).toMatchObject({
-      text: 'retry me',
-      submitting: false,
-      submitError: 'LOCAL_SAVE_FAILED',
-    })
+    const beforeRetry = agent.currentMessages.value.length
+    const failure = new DOMException('disk full', 'QuotaExceededError')
+    vi.mocked(AgentSessionStore.prototype.append).mockRejectedValueOnce(failure)
+    await expect(agent.sendDraft()).rejects.toBe(failure)
+    // 首次落盘失败只通知本次调用方，原草稿和图片都可以直接重试。
+    expect(agent.draftSubmitting.value).toBe(false)
+    expect(agent.draft.value).toBe(originalDraft)
+    expect(agent.draft.value.text).toBe('retry me')
     expect(agent.draft.value.images[0]?.image).toEqual(attachment)
-    expect(agent.currentMessages.value).toEqual([])
+    expect(agentFiles.has(attachment.original.relativePath)).toBe(true)
+    expect(agent.currentMessages.value).toHaveLength(beforeRetry)
     expect(agent.storageError.value).toBeNull()
     expect(agent.ready.value).toBe(true)
     expect(agent.busy.value).toBe(false)
     expect(await storedImages()).toEqual([])
-    expect(await new AgentSessionStore().load('u1', 'p1')).toEqual([])
-    agent.newChat()
-    const retryTarget = agent.currentSessionId.value
+    // 重试在同一个会话里成功：草稿清空，图片跟着消息落盘。
     expect(await agent.sendDraft()).toBe(true)
-    expect(agent.draft.value).toMatchObject({ text: '', images: [], submitError: null })
-    expect(agent.currentMessages.value.filter((message) => message.role === 'user')).toHaveLength(1)
+    expect(agentFiles.has(attachment.original.relativePath)).toBe(true)
+    expect(agent.draft.value).toEqual({ text: '', images: [] })
+    expect(agent.currentMessages.value.filter((message) => message.role === 'user')).toHaveLength(2)
     expect((await storedImages()).map((record) => record.sessionKey)).toEqual([
-      expect.stringContaining(retryTarget),
+      expect.stringContaining(target),
     ])
-    expect(agent.selectSession(target)).toBe(true)
-    expect(agent.currentMessages.value).toEqual([])
   })
 
-  it('keeps preparing the shared draft while an ask_user question replaces the input', async () => {
+  it('keeps preparing the draft while an ask_user question replaces the input', async () => {
     const prepared = deferred<AgentImage>()
     vi.spyOn(imageService, 'processAgentImage').mockReturnValueOnce(prepared.promise)
     agent.setDraftText('next instruction')
@@ -936,6 +1209,158 @@ describe('shared Agent draft', () => {
     expect(agent.draftSendable.value).toBe(true)
   })
 
+  it('holds a single run through local commit and unlocks only the submitted draft', async () => {
+    const saved = deferred()
+    const idle = deferred()
+    vi.mocked(AgentSessionStore.prototype.append).mockImplementationOnce(
+      async function (input, signal) {
+        await saved.promise
+        return appendMessage.call(this, input, signal)
+      },
+    )
+    transport.idle.mockReturnValueOnce(idle.promise)
+    const owner = agent.currentSessionId.value
+    const changes: (string | null)[] = []
+    const unwatch = watch(agent.activeSessionId, (id) => changes.push(id), { flush: 'sync' })
+
+    agent.setDraftText('first')
+    const sending = agent.sendDraft()
+    expect(agent.draft.value).not.toHaveProperty('submitting')
+    expect(agent.draftSubmitting.value).toBe(true)
+    expect(agent.draftEditable.value).toBe(false)
+    agent.newChat()
+    expect(agent.draftSubmitting.value).toBe(false)
+    expect(agent.running.value).toBe(false)
+    expect(agent.busy.value).toBe(true)
+    await agent.selectSession(owner)
+    expect(agent.draftSubmitting.value).toBe(true)
+    agent.clearDraft()
+    expect(agent.draft.value.text).toBe('first')
+
+    saved.resolve()
+    await vi.waitFor(() => expect(transport.idle).toHaveBeenCalledOnce())
+    expect(changes).toEqual([owner])
+    expect(agent.draftSubmitting.value).toBe(false)
+    expect(agent.draftEditable.value).toBe(true)
+    agent.setDraftText('second')
+    expect(await agent.sendDraft()).toBe(false)
+    idle.resolve()
+    expect(await sending).toBe(true)
+    unwatch()
+    expect(changes).toEqual([owner, null])
+    expect(agent.draft.value.text).toBe('second')
+  })
+
+  it('releases a failed direct submission without consuming the editable draft', async () => {
+    const saved = deferred()
+    vi.mocked(AgentSessionStore.prototype.append).mockReturnValueOnce(saved.promise)
+    agent.setDraftText('before')
+    const sending = agent.send('direct')
+    expect(agent.draftSubmitting.value).toBe(false)
+    agent.setDraftText('during')
+    saved.reject(new Error('FIRST_SAVE_FAILED'))
+    expect(await sending).toBe(false)
+    expect(agent.draft.value).toEqual({ text: 'during', images: [] })
+    expect(agent.currentMessages.value).toEqual([])
+    expect(agent.draftSendable.value).toBe(true)
+    expect(agent.storageError.value).toBeNull()
+    expect(transport.calls).not.toHaveBeenCalled()
+  })
+
+  it('keeps direct input previews scoped to the owner without locking its draft', async () => {
+    const saved = deferred()
+    vi.mocked(AgentSessionStore.prototype.append).mockImplementationOnce(
+      async function (input, signal) {
+        await saved.promise
+        return appendMessage.call(this, input, signal)
+      },
+    )
+    const owner = agent.currentSessionId.value
+    const attached = image()
+    const sending = agent.send('direct input', [attached])
+    expect(agent.busy.value).toBe(true)
+    expect(agent.draftSubmitting.value).toBe(false)
+    agent.setDraftText('next draft')
+    expect((await agent.getImage(attached.id)).fileName).toBe(attached.original.fileName)
+    agent.newChat()
+    await expect(agent.getImage(attached.id)).rejects.toThrow('AGENT_IMAGE_RECORD_MISSING')
+    await agent.selectSession(owner)
+    agent.stop()
+    saved.resolve()
+    expect(await sending).toBe(true)
+    expect(agent.draft.value.text).toBe('next draft')
+    expect(transport.calls).not.toHaveBeenCalled()
+  })
+
+  it.each([true, false])(
+    'waits for a direct send that uses a removed draft original (saved=%s)',
+    async (success) => {
+      mockDraftImages()
+      agent.addDraftImages([new Blob(['shared'])])
+      await vi.waitFor(() => expect(agent.draftSendable.value).toBe(true))
+      const original = agent.draft.value.images[0]!.image!
+      const saved = deferred()
+      vi.mocked(AgentSessionStore.prototype.append).mockImplementationOnce(
+        async function (input, signal) {
+          await saved.promise
+          return appendMessage.call(this, input, signal)
+        },
+      )
+      const sending = agent.send('direct', [original])
+      agent.clearDraft()
+      agent.stop()
+      await imageService.reclaimAgentImageOrphans('p1', new AgentSessionStore(), () => true)
+      expect(agentFiles.has(original.original.relativePath)).toBe(true)
+      if (success) saved.resolve()
+      else saved.reject(new Error('DIRECT_SAVE_FAILED'))
+      expect(await sending).toBe(success)
+      await vi.waitFor(() => expect(agentFiles.has(original.original.relativePath)).toBe(success))
+      expect(await storedImages()).toHaveLength(success ? 1 : 0)
+    },
+  )
+
+  it('keeps an original saved by a direct send when reusing the draft fails', async () => {
+    mockDraftImages()
+    agent.addDraftImages([new Blob(['shared'])])
+    await vi.waitFor(() => expect(agent.draftSendable.value).toBe(true))
+    const original = agent.draft.value.images[0]!.image!
+    const sending = agent.send('direct', [original])
+    agent.stop()
+    expect(await sending).toBe(true)
+    vi.mocked(AgentSessionStore.prototype.append).mockRejectedValueOnce(new Error('SAVE_FAILED'))
+    await expect(agent.sendDraft()).rejects.toThrow('SAVE_FAILED')
+    agent.clearDraft()
+    await imageService.reclaimAgentImageOrphans('p1', new AgentSessionStore(), () => true)
+    expect(agentFiles.has(original.original.relativePath)).toBe(true)
+    expect(await storedImages()).toHaveLength(1)
+  })
+
+  it('waits for a stopped answer to be saved without sending it to the model', async () => {
+    batchReply([
+      { id: 'question', name: 'ask_user', args: { question: '确认？', suggested_options: [] } },
+    ])
+    await agent.send('ask')
+    await Promise.allSettled(backgroundWrites)
+    const saved = deferred()
+    vi.mocked(AgentSessionStore.prototype.append).mockImplementationOnce(async function (input) {
+      await saved.promise
+      return appendMessage.call(this, input)
+    })
+    agent.setDraftText('later')
+    const answering = agent.answerQuestion('确认')
+    agent.stop()
+    expect(agent.busy.value).toBe(true)
+    expect(agent.draftSubmitting.value).toBe(false)
+    expect(await agent.send('too early')).toBe(false)
+    saved.resolve()
+    expect(await answering).toBe(true)
+    expect(agent.busy.value).toBe(false)
+    expect(agent.draft.value.text).toBe('later')
+    expect(transport.calls).toHaveBeenCalledOnce()
+    const [record] = await readSessions(new AgentSessionStore(), 'u1', 'p1')
+    expect(record!.messages.at(-1)).toMatchObject({ role: 'tool', toolCallId: 'question' })
+  })
+
   it('does not restore committed input or overwrite a later draft after model failure', async () => {
     const completion = deferred<Completion>()
     transport.calls.mockImplementationOnce(async (request: StreamParams) =>
@@ -944,76 +1369,81 @@ describe('shared Agent draft', () => {
     agent.setDraftText('first input')
     const sending = agent.sendDraft()
     await vi.waitFor(() => expect(transport.calls).toHaveBeenCalledOnce())
-    expect(agent.draft.value).toMatchObject({ text: '', submitting: false })
+    expect(agent.draftSubmitting.value).toBe(false)
+    expect(agent.draft.value).toMatchObject({ text: '' })
     agent.setDraftText('next input')
     completion.reject(new Error('MODEL_FAILED'))
     expect(await sending).toBe(true)
-    expect(agent.draft.value).toMatchObject({ text: 'next input', submitError: null })
+    expect(agent.draft.value).toEqual({ text: 'next input', images: [] })
     expect(agent.currentMessages.value[0]?.parts).toContainEqual({
       type: 'text',
       text: 'first input',
     })
   })
 
-  it('defers background snapshots until a failed local commit has been rolled back', async () => {
+  it('settles in memory without saving a pending input that later rolls back', async () => {
     await agent.send('committed input')
     await Promise.allSettled(backgroundWrites)
     const sessionId = agent.currentSessionId.value
     const modelCallId = agent.latestModelCall.value!.id
     const saving = deferred()
-    vi.mocked(AgentSessionStore.prototype.save).mockReturnValueOnce(saving.promise)
+    vi.mocked(AgentSessionStore.prototype.append).mockReturnValueOnce(saving.promise)
     agent.setDraftText('uncommitted input')
     const sending = agent.sendDraft()
     transport.settlement!(modelCallId, { usage: null, chargedAmount: '0.02' })
     saving.reject(new Error('LOCAL_SAVE_FAILED'))
-    expect(await sending).toBe(false)
+    await expect(sending).rejects.toThrow('LOCAL_SAVE_FAILED')
     await vi.waitFor(async () => {
-      const session = (await new AgentSessionStore().load('u1', 'p1')).find(
+      const session = (await readSessions(new AgentSessionStore(), 'u1', 'p1')).find(
         (item) => item.id === sessionId,
       )!
-      expect(session.usageRecords[modelCallId]?.chargedAmount).toBe('0.02')
+      // 用量只在内存中累计：落盘记录不含 usageRecords。
+      expect(session.usageRecords).toEqual({})
+      expect(agent.usage.value.chargedAmount.value).toBe('0.02')
       expect(session.messages.filter((message) => message.role === 'user')).toHaveLength(1)
     })
     expect(agent.draft.value.text).toBe('uncommitted input')
   })
 
-  it('locks the shared draft across session changes until local commit, then leaves new input intact on upload failure', async () => {
-    const attachment = image()
-    vi.spyOn(imageService, 'processAgentImage').mockResolvedValue(attachment)
+  it('locks the submitting draft across session changes and leaves new input intact on upload failure', async () => {
+    mockDraftImages()
     const saved = deferred()
     const uploadResult = deferred<ReturnType<typeof uploaded>>()
     const upload = vi.spyOn(agentProvider, 'uploadAgentImage').mockReturnValue(uploadResult.promise)
     agent.setDraftText('fixed target')
     agent.addDraftImages([new Blob(['source'])])
     await vi.waitFor(() => expect(agent.draftSendable.value).toBe(true))
-    vi.mocked(AgentSessionStore.prototype.save).mockImplementationOnce(
-      async function (session, images) {
+    const attachment = agent.draft.value.images[0]!.image!
+    vi.mocked(AgentSessionStore.prototype.append).mockImplementationOnce(
+      async function (input, signal) {
         await saved.promise
-        return saveSession.call(this, session, images)
+        return appendMessage.call(this, input, signal)
       },
     )
     const target = agent.currentSessionId.value
     const sending = agent.sendDraft()
     agent.newChat()
     expect(agent.currentSessionId.value).not.toBe(target)
-    expect(agent.draft.value.submitting).toBe(true)
+    // 新会话有自己的一份空草稿：提交锁留在原会话，这里只是被运行态挡住输入。
+    expect(agent.draftSubmitting.value).toBe(false)
+    expect(agent.draft.value).toMatchObject({ text: '', images: [] })
     expect(agent.draftEditable.value).toBe(false)
     agent.setDraftText('ignored change')
-    agent.removeDraftImage(agent.draft.value.images[0]!.id)
+    expect(agent.addDraftImages([new Blob(['ignored'])])).toBeUndefined()
     agent.clearDraft()
-    agent.addDraftImages([new Blob(['ignored'])])
-    expect(agent.draft.value.text).toBe('fixed target')
-    expect(agent.draft.value.images).toHaveLength(1)
+    expect(agent.draft.value).toMatchObject({ text: '', images: [] })
     expect(await agent.sendDraft()).toBe(false)
     expect(await agent.deleteSession(target)).toBe(false)
     saved.resolve()
     await vi.waitFor(() => expect(upload).toHaveBeenCalledOnce())
-    expect(agent.draft.value).toMatchObject({ text: '', images: [], submitting: false })
+    expect(agentFiles.has(attachment.original.relativePath)).toBe(true)
+    expect(agent.draftSubmitting.value).toBe(false)
+    expect(agent.draft.value).toMatchObject({ text: '', images: [] })
     expect(agent.currentMessages.value).toEqual([])
-    const sessions = await new AgentSessionStore().load('u1', 'p1')
+    const sessions = await readSessions(new AgentSessionStore(), 'u1', 'p1')
     expect(sessions.map((session) => session.id)).toEqual([target])
     expect(sessions[0]?.messages[0]?.parts).toContainEqual({ type: 'text', text: 'fixed target' })
-    agent.selectSession(target)
+    await agent.selectSession(target)
     agent.setDraftText('next input')
     agent.addDraftImages([new Blob(['next source'])])
     await vi.waitFor(() => expect(agent.draft.value.images[0]?.status).toBe('ready'))
@@ -1031,8 +1461,7 @@ describe('shared Agent draft', () => {
         await agent.send('earlier input')
         await Promise.allSettled(backgroundWrites)
       }
-      const attachment = image()
-      vi.spyOn(imageService, 'processAgentImage').mockResolvedValue(attachment)
+      mockDraftImages()
       const upload = vi.spyOn(agentProvider, 'uploadAgentImage').mockResolvedValue({
         providerId: 'dashscope',
         reference: 'oss://dashscope-instant/stopped.webp',
@@ -1041,11 +1470,12 @@ describe('shared Agent draft', () => {
       agent.setDraftText('saved before stopping')
       agent.addDraftImages([new Blob(['source'])])
       await vi.waitFor(() => expect(agent.draftSendable.value).toBe(true))
+      const attachment = agent.draft.value.images[0]!.image!
       const saved = deferred()
-      vi.mocked(AgentSessionStore.prototype.save).mockImplementationOnce(
-        async function (session, images) {
+      vi.mocked(AgentSessionStore.prototype.append).mockImplementationOnce(
+        async function (input, signal) {
           await saved.promise
-          return saveSession.call(this, session, images)
+          return appendMessage.call(this, input, signal)
         },
       )
       const target = agent.currentSessionId.value
@@ -1054,14 +1484,15 @@ describe('shared Agent draft', () => {
       agent.stop()
       expect(agent.busy.value).toBe(true)
       expect(agent.activeSessionId.value).toBe(target)
-      expect(agent.draft.value.submitting).toBe(true)
+      expect(agent.draftSubmitting.value).toBe(true)
       expect(await agent.send('bypass pending stop')).toBe(false)
       expect(await agent.deleteSession(target)).toBe(false)
       saved.resolve()
       expect(await sending).toBe(true)
       await Promise.allSettled(backgroundWrites)
       expect(agent.busy.value).toBe(false)
-      expect(agent.draft.value).toMatchObject({ text: '', images: [], submitting: false })
+      expect(agent.draftSubmitting.value).toBe(false)
+      expect(agent.draft.value).toMatchObject({ text: '', images: [] })
       expect(upload).not.toHaveBeenCalled()
       expect(transport.calls).toHaveBeenCalledTimes(existingLog ? 1 : 0)
       expect((await storedImages()).map((record) => record.id)).toEqual([attachment.id])
@@ -1072,20 +1503,17 @@ describe('shared Agent draft', () => {
 
   it('waits for a failed local commit before releasing stop and restores the draft', async () => {
     const saved = deferred()
-    vi.mocked(AgentSessionStore.prototype.save).mockReturnValueOnce(saved.promise)
+    vi.mocked(AgentSessionStore.prototype.append).mockReturnValueOnce(saved.promise)
     agent.setDraftText('retry after failed stop')
     const sending = agent.sendDraft()
     agent.stop()
     expect(agent.busy.value).toBe(true)
-    expect(agent.draft.value.submitting).toBe(true)
+    expect(agent.draftSubmitting.value).toBe(true)
     saved.reject(new Error('LOCAL_SAVE_FAILED'))
-    expect(await sending).toBe(false)
+    await expect(sending).rejects.toThrow('LOCAL_SAVE_FAILED')
     expect(agent.busy.value).toBe(false)
-    expect(agent.draft.value).toMatchObject({
-      text: 'retry after failed stop',
-      submitting: false,
-      submitError: 'LOCAL_SAVE_FAILED',
-    })
+    expect(agent.draftSubmitting.value).toBe(false)
+    expect(agent.draft.value).toEqual({ text: 'retry after failed stop', images: [] })
     expect(agent.currentMessages.value).toEqual([])
     expect(agent.ready.value).toBe(true)
     expect(transport.calls).not.toHaveBeenCalled()
@@ -1097,10 +1525,10 @@ describe('shared Agent draft', () => {
     'isolates a successful stopped commit after the %s changes',
     async (partition) => {
       const saved = deferred()
-      vi.mocked(AgentSessionStore.prototype.save).mockImplementationOnce(
-        async function (session, images) {
+      vi.mocked(AgentSessionStore.prototype.append).mockImplementationOnce(
+        async function (input, signal) {
           await saved.promise
-          return saveSession.call(this, session, images)
+          return appendMessage.call(this, input, signal)
         },
       )
       agent.setDraftText('old partition input')
@@ -1113,25 +1541,48 @@ describe('shared Agent draft', () => {
       agent.setDraftText('new partition draft')
       saved.resolve()
       expect(await sending).toBe(true)
-      expect(agent.draft.value).toMatchObject({
-        text: 'new partition draft',
-        submitting: false,
-        submitError: null,
-      })
+      expect(agent.draftSubmitting.value).toBe(false)
+      expect(agent.draft.value).toEqual({ text: 'new partition draft', images: [] })
       expect(agent.currentMessages.value).toEqual([])
       expect(agent.busy.value).toBe(false)
       expect(transport.calls).not.toHaveBeenCalled()
     },
   )
 
+  it('does not release a newer saving run when an old account finishes its write', async () => {
+    const first = deferred()
+    const second = deferred()
+    vi.mocked(AgentSessionStore.prototype.append)
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise)
+    agent.setDraftText('old owner')
+    const oldRun = agent.sendDraft()
+    user.currentUser.value = { id: 'u2', balance: '0' }
+    await vi.waitFor(() => expect(agent.ready.value).toBe(true))
+    const owner = agent.currentSessionId.value
+    agent.setDraftText('new owner')
+    const newRun = agent.sendDraft()
+
+    first.resolve()
+    expect(await oldRun).toBe(true)
+    expect(agent.activeSessionId.value).toBe(owner)
+    expect(agent.draftSubmitting.value).toBe(true)
+    expect(agent.draft.value.text).toBe('new owner')
+    expect(await agent.send('overlap')).toBe(false)
+    second.resolve()
+    expect(await newRun).toBe(true)
+    expect(transport.calls).toHaveBeenCalledOnce()
+    expect(agent.busy.value).toBe(false)
+  })
+
   it('keeps the draft locked after stop during local save and ignores late failure after an account change', async () => {
     const saved = deferred()
-    vi.mocked(AgentSessionStore.prototype.save).mockReturnValueOnce(saved.promise)
+    vi.mocked(AgentSessionStore.prototype.append).mockReturnValueOnce(saved.promise)
     agent.setDraftText('old input')
     const sending = agent.sendDraft()
     agent.stop()
     expect(agent.busy.value).toBe(true)
-    expect(agent.draft.value.submitting).toBe(true)
+    expect(agent.draftSubmitting.value).toBe(true)
     expect(await agent.sendDraft()).toBe(false)
     expect(await agent.send('bypass lock')).toBe(false)
     expect(await agent.deleteSession(agent.currentSessionId.value)).toBe(false)
@@ -1140,11 +1591,8 @@ describe('shared Agent draft', () => {
     agent.setDraftText('new owner input')
     saved.reject(new Error('OLD_LOCAL_SAVE_FAILED'))
     expect(await sending).toBe(false)
-    expect(agent.draft.value).toMatchObject({
-      text: 'new owner input',
-      submitting: false,
-      submitError: null,
-    })
+    expect(agent.draftSubmitting.value).toBe(false)
+    expect(agent.draft.value).toEqual({ text: 'new owner input', images: [] })
     expect(agent.storageError.value).toBeNull()
     expect(agent.currentMessages.value).toEqual([])
   })
@@ -1183,10 +1631,10 @@ describe('persisted Agent sessions', () => {
     vi.spyOn(agentProvider, 'uploadAgentImage').mockResolvedValue(uploaded())
     const commit = deferred()
     const save = vi
-      .spyOn(AgentSessionStore.prototype, 'save')
-      .mockImplementationOnce(async function (session, images) {
+      .spyOn(AgentSessionStore.prototype, 'append')
+      .mockImplementationOnce(async function (input, signal) {
         await commit.promise
-        return saveSession.call(this, session, images)
+        return appendMessage.call(this, input, signal)
       })
     const attachment = image()
     const sending = agent.send('inspect', [attachment])
@@ -1200,7 +1648,7 @@ describe('persisted Agent sessions', () => {
       await sending
     }
     await Promise.allSettled(backgroundWrites)
-    const session = (await store.load('u1', 'p1'))[0]!
+    const session = (await readSessions(store, 'u1', 'p1'))[0]!
     await store.delete(session)
     await imageService.reclaimAgentImageOrphans('p1', store, () => true)
     expect(agentFiles.has(attachment.original.relativePath)).toBe(false)
@@ -1247,7 +1695,7 @@ describe('persisted Agent sessions', () => {
     expect(await agent.deleteSession(agent.currentSessionId.value)).toBe(true)
   })
 
-  it('stores images before text and projects differently ordered history without rewriting it', async () => {
+  it('preserves the order of images, text and background context after reloading', async () => {
     const upload = vi.spyOn(agentProvider, 'uploadAgentImage').mockResolvedValue(uploaded())
     const attachments = [image(), image()]
     await agent.send('compare both', attachments)
@@ -1272,7 +1720,7 @@ describe('persisted Agent sessions', () => {
     scope.stop()
     await Promise.allSettled(backgroundWrites)
     const store = new AgentSessionStore()
-    const session = (await store.load('u1', 'p1')).find((item) => item.id === sessionId)!
+    const session = (await readSessions(store, 'u1', 'p1')).find((item) => item.id === sessionId)!
     const parts = session.messages[0]!.parts
     expect(parts).toEqual([
       ...attachments.map((attachment) => ({ type: 'image', attachmentId: attachment.id })),
@@ -1280,36 +1728,29 @@ describe('persisted Agent sessions', () => {
       { type: 'background_context', text: expect.any(String) },
     ])
 
-    // 模拟旧实现按文字优先顺序保存的消息，验证恢复后仍按协议发送图片。
-    session.messages[0]!.parts = [parts[2]!, parts[0]!, parts[1]!, parts[3]!]
-    const previousParts = structuredClone(session.messages[0]!.parts)
-    await store.save(session)
     mountAgent()
     await vi.waitFor(() => expect(agent.historyLoading.value).toBe(false))
-    expect(agent.selectSession(sessionId)).toBe(true)
+    expect(await agent.selectSession(sessionId)).toBe(true)
     await agent.send('continue')
     expect(transport.calls.mock.lastCall![0].messages[1]).toEqual(firstRequest)
-    expect(agent.currentMessages.value[0]!.parts).toEqual(previousParts)
-    const saved = (await store.load('u1', 'p1')).find((item) => item.id === sessionId)!
-    expect(saved.messages[0]!.parts).toEqual(previousParts)
+    expect(agent.currentMessages.value[0]!.parts).toEqual(parts)
+    const saved = (await readSessions(store, 'u1', 'p1')).find((item) => item.id === sessionId)!
+    expect(saved.messages[0]!.parts).toEqual(parts)
     expect(upload).toHaveBeenCalledTimes(2)
   })
 
   it.each([true, false])(
     'keeps original ownership until an old-account local commit settles (success=%s)',
     async (success) => {
-      vi.spyOn(imageService, 'processAgentImage').mockImplementation(
-        async (_file, _signal, target) =>
-          agentImageFixture(target.id, target.userId, target.projectId),
-      )
+      mockDraftImages()
       agent.addDraftImages([new Blob(['source'])])
       await vi.waitFor(() => expect(agent.draftSendable.value).toBe(true))
       const original = agent.draft.value.images[0]!.image!
       const saved = deferred()
-      vi.mocked(AgentSessionStore.prototype.save).mockImplementationOnce(
-        async function (session, images) {
+      vi.mocked(AgentSessionStore.prototype.append).mockImplementationOnce(
+        async function (input, signal) {
           await saved.promise
-          return saveSession.call(this, session, images)
+          return appendMessage.call(this, input, signal)
         },
       )
       const sending = agent.sendDraft()
@@ -1327,19 +1768,45 @@ describe('persisted Agent sessions', () => {
     },
   )
 
-  it('keeps ready draft originals across session deletion and deletes only removed or cleared draft files', async () => {
-    vi.spyOn(imageService, 'processAgentImage').mockImplementation(async (_file, _signal, target) =>
-      agentImageFixture(target.id, target.userId, target.projectId),
-    )
+  it('protects only submitted originals across account changes until a failed write finishes', async () => {
+    mockDraftImages()
+    agent.addDraftImages([new Blob(['unused'])])
+    await vi.waitFor(() => expect(agent.draftSendable.value).toBe(true))
+    const unused = agent.draft.value.images[0]!.image!
+    agent.newChat()
+    agent.addDraftImages([new Blob(['submitted'])])
+    await vi.waitFor(() => expect(agent.draftSendable.value).toBe(true))
+    const submitted = agent.draft.value.images[0]!.image!
+    const saved = deferred()
+    vi.mocked(AgentSessionStore.prototype.append).mockReturnValueOnce(saved.promise)
+    const sending = agent.sendDraft()
+    user.currentUser.value = { id: 'u2', balance: '0' }
+    await vi.waitFor(() => expect(agent.ready.value).toBe(true))
+    await imageService.reclaimAgentImageOrphans('p1', new AgentSessionStore(), () => true)
+    expect(agentFiles.has(unused.original.relativePath)).toBe(false)
+    expect(agentFiles.has(submitted.original.relativePath)).toBe(true)
+    agent.setDraftText('new input')
+    saved.reject(new Error('OLD_WRITE_FAILED'))
+    expect(await sending).toBe(false)
+    await vi.waitFor(() => expect(agentFiles.has(submitted.original.relativePath)).toBe(false))
+    expect(agent.draft.value.text).toBe('new input')
+    expect(agent.storageError.value).toBeNull()
+  })
+
+  it('keeps ready draft originals per session and deletes only removed or cleared draft files', async () => {
+    mockDraftImages()
     agent.addDraftImages([new Blob(['first']), new Blob(['second'])])
     await vi.waitFor(() =>
       expect(agent.draft.value.images.every((item) => item.status === 'ready')).toBe(true),
     )
     const [first, second] = agent.draft.value.images
+    const original = agent.currentSessionId.value
     agent.newChat()
     await agent.deleteSession(agent.currentSessionId.value)
+    // 删掉别的会话不影响这个会话草稿里的原图。
     expect(agentFiles.has(first!.image!.original.relativePath)).toBe(true)
     expect(agentFiles.has(second!.image!.original.relativePath)).toBe(true)
+    expect(await agent.selectSession(original)).toBe(true)
     agent.removeDraftImage(first!.id)
     await vi.waitFor(() => expect(agentFiles.has(first!.image!.original.relativePath)).toBe(false))
     expect(agentFiles.has(second!.image!.original.relativePath)).toBe(true)
@@ -1382,7 +1849,7 @@ describe('persisted Agent sessions', () => {
     mountAgent()
     await vi.waitFor(() => expect(agent.historyLoading.value).toBe(false))
     expect(agent.currentSessionId.value).not.toBe(id)
-    expect(agent.selectSession(id)).toBe(true)
+    expect(await agent.selectSession(id)).toBe(true)
     expect((await agent.getImage(attachment.id)).blob.size).toBe(attachment.original.byteSize)
     expect(agentFiles.get(attachment.original.relativePath)).toBeDefined()
     await agent.send('after refresh')
@@ -1578,13 +2045,13 @@ describe('persisted Agent sessions', () => {
   it('rolls back pending Blobs and messages when the first storage commit fails', async () => {
     const attachment = image()
     const first = vi
-      .mocked(AgentSessionStore.prototype.save)
+      .mocked(AgentSessionStore.prototype.append)
       .mockRejectedValueOnce(new Error('first save failed'))
     expect(await agent.send('inspect', [attachment])).toBe(false)
     expect(agent.storageError.value).toBeNull()
     expect(transport.calls).not.toHaveBeenCalled()
     await Promise.allSettled(backgroundWrites)
-    expect(first.mock.calls.at(-1)?.[1]).toEqual([attachment])
+    expect(first.mock.calls.at(-1)?.[0].images).toEqual([attachment])
     expect(first).toHaveBeenCalledOnce()
     expect(await storedImages()).toEqual([])
     expect(agent.currentMessages.value).toEqual([])
@@ -1618,7 +2085,7 @@ describe('persisted Agent sessions', () => {
     }
   })
 
-  it('persists cumulative usage once per call and isolates the selected session', async () => {
+  it('accumulates usage per call in memory and isolates the selected session', async () => {
     const usage = { inputTokens: 10, outputTokens: 2, totalTokens: 12, cachedInputTokens: 8 }
     transport.calls.mockImplementation(async (request: StreamParams) => {
       const record = { usage, chargedAmount: '0.00000001', contextWindowTokens: 1000000 }
@@ -1637,47 +2104,62 @@ describe('persisted Agent sessions', () => {
     await agent.send('second')
     expect(agent.usage.value.inputTokens).toEqual({ value: 20, complete: true })
     expect(agent.usage.value.chargedAmount).toEqual({ value: '0.00000002', complete: true })
+    expect(agent.contextUsage.value).toEqual({
+      usedTokens: 12,
+      limitTokens: 1000000,
+      ratio: 0.000012,
+    })
     const id = agent.currentSessionId.value
     agent.newChat()
     expect(agent.usage.value.inputTokens.value).toBe(0)
     scope.stop()
     mountAgent()
     await vi.waitFor(() => expect(agent.ready.value).toBe(true))
-    agent.selectSession(id)
-    expect(agent.usage.value.inputTokens.value).toBe(20)
-    expect(agent.usage.value.chargedAmount.value).toBe('0.00000002')
-    expect(agent.contextUsage.value).toEqual({
-      usedTokens: 12,
-      limitTokens: 1000000,
-      ratio: 0.000012,
-    })
+    await agent.selectSession(id)
+    // 用量只在内存里累计：重载后既不恢复旧值，也不保留上下文窗口读数。
+    expect(agent.usage.value.inputTokens.value).toBe(0)
+    expect(agent.contextUsage.value).toEqual({ usedTokens: null, limitTokens: null, ratio: null })
   })
 
-  it('restores session usage without treating absent charges or cache as zero', async () => {
-    transport.calls.mockImplementation(async (request: StreamParams) =>
-      output(
-        request,
-        Promise.resolve({
-          modelCallId: request.modelCallId,
-          message: { role: 'assistant', content: 'old reply' },
-          usage: { inputTokens: 10, outputTokens: 2, totalTokens: 12 },
-        }),
-      ),
-    )
+  it('keeps the draft, usage and call summary out of the stored session', async () => {
+    transport.calls.mockImplementation(async (request: StreamParams) => {
+      transport.settlement?.(request.modelCallId, {
+        usage: { inputTokens: 10, outputTokens: 2, totalTokens: 12 },
+        chargedAmount: null,
+      })
+      return output(request)
+    })
     await agent.send('first')
+    agent.setDraftText('unsent draft')
     await agent.send('second')
-    const session = (await new AgentSessionStore().load('u1', 'p1'))[0]
-    expect(Object.keys(session.usageRecords)).toHaveLength(2)
-    scope.stop()
-    mountAgent()
-    await vi.waitFor(() => expect(agent.ready.value).toBe(true))
-    agent.selectSession(session.id)
+    expect(agent.draft.value.text).toBe('unsent draft')
+    // 运行时仍按调用累计，缺省的缓存与费用保持在界面上可辨认的未知态。
     expect(agent.usage.value.inputTokens).toEqual({ value: 20, complete: true })
     expect(agent.usage.value.cachedInputTokens).toEqual({ value: null, complete: false })
     expect(agent.usage.value.chargedAmount).toEqual({ value: null, complete: false })
+    const session = (await readSessions(new AgentSessionStore(), 'u1', 'p1'))[0]
+    expect(session.usageRecords).toEqual({})
+    expect(session.latestModelCall).toBeNull()
+    expect(session.draft).toEqual(emptyAgentDraft())
+    // 直接检查落盘记录，避免加载时的初值掩盖误写。
+    const records = await indexedDBService.transaction<{ data: { id?: string } }[]>(
+      'agentSessions',
+      'readonly',
+      (store) => store.getAll(),
+    )
+    const stored = records.find((record) => record.data.id === session.id)!
+    expect(Object.keys(stored.data).sort()).toEqual([
+      'createdAt',
+      'id',
+      'leafId',
+      'preview',
+      'projectId',
+      'updatedAt',
+      'userId',
+    ])
   })
 
-  it('records a late cancellation settlement on its original session and preserves it on reload', async () => {
+  it('records a late cancellation settlement on its original session while the summary stays runtime-only', async () => {
     transport.calls.mockImplementationOnce(
       async (request: StreamParams, options: { signal: AbortSignal }) => {
         const final = new Promise<Completion>((_resolve, reject) => {
@@ -1702,17 +2184,19 @@ describe('persisted Agent sessions', () => {
     transport.settlement?.(modelCallId, record)
     transport.settlement?.(modelCallId, record)
     expect(agent.usage.value.inputTokens.value).toBe(0)
-    await vi.waitFor(async () => {
-      const sessions = await new AgentSessionStore().load('u1', 'p1')
-      expect(sessions.find((session) => session.id === id)?.usageRecords?.[modelCallId]).toEqual(
-        record,
-      )
-    })
+    // 迟到结算写回原会话的内存用量，但不会进入存储，也不会挪到当前展示的会话。
+    expect(await agent.selectSession(id)).toBe(true)
+    expect(agent.usage.value.chargedAmount).toEqual({ value: '0.0000156', complete: true })
+    const saved = (await readSessions(new AgentSessionStore(), 'u1', 'p1')).find(
+      (item) => item.id === id,
+    )!
+    expect(saved.usageRecords[modelCallId]).toBeUndefined()
     scope.stop()
     mountAgent()
     await vi.waitFor(() => expect(agent.ready.value).toBe(true))
-    agent.selectSession(id)
-    expect(agent.usage.value.chargedAmount).toEqual({ value: '0.0000156', complete: true })
+    await agent.selectSession(id)
+    // 重载后没有用量记录：费用按"无结算"读作 0，而不是未知。
+    expect(agent.usage.value.chargedAmount).toEqual({ value: '0', complete: true })
     user.currentUser.value = { id: 'another-user', balance: '0' }
     transport.settlement?.(modelCallId, record)
     expect(agent.usage.value.inputTokens.value).toBe(0)
@@ -1736,13 +2220,13 @@ describe('persisted Agent sessions', () => {
     expect(await agent.deleteSession(id)).toBe(false)
     expect(agent.busy.value).toBe(true)
     expect(agent.activeSessionId.value).toBe(id)
-    expect(agent.selectSession(id)).toBe(true)
+    expect(await agent.selectSession(id)).toBe(true)
     expect(agent.currentMessages.value[0].parts[0]).toEqual({ type: 'text', text: '运行中的会话' })
     expect(transport.calls.mock.calls[0][1].signal.aborted).toBe(false)
     finish({ modelCallId, message: { role: 'assistant', content: '正常完成' }, usage: null })
     await run
     expect(await agent.deleteSession(id)).toBe(true)
-    expect(await new AgentSessionStore().load('u1', 'p1')).toEqual([])
+    expect(await readSessions(new AgentSessionStore(), 'u1', 'p1')).toEqual([])
   })
 
   it('allows deleting another idle session without cancelling the active session', async () => {
@@ -1764,49 +2248,58 @@ describe('persisted Agent sessions', () => {
     const modelCallId = agent.latestModelCall.value!.id
     expect(await agent.deleteSession(idleId)).toBe(true)
     expect(agent.activeSessionId.value).toBe(activeId)
-    expect(agent.selectSession(idleId)).toBe(false)
+    expect(await agent.selectSession(idleId)).toBe(false)
     expect(transport.calls.mock.calls[1][1].signal.aborted).toBe(false)
     finish({ modelCallId, message: { role: 'assistant', content: '完成' }, usage: null })
     await run
   })
-  it('queues fixed snapshots so later reactive changes do not change an already submitted write', async () => {
-    await agent.send('原输入')
-    const store = new AgentSessionStore()
-    const session = (await store.load('u1', 'p1'))[0]
-    const text = session.messages[0].parts[0]
-    if (text.type !== MessagePartType.TEXT) throw new Error('TEXT_REQUIRED')
-    text.text = '第一份快照'
-    const first = store.save(session)
-    text.text = '第二份快照'
-    const second = store.save(session)
-    text.text = '未提交的后续修改'
+  it('freezes each appended message before entering the storage queue', async () => {
+    const sessionStore = new AgentSessionStore()
+    const session = { id: 'queued', userId: 'u1', projectId: 'p1', createdAt: '', updatedAt: '' }
+    const message = textMessage(AgentMessageRole.USER, '第一条')
+    const first = sessionStore.append({ session, message, parentId: null })
+    const secondMessage = textMessage(AgentMessageRole.USER, '第二条')
+    const second = sessionStore.append({ session, message: secondMessage, parentId: message.id })
+    message.parts.length = 0
+    secondMessage.parts.length = 0
     await Promise.all([first, second])
-    const saved = (await store.load('u1', 'p1'))[0]
-    expect(saved.messages[0].parts[0]).toEqual({ type: 'text', text: '第二份快照' })
+    expect((await sessionStore.loadMessages(session)).map((m) => m.parts[0])).toEqual([
+      { type: 'text', text: '第一条' },
+      { type: 'text', text: '第二条' },
+    ])
   })
-  it.each(['running', 'failed'] as const)(
-    'restores a %s call summary without replaying the call',
+  it.each(['cancelled', 'failed'] as const)(
+    'restores a %s assistant message without replaying the call',
     async (status) => {
-      await agent.send('original input')
-      const store = new AgentSessionStore()
-      const session = (await store.load('u1', 'p1'))[0]
-      session.latestModelCall!.status = status
-      session.latestModelCall!.error = status === 'failed' ? 'MODEL_FAILED' : null
-      await store.save(session)
+      const session = {
+        id: 'interrupted',
+        userId: 'u1',
+        projectId: 'p1',
+        createdAt: '',
+        updatedAt: '',
+      }
+      const sessionStore = new AgentSessionStore()
+      const input = textMessage(AgentMessageRole.USER, 'original input')
+      const assistant = textMessage(AgentMessageRole.ASSISTANT, 'partial')
+      assistant.modelCallStatus = status
+      if (status === 'failed') assistant.modelCallError = 'MODEL_FAILED'
+      await sessionStore.append({ session, message: input, parentId: null })
+      await sessionStore.append({ session, message: assistant, parentId: input.id })
       scope.stop()
       mountAgent()
       await vi.waitFor(() => expect(agent.ready.value).toBe(true))
-      expect(agent.selectSession(session.id)).toBe(true)
-      expect(agent.latestModelCall.value).toEqual({
-        ...session.latestModelCall,
-        status: status === 'running' ? 'cancelled' : 'failed',
-      })
+      expect(await agent.selectSession(session.id)).toBe(true)
+      // 调用摘要不落盘：重载后没有 latestModelCall，状态与失败原因都由助手消息表达。
+      expect(agent.latestModelCall.value).toBeNull()
+      const restored = agent.currentMessages.value[agent.currentMessages.value.length - 1]!
+      expect(restored.modelCallStatus).toBe(status)
+      expect(restored.modelCallError).toBe(status === 'failed' ? 'MODEL_FAILED' : undefined)
       expect(agent.busy.value).toBe(false)
       expect(agent.currentMessages.value).toHaveLength(2)
-      expect(transport.calls).toHaveBeenCalledOnce()
+      expect(transport.calls).not.toHaveBeenCalled()
       await agent.send('continue')
-      expect(transport.calls.mock.calls[1][0].messages.slice(1)).toEqual([
-        { role: 'user', content: userContent('original input') },
+      expect(transport.calls.mock.calls[0][0].messages.slice(1)).toEqual([
+        { role: 'user', content: [{ type: 'text', text: 'original input' }] },
         { role: 'user', content: userContent('continue') },
       ])
     },
@@ -1829,21 +2322,27 @@ describe('persisted Agent sessions', () => {
     await agent.send('读取工程')
     const id = agent.currentSessionId.value
     expect(agent.toolExecutions.value).toEqual({})
-    const saved = await new AgentSessionStore().load('u1', 'p1')
+    await Promise.all(backgroundWrites)
+    const saved = await readSessions(new AgentSessionStore(), 'u1', 'p1')
+    expect(AgentSessionStore.prototype.append).toHaveBeenCalledTimes(4)
+    expect(toolCalls(saved[0].messages[1])).toEqual([
+      { type: 'tool_call', tool_call_id: 'read', tool_name: 'read_project_info', args: {} },
+    ])
+    expect(saved[0].messages[2]).toMatchObject({
+      role: 'tool',
+      toolSuccess: true,
+      toolCallId: 'read',
+    })
     expect(saved[0].messages.map((message) => message.role)).toEqual([
       'user',
       'assistant',
       'tool',
       'assistant',
     ])
-    expect(saved[0].latestModelCall).toEqual({
-      id: transport.calls.mock.calls[1][0].modelCallId,
-      status: 'completed',
-      inputMessageId: saved[0].messages[2].id,
-      assistantMessageId: saved[0].messages[3].id,
-      error: null,
-    })
-    expect(saved[0].toolExecutions).toEqual({})
+    // 调用摘要不落盘：完成状态记录在助手消息上。
+    expect(saved[0].latestModelCall).toBeNull()
+    expect(saved[0].messages[3].modelCallStatus).toBe('completed')
+    expect(saved[0]).not.toHaveProperty('toolExecutions')
     const db = await indexedDBService.openDB()
     expect(db.objectStoreNames.contains('agentModelCalls')).toBe(false)
     expect(db.objectStoreNames.contains('agentTools')).toBe(false)
@@ -1851,8 +2350,11 @@ describe('persisted Agent sessions', () => {
     mountAgent()
     await vi.waitFor(() => expect(agent.ready.value).toBe(true))
     expect(agent.currentMessages.value).toEqual([])
-    expect(agent.selectSession(id)).toBe(true)
+    expect(await agent.selectSession(id)).toBe(true)
     expect(agent.currentMessages.value).toHaveLength(3)
+    expect(agent.currentMessages.value[1].parts).toContainEqual(
+      expect.objectContaining({ tool_call_id: 'read', status: 'completed' }),
+    )
     await agent.send('继续读取后的聊天')
     expect(
       transport.calls.mock.calls[2][0].messages
@@ -1860,59 +2362,104 @@ describe('persisted Agent sessions', () => {
         .map((message: { role: string }) => message.role),
     ).toEqual(['user', 'assistant', 'tool', 'assistant', 'user'])
     await agent.deleteSession(id)
-    expect(await new AgentSessionStore().load('u1', 'p1')).toEqual([])
+    expect(await readSessions(new AgentSessionStore(), 'u1', 'p1')).toEqual([])
   })
 
-  it.each(['option', 'custom_input'] as const)(
-    'restores an unanswered question without running and resumes via %s',
-    async (via) => {
-      transport.calls.mockImplementationOnce(async (request: StreamParams) =>
-        output(
-          request,
-          Promise.resolve({
-            modelCallId: request.modelCallId,
-            usage: null,
-            message: {
-              role: 'assistant',
-              content: '',
-              tool_calls: [
-                {
-                  id: 'ask',
-                  name: 'ask_user',
-                  args: { question: '画幅？', suggested_options: ['横屏', '竖屏'] },
-                },
-              ],
-            },
-          }),
-        ),
-      )
-      await agent.send('提问')
-      const id = agent.currentSessionId.value
-      scope.stop()
-      mountAgent()
-      await vi.waitFor(() => expect(agent.ready.value).toBe(true))
-      agent.selectSession(id)
-      expect(agent.busy.value).toBe(false)
-      expect(agent.pendingInteraction.value).toMatchObject({
-        prompt: '画幅？',
-        options: ['横屏', '竖屏'],
-      })
-      expect(transport.calls).toHaveBeenCalledOnce()
-      expect(await agent.send('问题未回答不能发新指令')).toBe(false)
-      const answer = agent.answerQuestion('横屏', via)
-      expect(await agent.answerQuestion('重复', via)).toBe(false)
-      await answer
-      const history = transport.calls.mock.calls[1][0].messages.slice(1)
-      expect(history.map((message: { role: string }) => message.role)).toEqual([
-        'user',
-        'assistant',
-        'tool',
-      ])
-      expect(history[2].content).toEqual([{ type: 'text', text: '[ASK_RESULT]\n横屏' }])
-      expect(agent.currentMessages.value[1].interaction?.result?.submitted_via).toBe(via)
-      expect(agent.toolExecutions.value).toEqual({})
-    },
-  )
+  it('leaves an unanswered ask_user read-only on reload and pairs it only in model history', async () => {
+    batchReply([
+      {
+        id: 'ask',
+        name: 'ask_user',
+        args: { question: '画幅？', suggested_options: ['横屏', '竖屏'] },
+      },
+    ])
+    await agent.send('提问')
+    const id = agent.currentSessionId.value
+    expect(agent.pendingInteraction.value?.prompt).toBe('画幅？')
+    expect(agent.toolExecutions.value.ask.status).toBe('waiting')
+    await Promise.all(backgroundWrites)
+    expect(AgentSessionStore.prototype.append).toHaveBeenCalledTimes(2)
+    scope.stop()
+    mountAgent()
+    await vi.waitFor(() => expect(agent.ready.value).toBe(true))
+    expect(await agent.selectSession(id)).toBe(true)
+
+    expect(AgentSessionStore.prototype.append).toHaveBeenCalledTimes(2)
+    expect(agent.pendingInteraction.value).toBeNull()
+    expect(agent.sessionHistory.value.find((entry) => entry.id === id)?.waiting).toBe(false)
+    expect(agent.toolExecutions.value).toEqual({})
+    expect(agent.toolResults.value).toEqual({})
+    expect(agent.currentMessages.value[1].interaction).toMatchObject({
+      interrupt: { prompt: '画幅？' },
+      result: null,
+    })
+    expect(await agent.answerQuestion('横屏', 'option')).toBe(false)
+    expect(await agent.answerQuestion('横屏')).toBe(false)
+    expect(transport.calls).toHaveBeenCalledOnce()
+
+    agent.setDraftText('先看素材')
+    expect(agent.draftSendable.value).toBe(true)
+    expect(await agent.sendDraft()).toBe(true)
+    const history = transport.calls.mock.calls[1][0].messages.slice(1)
+    expect(history.map((message: { role: string }) => message.role)).toEqual([
+      'user',
+      'assistant',
+      'tool',
+      'user',
+    ])
+    expect(history[2]).toEqual({
+      role: 'tool',
+      name: 'ask_user',
+      tool_call_id: 'ask',
+      content: [{ type: 'text', text: '用户未回复' }],
+    })
+    expect(history[3].content).toEqual(userContent('先看素材'))
+    // 补齐协议所需的工具结果只用于请求，不把提示写成用户回答。
+    await Promise.all(backgroundWrites)
+    const [saved] = await readSessions(new AgentSessionStore(), 'u1', 'p1')
+    expect(saved!.messages[1]).not.toHaveProperty('interaction')
+    expect(toolCalls(saved!.messages[1]!)[0]).not.toHaveProperty('status')
+    expect(JSON.stringify(saved!.messages)).not.toContain('用户未回复')
+    expect(saved!.messages.some((message) => message.role === 'tool')).toBe(false)
+  })
+
+  it('keeps the actual ask_user answer after reload', async () => {
+    batchReply([
+      { id: 'ask', name: 'ask_user', args: { question: '画幅？', suggested_options: ['横屏'] } },
+    ])
+    await agent.send('提问')
+    const id = agent.currentSessionId.value
+    expect(await agent.answerQuestion('横屏', 'option')).toBe(true)
+    await Promise.all(backgroundWrites)
+    expect(AgentSessionStore.prototype.append).toHaveBeenCalledTimes(4)
+    const [saved] = await readSessions(new AgentSessionStore(), 'u1', 'p1')
+    expect(saved!.messages[1]).not.toHaveProperty('interaction')
+    expect(saved!.messages[2]).toMatchObject({
+      role: 'tool',
+      toolName: 'ask_user',
+      toolCallId: 'ask',
+      submittedVia: 'option',
+      toolSuccess: true,
+      parts: [{ type: 'text', text: '横屏' }],
+    })
+    expect(JSON.stringify(saved!.messages)).not.toContain('[ASK_RESULT]')
+    scope.stop()
+    mountAgent()
+    await vi.waitFor(() => expect(agent.ready.value).toBe(true))
+    await agent.selectSession(id)
+    expect(agent.pendingInteraction.value).toBeNull()
+    expect(agent.currentMessages.value[1].interaction?.result?.answer).toBe('横屏')
+    await agent.send('继续')
+    const history = transport.calls.mock.lastCall![0].messages
+    expect(history.filter((message: { role: string }) => message.role === 'tool')).toEqual([
+      {
+        role: 'tool',
+        name: 'ask_user',
+        tool_call_id: 'ask',
+        content: [{ type: 'text', text: '[ASK_RESULT]\n横屏' }],
+      },
+    ])
+  })
 
   it('keeps A tool results in A while viewing B and reuses the same connection', async () => {
     transport.calls.mockImplementationOnce(async (request: StreamParams) =>
@@ -1950,14 +2497,14 @@ describe('persisted Agent sessions', () => {
     finish({ success: true, output: 'A 的结果' })
     await run
     expect(agent.currentMessages.value).toEqual([])
-    agent.selectSession(idA)
+    await agent.selectSession(idA)
     expect(agent.currentMessages.value).toHaveLength(3)
     expect(agent.toolExecutions.value).toEqual({})
-    const a = (await new AgentSessionStore().load('u1', 'p1')).find(
+    const a = (await readSessions(new AgentSessionStore(), 'u1', 'p1')).find(
       (session) => session.id === idA,
     )!
     expect(a.messages[2]).toMatchObject({ role: 'tool', toolCallId: 'tool-a' })
-    agent.selectSession(idB)
+    await agent.selectSession(idB)
     await agent.send('B 输入')
     expect(transport.calls.mock.calls[2][0].messages.slice(1)).toEqual([
       { role: 'user', content: userContent('B 输入') },
@@ -2002,7 +2549,7 @@ describe('persisted Agent sessions', () => {
     const b = agent.send('B 执行')
     await vi.waitFor(() => expect(transport.calls).toHaveBeenCalledTimes(2))
     const modelCallId = agent.latestModelCall.value!.id
-    agent.selectSession(idA)
+    await agent.selectSession(idA)
     expect(agent.running.value).toBe(false)
     expect(agent.pendingInteraction.value).not.toBeNull()
     expect(await agent.answerQuestion('好')).toBe(false)
@@ -2012,12 +2559,71 @@ describe('persisted Agent sessions', () => {
     expect(await agent.answerQuestion('好')).toBe(true)
   })
 
+  it.each(['success', 'failure'] as const)(
+    'ignores late history %s when returning to the same account',
+    async (outcome) => {
+      await agent.send('old input')
+      await Promise.allSettled(backgroundWrites)
+      const oldHistory = await new AgentSessionStore().list('u1', 'p1')
+      const pending = deferred<typeof oldHistory>()
+      vi.spyOn(AgentSessionStore.prototype, 'list')
+        .mockReturnValueOnce(pending.promise)
+        .mockResolvedValue([])
+
+      scope.stop()
+      mountAgent()
+      expect(agent.historyLoading.value).toBe(true)
+      user.currentUser.value = { id: 'u2', balance: '0' }
+      user.currentUser.value = { id: 'u1', balance: '0' }
+      await vi.waitFor(() => expect(agent.ready.value).toBe(true))
+      agent.setDraftText('fresh draft')
+      const current = agent.currentSessionId.value
+      if (outcome === 'success') pending.resolve(oldHistory)
+      else pending.reject(new Error('STALE_READ'))
+      await pending.promise.catch(() => {})
+
+      expect(agent.currentSessionId.value).toBe(current)
+      expect(agent.draft.value.text).toBe('fresh draft')
+      expect(agent.sessionHistory.value).toEqual([])
+      expect(await agent.selectSession(oldHistory[0]!.id)).toBe(false)
+      expect(agent.storageError.value).toBeNull()
+      expect(agent.ready.value).toBe(true)
+    },
+  )
+
+  it('loads only selected history, caches the active path and ignores a late selection', async () => {
+    await agent.send('A')
+    const a = agent.currentSessionId.value
+    agent.newChat()
+    await agent.send('B')
+    const b = agent.currentSessionId.value
+    await Promise.all(backgroundWrites)
+    scope.stop()
+    const reads = vi.spyOn(AgentSessionStore.prototype, 'loadMessages')
+    mountAgent()
+    await vi.waitFor(() => expect(agent.ready.value).toBe(true))
+    expect(agent.sessionHistory.value.map((entry) => entry.preview).sort()).toEqual(['A', 'B'])
+    expect(reads).not.toHaveBeenCalled()
+    const delayed = deferred<AgentSession['messages']>()
+    reads.mockReturnValueOnce(delayed.promise)
+    const pending = agent.selectSession(a)
+    expect(await agent.selectSession(b)).toBe(true)
+    delayed.resolve([])
+    expect(await pending).toBe(false)
+    expect(agent.currentSessionId.value).toBe(b)
+    expect(agent.currentMessages.value).toHaveLength(2)
+    agent.newChat()
+    expect(await agent.selectSession(b)).toBe(true)
+    expect(await agent.deleteSession(a)).toBe(true)
+    expect(reads).toHaveBeenCalledTimes(2)
+  })
+
   it('isolates users and projects without creating legacy storage', async () => {
     await agent.send('u1 p1 历史')
     const id = agent.currentSessionId.value
     const store = new AgentSessionStore()
-    expect(await store.load('u2', 'p1')).toEqual([])
-    expect(await store.load('u1', 'p2')).toEqual([])
+    expect(await readSessions(store, 'u2', 'p1')).toEqual([])
+    expect(await readSessions(store, 'u1', 'p2')).toEqual([])
     const db = await indexedDBService.openDB()
     expect(db.objectStoreNames.contains('sessions')).toBe(false)
     scope.stop()
@@ -2029,7 +2635,7 @@ describe('persisted Agent sessions', () => {
     expect(agent.sessionHistory.value).toEqual([])
     user.currentUser.value = { id: 'u1', balance: '0' }
     await vi.waitFor(() => expect(agent.ready.value).toBe(true))
-    expect(agent.selectSession(id)).toBe(true)
+    expect(await agent.selectSession(id)).toBe(true)
     expect(agent.currentMessages.value).toHaveLength(2)
   })
 })
@@ -2121,7 +2727,7 @@ describe('text Agent orchestration', () => {
     const secondRequest = transport.calls.mock.calls[1][0] as StreamParams
     expect(secondRequest.messages[1]).toEqual(first)
     expect(secondRequest.messages[0]).toEqual({ role: 'system', content: systemPrompt })
-    const saved = await new AgentSessionStore().load('u1', 'p1')
+    const saved = await readSessions(new AgentSessionStore(), 'u1', 'p1')
     const part = saved.find((session) => session.id === sessionId)!.messages[2].parts[1]
     if (part.type !== MessagePartType.BACKGROUND_CONTEXT) throw new Error('Missing snapshot')
     expect(JSON.parse(part.text)).toMatchObject({
@@ -2135,7 +2741,7 @@ describe('text Agent orchestration', () => {
     selection.selectedClipTimelineItemIds.value = []
     mountAgent()
     await vi.waitFor(() => expect(agent.ready.value).toBe(true))
-    agent.selectSession(sessionId)
+    await agent.selectSession(sessionId)
     await agent.send('third')
     const thirdRequest = transport.calls.mock.calls[2][0] as StreamParams
     expect(thirdRequest.messages[1]).toEqual(first)
@@ -2146,25 +2752,15 @@ describe('text Agent orchestration', () => {
     ])
   })
 
-  it('continues legacy history without fabricating background snapshots', async () => {
-    await agent.send('legacy input')
-    const sessionId = agent.currentSessionId.value
-    const store = new AgentSessionStore()
-    const saved = (await store.load('u1', 'p1')).find((session) => session.id === sessionId)!
-    saved.messages[0].parts = [{ type: MessagePartType.TEXT, text: 'legacy input' }]
-    await store.save(saved)
-    scope.stop()
-    mountAgent()
-    await vi.waitFor(() => expect(agent.ready.value).toBe(true))
-    agent.selectSession(sessionId)
-    await agent.send('new input')
-    const request = transport.calls.mock.calls[1][0] as StreamParams
-    expect(request.messages[1]).toEqual({
-      role: 'user',
-      content: [{ type: 'text', text: 'legacy input' }],
-    })
-    expect(request.messages[3].content).toEqual(userContent('new input'))
-    expect(agent.currentMessages.value[0].parts).toEqual([{ type: 'text', text: 'legacy input' }])
+  it('only sends assistant messages with an explicit completed status', () => {
+    const input = textMessage(AgentMessageRole.USER, 'continue')
+    const incomplete = textMessage(AgentMessageRole.ASSISTANT, 'unfinished')
+    const completed = textMessage(AgentMessageRole.ASSISTANT, 'done')
+    completed.modelCallStatus = 'completed'
+    expect(buildModelHistory([input, incomplete, completed], new Map())).toEqual([
+      { role: 'user', content: [{ type: 'text', text: 'continue' }] },
+      { role: 'assistant', content: [{ type: 'text', text: 'done' }] },
+    ])
   })
 
   it('marks unavailable directory paths and invalid timeline positions as null', async () => {
@@ -2301,72 +2897,27 @@ describe('text Agent orchestration', () => {
     expect(agent.running.value).toBe(false)
   })
   it.each([true, false])(
-    'inserts the tool result immediately after its assistant despite later messages (success: %s)',
-    async (success) => {
-      await agent.send('之前的请求')
-      const assistantId = agent.currentMessages.value[1].id
-      transport.calls.mockImplementationOnce(async (request: StreamParams) =>
-        output(
-          request,
-          Promise.resolve({
-            modelCallId: request.modelCallId,
-            usage: null,
-            message: {
-              role: 'assistant',
-              content: '正在读取',
-              tool_calls: [{ id: 'older-call', name: 'read_project_info', args: {} }],
-            },
-          }),
-        ),
-      )
-      toolExecution.mockImplementationOnce(async () => {
-        // 构造提交目标后面已有消息的情况，验证配对位置不依赖助手消息位于列表末尾。
-        const records = toRaw(agent.toolExecutions.value) as Record<
-          string,
-          { assistantMessageId: string }
-        >
-        const currentAssistantId = agent.latestModelCall.value!.assistantMessageId
-        const execution = records['older-call']
-        execution.assistantMessageId = assistantId
-        const source = toRaw(
-          agent.currentMessages.value.find((message) => message.id === currentAssistantId)!,
-        )
-        const target = toRaw(
-          agent.currentMessages.value.find((message) => message.id === assistantId)!,
-        )
-        const partIndex = source.parts.findIndex((part) => part.type === 'tool_call')
-        target.parts.push(...source.parts.splice(partIndex, 1))
-        return { success, output: success ? '读取成功' : '读取失败' }
+    'builds a single result without mutating its tool call (success: %s)',
+    (success) => {
+      const part = {
+        type: MessagePartType.TOOL_CALL as const,
+        tool_call_id: 'older-call',
+        tool_name: 'read_project_info',
+        args: {},
+      }
+      const result = { success, output: success ? '读取成功' : '读取失败' }
+      const message = toolResultMessage(part, result)
+      expect(message).toMatchObject({
+        role: 'tool',
+        toolCallId: 'older-call',
+        toolName: 'read_project_info',
+        toolSuccess: success,
+        parts: [{ type: 'text', text: result.output }],
       })
-      await agent.send('读取工程')
-      const history = (transport.calls.mock.calls[2][0] as StreamParams).messages.slice(1)
-      expect(history).toEqual([
-        { role: 'user', content: userContent('之前的请求') },
-        {
-          role: 'assistant',
-          content: [{ type: 'text', text: 'complete reply' }],
-          tool_calls: [{ id: 'older-call', name: 'read_project_info', args: {} }],
-        },
-        {
-          role: 'tool',
-          content: [{ type: 'text', text: success ? '读取成功' : '读取失败' }],
-          tool_call_id: 'older-call',
-          name: 'read_project_info',
-        },
-        { role: 'user', content: userContent('读取工程') },
-        { role: 'assistant', content: [{ type: 'text', text: '正在读取' }] },
-      ])
-      expect(agent.currentMessages.value[1].id).toBe(assistantId)
-      expect(agent.toolExecutions.value).toEqual({})
-      expect(agent.currentMessages.value[1].parts).toContainEqual(
-        expect.objectContaining({
-          tool_call_id: 'older-call',
-          status: success ? 'completed' : 'failed',
-        }),
-      )
-      expect(toolExecution).toHaveBeenCalledOnce()
+      expect(part).not.toHaveProperty('status')
     },
   )
+
   it.each([
     { via: 'option', stopBeforeAnswer: false },
     { via: 'custom_input', stopBeforeAnswer: false },
@@ -2633,10 +3184,7 @@ describe('text Agent orchestration', () => {
     expect(transport.calls).toHaveBeenCalledTimes(1)
     expect(agent.toolExecutions.value).toEqual({})
     expect(agent.currentMessages.value).toHaveLength(2)
-    expect(agent.toolResults.value.stopped.parts).toContainEqual({
-      type: 'text',
-      text: expect.stringContaining('TOOL_INTERRUPTED'),
-    })
+    expect(agent.toolResults.value.stopped).toBeUndefined()
     expect(agent.running.value).toBe(false)
     await agent.send('继续')
     expect(
@@ -2723,7 +3271,7 @@ describe('text Agent orchestration', () => {
     agent.newChat()
     agent.stop()
     expect(context.signal.aborted).toBe(false)
-    agent.selectSession(id)
+    await agent.selectSession(id)
     agent.stop()
     agent.stop()
     expect(context.signal.aborted).toBe(true)
@@ -2741,13 +3289,13 @@ describe('text Agent orchestration', () => {
       'assistant',
     ])
     expect(agent.currentMessages.value[1].parts).toContainEqual(
-      expect.objectContaining({ type: 'tool_call', status: 'interrupted' }),
+      expect.objectContaining({ type: 'tool_call', status: 'unknown' }),
     )
 
     scope.stop()
     mountAgent()
     await vi.waitFor(() => expect(agent.ready.value).toBe(true))
-    expect(agent.selectSession(id)).toBe(true)
+    expect(await agent.selectSession(id)).toBe(true)
     expect(agent.toolExecutions.value).toEqual({})
     await agent.send('继续')
     const history = (transport.calls.mock.calls[1][0] as StreamParams).messages.slice(1)
@@ -2769,12 +3317,12 @@ describe('text Agent orchestration', () => {
         }),
       ),
     )
-    const original = saveSession
+    const original = appendMessage
     const save = vi
-      .spyOn(AgentSessionStore.prototype, 'save')
-      .mockImplementation(function (session) {
-        if (Object.keys(session.toolExecutions).length) agent.stop()
-        return original.call(this, session)
+      .spyOn(AgentSessionStore.prototype, 'append')
+      .mockImplementation(function (input) {
+        if (toolCalls(input.message).length > 0) agent.stop()
+        return original.call(this, input)
       })
     try {
       await agent.send('读取素材')
@@ -2782,12 +3330,9 @@ describe('text Agent orchestration', () => {
       expect(agent.running.value).toBe(false)
       expect(agent.toolExecutions.value).toEqual({})
       expect(agent.currentMessages.value).toHaveLength(2)
-      expect(agent.toolResults.value['before-execute'].parts).toContainEqual({
-        type: 'text',
-        text: expect.stringContaining('TOOL_CANCELLED'),
-      })
-      const saved = await new AgentSessionStore().load('u1', 'p1')
-      expect(saved[0].toolExecutions).toEqual({})
+      expect(agent.toolResults.value['before-execute']).toBeUndefined()
+      const saved = await readSessions(new AgentSessionStore(), 'u1', 'p1')
+      expect(saved[0]).not.toHaveProperty('toolExecutions')
     } finally {
       save.mockRestore()
     }
@@ -2816,11 +3361,13 @@ describe('text Agent orchestration', () => {
     )
     const pending = agent.send('新增轨道')
     await vi.waitFor(() => expect(toolExecution).toHaveBeenCalledOnce())
-    const saved = (await new AgentSessionStore().load('u1', 'p1'))[0]
-    expect(saved.toolExecutions.edit.status).toBe('running')
-    expect(saved.messages[1].parts).toContainEqual(
-      expect.objectContaining({ tool_call_id: 'edit', status: 'running' }),
-    )
+    const saved = (await readSessions(new AgentSessionStore(), 'u1', 'p1'))[0]
+    expect(toolCalls(saved.messages[1])[0]).toEqual({
+      type: 'tool_call',
+      tool_call_id: 'edit',
+      tool_name: 'add_track',
+      args: { trackType: 'audio' },
+    })
     const context = toolExecution.mock.calls[0][2]
     expect(agent.currentMessages.value[1].parts).toContainEqual(
       expect.objectContaining({ type: 'tool_call', status: 'running' }),
@@ -2834,14 +3381,14 @@ describe('text Agent orchestration', () => {
     expect(agent.running.value).toBe(false)
     expect(agent.toolExecutions.value).toEqual({})
     expect(agent.currentMessages.value[1].parts).toContainEqual(
-      expect.objectContaining({ tool_call_id: 'edit', status: 'interrupted' }),
+      expect.objectContaining({ tool_call_id: 'edit', status: 'unknown' }),
     )
     expect(agent.latestModelCall.value?.status).toBe('completed')
     await agent.send('继续')
     expect(transport.calls).toHaveBeenCalledTimes(2)
     const newCall = agent.latestModelCall.value!.id
-    const logsBefore = await new AgentSessionStore().load('u1', 'p1')
-    const savedCalls = vi.spyOn(AgentSessionStore.prototype, 'save')
+    const logsBefore = await readSessions(new AgentSessionStore(), 'u1', 'p1')
+    const savedCalls = vi.spyOn(AgentSessionStore.prototype, 'append')
     savedCalls.mockClear()
     finish({ success: true, output: '轨道已创建' })
     await pending
@@ -2849,7 +3396,7 @@ describe('text Agent orchestration', () => {
     expect(agent.toolExecutions.value).toEqual({})
     expect(agent.latestModelCall.value?.id).toBe(newCall)
     expect(savedCalls).not.toHaveBeenCalled()
-    expect(await new AgentSessionStore().load('u1', 'p1')).toEqual(logsBefore)
+    expect(await readSessions(new AgentSessionStore(), 'u1', 'p1')).toEqual(logsBefore)
     savedCalls.mockRestore()
     expect(toolExecution).toHaveBeenCalledOnce()
     const history = (transport.calls.mock.calls[1][0] as StreamParams).messages.slice(1)
@@ -2949,28 +3496,39 @@ describe('text Agent orchestration', () => {
     expect(agent.running.value).toBe(false)
     expect(agent.currentMessages.value[1].parts).toEqual([{ type: 'text', text: 'partial draft' }])
   })
-  it('saves cancellation before the backend terminal arrives, independently of chat storage failure', async () => {
+  it('keeps a stale draft and blocks the model when another tab advanced the conversation', async () => {
+    await agent.send('first')
+    await Promise.all(backgroundWrites)
+    const otherTab = new AgentSessionStore()
+    const [header] = await otherTab.list('u1', 'p1')
+    const latest = textMessage(AgentMessageRole.USER, 'from another tab')
+    await otherTab.append({ session: header!, parentId: header!.leafId, message: latest })
+    agent.setDraftText('local draft')
+    await expect(agent.sendDraft()).rejects.toThrow('AGENT_SESSION_CONFLICT')
+    expect(agent.storageError.value).toBe('AGENT_SESSION_CONFLICT')
+    expect(agent.draft.value.text).toBe('local draft')
+    expect(agent.currentMessages.value).toHaveLength(2)
+    expect(transport.calls).toHaveBeenCalledOnce()
+    expect((await otherTab.loadMessages(header!)).at(-1)).toEqual(latest)
+  })
+
+  it('rejects the next input if its parent reply could not be appended', async () => {
     const completion = deferred<Completion>()
-    const failedSave = deferred<void>()
     transport.calls.mockImplementationOnce(async (request: StreamParams) =>
       output(request, completion.promise),
     )
     const pending = agent.send('cancel while waiting')
     await vi.waitFor(() => expect(agent.currentMessages.value).toHaveLength(2))
-    const id = agent.currentSessionId.value
     const callId = agent.latestModelCall.value!.id
-    vi.spyOn(AgentSessionStore.prototype, 'save').mockImplementationOnce(() => failedSave.promise)
+    vi.mocked(AgentSessionStore.prototype.append).mockRejectedValueOnce(
+      new Error('STOP_APPEND_FAILED'),
+    )
     agent.stop()
     expect(agent.activeSessionId.value).toBeNull()
-    const idle = deferred()
-    transport.idle.mockReturnValueOnce(idle.promise)
-    const next = agent.send('accepted before storage failure')
-    await vi.waitFor(() => expect(transport.idle).toHaveBeenCalledTimes(2))
-    failedSave.reject(new Error('STOP_SNAPSHOT_FAILED'))
-    await vi.waitFor(() => expect(agent.storageError.value).toBe('STOP_SNAPSHOT_FAILED'))
+    const next = agent.send('child of a missing parent')
+    expect(await next).toBe(false)
+    expect(agent.storageError.value).toBe('STOP_APPEND_FAILED')
     expect(agent.ready.value).toBe(false)
-    idle.resolve()
-    await next
     expect(transport.calls).toHaveBeenCalledOnce()
     expect(agent.busy.value).toBe(false)
     completion.resolve({
@@ -2979,11 +3537,8 @@ describe('text Agent orchestration', () => {
       message: { role: 'assistant', content: 'discard me' },
     })
     await pending
-    await vi.waitFor(async () => {
-      const saved = (await new AgentSessionStore().load('u1', 'p1')).find((s) => s.id === id)!
-      expect(saved.messages.map((m) => m.role)).toEqual(['user', 'assistant', 'user'])
-      expect(saved.messages[1].parts).toEqual([{ type: 'text', text: 'partial draft' }])
-    })
+    const [saved] = await readSessions(new AgentSessionStore(), 'u1', 'p1')
+    expect(saved!.messages.map((m) => m.role)).toEqual(['user'])
   })
 
   it('keeps a completed model call intact when saving tool preparation fails', async () => {
@@ -3003,10 +3558,9 @@ describe('text Agent orchestration', () => {
         }),
       ),
     )
-    vi.spyOn(AgentSessionStore.prototype, 'save').mockImplementation(function (session) {
-      if (Object.keys(session.toolExecutions).length)
-        return Promise.reject(new Error('TOOL_SAVE_FAILED'))
-      const pending = saveSession.call(this, session)
+    vi.spyOn(AgentSessionStore.prototype, 'append').mockImplementation(function (input) {
+      if (toolCalls(input.message).length > 0) return Promise.reject(new Error('TOOL_SAVE_FAILED'))
+      const pending = appendMessage.call(this, input)
       backgroundWrites.push(pending)
       return pending
     })
@@ -3066,7 +3620,7 @@ describe('text Agent orchestration', () => {
     })
     await newest
     await vi.waitFor(async () => {
-      const saved = (await new AgentSessionStore().load('u1', 'p1'))[0]
+      const saved = (await readSessions(new AgentSessionStore(), 'u1', 'p1'))[0]
       expect(saved.messages.map((m) => m.role)).toEqual([
         'user',
         'assistant',
@@ -3074,125 +3628,103 @@ describe('text Agent orchestration', () => {
         'user',
         'assistant',
       ])
-      expect(saved.usageRecords[oldCall]).toEqual(record)
-      expect(saved.latestModelCall?.id).toBe(newestCall)
+      // 迟到结算与调用摘要都只在运行时存在，不进入落盘记录。
+      expect(saved.usageRecords[oldCall]).toBeUndefined()
+      expect(saved.latestModelCall).toBeNull()
     })
   })
 
-  it.each([
-    'initial_save',
-    'model_save',
-    'stream_start',
-    'stream_delta',
-    'tool_save',
-  ] as const)('does not advance a stopped run after its pending %s resumes', async (phase) => {
-    const entered = deferred()
-    const release = deferred()
-    let blocked = false
-    const block = async () => {
-      blocked = true
-      entered.resolve()
-      await release.promise
-    }
-    const gateSave = vi
-      .spyOn(AgentSessionStore.prototype, 'save')
-      .mockImplementation(async function (session) {
-        const saved = saveSession.call(this, session)
-        backgroundWrites.push(saved)
-        const target =
-          phase === 'initial_save'
-            ? !session.latestModelCall
-            : phase === 'model_save'
-              ? session.latestModelCall?.status === 'running'
-              : phase === 'tool_save'
-                ? Object.keys(session.toolExecutions).length > 0
-                : false
-        if (!blocked && target) await block()
-        await saved
-      })
-    transport.calls.mockImplementationOnce(async (request: StreamParams) => {
-      if (phase === 'stream_start') await block()
-      return {
-        async *[Symbol.asyncIterator]() {
-          yield { delta: 'before stop' }
-          if (phase === 'stream_delta') await block()
-          yield { delta: 'late delta' }
-        },
-        finalCompletion: async () => ({
-          modelCallId: request.modelCallId,
-          usage: null,
-          message: {
-            role: 'assistant' as const,
-            content: 'full output',
-            tool_calls: [
-              {
-                id: 'late-question',
-                name: 'ask_user',
-                args: { question: 'late?', suggested_options: [] },
-              },
-            ],
-          },
-        }),
+  it.each(['initial_save', 'provider', 'stream_start', 'stream_delta', 'tool_save'] as const)(
+    'does not advance a stopped run after its pending %s resumes',
+    async (phase) => {
+      const entered = deferred()
+      const release = deferred()
+      let blocked = false
+      const block = async () => {
+        blocked = true
+        entered.resolve()
+        await release.promise
       }
-    })
-    const pending = agent.send('first')
-    await entered.promise
-    agent.stop()
-    expect(agent.busy.value).toBe(phase === 'initial_save')
-    expect(agent.pendingInteraction.value).toBeNull()
-    expect(agent.toolExecutions.value).toEqual({})
-    release.resolve()
-    await pending
-    expect(agent.busy.value).toBe(false)
-    expect(agent.pendingInteraction.value).toBeNull()
-    expect(toolExecution).not.toHaveBeenCalled()
-    expect(
-      agent.currentMessages.value.some((m) =>
-        m.parts.some((p) => p.type === 'text' && p.text.includes('late delta')),
-      ),
-    ).toBe(false)
-    expect(transport.calls).toHaveBeenCalledTimes(
-      ['initial_save', 'model_save'].includes(phase) ? 0 : 1,
-    )
-    gateSave.mockRestore()
-  })
+      if (phase === 'provider') {
+        vi.mocked(agentProvider.getAgentProvider).mockImplementationOnce(async () => {
+          await block()
+          return { id: 'dashscope', route_hash: 'a'.repeat(64) }
+        })
+      }
+      const gateSave = vi
+        .spyOn(AgentSessionStore.prototype, 'append')
+        .mockImplementation(async function (input) {
+          const saved = appendMessage.call(this, input)
+          backgroundWrites.push(saved)
+          const target =
+            phase === 'initial_save'
+              ? input.message.role === 'user'
+              : phase === 'tool_save'
+                ? toolCalls(input.message).length > 0
+                : false
+          if (!blocked && target) await block()
+          await saved
+        })
+      transport.calls.mockImplementationOnce(async (request: StreamParams) => {
+        if (phase === 'stream_start') await block()
+        return {
+          async *[Symbol.asyncIterator]() {
+            yield { delta: 'before stop' }
+            if (phase === 'stream_delta') await block()
+            yield { delta: 'late delta' }
+          },
+          finalCompletion: async () => ({
+            modelCallId: request.modelCallId,
+            usage: null,
+            message: {
+              role: 'assistant' as const,
+              content: 'full output',
+              tool_calls: [
+                {
+                  id: 'late-question',
+                  name: 'ask_user',
+                  args: { question: 'late?', suggested_options: [] },
+                },
+              ],
+            },
+          }),
+        }
+      })
+      const pending = agent.send('first')
+      await entered.promise
+      agent.stop()
+      expect(agent.busy.value).toBe(phase === 'initial_save')
+      expect(agent.pendingInteraction.value).toBeNull()
+      expect(agent.toolExecutions.value).toEqual({})
+      release.resolve()
+      await pending
+      expect(agent.busy.value).toBe(false)
+      expect(agent.pendingInteraction.value).toBeNull()
+      expect(toolExecution).not.toHaveBeenCalled()
+      expect(
+        agent.currentMessages.value.some((m) =>
+          m.parts.some((p) => p.type === 'text' && p.text.includes('late delta')),
+        ),
+      ).toBe(false)
+      expect(transport.calls).toHaveBeenCalledTimes(
+        ['initial_save', 'provider'].includes(phase) ? 0 : 1,
+      )
+      gateSave.mockRestore()
+    },
+  )
 
-  it.each(['completed', 'failed', 'waiting'] as const)(
+  it.each(['completed', 'failed'] as const)(
     'releases a %s run before its final chat save completes',
     async (outcome) => {
       const release = deferred()
       const entered = deferred()
       if (outcome === 'failed') transport.calls.mockRejectedValueOnce(new Error('MODEL_FAILED'))
-      if (outcome === 'waiting')
-        transport.calls.mockImplementationOnce(async (request: StreamParams) =>
-          output(
-            request,
-            Promise.resolve({
-              modelCallId: request.modelCallId,
-              usage: null,
-              message: {
-                role: 'assistant',
-                content: 'question',
-                tool_calls: [
-                  {
-                    id: 'ask-wait',
-                    name: 'ask_user',
-                    args: { question: 'choose?', suggested_options: ['a', 'b'] },
-                  },
-                ],
-              },
-            }),
-          ),
-        )
       const save = vi
-        .spyOn(AgentSessionStore.prototype, 'save')
-        .mockImplementation(function (session) {
-          const pending = saveSession.call(this, session)
+        .spyOn(AgentSessionStore.prototype, 'append')
+        .mockImplementation(function (input) {
+          const pending = appendMessage.call(this, input)
           backgroundWrites.push(pending)
-          const final =
-            outcome === 'waiting'
-              ? session.messages.some((m) => m.interaction)
-              : session.latestModelCall?.status === outcome
+          const final = input.message.modelCallStatus === outcome
           if (final) {
             entered.resolve()
             return release.promise.then(() => pending)
@@ -3207,10 +3739,6 @@ describe('text Agent orchestration', () => {
         expect(agent.currentMessages.value[1].parts).toEqual([
           { type: 'text', text: 'complete reply' },
         ])
-      if (outcome === 'waiting') {
-        expect(agent.pendingInteraction.value?.interaction_id).toBe('ask-wait')
-        expect(await agent.send('blocked by question')).toBe(false)
-      }
       release.resolve()
       save.mockRestore()
     },
@@ -3239,18 +3767,18 @@ describe('text Agent orchestration', () => {
     const callId = agent.latestModelCall.value!.id
     agent.stop()
     expect(await agent.deleteSession(id)).toBe(true)
-    const save = vi.spyOn(AgentSessionStore.prototype, 'save')
+    const save = vi.spyOn(AgentSessionStore.prototype, 'append')
     save.mockClear()
     transport.settlement?.(callId, { usage: null, chargedAmount: '0.01' })
     tool.reject(new Error('late edit error'))
     await pending
     expect(save).not.toHaveBeenCalled()
-    expect(agent.selectSession(id)).toBe(false)
-    expect(await new AgentSessionStore().load('u1', 'p1')).toEqual([])
+    expect(await agent.selectSession(id)).toBe(false)
+    expect(await readSessions(new AgentSessionStore(), 'u1', 'p1')).toEqual([])
     expect(agent.currentMessages.value).toEqual([])
   })
 
-  it('removes an empty assistant placeholder after failure but keeps the user input', async () => {
+  it('keeps an empty assistant placeholder as the failure record but never sends it as history', async () => {
     transport.calls.mockImplementationOnce(async () => ({
       async *[Symbol.asyncIterator]() {
         yield { delta: '   ' }
@@ -3260,7 +3788,12 @@ describe('text Agent orchestration', () => {
       },
     }))
     await agent.send('没有回复的输入')
-    expect(agent.currentMessages.value).toHaveLength(1)
+    const [input, failed] = agent.currentMessages.value
+    // 正文为空也保留：失败原因随助手消息保存，重载后仍能显示失败文案。
+    expect(agent.currentMessages.value).toHaveLength(2)
+    expect(input.role).toBe('user')
+    expect(failed.modelCallStatus).toBe('failed')
+    expect(failed.modelCallError).toBe('MODEL_FAILED')
     await agent.send('继续')
     expect((transport.calls.mock.calls[1][0] as StreamParams).messages.slice(1)).toEqual([
       { role: 'user', content: userContent('没有回复的输入') },
@@ -3436,9 +3969,9 @@ describe('text Agent orchestration', () => {
     await oldRun
     expect(agent.currentMessages.value).toEqual([])
     expect(agent.busy.value).toBe(false)
-    agent.selectSession(oldSession)
+    await agent.selectSession(oldSession)
     expect(agent.currentMessages.value[1].parts).toEqual([{ type: 'text', text: 'old reply' }])
-    agent.selectSession(newSession)
+    await agent.selectSession(newSession)
     const newRun = agent.send('new session input')
     await vi.waitFor(() => expect(completions).toHaveLength(2))
     const newModelCallId = agent.latestModelCall.value!.id
@@ -3512,7 +4045,7 @@ describe('text Agent orchestration', () => {
     await vi.waitFor(() => expect(agent.ready.value).toBe(true))
     await agent.send('new account')
     expect(agent.latestModelCall.value).toMatchObject({ status: 'completed' })
-    const sessions = await new AgentSessionStore().load('u2', 'p1')
+    const sessions = await readSessions(new AgentSessionStore(), 'u2', 'p1')
     expect(sessions).toHaveLength(1)
     expect(sessions[0]).toMatchObject({ id: agent.currentSessionId.value, userId: 'u2' })
   })
@@ -3595,7 +4128,7 @@ it('atomically commits generic tool images, preserves role and ordered captions,
   await Promise.allSettled(backgroundWrites)
   mountAgent()
   await vi.waitFor(() => expect(agent.historyLoading.value).toBe(false))
-  agent.selectSession(sessionId)
+  await agent.selectSession(sessionId)
   expect(await (await agent.getImage(imageId)).blob.text()).toBe(await bytes.text())
   await agent.send('continue')
   const next = transport.calls.mock.lastCall![0] as StreamParams
@@ -3603,56 +4136,62 @@ it('atomically commits generic tool images, preserves role and ordered captions,
   expect(upload).toHaveBeenCalledOnce()
 })
 
-it('replaces a failed tool image transaction with a persisted text error before continuing the model', async () => {
-  toolExecution.mockImplementationOnce(async (_name, _args, context) => ({
-    success: true,
-    output: '',
-    attachIds: [
-      context.stageImage({
-        blob: new Blob(['observed'], { type: 'image/webp' }),
-        width: 100,
-        height: 100,
-        description: '观察',
-      }),
-    ],
-  }))
-  transport.calls.mockImplementation(async (request: StreamParams) =>
-    output(
-      request,
-      Promise.resolve({
-        modelCallId: request.modelCallId,
-        usage: null,
-        message:
-          transport.calls.mock.calls.length === 1
-            ? {
-                role: 'assistant',
-                content: '',
-                tool_calls: [{ id: 'quota-call', name: 'read_project_info', args: {} }],
-              }
-            : { role: 'assistant', content: 'handled' },
-      }),
-    ),
-  )
-  vi.mocked(AgentSessionStore.prototype.save).mockImplementation(
-    function (session, images, isCurrent) {
-      if (images?.some((image) => 'recordKind' in image && image.recordKind === 'tool_image'))
-        return Promise.reject(new DOMException('quota', 'QuotaExceededError'))
-      return saveSession.call(this, session, images, isCurrent)
-    },
-  )
-  await agent.send('inspect')
-  const result = (transport.calls.mock.calls[1]![0] as StreamParams).messages.at(-1)!
-  expect(result.role).toBe('tool')
-  expect(result.content).toEqual([
-    { type: 'text', text: expect.stringContaining('tool_image_save_failed') },
-  ])
-  expect(
-    agent.toolResults.value['quota-call']!.parts.every((p) => p.type !== MessagePartType.IMAGE),
-  ).toBe(true)
-  expect(
-    await indexedDBService.transaction('agentAttachments', 'readonly', (table) => table.getAll()),
-  ).toEqual([])
-})
+it.each([true, false])(
+  'tries the text fallback once after an image transaction fails (fallback succeeds: %s)',
+  async (succeeds) => {
+    batchReply([{ id: 'quota-call', name: 'read_project_info', args: {} }])
+    toolExecution.mockImplementationOnce(async (_name, _args, context) => ({
+      success: true,
+      output: '',
+      attachIds: [
+        context.stageImage({
+          blob: new Blob(['observed'], { type: 'image/webp' }),
+          width: 100,
+          height: 100,
+          description: '观察',
+        }),
+      ],
+    }))
+    const attempts: number[] = []
+    vi.mocked(AgentSessionStore.prototype.append).mockImplementation(function (input, signal) {
+      if (input.message.role === 'tool') {
+        attempts.push(input.images?.length ?? 0)
+        if (input.images?.length)
+          return Promise.reject(new DOMException('quota', 'QuotaExceededError'))
+        if (!succeeds) return Promise.reject(new Error('TEXT_SAVE_FAILED'))
+      }
+      const pending = appendMessage.call(this, input, signal)
+      backgroundWrites.push(pending)
+      return pending
+    })
+    await agent.send('inspect')
+    await Promise.all(backgroundWrites)
+    const [saved] = await readSessions(new AgentSessionStore(), 'u1', 'p1')
+    expect(attempts).toEqual([1, 0])
+    expect(
+      await indexedDBService.transaction('agentAttachments', 'readonly', (table) => table.getAll()),
+    ).toEqual([])
+    if (!succeeds) {
+      expect(agent.storageError.value).toBe('TEXT_SAVE_FAILED')
+      expect(agent.toolResults.value).toEqual({})
+      expect(saved!.messages.map((message) => message.role)).toEqual(['user', 'assistant'])
+      expect(transport.calls).toHaveBeenCalledOnce()
+      return
+    }
+    const result = (transport.calls.mock.calls[1]![0] as StreamParams).messages.at(-1)!
+    expect(result.role).toBe('tool')
+    expect(result.content).toEqual([
+      { type: 'text', text: expect.stringContaining('tool_image_save_failed') },
+    ])
+    expect(agent.storageError.value).toBeNull()
+    expect(agent.toolResults.value['quota-call']!.parts).toEqual(result.content)
+    expect(saved!.messages[2]).toMatchObject({
+      role: 'tool',
+      toolSuccess: false,
+      parts: result.content,
+    })
+  },
+)
 
 it('queries a provider once per runtime run and keeps it through model and tool continuations', async () => {
   const providerA = { id: 'dashscope', route_hash: 'a'.repeat(64) }

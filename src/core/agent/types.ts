@@ -1,5 +1,3 @@
-import type { ToolCall } from './transport/AgentClient'
-import type { ToolResult } from './tools/types'
 import type { AgentUsageRecord } from './runtime/AgentUsage'
 
 export enum AgentMessageRole {
@@ -12,17 +10,6 @@ export enum MessagePartType {
   IMAGE = 'image',
   BACKGROUND_CONTEXT = 'background_context',
   TOOL_CALL = 'tool_call',
-}
-
-export enum ToolCallStatus {
-  QUEUED = 'queued',
-  RUNNING = 'running',
-  WAITING = 'waiting',
-  COMPLETED = 'completed',
-  FAILED = 'failed',
-  SKIPPED = 'skipped',
-  CANCELLED = 'cancelled',
-  INTERRUPTED = 'interrupted',
 }
 
 export interface TextPart {
@@ -79,6 +66,8 @@ export type AgentAttachmentRecordBase = AgentAttachmentScope & {
   key: string
   owner: string
   sessionKey: string
+  /** 附件只属于首次提交它的那条消息。 */
+  messageId: string
   id: string
   providerUploads?: Record<string, ProviderUpload>
 }
@@ -114,7 +103,6 @@ export interface ToolCallPart {
   tool_call_id: string
   tool_name: string
   args: Record<string, unknown>
-  status: ToolCallStatus
 }
 
 export type AgentMessagePart = TextPart | ImagePart | BackgroundContextPart | ToolCallPart
@@ -124,12 +112,18 @@ export interface AgentMessage {
   role: AgentMessageRole | 'tool'
   parts: AgentMessagePart[]
   reasoning_content?: string
-  /** 新助手消息只在模型调用成功后进入历史；旧会话缺失该字段仍可读取。 */
-  modelCallStatus?: ModelCallSummary['status']
+  /** 仅助手消息记录调用状态，只有 completed 的回复会进入后续模型请求。 */
+  modelCallStatus?: 'running' | 'completed' | 'cancelled' | 'failed'
   created_at: string
   toolCallId?: string
   toolName?: string
-  interaction?: SessionInteractionRecord
+  /** 工具结果单独记录是否成功，调用本身只保留模型给出的参数。 */
+  toolSuccess?: boolean
+  /** 仅真实回答携带提交方式，正文存放在工具结果的文本部件里。 */
+  submittedVia?: InteractionSubmittedVia
+  /** 模型调用失败的原始原因与错误码；随助手消息保存，重载后仍能显示失败文案。 */
+  modelCallError?: string | null
+  modelCallErrorCode?: string
 }
 
 export type InteractionKind = 'ask_user'
@@ -153,50 +147,114 @@ export interface InteractionResult {
   submitted_at: string
 }
 
+/** 仅供界面显示，从调用参数和对应的工具结果生成。 */
 export interface SessionInteractionRecord {
   interrupt: InteractiveInterrupt
   result: InteractionResult | null
 }
 
-/** 一次未完成工具执行的归属和提交状态；结果写入消息后从执行字典移除。 */
-export type ToolExecution = {
-  startedAt?: string
-  resultSpanId?: string
-  userId: string
-  projectId: string
-  sessionId: string
-  modelCallId: string
-  // 工具结果提交和 UI 进度投影对应的助手消息，不依赖最近一次 modelCall。
-  assistantMessageId: string
-  call: ToolCall
-  status: `${ToolCallStatus}`
-  result: ToolResult | null
+/** 运行中的状态只在内存中维护。历史卡片根据工具结果展示成功、失败或未知。 */
+export type PendingToolStatus = 'queued' | 'running' | 'waiting'
+export type ToolCallView = ToolCallPart & {
+  status: PendingToolStatus | 'completed' | 'failed' | 'unknown'
+}
+export type DisplayMessage = Omit<AgentMessage, 'parts'> & {
+  parts: (Exclude<AgentMessagePart, ToolCallPart> | ToolCallView)[]
+  interaction?: SessionInteractionRecord
 }
 
-/** 最近一次模型调用的轻量摘要；完整请求和响应由云端诊断日志保存。 */
-export type ModelCallSummary = {
+/** 一次模型请求对应一条助手消息。工具执行后再次请求模型会生成新的调用 ID。 */
+export type AgentModelCall = {
   id: string
-  status: 'running' | 'completed' | 'cancelled' | 'failed'
-  // 触发本轮的用户消息或工具结果消息 ID，每次续轮都重新关联输入。
+  /** 本次请求前的最后一条消息，可能是用户输入，也可能是上一批工具的最后一条结果。 */
   inputMessageId: string
-  assistantMessageId: string
-  error: string | null
-  errorCode?: string
+  /** 只跟踪这一批尚未完成的调用，刷新后不会重建执行队列。 */
+  pendingTools?: Map<string, PendingToolStatus>
+  /** 与会话历史共用同一条助手消息，状态、思考内容和错误都在该消息上更新。 */
+  assistant: AgentMessage & { modelCallStatus: NonNullable<AgentMessage['modelCallStatus']> }
 }
 
-/** 一个本地会话的实际内容；运行控制器不落盘，也不随展示选择迁移。 */
-export type AgentSession = {
+export type AgentImageErrorCode =
+  | 'imageInvalid'
+  | 'imagePixelLimit'
+  | 'imageOriginalSizeLimit'
+  | 'imageProcessingFailed'
+  | 'imageEncodingFailed'
+  | 'imageEncodedSizeLimit'
+  | 'imageSaveFailed'
+
+/** 草稿中的单张图片。编码成功后提供 image，失败后提供可翻译的错误码。 */
+export type AgentDraftImage = {
+  id: string
+  status: 'queued' | 'processing' | 'ready' | 'failed'
+  image?: AgentImage
+  error?: AgentImageErrorCode
+}
+
+/** 每个会话各自持有一份内存草稿，切换后可继续编辑，刷新页面后清空。 */
+export type AgentDraft = {
+  text: string
+  images: AgentDraftImage[]
+}
+
+export function emptyAgentDraft(): AgentDraft {
+  return { text: '', images: [] }
+}
+
+/** 会话归属与时间信息。存储层不接收整个内存会话。 */
+export type AgentSessionInfo = {
   id: string
   userId: string
   projectId: string
   createdAt: string
   updatedAt: string
-  messages: AgentMessage[]
-  latestModelCall: ModelCallSummary | null
-  usageRecords: Record<string, AgentUsageRecord>
-  toolExecutions: Record<string, ToolExecution>
 }
 
-export function getMessageTextParts(message: AgentMessage): TextPart[] {
-  return message.parts.filter((part): part is TextPart => part.type === MessagePartType.TEXT)
+/** 列表只读取会话元数据，leafId 指向当前对话路径的最后一条消息。 */
+export type AgentSessionRecord = AgentSessionInfo & {
+  leafId: string | null
+  preview: string
+}
+
+/** 消息提交后只读。parentId 表示对话顺序，工具配对仍使用 toolCallId。 */
+export type AgentMessageRecord = AgentMessage & {
+  sessionKey: string
+  parentId: string | null
+}
+
+/** 内存只保留当前路径的线性消息及本次打开工程期间的运行状态。 */
+export type AgentSession = AgentSessionInfo & {
+  messages: AgentMessage[]
+  draft: AgentDraft
+  latestModelCall: AgentModelCall | null
+  /** 按模型调用 ID 记录用量，使迟到的结算能更新原调用。 */
+  usageRecords: Record<string, AgentUsageRecord>
+}
+
+export function createAgentSession(
+  info: AgentSessionInfo,
+  messages: AgentMessage[] = [],
+): AgentSession {
+  const { id, userId, projectId, createdAt, updatedAt } = info
+  return {
+    id,
+    userId,
+    projectId,
+    createdAt,
+    updatedAt,
+    messages,
+    draft: emptyAgentDraft(),
+    latestModelCall: null,
+    usageRecords: {},
+  }
+}
+
+/** 读取用户可见的正文，排除工程快照、图片和工具参数。 */
+export function getMessageText(message: AgentMessage): string {
+  return message.parts.map((part) => (part.type === MessagePartType.TEXT ? part.text : '')).join('')
+}
+
+/** 限制列表预览长度，避免把长输入复制进会话元数据。 */
+export function sessionPreview(first?: AgentMessage): string {
+  return first?.role === AgentMessageRole.USER ? getMessageText(first).slice(0, 120) : ''
 }

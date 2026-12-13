@@ -1,7 +1,7 @@
+import { appendLast, readSessions } from './helpers/agent-history'
 const uploadScope = {
   provider: { id: 'dashscope', route_hash: 'a'.repeat(64) },
   projectId: 'project',
-
 }
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { IDBFactory, IDBObjectStore } from 'fake-indexeddb'
@@ -20,6 +20,7 @@ import {
 } from '../src/core/agent/services/agentImageService'
 import {
   AgentMessageRole,
+  emptyAgentDraft,
   MessagePartType,
   type AgentImage,
   type AgentSession,
@@ -65,8 +66,8 @@ const session = (): AgentSession => ({
   createdAt: '',
   updatedAt: '',
   latestModelCall: null,
+  draft: emptyAgentDraft(),
   usageRecords: {},
-  toolExecutions: {},
   messages: [
     {
       id: 'message',
@@ -242,25 +243,32 @@ it.each(['before', 'read', 'decode', 'encode'] as const)(
 it('rolls back a session save containing a missing image', async () => {
   const store = new AgentSessionStore()
   const original = session()
-  await store.save(original, [attachment()])
+  await appendLast(store, original, [attachment()])
   const changed = structuredClone(original)
   changed.updatedAt = 'changed'
-  changed.messages[0]!.parts.push({ type: MessagePartType.IMAGE, attachmentId: 'missing' })
-  changed.messages[0]!.parts.push({ type: MessagePartType.IMAGE, attachmentId: 'new' })
+  changed.messages.push({
+    id: 'pending',
+    role: AgentMessageRole.USER,
+    created_at: '',
+    parts: [
+      { type: MessagePartType.IMAGE, attachmentId: 'missing' },
+      { type: MessagePartType.IMAGE, attachmentId: 'new' },
+    ],
+  })
   await expect(
-    store.save(changed, [agentImageFixture('new', 'user', 'project')]),
+    appendLast(store, changed, [agentImageFixture('new', 'user', 'project')]),
   ).rejects.toBeDefined()
-  expect(await store.load('user', 'project')).toEqual([original])
+  expect(await readSessions(store, 'user', 'project')).toEqual([original])
   expect((await store.readImage(original, 'image'))?.original.byteSize).toBe(20)
   expect(await store.readImage(original, 'new')).toBeUndefined()
   expect(await store.readImage({ ...original, userId: 'other' }, 'image')).toBeUndefined()
   expect(await store.readImage({ ...original, id: 'other' }, 'image')).toBeUndefined()
 })
 
-it('rolls back both stores when deletion fails and refuses late upload cache creation', async () => {
+it('rolls back all three stores when deletion fails and refuses late upload cache creation', async () => {
   const store = new AgentSessionStore()
   const original = session()
-  await store.save(original, [attachment()])
+  await appendLast(store, original, [attachment()])
   const image = await store.readImage(original, 'image')
   const originalDelete = IDBObjectStore.prototype.delete
   const fail = vi.spyOn(IDBObjectStore.prototype, 'delete').mockImplementation(function (key) {
@@ -269,7 +277,7 @@ it('rolls back both stores when deletion fails and refuses late upload cache cre
     return result
   })
   await expect(store.delete(original)).rejects.toBeDefined()
-  expect(await store.load('user', 'project')).toEqual([original])
+  expect(await readSessions(store, 'user', 'project')).toEqual([original])
   expect((await store.readImage(original, 'image'))?.id).toBe('image')
   fail.mockRestore()
   await store.delete(original)
@@ -422,7 +430,7 @@ it('allows damaged historical references while atomically rejecting new missing 
   const store = new AgentSessionStore()
   const data = session()
   const image = attachment()
-  await store.save(data, [image])
+  await appendLast(store, data, [image])
   const record = (await store.readImage(data, image.id))!
   await indexedDBService.transaction('agentAttachments', 'readwrite', (table) =>
     table.delete(record.key),
@@ -433,8 +441,8 @@ it('allows damaged historical references while atomically rejecting new missing 
     parts: [{ type: MessagePartType.TEXT, text: 'continue' }],
     created_at: '',
   })
-  await store.save(data)
-  expect((await store.load('user', 'project'))[0]?.messages).toEqual(data.messages)
+  await appendLast(store, data)
+  expect((await readSessions(store, 'user', 'project'))[0]?.messages).toEqual(data.messages)
   const changed = structuredClone(data)
   changed.messages.push({
     id: 'new-message',
@@ -442,16 +450,16 @@ it('allows damaged historical references while atomically rejecting new missing 
     parts: [{ type: MessagePartType.IMAGE, attachmentId: 'absent' }],
     created_at: '',
   })
-  await expect(store.save(changed)).rejects.toBeDefined()
-  expect((await store.load('user', 'project'))[0]?.messages).toEqual(data.messages)
+  await expect(appendLast(store, changed)).rejects.toBeDefined()
+  expect((await readSessions(store, 'user', 'project'))[0]?.messages).toEqual(data.messages)
   await store.delete(data)
-  expect(await store.load('user', 'project')).toEqual([])
+  expect(await readSessions(store, 'user', 'project')).toEqual([])
 })
 
 it('treats malformed historical records as missing without preventing save or delete', async () => {
   const store = new AgentSessionStore()
   const data = session()
-  await store.save(data, [attachment()])
+  await appendLast(store, data, [attachment()])
   const record = (await store.readImage(data, 'image'))!
   await indexedDBService.transaction('agentAttachments', 'readwrite', (table) =>
     table.put({ ...record, conversionParams: { width: 99999999 } }),
@@ -462,7 +470,8 @@ it('treats malformed historical records as missing without preventing save or de
       await prepareAgentImages(data, store, uploadScope, new AbortController().signal, () => true)
     ).get('image'),
   ).toEqual({ kind: 'unavailable', reason: 'record_missing' })
-  await store.save(data)
+  data.messages.push({ id: 'later', role: AgentMessageRole.USER, created_at: '', parts: [] })
+  await appendLast(store, data)
   await store.delete(data)
   expect(await store.listProjectAttachments('project')).toEqual([])
 })
@@ -471,7 +480,7 @@ it('uploads the already prepared runtime image and reuses a valid URL without de
   const store = new AgentSessionStore()
   const data = session()
   const image = attachment()
-  await store.save(data, [image])
+  await appendLast(store, data, [image])
   rememberAgentImages(store, data, [image])
   const { decode } = stubEncoding()
   const upload = vi.spyOn(agentProvider, 'uploadAgentImage').mockResolvedValue(uploadResult())
@@ -505,7 +514,7 @@ it('rebuilds an expired image once with the saved dimensions and quality after r
   const data = session()
   const image = attachment()
   image.conversionParams = { ...image.conversionParams, width: 80, height: 64, quality: 0.65 }
-  await store.save(data, [image])
+  await appendLast(store, data, [image])
   rememberAgentImages(store, data, [image])
   forgetAgentImages(store)
   const { canvas, drawImage, decode } = stubEncoding()
@@ -529,7 +538,7 @@ it.each([true, false])(
     const store = new AgentSessionStore()
     const data = session()
     const image = attachment()
-    await store.save(data, [image])
+    await appendLast(store, data, [image])
     rememberAgentImages(store, data, [image])
     const record = (await store.readImage(data, 'image'))!
     await store.updateImageUpload(
@@ -577,7 +586,7 @@ it.each(['reference', 'expiresAt'] as const)(
     const store = new AgentSessionStore()
     const data = session()
     const image = attachment()
-    await store.save(data, [image])
+    await appendLast(store, data, [image])
     rememberAgentImages(store, data, [image])
     vi.spyOn(agentProvider, 'uploadAgentImage').mockResolvedValue({
       ...uploadResult(),
@@ -594,7 +603,7 @@ it('renews a URL that cannot cover the ten-minute call window plus buffer', asyn
   const store = new AgentSessionStore()
   const data = session()
   const image = attachment()
-  await store.save(data, [image])
+  await appendLast(store, data, [image])
   rememberAgentImages(store, data, [image])
   await store.updateImageUpload(
     (await store.readImage(data, 'image'))!,
@@ -611,7 +620,7 @@ it('rebuilds an image when its historical upload cache is malformed', async () =
   const store = new AgentSessionStore()
   const data = session()
   const image = attachment()
-  await store.save(data, [image])
+  await appendLast(store, data, [image])
   rememberAgentImages(store, data, [image])
   const record = (await store.readImage(data, 'image'))!
   await indexedDBService.transaction('agentAttachments', 'readwrite', (table) =>
@@ -632,7 +641,7 @@ it.each(['permission', 'network'] as const)(
     const store = new AgentSessionStore()
     const data = session()
     const image = attachment()
-    await store.save(data, [image])
+    await appendLast(store, data, [image])
     rememberAgentImages(store, data, [image])
     if (failure === 'permission')
       vi.spyOn(agentFileAdapter, 'readFileAsBlob').mockRejectedValueOnce(
@@ -661,7 +670,7 @@ it('coalesces image preparation while allowing a single waiter to cancel indepen
   const store = new AgentSessionStore()
   const data = session()
   const image = attachment()
-  await store.save(data, [image])
+  await appendLast(store, data, [image])
   rememberAgentImages(store, data, [image])
   let finish!: (value: ReturnType<typeof uploadResult>) => void
   const upload = vi.spyOn(agentProvider, 'uploadAgentImage').mockReturnValue(
@@ -692,7 +701,7 @@ it('does not recreate a deleted record when a shared upload finishes late', asyn
   const store = new AgentSessionStore()
   const data = session()
   const image = attachment()
-  await store.save(data, [image])
+  await appendLast(store, data, [image])
   rememberAgentImages(store, data, [image])
   let finish!: (value: ReturnType<typeof uploadResult>) => void
   const upload = vi.spyOn(agentProvider, 'uploadAgentImage').mockReturnValue(
@@ -719,7 +728,7 @@ it('does not recreate a deleted record when a shared upload finishes late', asyn
 it('reclaims orphan originals without deleting drafts, another account, another project or unrelated files', async () => {
   const store = new AgentSessionStore()
   const owned = attachment()
-  await store.save(session(), [owned])
+  await appendLast(store, session(), [owned])
   const otherAccount = agentImageFixture('other-account', 'other', 'project')
   const otherSession = {
     ...session(),
@@ -731,7 +740,7 @@ it('reclaims orphan originals without deleting drafts, another account, another 
       },
     ],
   }
-  await store.save(otherSession, [otherAccount])
+  await appendLast(store, otherSession, [otherAccount])
   const draft = agentImageFixture('draft', 'user', 'project')
   const release = retainAgentAttachment('project', draft.id)
   const orphan = agentImageFixture('orphan', 'user', 'project')
@@ -761,7 +770,7 @@ it('keeps a draft committed and released after an outdated record snapshot', asy
   const cleanup = reclaimAgentImageOrphans('project', store, () => true)
   try {
     await vi.waitFor(() => expect(readRecords).toHaveBeenCalledOnce())
-    await store.save(session(), [image])
+    await appendLast(store, session(), [image])
     release()
     snapshot.resolve([])
     await cleanup
@@ -792,7 +801,7 @@ it('protects attachments acquired and committed while an earlier deletion is in 
   await deleting.promise
   const release = retainAgentAttachment(image.projectId, image.id)
   try {
-    await store.save(session(), [image])
+    await appendLast(store, session(), [image])
     release()
     resume.resolve()
     await cleanup
@@ -857,7 +866,7 @@ it('prepares historical user images for another provider and preserves both cach
   const store = new AgentSessionStore()
   const data = session()
   const image = attachment()
-  await store.save(data, [image])
+  await appendLast(store, data, [image])
   rememberAgentImages(store, data, [image])
   const dashscopeUpload = uploadResult()
   const upload = vi.spyOn(agentProvider, 'uploadAgentImage').mockResolvedValue(dashscopeUpload)
@@ -910,18 +919,25 @@ it('renews DeepSeek user images from local history after refresh and reuses the 
   const image = attachment()
   const scope = { ...uploadScope, provider: { id: 'deepseek', route_hash: 'c'.repeat(64) } }
   const valid = {
-    providerId: 'deepseek', reference: 'file-api-history',
+    providerId: 'deepseek',
+    reference: 'file-api-history',
     expiresAt: new Date(Date.now() + 48 * 3600_000).toISOString(),
   }
-  await store.save(data, [image])
+  await appendLast(store, data, [image])
   const record = (await store.readImage(data, image.id))!
-  await store.updateImageUpload(record, 'deepseek', {
-    ...valid, expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
-  }, () => true)
+  await store.updateImageUpload(
+    record,
+    'deepseek',
+    {
+      ...valid,
+      expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
+    },
+    () => true,
+  )
   forgetAgentImages(store)
   const { decode } = stubEncoding()
   const upload = vi.spyOn(agentProvider, 'uploadAgentImage').mockResolvedValue(valid)
-  const restored = (await store.load('user', 'project'))[0]!
+  const restored = (await readSessions(store, 'user', 'project'))[0]!
   await prepareAgentImages(restored, store, scope, new AbortController().signal, () => true)
   await prepareAgentImages(restored, store, scope, new AbortController().signal, () => true)
   expect(upload).toHaveBeenCalledOnce()

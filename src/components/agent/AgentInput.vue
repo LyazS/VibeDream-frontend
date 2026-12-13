@@ -45,24 +45,15 @@
             class="remove-image"
             :title="t('common.chat.removeImage')"
             :aria-label="t('common.chat.removeImage')"
-            :disabled="store.agentDraft.submitting"
+            :disabled="store.agentDraftSubmitting"
             @click="store.removeAgentDraftImage(draft.id)"
           >
             <component :is="IconComponents.CLOSE" size="16px" />
           </button>
         </div>
       </div>
-      <div v-if="imageErrorMessage" class="image-error" role="alert">{{ imageErrorMessage }}</div>
       <div v-for="draft in failedImages" :key="draft.id" class="image-error" role="alert">
         {{ t(`common.chat.${draft.error}`) }}
-      </div>
-      <div
-        v-if="store.agentDraft.submitError"
-        class="image-error"
-        role="alert"
-        :title="t(getAgentErrorKey(store.agentDraft.submitError, 'common.chat.draftSubmitFailed'))"
-      >
-        {{ t('common.chat.draftSubmitFailed') }}
       </div>
       <div class="chat-input-main">
         <textarea
@@ -115,7 +106,7 @@
 
 <script setup lang="ts">
 import { ref, shallowRef, computed, nextTick, onBeforeUnmount, watch } from 'vue'
-import type { AgentDraftImage } from '@/core/modules/UnifiedAgentModule'
+import type { AgentDraftImage } from '@/core/agent/types'
 import {
   AGENT_MAX_IMAGE_COUNT,
   createAgentImagePreview,
@@ -125,7 +116,7 @@ import ChatSendButton from '@/components/base/ChatSendButton.vue'
 import AgentUsageIndicator from './AgentUsageIndicator.vue'
 import { useUnifiedStore } from '@/core/unifiedStore'
 import { useAppI18n } from '@/core/composables/useI18n'
-import { getAgentErrorKey } from './agentErrorMessage'
+import { getAgentErrorCode } from './agentErrorMessage'
 import MediaPreview from '@/components/preview/MediaPreview.vue'
 import type { MediaPreviewSource } from '@/components/preview/mediaPreview'
 
@@ -155,22 +146,19 @@ const fileInput = ref<HTMLInputElement>()
 const draftImages = computed(() => store.agentDraft.images)
 const failedImages = computed(() => draftImages.value.filter((item) => item.status === 'failed'))
 const previews = shallowRef(new Map<string, ReturnType<typeof createAgentImagePreview>>())
-const imageErrorMessage = computed(() =>
-  store.agentDraft.imageError
-    ? t(`common.chat.${store.agentDraft.imageError}`, { count: AGENT_MAX_IMAGE_COUNT })
-    : '',
-)
+// 编码完成时会原地更新图片状态，监听就绪项才能及时创建预览。
+// 组件只负责预览 URL，切换会话或卸载组件时，草稿和原图仍归各自的会话管理。
 watch(
-  draftImages,
+  () => draftImages.value.filter((item) => item.status === 'ready'),
   (images) => {
     const next = new Map(previews.value)
     for (const [id, preview] of next) {
-      if (images.some((item) => item.id === id && item.status === 'ready')) continue
+      if (images.some((item) => item.id === id)) continue
       preview.dispose()
       next.delete(id)
     }
     for (const item of images) {
-      if (item.image && item.status === 'ready' && !next.has(item.id))
+      if (item.image && !next.has(item.id))
         next.set(item.id, createAgentImagePreview(item.image.blob))
     }
     previews.value = next
@@ -184,9 +172,14 @@ function imageStatusLabel(draft: { status: AgentDraftImage['status']; error?: st
   if (draft.error) return t(`common.chat.${draft.error}`)
   return t(draft.status === 'queued' ? 'common.chat.imageQueued' : 'common.processing')
 }
+function addImages(files: File[]) {
+  if (store.addAgentDraftImages(files)?.exceededLimit) {
+    store.messageWarning(t('common.chat.imageCountLimit', { count: AGENT_MAX_IMAGE_COUNT }))
+  }
+}
 function handleFileSelection(event: Event) {
   const input = event.target as HTMLInputElement
-  store.addAgentDraftImages(Array.from(input.files ?? []))
+  addImages(Array.from(input.files ?? []))
   input.value = ''
 }
 function handlePaste(event: ClipboardEvent) {
@@ -198,7 +191,7 @@ function handlePaste(event: ClipboardEvent) {
     })
   if (files.length) {
     event.preventDefault()
-    store.addAgentDraftImages(files)
+    addImages(files)
   }
 }
 function handleDragOver(event: DragEvent) {
@@ -211,7 +204,7 @@ function handleDrop(event: DragEvent) {
   if (!event.dataTransfer?.files.length) return
   event.preventDefault()
   event.stopPropagation()
-  store.addAgentDraftImages(Array.from(event.dataTransfer.files))
+  addImages(Array.from(event.dataTransfer.files))
 }
 const isComposing = ref(false) // 跟踪输入法 composition 状态
 const textareaHeight = ref(72) // 初始高度 72px (3行 × 24px)
@@ -260,7 +253,8 @@ const handleEnterKey = (event: KeyboardEvent) => {
 
   if (!event.shiftKey) {
     event.preventDefault() // 只有普通Enter才阻止默认行为
-    handleSend()
+    // 键盘和发送按钮共用草稿的可发送状态，回复期间按回车不能误触停止。
+    if (store.agentDraftSendable) void handleSend()
   } else {
     // Shift+Enter 换行，允许默认行为，然后调整高度
     nextTick(() => {
@@ -270,7 +264,17 @@ const handleEnterKey = (event: KeyboardEvent) => {
 }
 
 const handleSend = async () => {
-  if (store.agentDraftSendable) await store.sendAgentDraft()
+  const draft = store.agentDraft
+  try {
+    await store.sendAgentDraft()
+  } catch (error) {
+    // 切换会话后不提示旧草稿的错误。草稿只在内存中，空间不足时应提示重试，避免刷新丢失输入。
+    if (store.agentDraft !== draft) return
+    const quotaExceeded = getAgentErrorCode(error) === 'QuotaExceededError'
+    store.messageError(
+      t(quotaExceeded ? 'common.chat.draftQuotaExceeded' : 'common.chat.draftSubmitFailed'),
+    )
+  }
 }
 
 // 停止当前进行中的消息

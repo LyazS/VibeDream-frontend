@@ -7,7 +7,7 @@ export class IndexedDBService {
   private db: IDBDatabase | null = null
 
   private readonly DB_NAME = 'VideoEditorDB'
-  private readonly DB_VERSION = 10
+  private readonly DB_VERSION = 11
 
   // 私有构造函数，确保单例
   private constructor() {}
@@ -55,27 +55,25 @@ export class IndexedDBService {
           if (!db.objectStoreNames.contains(name)) db.createObjectStore(name)
         }
 
-        // 重建聊天存储，清除旧会话及本地调用/工具诊断记录；保留日志补传队列。
-        if (event.oldVersion < 6) {
-          for (const name of ['agentSessions', 'agentTurns', 'agentModelCalls', 'agentTools']) {
+        // v11 启用增量消息日志。只重建 Agent 历史表，不读取旧快照，保留工程及其他业务数据。
+        if (event.oldVersion < 11) {
+          for (const name of [
+            'agentSessions',
+            'agentAttachments',
+            'agentTurns',
+            'agentModelCalls',
+            'agentTools',
+          ]) {
             if (db.objectStoreNames.contains(name)) db.deleteObjectStore(name)
           }
-        }
-        // v10 起会话分区只由账户和工程组成；旧记录的分区键还带工具契约版本，已无法读取，
-        // 直接重建两张表，避免不可达的历史会话和附件长期滞留。
-        if (event.oldVersion >= 6 && event.oldVersion < 10) {
-          for (const name of ['agentSessions', 'agentAttachments']) {
-            if (db.objectStoreNames.contains(name)) db.deleteObjectStore(name)
-          }
-        }
 
-        // 图片记录显式区分用户原图与工具观察图，观察图的 Blob 直接存入同一附件表。
-        for (const name of ['agentSessions', 'agentAttachments']) {
-          if (!db.objectStoreNames.contains(name)) {
+          for (const name of ['agentSessions', 'agentAttachments']) {
             const store = db.createObjectStore(name, { keyPath: 'key' })
             store.createIndex('owner', 'owner')
             store.createIndex('session', 'sessionKey')
           }
+          const messages = db.createObjectStore('agentMessages', { keyPath: ['sessionKey', 'id'] })
+          messages.createIndex('session', 'sessionKey')
         }
       }
     })

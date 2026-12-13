@@ -3,12 +3,12 @@ import { createRenderer, h, nextTick, reactive, ref, toRaw } from 'vue'
 import { createI18n } from 'vue-i18n'
 import ThinkingIndicator from '../src/components/agent/ThinkingIndicator.vue'
 import MessageList from '../src/components/agent/MessageList.vue'
+import InteractionCard from '../src/components/agent/InteractionCard.vue'
 import AgentMessageDisplay from '../src/components/agent/AgentMessage.vue'
 import AgentInput from '../src/components/agent/AgentInput.vue'
 import ToolCallDisplay from '../src/components/agent/ToolCallDisplay.vue'
 import AgentImagePreview from '../src/components/agent/AgentImage.vue'
-import type { AgentImage, AgentMessage } from '../src/core/agent/types'
-import type { AgentDraft } from '../src/core/modules/UnifiedAgentModule'
+import type { AgentDraft, AgentImage, AgentMessage } from '../src/core/agent/types'
 import en from '../src/locales/en-US/common.json'
 import zh from '../src/locales/zh-CN/common.json'
 import enAi from '../src/locales/en-US/aiPanel.json'
@@ -34,10 +34,13 @@ const mocks = vi.hoisted(() => ({
     agentToolResults: {} as Record<string, AgentMessage>,
     getAgentImage: vi.fn(),
     agentDraft: {} as AgentDraft,
+    agentDraftSubmitting: false,
     agentDraftEditable: true,
     agentDraftSendable: false,
     setAgentDraftText: vi.fn(),
     addAgentDraftImages: vi.fn(),
+    messageWarning: vi.fn(),
+    messageError: vi.fn(),
     removeAgentDraftImage: vi.fn(),
     retryAgentDraftImage: vi.fn(),
     clearAgentDraft: vi.fn(),
@@ -58,6 +61,7 @@ vi.mock('@/constants/iconComponents', () => ({
     IMAGE_SMALL: 'span',
     STOP: 'span',
     SEND: 'span',
+    TOOLS_FILL: 'span',
     WARNING: 'span',
     LOADING: 'span',
     REFRESH: 'span',
@@ -192,14 +196,15 @@ beforeEach(() => {
     agentBusy: false,
     agentRunning: false,
     agentSessionId: 'session',
-    agentDraft: { text: '', images: [], imageError: null, submitting: false, submitError: null },
+    agentDraft: { text: '', images: [] },
+    agentDraftSubmitting: false,
     get agentDraftEditable() {
-      return !this.agentDraft.submitting && (!this.agentBusy || this.agentRunning)
+      return !this.agentDraftSubmitting && (!this.agentBusy || this.agentRunning)
     },
     get agentDraftSendable() {
       return (
         !this.agentBusy &&
-        !this.agentDraft.submitting &&
+        !this.agentDraftSubmitting &&
         this.agentDraft.images.every((item) => item.status === 'ready') &&
         Boolean(this.agentDraft.text.trim() || this.agentDraft.images.length)
       )
@@ -235,25 +240,21 @@ it('reads shared preparation state and sends through the module without clearing
   expect(textarea().value).toBe('inspect both images')
   expect(mocks.disposePreview).not.toHaveBeenCalled()
 
-  mocks.store.agentDraft.images = [
-    ...mocks.store.agentDraft.images.slice(0, 1),
-    { id: 'second', status: 'ready', image: image('second') },
-  ]
+  const second = mocks.store.agentDraft.images[1]!
+  second.image = image('second')
+  second.status = 'ready'
   await nextTick()
+  expect(mocks.createPreview).toHaveBeenCalledTimes(2)
+  expect(mocks.createPreview).toHaveBeenLastCalledWith(second.image.blob)
   expect(sendButton().props.disabled).toBe(false)
   mocks.store.sendAgentDraft.mockResolvedValue(false)
   pressEnter()
   await nextTick()
   expect(mocks.store.sendAgentDraft).toHaveBeenCalledExactlyOnceWith()
+  expect(mocks.store.messageError).not.toHaveBeenCalled()
   expect(textarea().value).toBe('inspect both images')
   expect(mocks.disposePreview).not.toHaveBeenCalled()
-  mocks.store.agentDraft = {
-    text: '',
-    images: [],
-    imageError: null,
-    submitting: false,
-    submitError: null,
-  }
+  mocks.store.agentDraft = { text: '', images: [] }
   await nextTick()
   expect(textarea().value).toBe('')
   expect(mocks.disposePreview).toHaveBeenCalledTimes(2)
@@ -499,17 +500,20 @@ it('keeps stop available while a draft image is processing', async () => {
   expect(mocks.store.sendAgentDraft).not.toHaveBeenCalled()
 })
 
-it('updates the visible image count warning when the language changes', async () => {
-  mocks.store.agentDraft.imageError = 'imageCountLimit'
-  await nextTick()
-  const alert = findNode((node) => node.props.role === 'alert')
-  expect(alert.value).toBe('Up to 9 images per message')
+it('shows the image limit warning only for the current action in the current language', async () => {
+  mocks.store.addAgentDraftImages.mockReturnValueOnce({ exceededLimit: false })
+  await selectFiles(9)
+  expect(mocks.store.messageWarning).not.toHaveBeenCalled()
+  mocks.store.addAgentDraftImages.mockReturnValueOnce({ exceededLimit: true })
+  await selectFiles(12)
+  expect(mocks.store.messageWarning).toHaveBeenCalledExactlyOnceWith('Up to 9 images per message')
+  expect(findOptional((node) => node.props.role === 'alert', root)).toBeUndefined()
   i18n.global.locale.value = 'zh-CN'
   await nextTick()
-  expect(alert.value).toBe('每条消息最多添加 9 张图片')
-  i18n.global.locale.value = 'en-US'
-  await nextTick()
-  expect(alert.value).toBe('Up to 9 images per message')
+  expect(mocks.store.messageWarning).toHaveBeenCalledOnce()
+  mocks.store.addAgentDraftImages.mockReturnValueOnce({ exceededLimit: true })
+  await selectFiles(10)
+  expect(mocks.store.messageWarning).toHaveBeenLastCalledWith('每条消息最多添加 9 张图片')
 })
 
 it('restores shared text and images after unmount, recreating only component preview URLs', async () => {
@@ -537,63 +541,75 @@ it('restores shared text and images after unmount, recreating only component pre
   expect(mocks.store.clearAgentDraft).not.toHaveBeenCalled()
 })
 
-it('forwards file selection, paste and drop to the module', async () => {
+it('forwards file selection, paste and drop and warns once per overflowing batch', async () => {
   await selectFiles(2)
   expect(mocks.store.addAgentDraftImages.mock.lastCall?.[0]).toHaveLength(2)
+  expect(mocks.store.messageWarning).not.toHaveBeenCalled()
   const file = new Blob(['pasted image'])
   const wrapper = findNode((node) => node.props.class === 'chat-input-wrapper')
+  mocks.store.addAgentDraftImages.mockReturnValueOnce({ exceededLimit: true })
   ;(wrapper.props.onPaste as (event: unknown) => void)({
     clipboardData: { items: [{ kind: 'file', getAsFile: () => file }] },
     preventDefault: vi.fn(),
   })
   expect(mocks.store.addAgentDraftImages).toHaveBeenLastCalledWith([file])
+  expect(mocks.store.messageWarning).toHaveBeenCalledOnce()
+  mocks.store.addAgentDraftImages.mockReturnValueOnce({ exceededLimit: true })
   ;(wrapper.props.onDrop as (event: unknown) => void)({
     dataTransfer: { files: [file] },
     preventDefault: vi.fn(),
     stopPropagation: vi.fn(),
   })
   expect(mocks.store.addAgentDraftImages).toHaveBeenCalledTimes(3)
+  expect(mocks.store.messageWarning).toHaveBeenCalledTimes(2)
 })
 
-it.each(['LOCAL_SAVE_FAILED', '对话图片存储事务失败'])(
-  'localizes preparation and submission errors during local commit without exposing %s',
-  async (submitError) => {
-    mocks.store.agentDraft = {
-      text: 'locked input',
-      images: [{ id: 'failed', status: 'failed', error: 'imageInvalid' }],
-      imageError: null,
-      submitting: true,
-      submitError,
-    }
+it('keeps individual image errors inline and locks removal during submission', async () => {
+  mocks.store.agentDraftSubmitting = true
+  mocks.store.agentDraft.images = [{ id: 'failed', status: 'failed', error: 'imageInvalid' }]
+  await nextTick()
+  expect(textarea().props.disabled).toBe(true)
+  expect(findNode((node) => node.props.class === 'remove-image').props.disabled).toBe(true)
+  const notice = findNode((node) => node.props.role === 'alert')
+  expect(notice.value).toBe('Choose a valid JPEG, PNG or WebP image')
+  i18n.global.locale.value = 'zh-CN'
+  await nextTick()
+  expect(notice.value).toBe('请选择有效的 JPEG、PNG 或 WebP 图片')
+  expect(mocks.store.messageError).not.toHaveBeenCalled()
+})
+
+it.each([
+  ['en-US', new Error('对话图片存储事务失败'), en.common.chat.draftSubmitFailed],
+  ['zh-CN', new Error('LOCAL_SAVE_FAILED'), zh.common.chat.draftSubmitFailed],
+  ['en-US', new DOMException('disk full', 'QuotaExceededError'), en.common.chat.draftQuotaExceeded],
+  ['zh-CN', new DOMException('disk full', 'QuotaExceededError'), zh.common.chat.draftQuotaExceeded],
+] as const)(
+  'shows one localized save error in %s and keeps the draft for retry',
+  async (locale, error, message) => {
+    i18n.global.locale.value = locale
+    await typeText('keep this input')
+    mocks.store.sendAgentDraft.mockRejectedValueOnce(error).mockResolvedValueOnce(true)
+    pressEnter()
     await nextTick()
-    expect(textarea().props.disabled).toBe(true)
-    expect(findNode((node) => node.props.class === 'remove-image').props.disabled).toBe(true)
-    expect(findNode((node) => node.props.role === 'alert').value).toBe(
-      'Choose a valid JPEG, PNG or WebP image',
-    )
-    const notice = findNode((node) => node.props.role === 'alert' && 'title' in node.props)
-    expect(notice.props.title).toBe(en.common.chat.draftSubmitFailed)
-    expect(notice.value).toBe('Unable to save the message. Try sending again.')
-    i18n.global.locale.value = 'zh-CN'
+    expect(mocks.store.messageError).toHaveBeenCalledExactlyOnceWith(message)
+    expect(findOptional((node) => node.props.role === 'alert', root)).toBeUndefined()
+    expect(textarea().value).toBe('keep this input')
+    pressEnter()
     await nextTick()
-    expect(findNode((node) => node.props.role === 'alert').value).toBe(
-      '请选择有效的 JPEG、PNG 或 WebP 图片',
-    )
-    expect(notice.props.title).toBe(zh.common.chat.draftSubmitFailed)
-    expect(notice.value).toBe('消息保存失败，请重新发送')
-    expect(mocks.store.agentDraft.submitError).toBe(submitError)
+    expect(mocks.store.sendAgentDraft).toHaveBeenCalledTimes(2)
+    expect(mocks.store.messageError).toHaveBeenCalledOnce()
   },
 )
 
-it('translates recognized submission error codes in the tooltip when switching languages', async () => {
-  mocks.store.agentDraft.submitError = 'QuotaExceededError'
+it('does not show a late save error over another session', async () => {
+  await typeText('old input')
+  mocks.store.sendAgentDraft.mockRejectedValueOnce(new Error('LOCAL_SAVE_FAILED'))
+  pressEnter()
+  mocks.store.agentSessionId = 'another session'
+  mocks.store.agentDraft = { text: 'new input', images: [] }
   await nextTick()
-  const notice = findNode((node) => node.props.role === 'alert' && 'title' in node.props)
-  expect(notice.props.title).toBe(enAi.aiPanel.errors.storageQuotaExceeded)
-  i18n.global.locale.value = 'zh-CN'
-  await nextTick()
-  expect(notice.props.title).toBe(zhAi.aiPanel.errors.storageQuotaExceeded)
-  expect(mocks.store.agentDraft.submitError).toBe('QuotaExceededError')
+  expect(mocks.store.messageError).not.toHaveBeenCalled()
+  expect(textarea().value).toBe('new input')
 })
 
 it('loads ordered tool result previews only while expanded and releases their URLs on collapse', async () => {
@@ -657,6 +673,27 @@ it('loads ordered tool result previews only while expanded and releases their UR
   ])
   app.unmount()
   expect(mocks.disposePreview).toHaveBeenCalledTimes(4)
+})
+
+it('shows a missing tool result without guessing whether execution was cancelled', async () => {
+  i18n.global.locale.value = 'zh-CN'
+  app.unmount()
+  app = renderer.createApp(ToolCallDisplay, {
+    item: {
+      type: 'tool_call',
+      tool_call_id: 'missing',
+      tool_name: 'read_project_info',
+      args: {},
+      status: 'unknown',
+    },
+  })
+  app.mount(root)
+  const toggleExpanded = findNode(
+    (node) => node.props.class === 'tool-header tool-header--interactive',
+  ).props.onClick as () => void
+  toggleExpanded()
+  await nextTick()
+  expect(findNode((node) => node.props.class === 'tool-status').value).toBe('未提供结果')
 })
 
 it('does not add a preview region to a text-only paired tool result', async () => {
@@ -754,6 +791,37 @@ it('opens the bottom thinking indicator only on click and keeps streaming conten
   props.reasoning += ' more'
   await nextTick()
   expect(toggle().props['aria-expanded']).toBe(false)
+})
+
+it('shows an unanswered historical question without options or an answer form', async () => {
+  app.unmount()
+  const interrupt = {
+    interaction_id: 'ask',
+    kind: 'ask_user',
+    prompt: '画幅？',
+    options: ['横屏'],
+    created_at: '',
+  }
+  const state = reactive({
+    agentPendingInteraction: null as typeof interrupt | null,
+    agentReady: true,
+    agentBusy: false,
+  })
+  mocks.listStore = state
+  app = renderer.createApp(InteractionCard, { record: { interrupt, result: null } })
+  app.mount(root)
+  expect(findNode((node) => node.props.class === 'interaction-question').value).toBe('画幅？')
+  expect(
+    findOptional((node) => node.type === 'button' || node.type === 'form', root),
+  ).toBeUndefined()
+  expect(findNode((node) => node.value === enAi.aiPanel.interaction.unanswered)).toBeDefined()
+  i18n.global.locale.value = 'zh-CN'
+  await nextTick()
+  expect(findNode((node) => node.value === '用户未回复')).toBeDefined()
+  state.agentPendingInteraction = interrupt
+  await nextTick()
+  expect(findNode((node) => node.props.class === 'interaction-option-text').value).toBe('横屏')
+  expect(findNode((node) => node.type === 'form')).toBeDefined()
 })
 
 it('shows only the latest call reasoning below the conversation and replaces it on the next call', async () => {

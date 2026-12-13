@@ -1,3 +1,4 @@
+import { appendLast, seedSession, readSessions } from './helpers/agent-history'
 const uploadScope = {
   provider: { id: 'dashscope', route_hash: 'a'.repeat(64) },
   projectId: 'project',
@@ -11,6 +12,7 @@ import { createToolImageStaging } from '@/core/agent/runtime/ToolImageStaging'
 import {
   MessagePartType,
   AgentMessageRole,
+  emptyAgentDraft,
   type AgentSession,
   type AgentToolImage,
 } from '@/core/agent/types'
@@ -45,7 +47,7 @@ function session(): AgentSession {
     createdAt: '',
     updatedAt: '',
     latestModelCall: null,
-    toolExecutions: {},
+    draft: emptyAgentDraft(),
     usageRecords: {},
     messages: [
       {
@@ -86,7 +88,7 @@ it('initializes an empty database with final attachment indexes and round trips 
   const tx = db.transaction('agentAttachments')
   expect(tx.objectStore('agentAttachments').keyPath).toBe('key')
   expect([...tx.objectStore('agentAttachments').indexNames]).toEqual(['owner', 'session'])
-  await store.save(data, [original, observed])
+  await seedSession(store, data, [original, observed])
   const record = await store.readImage(data, observed.id)
   expect(record?.recordKind).toBe('tool_image')
   if (record?.recordKind !== 'tool_image') throw new Error('missing tool record')
@@ -94,7 +96,8 @@ it('initializes an empty database with final attachment indexes and round trips 
   expect(record.description).toBe(observed.description)
   expect(await store.readImage(data, observed.id, { requireUserReference: true })).toBeUndefined()
   expect((await store.listProjectAttachments('project')).map((r) => r.id)).toEqual(['original'])
-  await store.save(data)
+  data.messages.push({ id: 'next', role: AgentMessageRole.USER, created_at: '', parts: [] })
+  await appendLast(store, data)
   expect((await store.readImage(data, observed.id))?.recordKind).toBe('tool_image')
   for (const changes of [{ id: 'other' }, { userId: 'other' }, { projectId: 'other' }])
     expect(await store.readImage({ ...data, ...changes }, observed.id)).toBeUndefined()
@@ -107,40 +110,45 @@ it('rolls back messages and all new image bytes when an attachment add fails', a
   const store = new AgentSessionStore(),
     before = session()
   before.messages.pop()
-  await store.save(before)
+  await seedSession(store, before)
   const add = IDBObjectStore.prototype.add
   // 在附件写入时模拟容量耗尽，确认消息与图片处于同一个回滚事务。
   vi.spyOn(IDBObjectStore.prototype, 'add').mockImplementation(function (...args) {
     if (this.name === 'agentAttachments') throw new DOMException('quota', 'QuotaExceededError')
     return add.apply(this, args)
   })
-  await expect(store.save(session(), [image()])).rejects.toBeDefined()
-  expect((await store.load('user', 'project'))[0]!.messages).toEqual(before.messages)
+  await expect(appendLast(store, session(), [image()])).rejects.toBeDefined()
+  expect((await readSessions(store, 'user', 'project'))[0]!.messages).toEqual(before.messages)
   expect(await store.readImage(before, 'observation')).toBeUndefined()
 })
 
 it('rejects unresolvable references, invalid kinds, duplicate IDs, and cross-owner images', async () => {
   const store = new AgentSessionStore(),
     data = session()
-  await expect(store.save(data)).rejects.toBeDefined()
-  await expect(store.save(data, [image(), image()])).rejects.toThrow('INVALID_AGENT_ATTACHMENT')
-  await expect(store.save(data, [{ ...image(), userId: 'other' }])).rejects.toThrow(
-    'INVALID_AGENT_ATTACHMENT_OWNER',
-  )
-  await expect(store.save(data, [{ ...image(), blob: new Blob([]) }])).rejects.toThrow(
+  await appendLast(store, { ...data, messages: data.messages.slice(0, 1) })
+  await expect(appendLast(store, data)).rejects.toThrow('MISSING_AGENT_ATTACHMENT')
+  await expect(appendLast(store, data, [image(), image()])).rejects.toThrow(
     'INVALID_AGENT_ATTACHMENT',
   )
-  await store.save(data, [image()])
+  await expect(appendLast(store, data, [{ ...image(), userId: 'other' }])).rejects.toThrow(
+    'INVALID_AGENT_ATTACHMENT_OWNER',
+  )
+  await expect(appendLast(store, data, [{ ...image(), blob: new Blob([]) }])).rejects.toThrow(
+    'INVALID_AGENT_ATTACHMENT',
+  )
+  await appendLast(store, data, [image()])
   const other = {
     ...data,
     messages: [
+      ...data.messages,
       {
         ...data.messages[0]!,
+        id: 'another',
         parts: [{ type: MessagePartType.IMAGE as const, attachmentId: 'observation' }],
       },
     ],
   }
-  await expect(store.save(other)).rejects.toBeDefined()
+  await expect(appendLast(store, other)).rejects.toBeDefined()
   const record = (await store.readImage(data, 'observation'))!
   await indexedDBService.transaction('agentAttachments', 'readwrite', (table) =>
     table.put({ ...record, recordKind: undefined }),
@@ -151,11 +159,11 @@ it('rejects unresolvable references, invalid kinds, duplicate IDs, and cross-own
 it('rejects a new observation reusing a historical ID without overwriting its Blob', async () => {
   const store = new AgentSessionStore(),
     data = session()
-  await store.save(data, [image()])
+  await seedSession(store, data, [image()])
   const changed = structuredClone(data)
   changed.messages.push({ ...changed.messages[1]!, id: 'another-result', toolCallId: 'new-call' })
-  await expect(store.save(changed, [image()])).rejects.toBeDefined()
-  expect((await store.load('user', 'project'))[0]!.messages).toHaveLength(2)
+  await expect(appendLast(store, changed, [image()])).rejects.toBeDefined()
+  expect((await readSessions(store, 'user', 'project'))[0]!.messages).toHaveLength(2)
   const record = await store.readImage(data, 'observation')
   if (record?.recordKind !== 'tool_image') throw new Error('missing observation')
   expect(await record.blob.text()).toBe(await image().blob.text())
@@ -165,7 +173,7 @@ it('refreshes expired tool uploads using the saved Blob and preserves it on cach
   const store = new AgentSessionStore(),
     data = session(),
     observed = image()
-  await store.save(data, [observed])
+  await seedSession(store, data, [observed])
   const upload = vi.spyOn(agentProvider, 'uploadAgentImage').mockResolvedValue({
     providerId: 'dashscope',
     reference: 'oss://dashscope-instant/test/observation.webp',
@@ -202,16 +210,25 @@ it('renews DeepSeek tool screenshots after refresh from the saved observation Bl
   const data = session()
   const observed = image()
   const scope = { ...uploadScope, provider: { id: 'deepseek', route_hash: 'c'.repeat(64) } }
-  const valid = { providerId: 'deepseek', reference: 'file-api-shot', expiresAt: new Date(Date.now() + 48 * 3600_000).toISOString() }
-  await store.save(data, [observed])
+  const valid = {
+    providerId: 'deepseek',
+    reference: 'file-api-shot',
+    expiresAt: new Date(Date.now() + 48 * 3600_000).toISOString(),
+  }
+  await seedSession(store, data, [observed])
   const upload = vi.spyOn(agentProvider, 'uploadAgentImage').mockResolvedValue(valid)
   await prepareAgentImages(data, store, scope, new AbortController().signal, () => true)
   const restoredStore = new AgentSessionStore()
-  const restored = (await restoredStore.load('user', 'project'))[0]!
+  const restored = (await readSessions(restoredStore, 'user', 'project'))[0]!
   await prepareAgentImages(restored, restoredStore, scope, new AbortController().signal, () => true)
   expect(upload).toHaveBeenCalledOnce()
   const record = (await restoredStore.readImage(restored, observed.id))!
-  await restoredStore.updateImageUpload(record, 'deepseek', { ...valid, expiresAt: new Date(Date.now() + 10 * 60_000).toISOString() }, () => true)
+  await restoredStore.updateImageUpload(
+    record,
+    'deepseek',
+    { ...valid, expiresAt: new Date(Date.now() + 10 * 60_000).toISOString() },
+    () => true,
+  )
   await prepareAgentImages(restored, restoredStore, scope, new AbortController().signal, () => true)
   expect(upload).toHaveBeenCalledTimes(2)
   expect(await (upload.mock.calls[1]![0] as Blob).text()).toBe(await observed.blob.text())
@@ -227,7 +244,7 @@ it('uses the DashScope-compatible .jpg suffix for JPEG tool observations', async
     mimeType: 'image/jpeg' as const,
     byteSize: 16,
   }
-  await store.save(data, [observed])
+  await seedSession(store, data, [observed])
   const upload = vi.spyOn(agentProvider, 'uploadAgentImage').mockResolvedValue({
     providerId: 'dashscope',
     reference: 'oss://dashscope-instant/test/observation.jpg',
@@ -255,7 +272,7 @@ it('uploads all historical observations once and does not mutate persistent hist
     toolCallId: `c${i}`,
     parts: [{ type: MessagePartType.IMAGE, attachmentId: observed.id }],
   }))
-  await store.save(data, observations)
+  await seedSession(store, data, observations)
   const upload = vi.spyOn(agentProvider, 'uploadAgentImage').mockResolvedValue({
     providerId: 'dashscope',
     reference: 'oss://dashscope-instant/test/observation.webp',
@@ -271,7 +288,7 @@ it('uploads all historical observations once and does not mutate persistent hist
   expect(upload).toHaveBeenCalledTimes(16)
   expect(resolved.get('image_0')).toMatchObject({ kind: 'image' })
   expect(resolved.get('image_15')).toMatchObject({ kind: 'image' })
-  expect((await store.load('user', 'project'))[0]!.messages).toHaveLength(16)
+  expect((await readSessions(store, 'user', 'project'))[0]!.messages).toHaveLength(16)
   expect(await store.readImage(data, 'image_0')).toBeDefined()
 })
 

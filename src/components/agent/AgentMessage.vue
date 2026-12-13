@@ -32,7 +32,7 @@
 <script setup lang="ts">
 import { computed, inject, type DeepReadonly } from 'vue'
 import 'github-markdown-css/github-markdown.css'
-import type { AgentMessage } from '@/core/agent/types'
+import type { DisplayMessage } from '@/core/agent/types'
 import { MessagePartType } from '@/core/agent/types'
 import ToolCallDisplay from './ToolCallDisplay.vue'
 import { useAppI18n } from '@/core/composables/useI18n'
@@ -45,7 +45,7 @@ const renderMarkdown = inject<(content: string) => string>('renderMarkdown', (co
 })
 
 const props = defineProps<{
-  messages: readonly DeepReadonly<AgentMessage>[]
+  messages: readonly DeepReadonly<DisplayMessage>[]
 }>()
 
 const visibleMessages = computed(() =>

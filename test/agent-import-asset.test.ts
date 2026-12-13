@@ -1,3 +1,4 @@
+import { appendLast } from './helpers/agent-history'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { reactive, ref } from 'vue'
 import { IDBFactory } from 'fake-indexeddb'
@@ -23,7 +24,7 @@ import { BunnyProcessor, type BunnyProcessingResult } from '@/core/bunnyUtils/Bu
 import { deleteAgentImageSource } from '@/core/agent/services/agentImageService'
 import type { ToolExecutionContext, ToolResult } from '@/core/agent/tools/types'
 import type { AgentSession } from '@/core/agent/types'
-import { AgentMessageRole, MessagePartType } from '@/core/agent/types'
+import { AgentMessageRole, emptyAgentDraft, MessagePartType } from '@/core/agent/types'
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
 import type { SimpleCommand } from '@/core/modules/commands/types'
 import { agentFiles, agentImageFixture } from './helpers/agent-files'
@@ -151,8 +152,8 @@ function session(): AgentSession {
     createdAt: '',
     updatedAt: '',
     latestModelCall: null,
+    draft: emptyAgentDraft(),
     usageRecords: {},
-    toolExecutions: {},
     messages: [
       {
         id: 'message',
@@ -183,7 +184,7 @@ beforeEach(async () => {
   await assetPersistenceService.initialize('p1')
   active.store = makeStore()
   sessions = new AgentSessionStore()
-  await sessions.save(session(), [agentImageFixture('image')])
+  await appendLast(sessions, session(), [agentImageFixture('image')])
   vi.spyOn(BunnyProcessor.prototype, 'processMedia').mockImplementation(async () => decoded())
   vi.spyOn(console, 'log').mockImplementation(() => {})
   vi.spyOn(console, 'info').mockImplementation(() => {})
@@ -258,8 +259,10 @@ describe('import_asset integration', () => {
 
   it('rejects an attachment that the current session does not reference', async () => {
     const changed = session()
-    changed.messages = []
-    await sessions.save(changed)
+    const { sessionKey, messageId } = (await sessions.readImage(changed, 'image'))!
+    await indexedDBService.transaction('agentMessages', 'readwrite', (table) =>
+      table.delete([sessionKey, messageId]),
+    )
     const result = await executeImportAsset({ attachmentId: 'image' }, context())
     expect(result.success).toBe(false)
     expect(payload(result).code).toBe('attachment_not_found')
@@ -269,11 +272,13 @@ describe('import_asset integration', () => {
   it('rejects assistant images even when stored in the session', async () => {
     const changed = session()
     changed.messages[0]!.role = AgentMessageRole.ASSISTANT
-    await expect(sessions.save(changed)).rejects.toThrow()
-    const owner = sessions.owner(changed.userId, changed.projectId)
-    const key = JSON.stringify([owner, changed.id])
-    await indexedDBService.transaction('agentSessions', 'readwrite', (table) =>
-      table.put({ key, owner, sessionKey: key, data: changed }),
+    await expect(appendLast(sessions, changed, [agentImageFixture('image')])).rejects.toThrow(
+      'UNREFERENCED_AGENT_ATTACHMENT',
+    )
+    const { sessionKey } = (await sessions.readImage(changed, 'image'))!
+    // 手动构造损坏的记录，模拟数据库中实际指向助手消息的图片。
+    await indexedDBService.transaction('agentMessages', 'readwrite', (table) =>
+      table.put({ ...changed.messages[0], sessionKey, parentId: null }),
     )
     expect(await sessions.readImage(changed, 'image')).toBeDefined()
     const result = await executeImportAsset({ attachmentId: 'image' }, context())

@@ -15,9 +15,18 @@ import MediaSearchTestPanel from '../src/components/devtools/MediaSearchTestPane
 
 const mocks = vi.hoisted(() => ({
   store: {
-    agentMessages: [],
+    agentMessages: [
+      {
+        id: 'failed',
+        role: 'assistant',
+        parts: [],
+        created_at: '2020-01-02T12:00:00Z',
+        modelCallStatus: 'failed',
+        modelCallErrorCode: 'AGENT_IMAGE_URL_EXPIRED',
+      },
+    ],
+    agentModelCall: null,
     agentRunning: false,
-    agentModelCall: { status: 'failed', error: 'AGENT_IMAGE_URL_EXPIRED' },
     agentStorageError: '',
     agentHistoryLoading: false,
     agentSessionId: 'active',
@@ -91,6 +100,7 @@ it.each([
   ['AI_INVALID_REQUEST', 'requestInvalid'],
   ['AGENT_IMAGE_URL_EXPIRED', 'imageExpired'],
   ['AGENT_IMAGE_UPLOAD_FAILED', 'imageUploadFailed'],
+  ['AGENT_SESSION_CONFLICT', 'sessionConflict'],
   ['INSUFFICIENT_BALANCE', 'insufficientBalance'],
   ['IDENTITY_INVALID', 'loginRequired'],
   ['ACCOUNT_DISABLED', 'accountDisabled'],

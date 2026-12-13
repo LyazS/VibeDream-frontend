@@ -5,8 +5,10 @@
       <div class="interaction-question">{{ record.interrupt.prompt }}</div>
     </div>
 
-    <div v-if="record.result" class="interaction-response">
-      <div class="interaction-response-value">{{ record.result.answer }}</div>
+    <div v-if="record.result || !isPending" class="interaction-response">
+      <div class="interaction-response-value">
+        {{ record.result?.answer ?? t('aiPanel.interaction.unanswered') }}
+      </div>
     </div>
 
     <div v-else class="interaction-body">
@@ -20,14 +22,14 @@
           <button
             type="button"
             class="interaction-option-chip"
-            :disabled="!isPending || isSending"
+            :disabled="isSending"
             @click="submitOption(option)"
           >
             <span class="interaction-option-text">{{ option }}</span>
           </button>
         </div>
       </div>
-      <form v-if="isPending" class="interaction-custom-form" @submit.prevent="submitCustomAnswer">
+      <form class="interaction-custom-form" @submit.prevent="submitCustomAnswer">
         <div class="interaction-custom-index">
           {{ record.interrupt.options.length + 1 }}
         </div>
@@ -63,7 +65,7 @@ const props = defineProps<{
 
 const { t } = useAppI18n()
 const store = useUnifiedStore()
-// 其他会话正在运行时也不能恢复当前问题，同工程共享一个运行槽。
+// 同工程共用执行权，其他会话运行时暂时禁用回答按钮。
 const isSending = computed(() => store.agentBusy || !store.agentReady)
 const isPending = computed(
   () => store.agentPendingInteraction?.interaction_id === props.record.interrupt.interaction_id,

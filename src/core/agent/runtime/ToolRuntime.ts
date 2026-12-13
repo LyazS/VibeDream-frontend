@@ -1,9 +1,5 @@
 import Ajv from 'ajv'
-import {
-  agentTools,
-  deprecatedAgentTools,
-  independentToolNames,
-} from './toolDefinitions'
+import { agentTools, deprecatedAgentTools, independentToolNames } from './toolDefinitions'
 import type { ToolCall } from '../transport/AgentClient'
 import type { ToolExecutionContext, ToolResult } from '../tools/types'
 
@@ -30,17 +26,12 @@ export function createToolRuntime() {
       throw new Error(`TOOL_ARGUMENTS_INVALID: ${ajv.errorsText(validator.errors)}`)
   }
 
-  /**
-   * 校验参数并复核取消和归属，再调用执行器；工具成功/失败由返回的 ToolResult 表达。
-   * 执行器按需加载，复用编辑器的编辑及撤销命令。
-   * 异常交由 Agent 循环保存为配对错误结果；适配器不自行续轮或重试执行。
-   */
+  /** 校验和加载执行器都不会改动工程。加载后再次核对归属，阻止已取消的调用。 */
   async function execute(call: ToolCall, context: ToolExecutionContext): Promise<ToolResult> {
     validate(call)
     context.signal.throwIfAborted()
     if (!context.isCurrent()) throw new Error('TOOL_CONTEXT_EXPIRED')
     const tools = await import('../tools')
-    // 加载期间可能停止工具、清理会话或切换身份，实际执行前再次检查。
     context.signal.throwIfAborted()
     if (!context.isCurrent()) throw new Error('TOOL_CONTEXT_EXPIRED')
     return tools.executeTool(call.name, call.args, context)

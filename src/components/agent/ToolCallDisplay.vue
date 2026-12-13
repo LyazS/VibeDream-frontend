@@ -61,14 +61,14 @@ import { computed, ref } from 'vue'
 import 'github-markdown-css/github-markdown.css'
 import { useAppI18n } from '@/core/composables/useI18n'
 import { IconComponents } from '@/constants/iconComponents'
-import type { ToolCallPart } from '@/core/agent/types'
+import type { ToolCallView } from '@/core/agent/types'
 import IndexingRuntimeCard from './IndexingRuntimeCard.vue'
 import { useReadMediaExecutionState } from '@/core/agent/tools/readMedia'
 import { useSearchMediaExecutionState } from '@/core/agent/tools/searchMedia'
 import { cancelToolExecution } from '@/core/agent/tools/cancellation'
 
 const props = defineProps<{
-  item: ToolCallPart
+  item: ToolCallView
 }>()
 
 const store = useUnifiedStore()
@@ -230,14 +230,12 @@ const handleCancelToolExecution = async () => {
   background-color: var(--color-accent-secondary);
   box-shadow: none;
 }
-.status-dot[data-status='failed'],
-.status-dot[data-status='interrupted'] {
+.status-dot[data-status='failed'] {
   background-color: var(--color-error);
   box-shadow: none;
 }
 .status-dot[data-status='queued'],
-.status-dot[data-status='skipped'],
-.status-dot[data-status='cancelled'] {
+.status-dot[data-status='unknown'] {
   background-color: var(--color-text-secondary);
   box-shadow: none;
 }

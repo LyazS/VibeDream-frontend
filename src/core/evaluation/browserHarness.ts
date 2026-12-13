@@ -131,7 +131,7 @@ function createSnapshot(store: ReturnType<typeof useUnifiedStore>): EvalSnapshot
       ready: Boolean(store.agentReady),
       historyLoading: Boolean(store.agentHistoryLoading),
       draftSendable: Boolean(store.agentDraftSendable),
-      draftSubmitting: Boolean(store.agentDraft?.submitting),
+      draftSubmitting: Boolean(store.agentDraftSubmitting),
       draftEditable: Boolean(store.agentDraftEditable),
     },
   }
@@ -214,13 +214,6 @@ export async function downloadEvalWorkspace(projectId: string): Promise<void> {
   anchor.download = `${projectId}.workspace.json`
   anchor.click()
   URL.revokeObjectURL(url)
-}
-
-function lastMessageId(store: ReturnType<typeof useUnifiedStore>): string {
-  const messages = store.agentMessages as readonly { id?: string }[]
-  const id = messages[messages.length - 1]?.id
-  if (!id) throw new Error('AGENT_TURN_NOT_CREATED')
-  return id
 }
 
 function installBrowserHarness(): AgentEval {
@@ -464,27 +457,26 @@ function installBrowserHarness(): AgentEval {
       for (let attempt = 0; attempt < 100 && !store.agentDraftSendable; attempt += 1) {
         await new Promise((resolve) => setTimeout(resolve, 10))
       }
-      const pending = store.sendAgentDraft()
-      let submissionResult: boolean | undefined
-      void pending.then((value) => {
-        submissionResult = value
-      })
-      let turnId: string | null = null
-      for (let attempt = 0; attempt < 100; attempt += 1) {
-        try {
-          turnId = lastMessageId(store)
-          break
-        } catch {
-          await new Promise((resolve) => setTimeout(resolve, 10))
-        }
-      }
+      // 用户消息先显示再保存。只等首次保存，避免拿到已回滚的消息或后续助手回复的 ID。
+      const sessionId = store.agentSessionId
+      const index = store.agentMessages.length
+      const submission = store.sendAgentDraft().then(
+        (saved) => (saved ? 'saved' : 'blocked'),
+        () => 'save_failed',
+      )
+      await waitUntil(
+        () => !store.agentDraftSubmitting,
+        DEFAULT_TIMEOUT_MS,
+        'AGENT_DRAFT_SAVE_TIMEOUT',
+      )
+      if (store.agentSessionId !== sessionId) throw new Error('AGENT_SESSION_CHANGED')
+      const turnId = store.agentMessages[index]?.id
       if (!turnId) {
-        void pending
+        const submissionResult = await submission
         throw new Error(
-          `AGENT_TURN_NOT_CREATED:result=${String(submissionResult)}:ready=${String(store.agentReady)}:historyLoading=${String(store.agentHistoryLoading)}:busy=${String(store.agentBusy)}:pending=${String(Boolean(store.agentPendingInteraction))}:draftSendable=${String(store.agentDraftSendable)}:draftSubmitting=${String(store.agentDraft?.submitting)}:draftEditable=${String(store.agentDraftEditable)}`,
+          `AGENT_TURN_NOT_CREATED:result=${submissionResult}:ready=${String(store.agentReady)}:historyLoading=${String(store.agentHistoryLoading)}:busy=${String(store.agentBusy)}:pending=${String(Boolean(store.agentPendingInteraction))}:draftSendable=${String(store.agentDraftSendable)}:draftSubmitting=${String(store.agentDraftSubmitting)}:draftEditable=${String(store.agentDraftEditable)}`,
         )
       }
-      void pending
       return { turnId }
     },
     async answer(text) {

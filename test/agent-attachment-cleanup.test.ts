@@ -1,3 +1,4 @@
+import { appendLast } from './helpers/agent-history'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { IDBFactory } from 'fake-indexeddb'
 import { indexedDBService } from '../src/core/storage/IndexedDBService'
@@ -8,6 +9,7 @@ import {
 } from '../src/core/agent/services/agentImageService'
 import {
   AgentMessageRole,
+  emptyAgentDraft,
   MessagePartType,
   type AgentImage,
   type AgentSession,
@@ -26,8 +28,8 @@ function sessionFor(image: AgentImage): AgentSession {
     createdAt: '',
     updatedAt: '',
     latestModelCall: null,
+    draft: emptyAgentDraft(),
     usageRecords: {},
-    toolExecutions: {},
     messages: [
       {
         id: 'message',
@@ -56,8 +58,8 @@ it('reclaims every project in the workspace while retaining records from all acc
   const store = new AgentSessionStore()
   const first = agentImageFixture('owned', 'user1', 'project1')
   const second = agentImageFixture('other-account', 'user2', 'project2')
-  await store.save(sessionFor(first), [first])
-  await store.save(sessionFor(second), [second])
+  await appendLast(store, sessionFor(first), [first])
+  await appendLast(store, sessionFor(second), [second])
   const orphans = [
     agentImageFixture('orphan1', 'user1', 'project1'),
     agentImageFixture('orphan2', 'user2', 'project2'),

@@ -775,6 +775,7 @@ export const useUnifiedStore = defineStore('unified', () => {
     agentConnection: unifiedAgentModule.connection,
     sendAgentMessage: unifiedAgentModule.send,
     agentDraft: unifiedAgentModule.draft,
+    agentDraftSubmitting: unifiedAgentModule.draftSubmitting,
     agentDraftEditable: unifiedAgentModule.draftEditable,
     agentDraftSendable: unifiedAgentModule.draftSendable,
     setAgentDraftText: unifiedAgentModule.setDraftText,

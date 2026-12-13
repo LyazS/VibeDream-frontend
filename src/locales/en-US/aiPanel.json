@@ -21,6 +21,7 @@
       "imageReadFailed": "Unable to read this conversation image.",
       "imageSourceMissing": "The original image is missing from this project.",
       "imageRecordMissing": "This image attachment record is missing.",
+      "sessionConflict": "This conversation is out of sync with the saved history. Copy any unsaved content before reloading.",
       "storageFailed": "Unable to access conversation storage. Check your browser storage and reload.",
       "storageQuotaExceeded": "Browser storage is full. Free up space and reload.",
       "deleteSessionFailed": "Unable to delete this conversation. Please try again.",
@@ -168,9 +169,7 @@
       "waiting": "Waiting for answer",
       "completed": "Completed",
       "failed": "Failed",
-      "skipped": "Skipped",
-      "cancelled": "Cancelled",
-      "interrupted": "Effect unknown"
+      "unknown": "No result provided"
     },
     "toolsState": {
       "stop": "Stop",
@@ -189,6 +188,7 @@
       "cancelled": "Cancelled"
     },
     "interaction": {
+      "unanswered": "The user did not reply.",
       "submitCustom": "Submit",
       "customPlaceholder": "Other, enter a custom response",
       "pausedNote": "Choose an option from the card above, or enter a custom response and submit it."

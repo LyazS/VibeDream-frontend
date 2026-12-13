@@ -10,6 +10,7 @@ import type {
   AgentAttachmentScope,
   AgentImage,
   AgentImageConversionParams,
+  AgentImageErrorCode,
   AgentImageMimeType,
   AgentSession,
   ProviderUpload,
@@ -33,15 +34,6 @@ export {
   AGENT_MAX_IMAGE_ORIGINAL_BYTES,
   AGENT_MAX_IMAGE_PIXELS,
 } from './agentImageValidation'
-
-export type AgentImageErrorCode =
-  | 'imageInvalid'
-  | 'imagePixelLimit'
-  | 'imageOriginalSizeLimit'
-  | 'imageProcessingFailed'
-  | 'imageEncodingFailed'
-  | 'imageEncodedSizeLimit'
-  | 'imageSaveFailed'
 
 export class AgentImageProcessingError extends Error {
   constructor(readonly code: AgentImageErrorCode) {
@@ -416,6 +408,21 @@ export async function encodeAgentVisual(
 export function createAgentImagePreview(blob: Blob) {
   const url = URL.createObjectURL(blob)
   return { url, dispose: () => URL.revokeObjectURL(url) }
+}
+
+/** 首次保存时从当前会话的输入预览原图，保存后以持久化的用户附件或工具图为准。 */
+export async function readSessionImage(
+  sessionStore: AgentSessionStore,
+  session: AgentSession,
+  id: string,
+  savingImages?: readonly AgentImage[],
+): Promise<{ blob: Blob; fileName: string; description?: string }> {
+  const image =
+    savingImages?.find((item) => item.id === id) ?? (await sessionStore.readImage(session, id))
+  if (!image) throw new AgentImageSourceError('AGENT_IMAGE_RECORD_MISSING')
+  if ('recordKind' in image && image.recordKind === 'tool_image')
+    return { blob: image.blob, fileName: image.id, description: image.description }
+  return { blob: await readAgentImageSource(image), fileName: image.original.fileName }
 }
 
 export async function readAgentImageSource(image: AgentAttachment): Promise<Blob> {

@@ -1,6 +1,7 @@
 import { isAgentToolImage } from '../services/agentImageValidation'
 import { indexedDBService } from '@/core/storage/IndexedDBService'
 import {
+  sessionPreview,
   MessagePartType,
   type AgentAttachment,
   type AgentAttachmentRecord,
@@ -8,6 +9,10 @@ import {
   type AgentSession,
   type AgentToolImage,
   type AgentUserAttachmentRecord,
+  type AgentMessage,
+  type AgentMessageRecord,
+  type AgentSessionInfo,
+  type AgentSessionRecord,
 } from '../types'
 import { PathResolver } from '@/core/filesystem/core/PathResolver'
 import {
@@ -16,7 +21,7 @@ import {
   AGENT_MAX_IMAGE_PIXELS,
 } from '../constants/visual'
 
-/** 固定快照：剥离 Vue 代理，排队后不再读取正在变化的响应式对象。 */
+/** 只复制本次新增的内容，剥离 Vue 代理，避免排队期间数据发生变化。 */
 function snapshot<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T
 }
@@ -70,33 +75,68 @@ function isRecord(value: unknown): value is AgentAttachmentRecord {
   return record?.recordKind === 'user_attachment' ? isAttachment(record) : isAgentToolImage(record)
 }
 
-/** 从消息角色推导图片类型；消息 ID 同时用于阻止历史图片被新结果复用。 */
-function imageReferences(session: AgentSession) {
-  return session.messages.flatMap((message) =>
-    message.parts.flatMap((part) =>
-      part.type === MessagePartType.IMAGE
-        ? [
-            {
-              messageId: message.id,
-              id: part.attachmentId,
-              kind:
-                message.role === 'user'
-                  ? 'user_attachment'
-                  : message.role === 'tool'
-                    ? 'tool_image'
-                    : 'invalid',
-            },
-          ]
-        : [],
-    ),
+export interface AppendMessageInput {
+  // 禁止把包含历史消息的会话对象直接交给存储层。
+  session: AgentSessionInfo & { messages?: never }
+  message: AgentMessage
+  parentId: string | null
+  images?: readonly (AgentAttachment | AgentToolImage)[]
+  isCurrent?: () => boolean
+}
+
+type SessionIdentity = Pick<AgentSession, 'id' | 'userId' | 'projectId'>
+
+/** 只检查新消息引用的图片。附件 ID 不得复用，重复写入由 add 的唯一键约束拦截。 */
+function prepareAttachments(
+  message: AgentMessage,
+  images: NonNullable<AppendMessageInput['images']>,
+  session: AgentSessionInfo,
+) {
+  const refs = new Set(
+    message.parts
+      .filter((part) => part.type === MessagePartType.IMAGE)
+      .map((part) => part.attachmentId),
   )
+  const kind =
+    message.role === 'user' ? 'user_attachment' : message.role === 'tool' ? 'tool_image' : null
+  const ids = new Set<string>()
+  const pending = images.map((image) => {
+    const tool = 'recordKind' in image && image.recordKind === 'tool_image'
+    if (ids.has(image.id) || !(tool ? isAgentToolImage(image) : isAttachment(image)))
+      throw new Error('INVALID_AGENT_ATTACHMENT')
+    if (image.userId !== session.userId || image.projectId !== session.projectId)
+      throw new Error('INVALID_AGENT_ATTACHMENT_OWNER')
+    if (!refs.has(image.id) || kind !== (tool ? 'tool_image' : 'user_attachment'))
+      throw new Error('UNREFERENCED_AGENT_ATTACHMENT')
+    ids.add(image.id)
+    // 用户原图已在工程文件系统，观察图的 Blob 则跟随本条工具消息提交。
+    if (tool) return { ...snapshot({ ...image, blob: undefined }), blob: image.blob }
+    const { id, userId, projectId, original, conversionParams } = image as AgentAttachment
+    return {
+      ...snapshot({ id, userId, projectId, original, conversionParams }),
+      recordKind: 'user_attachment' as const,
+    }
+  })
+  if (refs.size !== ids.size) throw new Error('MISSING_AGENT_ATTACHMENT')
+  return pending
 }
 
-function imageReferenceKey(ref: ReturnType<typeof imageReferences>[number]): string {
-  return JSON.stringify([ref.messageId, ref.id, ref.kind])
+/** 索引返回顺序与对话顺序无关。沿当前叶节点回溯，遇到断链或循环时拒绝拼接错误上下文。 */
+function messagePath(rows: AgentMessageRecord[], leafId: string | null): AgentMessage[] {
+  const byId = new Map(rows.map((row) => [row.id, row]))
+  const path: AgentMessage[] = []
+  while (leafId !== null) {
+    const row = byId.get(leafId)
+    if (!row) throw new Error('INVALID_AGENT_MESSAGE_PATH')
+    byId.delete(leafId)
+    const { parentId, sessionKey: _sessionKey, ...message } = row
+    path.push(message)
+    leafId = parentId
+  }
+  return path.reverse()
 }
 
-/** 会话快照与图片原子提交。 */
+/** 消息只追加，只有会话元数据和附件上传缓存可以更新。 */
 export class AgentSessionStore {
   private queue: Promise<void> = Promise.resolve()
 
@@ -105,190 +145,136 @@ export class AgentSessionStore {
     return JSON.stringify([userId, projectId])
   }
 
-  save(
-    session: AgentSession,
-    images: readonly (AgentAttachment | AgentToolImage)[] = [],
-    isCurrent: () => boolean = () => true,
-    signal?: AbortSignal,
-  ): Promise<void> {
-    const data = snapshot({
-      ...session,
-      toolExecutions: Object.fromEntries(
-        Object.entries(session.toolExecutions).filter(
-          ([callId, execution]) =>
-            ['queued', 'running', 'waiting'].includes(execution.status) &&
-            callId === execution.call.id &&
-            execution.userId === session.userId &&
-            execution.projectId === session.projectId &&
-            execution.sessionId === session.id &&
-            session.messages.some(
-              (message) =>
-                message.id === execution.assistantMessageId &&
-                message.parts.some(
-                  (part) => part.type === MessagePartType.TOOL_CALL && part.tool_call_id === callId,
-                ),
-            ),
-        ),
-      ),
-    })
-    // Blob 不经过 JSON 序列化；分别固定元数据快照和观察时的图片字节。
-    const pending = images.map((image) => {
-      if ('recordKind' in image && image.recordKind === 'tool_image')
-        return { ...snapshot({ ...image, blob: undefined }), blob: image.blob }
-      const { id, userId, projectId, original, conversionParams } = image as AgentAttachment
-      return {
-        ...snapshot({ id, userId, projectId, original, conversionParams }),
-        recordKind: 'user_attachment' as const,
-      }
-    })
-    const refs = imageReferences(data)
-    const ids = new Set<string>()
-    for (const image of pending) {
-      if (!isRecord(image) || ids.has(image.id))
-        return Promise.reject(new Error('INVALID_AGENT_ATTACHMENT'))
-      ids.add(image.id)
-      if (image.userId !== data.userId || image.projectId !== data.projectId)
-        return Promise.reject(new Error('INVALID_AGENT_ATTACHMENT_OWNER'))
-      if (!refs.some((ref) => ref.id === image.id && ref.kind === image.recordKind))
-        return Promise.reject(new Error('UNREFERENCED_AGENT_ATTACHMENT'))
-    }
+  /** 先固定新消息及其父节点，排队后仅核对会话头，绝不读取或改写父消息。 */
+  async append(input: AppendMessageInput, signal?: AbortSignal): Promise<void> {
+    const { id, userId, projectId, createdAt, updatedAt } = input.session
+    const { parentId, isCurrent = () => true } = input
+    const message = snapshot(input.message)
+    if (!message.id || message.modelCallStatus === 'running')
+      throw new Error('INVALID_AGENT_MESSAGE')
+    const pending = prepareAttachments(message, input.images ?? [], input.session)
+    const owner = this.owner(userId, projectId)
+    const key = JSON.stringify([owner, id])
+
     return this.enqueue(async () => {
-      if (!isCurrent()) throw new Error('TOOL_CONTEXT_EXPIRED')
       const db = await indexedDBService.openDB()
+      signal?.throwIfAborted()
       if (!isCurrent()) throw new Error('TOOL_CONTEXT_EXPIRED')
-      const owner = this.owner(data.userId, data.projectId)
-      const key = JSON.stringify([owner, data.id])
       await new Promise<void>((resolve, reject) => {
-        // 消息与所有新增图片共用事务；任一写入失败或调用取消都整体回滚。
-        const transaction = db.transaction(['agentSessions', 'agentAttachments'], 'readwrite')
-        const cancel = () => transaction.abort()
-        const cleanup = () => signal?.removeEventListener('abort', cancel)
-        if (signal?.aborted) {
-          transaction.abort()
-          reject(signal.reason)
-          return
+        const tx = db.transaction(
+          ['agentSessions', 'agentMessages', 'agentAttachments'],
+          'readwrite',
+        )
+        let failure: unknown
+        const abort = (reason: unknown) => {
+          failure = reason
+          tx.abort()
         }
+        const cancel = () => abort(signal?.reason)
+        const cleanup = () => signal?.removeEventListener('abort', cancel)
         signal?.addEventListener('abort', cancel, { once: true })
-        transaction.oncomplete = () => {
+        tx.oncomplete = () => {
           cleanup()
           resolve()
         }
-        transaction.onerror = transaction.onabort = () => {
+        tx.onabort = () => {
           cleanup()
-          reject(transaction.error ?? new Error('对话图片存储事务失败'))
+          reject(failure ?? tx.error ?? new Error('AGENT_APPEND_ABORTED'))
         }
-        const sessionStore = transaction.objectStore('agentSessions')
-        const imageStore = transaction.objectStore('agentAttachments')
-        const previous = sessionStore.get(key)
+        const sessions = tx.objectStore('agentSessions')
+        const previous = sessions.get(key)
         previous.onsuccess = () => {
-          if (!isCurrent()) {
-            transaction.abort()
-            return
+          if (!isCurrent()) return abort(new Error('TOOL_CONTEXT_EXPIRED'))
+          const saved = previous.result?.data as AgentSessionRecord | undefined
+          // 其他页面已推进叶节点，或前一条后台写入失败时，不能把新消息接到错误的位置。
+          if ((saved ? saved.leafId : null) !== parentId)
+            return abort(new Error('AGENT_SESSION_CONFLICT'))
+          const data: AgentSessionRecord = {
+            id,
+            userId,
+            projectId,
+            createdAt: saved?.createdAt ?? createdAt,
+            updatedAt,
+            leafId: message.id,
+            preview: saved?.preview ?? sessionPreview(message),
           }
-          const saved = previous.result?.data as AgentSession | undefined
-          const savedRefs = saved ? imageReferences(saved) : []
-          const oldRefs = new Set(savedRefs.map(imageReferenceKey))
-          const oldIds = new Set(savedRefs.map((ref) => ref.id))
-          sessionStore.put({ key, owner, sessionKey: key, data })
-          for (const image of pending) {
-            const imageKey = JSON.stringify([key, image.id])
-            const request = imageStore.get(imageKey)
-            request.onsuccess = () => {
-              if (!isCurrent()) {
-                transaction.abort()
-                return
-              }
-              if (request.result) {
-                // 重试可以保留既有引用，但不能替换历史图片字节、记录类型或消息归属。
-                if (
-                  !oldIds.has(image.id) ||
-                  !isRecord(request.result) ||
-                  request.result.recordKind !== image.recordKind ||
-                  request.result.key !== imageKey ||
-                  request.result.owner !== owner ||
-                  request.result.sessionKey !== key ||
-                  request.result.userId !== data.userId ||
-                  request.result.projectId !== data.projectId ||
-                  refs.some((ref) => ref.id === image.id && !oldRefs.has(imageReferenceKey(ref)))
-                )
-                  transaction.abort()
-              } else {
-                try {
-                  imageStore.add({ ...image, key: imageKey, owner, sessionKey: key })
-                } catch (error) {
-                  transaction.abort()
-                  reject(error)
-                }
-              }
+          try {
+            tx.objectStore('agentMessages').add({ ...message, sessionKey: key, parentId })
+            const attachments = tx.objectStore('agentAttachments')
+            for (const image of pending) {
+              attachments.add({
+                ...image,
+                owner,
+                sessionKey: key,
+                messageId: message.id,
+                key: JSON.stringify([key, image.id]),
+              })
             }
-          }
-          for (const ref of refs) {
-            if (ref.kind === 'invalid') {
-              transaction.abort()
-              return
-            }
-            // 旧引用缺少图片时由界面显示不可用，不阻塞后续保存；新增引用仍须完整校验。
-            if (
-              oldRefs.has(imageReferenceKey(ref)) ||
-              pending.some((image) => image.id === ref.id && image.recordKind === ref.kind)
-            )
-              continue
-            const imageKey = JSON.stringify([key, ref.id])
-            const request = imageStore.get(imageKey)
-            request.onsuccess = () => {
-              const record = request.result
-              if (
-                !isCurrent() ||
-                !isRecord(record) ||
-                record.recordKind !== ref.kind ||
-                record.key !== imageKey ||
-                record.owner !== owner ||
-                record.sessionKey !== key ||
-                record.id !== ref.id ||
-                record.userId !== data.userId ||
-                record.projectId !== data.projectId
-              )
-                transaction.abort()
-            }
+            sessions.put({ key, owner, sessionKey: key, data })
+          } catch (error) {
+            abort(error)
           }
         }
       })
     })
   }
 
-  /** 读取当前分区的会话；只恢复数据，运行控制器和 Promise 不属于存储内容。 */
-  async load(userId: string, projectId: string): Promise<AgentSession[]> {
+  /** 工程打开时只取列表元数据，不加载消息和图片。 */
+  async list(userId: string, projectId: string): Promise<AgentSessionRecord[]> {
     await this.queue
-    const db = await indexedDBService.openDB()
-    return new Promise((resolve, reject) => {
-      const transaction = db.transaction('agentSessions', 'readonly')
-      let sessions: AgentSession[] = []
-      transaction.oncomplete = () => resolve(sessions)
-      transaction.onerror = transaction.onabort = () => reject(transaction.error)
-      const request = transaction
-        .objectStore('agentSessions')
-        .index('owner')
-        .getAll(this.owner(userId, projectId))
-      request.onsuccess = () => {
-        sessions = request.result.map((record) => record.data as AgentSession)
-      }
-      request.onerror = () => reject(request.error)
-    })
+    const rows = await indexedDBService.transaction<{ data: AgentSessionRecord }[]>(
+      'agentSessions',
+      'readonly',
+      (table) => table.index('owner').getAll(this.owner(userId, projectId)),
+    )
+    return rows.map((row) => row.data)
   }
 
-  /** 删除会话快照；排在此前保存之后，避免被旧写入重新创建。 */
-  delete(session: AgentSession): Promise<AgentAttachmentRecord[]> {
+  /** 首次选择会话时读取该会话的消息，使用同一事务内的最新叶节点还原当前路径。 */
+  async loadMessages(session: SessionIdentity): Promise<AgentMessage[]> {
+    await this.queue
+    const db = await indexedDBService.openDB()
+    const key = JSON.stringify([this.owner(session.userId, session.projectId), session.id])
+    const { rows, leafId } = await new Promise<{
+      rows: AgentMessageRecord[]
+      leafId: string | null
+    }>((resolve, reject) => {
+      const tx = db.transaction(['agentSessions', 'agentMessages'], 'readonly')
+      const head = tx.objectStore('agentSessions').get(key)
+      const log = tx.objectStore('agentMessages').index('session').getAll(key)
+      tx.oncomplete = () => {
+        if (!head.result) return reject(new Error('AGENT_SESSION_NOT_FOUND'))
+        resolve({ rows: log.result, leafId: head.result.data.leafId })
+      }
+      tx.onabort = () => reject(tx.error ?? new Error('AGENT_HISTORY_READ_FAILED'))
+    })
+    return messagePath(rows, leafId)
+  }
+
+  /** 删除整个会话的所有分支和附件，排在此前写入之后。 */
+  delete(session: SessionIdentity): Promise<AgentAttachmentRecord[]> {
     const owner = this.owner(session.userId, session.projectId)
     const key = JSON.stringify([owner, session.id])
     return this.enqueue(async () => {
       const db = await indexedDBService.openDB()
       return new Promise<AgentAttachmentRecord[]>((resolve, reject) => {
         const removed: AgentAttachmentRecord[] = []
-        const transaction = db.transaction(['agentSessions', 'agentAttachments'], 'readwrite')
+        const transaction = db.transaction(
+          ['agentSessions', 'agentMessages', 'agentAttachments'],
+          'readwrite',
+        )
         transaction.oncomplete = () => resolve(removed)
         transaction.onerror = transaction.onabort = () =>
           reject(transaction.error ?? new Error('对话图片存储事务失败'))
         transaction.objectStore('agentSessions').delete(key)
+        const messages = transaction.objectStore('agentMessages')
+        const keys = messages.index('session').openKeyCursor(key)
+        keys.onsuccess = () => {
+          const cursor = keys.result
+          if (!cursor) return
+          messages.delete(cursor.primaryKey)
+          cursor.continue()
+        }
         const request = transaction.objectStore('agentAttachments').index('session').openCursor(key)
         request.onsuccess = () => {
           const cursor = request.result
@@ -314,7 +300,7 @@ export class AgentSessionStore {
 
   /** 读取当前会话的图片；素材导入等入口可额外要求用户消息明确引用该原图。 */
   async readImage(
-    session: Pick<AgentSession, 'id' | 'userId' | 'projectId'>,
+    session: SessionIdentity,
     id: string,
     options: { requireUserReference?: boolean } = {},
   ): Promise<AgentAttachmentRecord | undefined> {
@@ -323,42 +309,50 @@ export class AgentSessionStore {
     const owner = this.owner(session.userId, session.projectId)
     const sessionKey = JSON.stringify([owner, session.id])
     return new Promise((resolve, reject) => {
-      const transaction = db.transaction(['agentAttachments', 'agentSessions'], 'readonly')
-      const request = transaction
-        .objectStore('agentAttachments')
-        .get(JSON.stringify([sessionKey, id]))
-      const sessionRequest = options.requireUserReference
-        ? transaction.objectStore('agentSessions').get(sessionKey)
-        : undefined
-      transaction.oncomplete = () => {
+      const tx = db.transaction(
+        options.requireUserReference
+          ? ['agentAttachments', 'agentMessages', 'agentSessions']
+          : ['agentAttachments'],
+        'readonly',
+      )
+      const key = JSON.stringify([sessionKey, id])
+      const request = tx.objectStore('agentAttachments').get(key)
+      let found: AgentAttachmentRecord | undefined
+      request.onsuccess = () => {
         const image = request.result as AgentAttachmentRecord | undefined
-        const saved = sessionRequest?.result?.data as AgentSession | undefined
         if (
           !isRecord(image) ||
-          image.key !== JSON.stringify([sessionKey, id]) ||
+          image.key !== key ||
           image.owner !== owner ||
           image.sessionKey !== sessionKey ||
           image.userId !== session.userId ||
           image.projectId !== session.projectId ||
           image.id !== id ||
-          (options.requireUserReference &&
-            (image.recordKind !== 'user_attachment' ||
-              !saved ||
-              saved.id !== session.id ||
-              saved.userId !== session.userId ||
-              saved.projectId !== session.projectId ||
-              !saved.messages.some(
-                (message) =>
-                  message.role === 'user' &&
-                  message.parts.some(
-                    (part) => part.type === MessagePartType.IMAGE && part.attachmentId === id,
-                  ),
-              )))
+          !image.messageId
         )
-          resolve(undefined)
-        else resolve(image)
+          return
+        if (!options.requireUserReference) {
+          found = image
+          return
+        }
+        if (image.recordKind !== 'user_attachment') return
+        // 素材导入只核实这一条用户消息的引用，不再反序列化全部历史。
+        const head = tx.objectStore('agentSessions').get(sessionKey)
+        const source = tx.objectStore('agentMessages').get([sessionKey, image.messageId])
+        source.onsuccess = () => {
+          const message = source.result as AgentMessageRecord | undefined
+          if (
+            head.result &&
+            message?.role === 'user' &&
+            message.parts.some(
+              (part) => part.type === MessagePartType.IMAGE && part.attachmentId === id,
+            )
+          )
+            found = image
+        }
       }
-      transaction.onerror = transaction.onabort = () => reject(transaction.error)
+      tx.oncomplete = () => resolve(found)
+      tx.onabort = () => reject(tx.error ?? new Error('AGENT_IMAGE_READ_FAILED'))
     })
   }
 
@@ -386,6 +380,7 @@ export class AgentSessionStore {
             existing.recordKind === image.recordKind &&
             existing.owner === image.owner &&
             existing.sessionKey === image.sessionKey &&
+            existing.messageId === image.messageId &&
             existing.id === image.id &&
             existing.userId === image.userId &&
             existing.projectId === image.projectId

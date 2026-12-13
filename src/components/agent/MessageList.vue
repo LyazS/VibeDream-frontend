@@ -13,8 +13,8 @@
       :reasoning="currentReasoning"
       :model-call-id="store.agentModelCall?.id"
     />
-    <div v-if="store.agentModelCall?.status === 'failed'" class="chat-error" role="alert">
-      {{ t(getAgentErrorKey(store.agentModelCall?.errorCode ?? store.agentModelCall?.error)) }}
+    <div v-if="failedMessage" class="chat-error" role="alert">
+      {{ t(getAgentErrorKey(failedMessage.modelCallErrorCode ?? failedMessage.modelCallError)) }}
     </div>
     <div v-if="store.agentStorageError" class="chat-error" role="alert">
       {{ t(getAgentErrorKey(store.agentStorageError, 'aiPanel.errors.storageFailed')) }}
@@ -42,6 +42,13 @@ const currentReasoning = computed(
     store.agentMessages.find((message) => message.id === store.agentModelCall?.assistantMessageId)
       ?.reasoning_content ?? '',
 )
+
+/** 失败原因随最后一条助手消息保存；新一轮对话后最后一条不再是失败消息，提示自动消失。 */
+const failedMessage = computed(() => {
+  const messages = store.agentMessages
+  const last = messages[messages.length - 1]
+  return last?.modelCallStatus === 'failed' ? last : null
+})
 let completedIndicatorTimer: ReturnType<typeof setTimeout> | null = null
 const md = new MarkdownIt({ html: false, linkify: true, typographer: true })
 provide('renderMarkdown', (content: string) => md.render(content))

@@ -46,24 +46,26 @@ const errorKeys: Readonly<Record<string, string>> = {
   PROJECT_ID_INVALID: 'projectNotReady',
   PROJECT_NOT_READY: 'projectNotReady',
   ORIGIN_NOT_ALLOWED: 'originNotAllowed',
+  AGENT_SESSION_CONFLICT: 'sessionConflict',
   QuotaExceededError: 'storageQuotaExceeded',
 }
 
-/** Keep diagnostics intact; only translate the message shown by the interface. */
+/** 保留浏览器的存储配额错误名，不依赖各浏览器返回的错误文案。 */
+export function getAgentErrorCode(error: unknown): string {
+  if (typeof error === 'string') return error
+  if (error && typeof error === 'object' && 'code' in error && typeof error.code === 'string')
+    return error.code
+  if (error instanceof Error)
+    return error.name === 'QuotaExceededError' ? error.name : error.message
+  return ''
+}
+
+/** 保留原始诊断信息，只翻译界面上展示的消息。 */
 export function getAgentErrorKey(
   error: unknown,
   fallback = 'aiPanel.errors.requestFailed',
 ): string {
-  const code =
-    typeof error === 'string'
-      ? error
-      : error && typeof error === 'object' && 'code' in error && typeof error.code === 'string'
-        ? error.code
-        : error instanceof Error
-          ? error.name === 'QuotaExceededError'
-            ? error.name
-            : error.message
-          : ''
+  const code = getAgentErrorCode(error)
   const key = Object.prototype.hasOwnProperty.call(errorKeys, code) ? errorKeys[code] : undefined
   return key ? `aiPanel.errors.${key}` : fallback
 }
