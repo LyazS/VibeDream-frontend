@@ -498,6 +498,10 @@ it('observes one timeline range per call from a single composition snapshot', as
   )
   expect(result.attachIds).toHaveLength(1)
   expect(mocks.createCapture).toHaveBeenCalledOnce()
+  // 截帧会话带着本次要渲染的帧，效果包预编译才能收窄到命中范围。
+  expect(mocks.createCapture).toHaveBeenCalledWith(
+    expect.objectContaining({ frameNumbers: [30, 59] }),
+  )
   expect(mocks.render.mock.calls.map(([frame]) => frame)).toEqual([30, 59])
   expect(result.output).toBe('')
   expect(staged[0]!.description).toContain('source=timeline')

@@ -705,6 +705,7 @@ export function createUnifiedMediaBunnyModule(
       customEffectItems: timelineModule.customEffectItems.value,
       projectId: configModule.projectId.value,
       recompilePreviewPackage: recompileCustomEffectPackage,
+      frameNumbers: options.frameNumbers,
       signal: options.signal,
       timeoutMs: options.timeoutMs,
       prepareMedia: options.prepareMedia,

@@ -1,5 +1,6 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 import { setupTimelineItemBunny } from '@/core/bunnyUtils/timelineItemSetup'
+import type { CustomEffectTimelineItemData } from '@/core/custom-effects/types'
 import { TimelineFrameCaptureSession } from '@/core/utils/timelineFrameCapture'
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
 import type { UnifiedMediaItemData } from '@/core/mediaitem/types'
@@ -205,4 +206,76 @@ it('keeps borrowed media resources and metadata from the initial snapshot across
   expect(getMediaItem).toHaveBeenCalledOnce()
   await capture.dispose()
   expect(close).not.toHaveBeenCalled()
+})
+
+function effectItem(
+  id: string,
+  trackId: string,
+  start: number,
+  end: number,
+): CustomEffectTimelineItemData {
+  return {
+    id,
+    itemKind: 'custom-effect',
+    effectDirectoryId: `pack-${id}`,
+    trackId,
+    timelineStatus: 'ready',
+    timeRange: { timelineStartTime: start, timelineEndTime: end },
+    runtime: { isInitialized: true },
+  }
+}
+
+const compiledIds = () =>
+  (mocks.compileCustomEffects.mock.calls[0]![0] as { id: string }[]).map((item) => item.id)
+
+// 效果包只按「本次截帧命中的帧 ∩ 轨道可见」预编译：范围外或隐藏轨道上的包不参与。
+it('precompiles only the effects that hit the captured frames on visible tracks', async () => {
+  const capture = new TimelineFrameCaptureSession({
+    videoWidth: 100,
+    videoHeight: 100,
+    timelineItems: [],
+    tracks: [
+      { id: 'fx', isVisible: true, isMuted: false },
+      { id: 'hidden', isVisible: false, isMuted: false },
+    ],
+    customEffectItems: [
+      effectItem('in-range', 'fx', 0, 30),
+      effectItem('out-of-range', 'fx', 100, 130),
+      effectItem('hidden-track', 'hidden', 0, 30),
+    ],
+    getMediaItem: () => undefined,
+    frameNumbers: [10],
+  })
+
+  await capture.captureFrames([10])
+  expect(compiledIds()).toEqual(['in-range'])
+  await capture.dispose()
+})
+
+it('precompiles the union of the captured frames, and everything when the frames are unknown', async () => {
+  const make = (frameNumbers?: number[]) =>
+    new TimelineFrameCaptureSession({
+      videoWidth: 100,
+      videoHeight: 100,
+      timelineItems: [],
+      tracks: [{ id: 'fx', isVisible: true, isMuted: false }],
+      customEffectItems: [
+        effectItem('first', 'fx', 0, 30),
+        effectItem('second', 'fx', 190, 230),
+        effectItem('third', 'fx', 400, 430),
+      ],
+      getMediaItem: () => undefined,
+      frameNumbers,
+    })
+
+  const union = make([10, 200])
+  await union.captureFrames([10, 200])
+  expect(compiledIds()).toEqual(['first', 'second'])
+  await union.dispose()
+  mocks.compileCustomEffects.mockClear()
+
+  const unknown = make()
+  await unknown.renderToCanvas(10)
+  expect(compiledIds()).toEqual(['first', 'second', 'third'])
+  await unknown.dispose()
 })

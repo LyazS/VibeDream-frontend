@@ -13,7 +13,8 @@ import { getCustomEffectSlotParamKeys } from './textureSlots'
  * 效果包级缓存和效果项实例注册表。
  *
  * 实例在首次渲染时编译并按时间轴项缓存；效果包内容修改后不会自动失效，
- * 手动编译、时间轴截帧和视频导出都会通过 recompilePackage() 重建预览实例。
+ * 手动编译和视频导出会通过 recompilePackage() 重建预览实例。时间轴截帧只重建
+ * 「命中本次截帧范围且轨道可见」的效果项所属的包，范围之外的效果包保持原样。
  */
 export class CustomEffectRegistry {
   private readonly packageCache = new Map<string, Promise<CustomEffectPackage>>()

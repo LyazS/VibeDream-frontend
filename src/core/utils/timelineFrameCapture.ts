@@ -17,6 +17,7 @@ import type {
   RecompilePreviewPackage,
 } from '@/core/custom-effects/types'
 import { cloneCustomEffectTimelineItem } from '@/core/custom-effects/timelineItem'
+import { isCustomEffectItemVisibleAtFrame } from '@/core/custom-effects/progress'
 
 export interface TimelineFrameCaptureOptions {
   videoWidth: number
@@ -24,6 +25,11 @@ export interface TimelineFrameCaptureOptions {
   timelineItems: UnifiedTimelineItemData<MediaType>[]
   customEffectItems?: CustomEffectTimelineItemData[]
   recompilePreviewPackage?: RecompilePreviewPackage
+  /**
+   * 本次会话计划渲染的帧（会话帧率单位）。提供后只预编译这些帧命中、
+   * 且所属轨道可见的效果项；未提供时保守预编译全部效果项。
+   */
+  frameNumbers?: number[]
   projectId?: string
   tracks: { id: string; isVisible: boolean; isMuted: boolean }[]
   getMediaItem: (id: string) => UnifiedMediaItemData | undefined
@@ -38,6 +44,8 @@ export interface CaptureTimelineFrameOptions {
   mimeType?: string
   quality?: number
   signal?: AbortSignal
+  /** 本次要渲染的帧；用于把效果包预编译限制在命中范围内。 */
+  frameNumbers?: number[]
   prepareMedia?: (id: string) => Promise<unknown>
   timeoutMs?: number
 }
@@ -52,6 +60,8 @@ export class TimelineFrameCaptureSession {
   private readonly clipRuntimes = new Map<string, TimelineClipRuntime>()
   private frameRate: number
   private initialized = false
+  /** 已知要渲染的帧；null 表示未知，此时保守预编译全部效果项。 */
+  private scopeFrames: number[] | null
   private disposed = false
   private readonly config: TimelineFrameCaptureOptions
   private readonly signal: AbortSignal
@@ -94,6 +104,7 @@ export class TimelineFrameCaptureSession {
       AbortSignal.timeout(config.timeoutMs ?? 60_000),
     ])
     this.frameRate = config.frameRate ?? RENDERER_FPS
+    this.scopeFrames = config.frameNumbers ? [...config.frameNumbers] : null
   }
 
   private check() {
@@ -105,6 +116,34 @@ export class TimelineFrameCaptureSession {
     return this.tracksById.get(trackId)?.isVisible !== false
   }
 
+  /** 收窄效果包预编译范围：只会并入后续帧，不会因为某次调用缩减已知范围。 */
+  private noteScopeFrames(frames: readonly number[]) {
+    if (!frames.length) return
+    const merged = new Set(this.scopeFrames ?? [])
+    for (const frame of frames) merged.add(frame)
+    this.scopeFrames = [...merged]
+  }
+
+  /**
+   * 需要预编译的效果项：所属轨道可见，且命中本次要渲染的某个帧。
+   * 帧范围未知时返回全部，保持「先编译再截帧」的保守行为。
+   */
+  private effectItemsToCompile(): CustomEffectTimelineItemData[] {
+    const frames = this.scopeFrames
+    if (!frames) return this.customEffectItems
+    const rendererFrames = frames.map((frame) => this.toRendererFrame(frame))
+    return this.customEffectItems.filter(
+      (item) =>
+        this.isTrackVisible(item.trackId) &&
+        rendererFrames.some((frame) => isCustomEffectItemVisibleAtFrame(item, frame)),
+    )
+  }
+
+  /** 会话帧率换算为渲染器帧率（30fps）。 */
+  private toRendererFrame(frameNumber: number): number {
+    return Math.round(frameNumber * (RENDERER_FPS / this.frameRate))
+  }
+
   async initialize(): Promise<void> {
     this.check()
     if (this.initialized) {
@@ -114,7 +153,7 @@ export class TimelineFrameCaptureSession {
     try {
       const renderer = this.createCanvas(this.config.videoWidth, this.config.videoHeight)
       await renderer.compileCustomEffects(
-        this.customEffectItems,
+        this.effectItemsToCompile(),
         this.signal,
         this.config.recompilePreviewPackage,
       )
@@ -135,6 +174,7 @@ export class TimelineFrameCaptureSession {
     frameNumber: number,
     options: CaptureTimelineFrameOptions = {},
   ): Promise<Blob> {
+    this.noteScopeFrames(options.frameNumbers ?? [frameNumber])
     await this.renderToCanvas(frameNumber)
     return await abortable(canvasToBlob(this.getCanvas(), options), this.signal)
   }
@@ -153,6 +193,7 @@ export class TimelineFrameCaptureSession {
     frameNumbers: number[],
     options: CaptureTimelineFrameOptions = {},
   ): Promise<Blob[]> {
+    this.noteScopeFrames(options.frameNumbers ?? frameNumbers)
     await this.initialize()
 
     const results: Blob[] = []
@@ -252,7 +293,7 @@ export class TimelineFrameCaptureSession {
     return this.clonedTimelineItems
   }
   private async renderFrame(frameNumber: number): Promise<void> {
-    const frameIn30fps = Math.round(frameNumber * (RENDERER_FPS / this.frameRate))
+    const frameIn30fps = this.toRendererFrame(frameNumber)
     const visualFrames = new Map<string, VisualFrame>()
 
     this.check()
@@ -320,6 +361,7 @@ export async function captureTimelineFrames(
     signal: options.signal ?? config.signal,
     timeoutMs: options.timeoutMs ?? config.timeoutMs,
     prepareMedia: options.prepareMedia ?? config.prepareMedia,
+    frameNumbers: options.frameNumbers ?? config.frameNumbers,
   })
   try {
     return await session.captureFrames(frameNumbers, options)

@@ -62,6 +62,10 @@ export class WebGLExportRenderer {
     this.renderer.prepareRenderChains(timelineItems, customEffectItems)
   }
 
+  /**
+   * 编译传入的效果项。离屏调用方按截帧范围与轨道可见性收窄 `items`，
+   * 因此这里只会为真正出现在截图里的效果包做一次重建。
+   */
   async compileCustomEffects(
     items: readonly CustomEffectTimelineItemData[],
     signal: AbortSignal,

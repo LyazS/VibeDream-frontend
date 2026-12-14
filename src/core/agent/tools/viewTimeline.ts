@@ -57,16 +57,17 @@ export async function readTimeline(
   if (selection) verifyTimelineVersion(selection, origin, imageId)
   const duration = store.totalDurationFrames
   const { width, height } = store.videoResolution
+  const frames = viewSampleFrames(item, duration)
   const capture = store.createTimelineFrameCaptureSession({
     signal,
     prepareMedia: store.ensureMediaReady,
+    frameNumbers: frames,
   })
   view.verifySource = () => {
     verifyTimelineVersion(origin, timelineVersion(store), imageId)
   }
   let sheet: ReturnType<typeof createViewContactSheet> | undefined
   try {
-    const frames = viewSampleFrames(item, duration)
     if (store.customEffectItems.length) {
       // 初始化会重建预览。新图记录编译后的版本，旧图即使编译失败也要检查是否过期。
       try {
