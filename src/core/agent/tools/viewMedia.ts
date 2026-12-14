@@ -1,220 +1,184 @@
+import type { VideoSample } from 'mediabunny'
 import { useUnifiedStore } from '@/core/unifiedStore'
 import { isMediaAsset } from '@/core/asset/types'
 import { framesToTimecode } from '@/core/utils/timeUtils'
 import { abortable } from '@/core/utils/abortable'
-import { BunnyClip } from '@/core/mediabunny/bunny-clip'
+import { hashBlob } from '@/core/utils/hashBlob'
+import { FRAME_RATE } from '@/constants/TimeConstants'
 import { AgentSessionStore } from '../runtime/AgentSessionStore'
 import { readAgentImageSource } from '../services/agentImageService'
-import type { ToolDefinition, ToolExecutionContext, ToolResult } from './types'
+import { canvasPixels, type DrawPixels } from '../services/visualDrawing'
+import type { VisualFrame, VisualOrigin } from '../visualObservation'
+import type { ToolDefinition, ToolExecutionContext, ToolResult, ToolImageInput } from './types'
 import { resolveLibraryEntry } from './libraryFileView'
 import {
   createViewContactSheet,
-  describeViewContactSheet,
-  describeViewRegion,
-  parseViewMediaItem,
   runViewTool,
+  singleImage,
+  staleObservation,
   viewError,
   viewSampleFrames,
+  type Selection,
   type ViewExecution,
-  type ViewReadResult,
   type ViewMediaItem,
-  type ViewOptions,
 } from './viewShared'
+import { mediaVersion } from './viewVersion'
 
-/** 每次调用按执行上下文查看一个图片附件或资产库文件的原始画面。 */
 export function executeViewMedia(
   args: Record<string, unknown>,
   context: ToolExecutionContext,
 ): Promise<ToolResult> {
-  const store = useUnifiedStore()
-  return runViewTool<ViewMediaItem>(
-    'view_media',
-    context,
-    () => store.projectId,
-    (view) => ({
-      item: parseViewMediaItem(args),
-      identify: ({ source }) => (source.kind === 'asset' ? source.path : source.attachmentId),
-      read: (item) => readMedia(item, view),
-    }),
-  )
+  return runViewTool<ViewMediaItem>('view_media', args, context, readMedia)
+}
 
-  /** 此处创建的位图由本次读取负责释放，取消后迟到的位图也必须关闭。 */
-  async function readBitmap(
-    blob: Blob,
-    item: ViewOptions,
-    description: string,
-    view: ViewExecution,
-  ): Promise<ViewReadResult> {
+function videoPixels(sample: VideoSample): DrawPixels {
+  // VideoSample.draw 接受方向修正后的源矩形和目标矩形，准星单独绘制。
+  return (ctx, [l, t, r, b], [x, y, right, bottom]) =>
+    sample.draw(ctx, l, t, r - l, b - t, x, y, right - x, bottom - y)
+}
+
+export async function readMedia(
+  item: ViewMediaItem,
+  view: ViewExecution,
+  selection?: Selection,
+): Promise<ToolImageInput> {
+  const store = useUnifiedStore()
+  const { signal, check, context } = view
+  const { source } = item
+  const timed = item.at !== undefined || !!item.timeRange
+  if (source.kind === 'attachment') {
+    if (timed) throw viewError('invalid_arguments', '静态图片不能指定时间。')
+    const image = await abortable(
+      new AgentSessionStore().readImage(
+        { id: context.sessionId, userId: context.userId, projectId: context.projectId },
+        source.attachmentId,
+        { requireUserReference: true },
+      ),
+      signal,
+    )
+    check()
+    if (image?.recordKind !== 'user_attachment')
+      throw viewError('attachment_not_found', '当前会话未引用这张用户图片。')
+    const blob = await abortable(readAgentImageSource(image), signal)
+    const version = await hashBlob(blob, signal)
+    check()
+    if (selection && selection.version !== version) throw staleObservation()
     const bitmap = await abortable(
       createImageBitmap(blob, { imageOrientation: 'from-image' }),
-      view.signal,
+      signal,
       (late) => late.close(),
     )
     try {
-      return { images: [await view.encode(bitmap, bitmap.width, bitmap.height, item, description)] }
+      const { width, height } = bitmap
+      const result = await singleImage(
+        view,
+        { source, version },
+        { width, height },
+        canvasPixels(bitmap),
+        selection,
+      )
+      check()
+      const current = await abortable(readAgentImageSource(image), signal)
+      if ((await hashBlob(current, signal)) !== version) throw staleObservation()
+      return result
     } finally {
       bitmap.close()
     }
   }
-
-  /** 读取这个唯一目标；任意必要帧失败时丢弃此前编码的所有帧。 */
-  async function readMedia(item: ViewMediaItem, view: ViewExecution): Promise<ViewReadResult> {
-    const { signal, check, encode } = view
-    const source = item.source
-    if (source.kind === 'attachment') {
-      // 附件来源必须是本会话用户消息引用的原图，工具观察图不能作为用户附件读取。
-      if (item.at !== undefined || item.timeRange)
-        throw viewError('invalid_arguments', '静态图片不能指定时间。')
-      const image = await abortable(
-        new AgentSessionStore().readImage(
-          { id: context.sessionId, userId: context.userId, projectId: context.projectId },
-          source.attachmentId,
-          { requireUserReference: true },
-        ),
-        signal,
-      )
-      check()
-      if (!image || image.recordKind !== 'user_attachment')
-        throw viewError('attachment_not_found', `当前会话未引用用户图片 ${source.attachmentId}。`)
-      const blob = await abortable(readAgentImageSource(image), signal)
-      check()
-      return readBitmap(
-        blob,
-        item,
-        `附件 ${source.attachmentId}（${image.original.fileName}）`,
-        view,
-      )
-    }
-    const entry = resolveLibraryEntry(source.path)
-    if (entry.kind !== 'asset' || !isMediaAsset(entry.asset))
-      throw viewError('unsupported_asset_type', '请选择图片或视频文件。')
-    const media = entry.asset
-    if (media.mediaType !== 'image' && media.mediaType !== 'video')
-      throw viewError('unsupported_asset_type', '请选择图片或视频文件。')
-    if (media.mediaType === 'image' && (item.at !== undefined || item.timeRange))
-      throw viewError('invalid_view_range', '静态图片不能指定时间。')
-    if (media.mediaType === 'video' && !item.at && !item.timeRange)
-      throw viewError('invalid_view_range', '视频必须指定 at 或 timeRange。')
-    const name = media.name
-    await abortable(store.ensureMediaReady(media.id), signal)
-    check()
-    if (store.getMediaItem(media.id) !== media) {
-      throw viewError('context_expired', '文件已被替换或移除。')
-    }
-    if (media.mediaStatus === 'missing') throw viewError('file_missing', '媒体文件已不存在。')
-    if (media.mediaType === 'image') {
-      // 资产库位图由媒体运行时持有，仅在此借用绘制。
-      const bitmap = media.runtime.bunny?.imageClip
-      if (!bitmap) throw viewError('frame_unavailable', '图片文件解码失败。')
-      return {
-        images: [
-          await encode(bitmap, bitmap.width, bitmap.height, item, `文件 ${source.path}（${name}）`),
-        ],
-      }
-    }
-    const bunny = media.runtime.bunny?.bunnyMedia
-    if (!bunny) throw viewError('frame_unavailable', '视频解码器不可用。')
-    // 导入或解码时写入 media.duration，单位为统一帧数。
-    const durationFrames = media.duration
-    if (
-      typeof durationFrames !== 'number' ||
-      !Number.isFinite(durationFrames) ||
-      durationFrames <= 0
-    )
-      throw viewError('frame_unavailable', '视频文件的时长不可用。')
-    const frames = viewSampleFrames(item, durationFrames)
-    const clip = new BunnyClip(bunny)
-    const timestamps = new Set<number>(),
-      sampled: Array<{
-        frame: number
-        sample: NonNullable<Awaited<ReturnType<typeof clip.getSampleN>>['video']>
-      }> = []
+  const expected = selection?.source
+  // 旧路径下出现同名文件时，绝不能把坐标套到新素材上。
+  if (expected?.kind === 'asset' && !store.getMediaItem(expected.assetId))
+    throw viewError('file_missing', '请先恢复原始素材。')
+  const resolve = () => {
     try {
-      for (const frame of frames) {
-        check()
-        // frame 是以视频文件起点为基准的统一帧号。
-        const sampleResult = await abortable(clip.getSampleN(BigInt(frame)), signal, (late) =>
-          late?.video?.close(),
-        )
-        const sample = sampleResult.video
-        try {
-          check()
-          if (sampleResult.state !== 'success' || !sample)
-            throw viewError('frame_unavailable', `at=${framesToTimecode(frame)} 没有可用视频帧。`)
-          // 单帧观察保持原有输出；范围观察稍后把所有唯一帧拼成一张 contact sheet。
-          if (!item.timeRange) {
-            const image = await encode(
-              (ctx, crop) =>
-                sample.drawWithFit(ctx, {
-                  fit: 'fill',
-                  crop: { left: crop.x, top: crop.y, width: crop.width, height: crop.height },
-                }),
-              sample.displayWidth,
-              sample.displayHeight,
-              item,
-              `文件 ${source.path}（${name}），at=${framesToTimecode(frame)}`,
-            )
-            sample.close()
-            return { images: [image] }
-          }
-          // 多个编辑帧可能命中同一视频帧，按实际解码时间戳去重。
-          if (timestamps.has(sample.timestamp)) {
-            sample.close()
-            continue
-          }
-          timestamps.add(sample.timestamp)
-          sampled.push({ frame, sample })
-        } catch (error) {
-          sample?.close()
-          throw error
-        }
-      }
-      if (!sampled.length) throw viewError('frame_unavailable', '范围内没有可用视频帧。')
-      const timecodes = sampled.map(({ frame }) => framesToTimecode(frame))
-      const sheet = createViewContactSheet(
-        timecodes.map((timecode) => ({ timecode })),
-        item.region,
-        signal,
-        check,
-        { width: sampled[0]!.sample.displayWidth, height: sampled[0]!.sample.displayHeight },
-      )
-      try {
-        sampled.forEach(({ sample }, index) => {
-          sheet.drawFrame(index, {
-            timecode: timecodes[index]!,
-            width: sample.displayWidth,
-            height: sample.displayHeight,
-            draw: (ctx, crop) =>
-              sample.drawWithFit(ctx, {
-                fit: 'contain',
-                crop: { left: crop.x, top: crop.y, width: crop.width, height: crop.height },
-              }),
-          })
-        })
-        const result = await sheet.encode()
-        const note = describeViewContactSheet(item, timecodes, frames.length, result)
-        return {
-          images: [
-            {
-              blob: result.blob,
-              width: result.width,
-              height: result.height,
-              description: `文件 ${source.path}（${name}）视频 contact sheet，${note ?? ''}${describeViewRegion(item.region)}。`,
-            },
-          ],
-          note,
-        }
-      } finally {
-        sheet.dispose()
-      }
-    } finally {
-      sampled.forEach(({ sample }) => sample.close())
-      await clip.dispose()
+      return resolveLibraryEntry(source.path)
+    } catch (error) {
+      if (selection) throw staleObservation()
+      throw error
     }
+  }
+  const entry = resolve()
+  if (entry.kind !== 'asset' || !isMediaAsset(entry.asset)) {
+    if (selection) throw staleObservation()
+    throw viewError('unsupported_asset_type', '请选择图片或视频文件。')
+  }
+  const media = entry.asset
+  if (
+    expected?.kind === 'asset' &&
+    (media.id !== expected.assetId || media.mediaType !== expected.mediaType)
+  )
+    throw staleObservation()
+  if (media.mediaType !== 'image' && media.mediaType !== 'video')
+    throw viewError('unsupported_asset_type', '请选择图片或视频文件。')
+  if (media.mediaType === 'image' && timed)
+    throw viewError('invalid_arguments', '静态图片不能指定时间。')
+  if (media.mediaType === 'video' && !timed)
+    throw viewError('invalid_arguments', '视频必须指定 at 或 timeRange。')
+  if (media.mediaStatus === 'missing') throw viewError('file_missing', '请先恢复原始素材。')
+  await abortable(store.ensureMediaReady(media.id), signal)
+  check()
+  if (store.getMediaItem(media.id) !== media) throw staleObservation()
+  const version = mediaVersion(media)
+  const origin: VisualOrigin = {
+    source: { ...source, assetId: media.id, mediaType: media.mediaType },
+    version,
+  }
+  if (selection && version !== selection.version) throw staleObservation()
+  view.verifySource = () => {
+    const current = resolve()
+    if (current.kind !== 'asset' || current.asset !== media || mediaVersion(media) !== version)
+      throw staleObservation()
+  }
+  if (media.mediaType === 'image') {
+    const bitmap = media.runtime.bunny!.imageClip!
+    const { width, height } = bitmap
+    return singleImage(view, origin, { width, height }, canvasPixels(bitmap), selection)
+  }
+  // 直接读取原视频，源时间 0 对应首个可显示时间戳，可能并非容器时间 0。
+  const bunny = media.runtime.bunny!.bunnyMedia!
+  const { start, end } = await abortable(bunny.getVideoDisplayRange(), signal)
+  check()
+  const frames = viewSampleFrames(item, Math.ceil((end - start) * FRAME_RATE - 1e-7))
+  const getSample = bunny.videoGetSample()
+  if (!getSample) throw viewError('frame_unavailable', '素材没有可用视频轨道。')
+  const sampled = new Map<number, { record: VisualFrame; sample: VideoSample }>()
+  let sheet: ReturnType<typeof createViewContactSheet> | undefined
+  try {
+    for (const frame of frames) {
+      check()
+      const sample = await abortable(getSample(start + frame / FRAME_RATE), signal, (late) =>
+        late?.close(),
+      )
+      if (!sample) {
+        throw viewError('frame_unavailable', 'at=' + framesToTimecode(frame) + ' 没有可用视频帧。')
+      }
+      if (sampled.has(sample.timestamp)) {
+        sample.close()
+        continue
+      }
+      const record = {
+        frame,
+        at: framesToTimecode(frame),
+        timestamp: sample.timestamp,
+        width: sample.displayWidth,
+        height: sample.displayHeight,
+      }
+      sampled.set(sample.timestamp, { sample, record })
+      check()
+      if (!item.timeRange)
+        return await singleImage(view, origin, record, videoPixels(sample), selection)
+    }
+    const unique = [...sampled.values()]
+    sheet = createViewContactSheet(
+      unique.map((entry) => entry.record),
+      view,
+    )
+    for (const [index, { sample }] of unique.entries()) sheet.drawFrame(index, videoPixels(sample))
+    return await sheet.encode(item, origin)
+  } finally {
+    sheet?.dispose()
+    sampled.forEach(({ sample }) => sample.close())
   }
 }
 
-export const viewMediaTool: ToolDefinition = {
-  name: 'view_media',
-  execute: executeViewMedia,
-}
+export const viewMediaTool: ToolDefinition = { name: 'view_media', execute: executeViewMedia }

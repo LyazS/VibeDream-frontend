@@ -1,3 +1,4 @@
+import { isEqual } from 'lodash'
 import type {
   CustomEffectCompileResult,
   CustomEffectPackage,
@@ -12,7 +13,7 @@ import { getCustomEffectSlotParamKeys } from './textureSlots'
  * 效果包级缓存和效果项实例注册表。
  *
  * 实例在首次渲染时编译并按时间轴项缓存；效果包内容修改后不会自动失效，
- * 必须调用 recompilePackage() 显式重新读取目录内容并重建该包的所有实例。
+ * 手动编译、时间轴截帧和视频导出都会通过 recompilePackage() 重建预览实例。
  */
 export class CustomEffectRegistry {
   private readonly packageCache = new Map<string, Promise<CustomEffectPackage>>()
@@ -62,7 +63,7 @@ export class CustomEffectRegistry {
   }
 
   /**
-   * 显式重新编译一个效果包。
+   * 重新编译一个效果包。
    *
    * 会丢弃包缓存和旧实例，重新读取当前目录内容，然后按顺序重建传入项。
    * 返回每个时间轴项的编译结果；单个项失败不会阻止其他项继续编译。
@@ -70,6 +71,7 @@ export class CustomEffectRegistry {
   async recompilePackage(
     directoryId: string,
     items: CustomEffectTimelineItemData[],
+    trigger: 'manual' | 'offscreen' = 'manual',
   ): Promise<CustomEffectCompileResult> {
     const pending = this.recompilePromises.get(directoryId)
     if (pending) return pending
@@ -81,6 +83,7 @@ export class CustomEffectRegistry {
         if (compiling) await compiling.catch(() => undefined)
       }
 
+      const previous = this.packageCache.get(directoryId)
       this.invalidatePackage(directoryId)
 
       for (const item of items) {
@@ -91,6 +94,10 @@ export class CustomEffectRegistry {
         item.timelineStatus = 'loading'
       }
 
+      const updateVersion = () => {
+        const id = crypto.randomUUID()
+        for (const item of items) item.runtime.recompileId = id
+      }
       let effectPackage: CustomEffectPackage
       try {
         effectPackage = await customEffectPackageRepository.readPackage(directoryId)
@@ -103,6 +110,7 @@ export class CustomEffectRegistry {
           item.runtime.slotParamKeys = slotParamKeys
         }
       } catch (error) {
+        updateVersion()
         const message = error instanceof Error ? error.message : String(error)
         for (const item of items) {
           this.failedInstances.set(item.id, message)
@@ -130,6 +138,14 @@ export class CustomEffectRegistry {
         }
       }
 
+      // 放大和标点也会重建实例。仅在这次离屏重编译读到的包内容相同时保留旧图。
+      if (
+        trigger === 'manual' ||
+        failures.length ||
+        !isEqual((await previous)?.files, effectPackage.files)
+      ) {
+        updateVersion()
+      }
       return { directoryId, compiledItemIds, failures }
     })()
 

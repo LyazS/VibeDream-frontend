@@ -151,7 +151,7 @@
       "openDirectory": "Open Effect Folder",
       "recompilePackage": "Recompile Effect Package",
       "recompiling": "Compiling...",
-      "recompileHint": "Changes to Lua, shaders, or config take effect only after recompiling.",
+      "recompileHint": "Recompile after saving to update the preview. Timeline captures and video exports also recompile preview effects.",
       "recompileSharedHint": "This also recompiles {count} clips that use the same effect package.",
       "recompileEmpty": "No clips in this project use this effect package. Drag it onto an effect track to enable recompiling.",
       "recompileRendererUnavailable": "Preview renderer is not ready. Recompiling is unavailable.",

@@ -3,22 +3,33 @@ import { FRAME_RATE } from '@/constants/TimeConstants'
 import { framesToTimecode } from '@/core/utils/timeUtils'
 import { viewMediaDefinition } from '../runtime/toolDefinitions/viewMedia'
 import { viewTimelineDefinition } from '../runtime/toolDefinitions/viewTimeline'
+import { viewZoomDefinition } from '../runtime/toolDefinitions/viewZoom'
+import { markPointDefinition } from '../runtime/toolDefinitions/markPoint'
 import {
   AgentImageSourceError,
-  encodeAgentVisual,
+  encodeAgentCanvas,
   isAgentImageSourceMissing,
-  visualCrop,
-  type AgentViewRegion,
 } from '../services/agentImageService'
-import { AGENT_MAX_IMAGE_EDGE } from '../services/agentImageValidation'
-import { AGENT_VIEW_DEFAULT_FRAME_COUNT, AGENT_VIEW_MAX_FRAME_COUNT } from '../constants/visual'
+import { drawObservation, drawTile, type DrawPixels } from '../services/visualDrawing'
+import {
+  AGENT_MAX_IMAGE_EDGE,
+  AGENT_VIEW_DEFAULT_FRAME_COUNT,
+  AGENT_VIEW_MAX_FRAME_COUNT,
+} from '../constants/visual'
+import {
+  describeObservation,
+  type Box,
+  type Marker,
+  type VisualFrame,
+  type VisualOrigin,
+  type VisualObservation,
+} from '../visualObservation'
 import type { ToolExecutionContext, ToolImageInput, ToolResult } from './types'
 import { buildToolException } from './utils/result'
 import { isValidAgentToolTimecode, parseAgentToolTimecode } from './utils/timecode'
+import { useUnifiedStore } from '@/core/unifiedStore'
 
-/** 单个观察目标的区域与时间选项；区域相对于来源的完整显示画面。 */
 export type ViewOptions = {
-  region?: AgentViewRegion
   at?: string
   timeRange?: { start: string; end: string; frameCount?: number }
 }
@@ -26,36 +37,69 @@ export type ViewMediaItem = ViewOptions & {
   source: { kind: 'attachment'; attachmentId: string } | { kind: 'asset'; path: string }
 }
 
-/** 一个 contact sheet 中的单个视频或时间轴画面。 */
-export type ViewContactSheetFrame = {
-  timecode: string
-  width: number
-  height: number
-  draw: (context: CanvasRenderingContext2D, crop: ReturnType<typeof visualCrop>) => void
+export type Selection = VisualOrigin & {
+  imageId: string
+  frame: VisualFrame
+  box: Box
+  marker?: Marker
 }
-
-export type ViewContactSheetResult = {
-  blob: Blob
-  width: number
-  height: number
-  rows: number
-  columns: number
-}
-
-export type ViewReadResult = {
-  images: ToolImageInput[]
-  note?: string
+export interface ViewExecution {
+  context: ToolExecutionContext
+  signal: AbortSignal
+  check: () => void
+  verifySource?: () => void
 }
 
 const ajv = new Ajv({ strict: false })
 const validators = {
   view_media: ajv.compile(viewMediaDefinition.parameters),
   view_timeline: ajv.compile(viewTimelineDefinition.parameters),
+  view_zoom: ajv.compile(viewZoomDefinition.parameters),
+  mark_point: ajv.compile(markPointDefinition.parameters),
 }
 
-/** 保留可识别的工具错误码，供多目标执行时生成逐项失败说明。 */
 export function viewError(code: string, message: string): Error {
   return Object.assign(new Error(message), { toolCode: code })
+}
+
+export function staleObservation() {
+  return viewError(
+    'observation_stale',
+    '无法验证原画面或来源已变化。请重新调用 view_media 或 view_timeline。',
+  )
+}
+
+export async function singleImage(
+  view: ViewExecution,
+  origin: VisualOrigin,
+  frame: VisualFrame,
+  draw: DrawPixels,
+  selection?: Selection,
+): Promise<ToolImageInput> {
+  if (
+    selection &&
+    (origin.version !== selection.version ||
+      frame.width !== selection.frame.width ||
+      frame.height !== selection.frame.height ||
+      frame.frame !== selection.frame.frame ||
+      frame.timestamp !== selection.frame.timestamp)
+  )
+    throw staleObservation()
+  const box: Box = selection?.box ?? [0, 0, frame.width, frame.height]
+  const { scale, marker, ...image } = await drawObservation(
+    draw,
+    box,
+    selection?.marker,
+    view.signal,
+  )
+  const observation: VisualObservation = {
+    ...origin,
+    kind: 'single',
+    frame,
+    box,
+    ...marker,
+  }
+  return { ...image, observation, description: describeObservation(observation, scale) }
 }
 
 function requestedFrameCount({ timeRange }: ViewOptions): number {
@@ -104,42 +148,10 @@ export function viewContactSheetGrid(frameCount: number): { rows: number; column
   return { rows: grid[1], columns: grid[0] }
 }
 
-/** 将完整帧中的 crop 等比放入 tile，避免 contact sheet 改变源画面宽高比。 */
-export function drawViewCanvasContained(
-  context: CanvasRenderingContext2D,
-  source: CanvasImageSource,
-  crop: ReturnType<typeof visualCrop>,
-): void {
-  const targetWidth = context.canvas.width,
-    targetHeight = context.canvas.height
-  const scale = Math.min(targetWidth / crop.width, targetHeight / crop.height)
-  const width = crop.width * scale,
-    height = crop.height * scale
-  context.drawImage(
-    source,
-    crop.x,
-    crop.y,
-    crop.width,
-    crop.height,
-    (targetWidth - width) / 2,
-    (targetHeight - height) / 2,
-    width,
-    height,
-  )
-}
-
 /** 创建逐帧写入的 contact sheet；每帧写入后即可释放其解码资源。 */
-export function createViewContactSheet(
-  frames: readonly Pick<ViewContactSheetFrame, 'timecode'>[],
-  region: AgentViewRegion | undefined,
-  signal: AbortSignal,
-  check: () => void,
-  sourceSize: { width: number; height: number },
-): {
-  drawFrame: (index: number, frame: ViewContactSheetFrame) => void
-  encode: () => Promise<ViewContactSheetResult>
-  dispose: () => void
-} {
+export function createViewContactSheet(frames: VisualFrame[], view: ViewExecution) {
+  const { signal, check } = view
+  const sourceSize = frames[0]!
   const { rows, columns } = viewContactSheetGrid(frames.length)
   const gap = 4
   const maxCellWidth = Math.max(
@@ -177,15 +189,15 @@ export function createViewContactSheet(
   let nextIndex = 0,
     closed = false
 
-  const drawFrame = (index: number, frame: ViewContactSheetFrame) => {
+  const drawFrame = (index: number, draw: DrawPixels) => {
     check()
     if (closed || index !== nextIndex || index >= frames.length)
       throw viewError('context_expired', '观察画布已失效。')
-    const crop = visualCrop(frame.width, frame.height, region)
+    const frame = frames[index]!
     tileContext.clearRect(0, 0, tile.width, tile.height)
     tileContext.fillStyle = '#202124'
     tileContext.fillRect(0, 0, tile.width, tile.height)
-    frame.draw(tileContext, crop)
+    drawTile(tileContext, draw, frame)
     check()
     const column = index % columns,
       row = Math.floor(index / columns),
@@ -198,28 +210,34 @@ export function createViewContactSheet(
     context.font = `${Math.min(24, Math.max(12, Math.round(labelHeight * 0.45)))}px monospace`
     context.textAlign = 'center'
     context.textBaseline = 'middle'
-    context.fillText(frame.timecode, x + cellWidth / 2, y + frameHeight + labelHeight / 2)
+    context.fillText(frame.at!, x + cellWidth / 2, y + frameHeight + labelHeight / 2)
     nextIndex += 1
   }
 
   return {
     drawFrame,
-    async encode() {
+    async encode(item: ViewOptions, origin: VisualOrigin): Promise<ToolImageInput> {
       check()
-      if (nextIndex !== frames.length)
-        throw viewError('frame_unavailable', 'contact sheet 尚未完成所有帧。')
-      try {
-        const result = await encodeAgentVisual(canvas, canvas.width, canvas.height, signal)
-        check()
-        return {
-          blob: result.blob,
-          width: result.conversionParams.width,
-          height: result.conversionParams.height,
-          rows,
-          columns,
-        }
-      } finally {
-        canvas.width = canvas.height = 0
+      if (!item.timeRange || nextIndex !== frames.length)
+        throw viewError('frame_unavailable', '拼图尚未完成所有帧。')
+      const { blob } = await encodeAgentCanvas(canvas, signal)
+      const { start, end } = item.timeRange
+      const observation: VisualObservation = {
+        ...origin,
+        kind: 'sheet',
+        frames,
+        start,
+        end,
+        requested: requestedFrameCount(item),
+        rows,
+        columns,
+      }
+      return {
+        blob,
+        width: canvas.width,
+        height: canvas.height,
+        observation,
+        description: describeObservation(observation),
       }
     },
     dispose() {
@@ -229,57 +247,6 @@ export function createViewContactSheet(
       tile.width = tile.height = 0
     },
   }
-}
-
-/** 为 timeRange 结果生成模型可直接理解的范围、间隔和网格说明。 */
-export function describeViewContactSheet(
-  item: ViewOptions,
-  timecodes: readonly string[],
-  requested: number,
-  grid: Pick<ViewContactSheetResult, 'rows' | 'columns'>,
-): string | undefined {
-  if (!item.timeRange) return undefined
-  const frameValues = timecodes.map(parseAgentToolTimecode),
-    step =
-      frameValues.length > 1
-        ? Math.max(
-            1,
-            Math.round(
-              (frameValues[frameValues.length - 1]! - frameValues[0]!) / (frameValues.length - 1),
-            ),
-          )
-        : 0
-  const dedupe = frameValues.length < requested ? `，去重后实际绘制 ${frameValues.length} 帧` : ''
-  return `时间范围 [${item.timeRange.start}, ${item.timeRange.end})，请求 ${requested} 帧${dedupe}，采样间隔约 ${framesToTimecode(step)}，网格 ${grid.columns}×${grid.rows}；时间码位于每个画面下方，空白格没有时间码。`
-}
-
-/** 归一化裁剪必须落在画面内；画面尺寸与来源归属由各工具的读取分支负责。 */
-function assertViewRegion(region?: AgentViewRegion) {
-  if (
-    region &&
-    (![region.x, region.y, region.width, region.height].every(Number.isFinite) ||
-      region.x + region.width > 1 ||
-      region.y + region.height > 1)
-  )
-    throw viewError('invalid_arguments', '裁剪区域越界。')
-}
-
-/** 素材观察只有一个目标：按工具自身的契约校验后直接返回该目标。 */
-export function parseViewMediaItem(args: Record<string, unknown>): ViewMediaItem {
-  if (!validators.view_media(args))
-    throw viewError('invalid_arguments', ajv.errorsText(validators.view_media.errors))
-  const item = args as ViewMediaItem
-  assertViewRegion(item.region)
-  return item
-}
-
-/** 时间轴观察只有一个目标：按工具自身的契约校验后直接返回该目标。 */
-export function parseViewTimelineItem(args: Record<string, unknown>): ViewOptions {
-  if (!validators.view_timeline(args))
-    throw viewError('invalid_arguments', ajv.errorsText(validators.view_timeline.errors))
-  const item = args as ViewOptions
-  assertViewRegion(item.region)
-  return item
 }
 
 /** 按统一帧率生成观察帧号；duration 使用同一帧单位，时间范围为左闭右开区间。 */
@@ -321,105 +288,46 @@ export function viewSampleFrames(item: ViewOptions, duration: number): number[] 
   ]
 }
 
-/** 将实际观察区域写入逐图描述，后续模型请求可据此解释裁剪内容。 */
-export function describeViewRegion(region?: AgentViewRegion): string {
-  return region
-    ? `裁剪区域（x=${region.x}, y=${region.y}, width=${region.width}, height=${region.height}）`
-    : '完整画面'
-}
-
-/** 单次观察的取消、归属检查与编码入口，异步步骤结束后必须再次核对归属。 */
-export interface ViewExecution {
-  signal: AbortSignal
-  check: () => void
-  encode: (
-    source: Parameters<typeof encodeAgentVisual>[0],
-    width: number,
-    height: number,
-    item: ViewOptions,
-    description: string,
-  ) => Promise<ToolImageInput>
-}
-
-/** 各工具负责来源读取和资源释放，执行器统一处理结果、暂存与失败说明。 */
-interface ViewTarget<T extends ViewOptions> {
-  item: T
-  identify: (item: T) => string
-  read: (item: T) => Promise<ViewReadResult>
-  dispose?: () => Promise<void>
-}
-
-/** 视觉工具共用取消、超时、暂存和失败说明规则，来源读取由各工具负责。 */
-export async function runViewTool<T extends ViewOptions>(
-  tool: 'view_media' | 'view_timeline',
+/** 在所有异步解码、编码和资源释放结束后，复核来源及会话，再一次性暂存。 */
+export async function runViewTool<T>(
+  tool: keyof typeof validators,
+  args: Record<string, unknown>,
   context: ToolExecutionContext,
-  projectId: () => string,
-  prepare: (execution: ViewExecution) => ViewTarget<T>,
+  read: (item: T, view: ViewExecution) => Promise<ToolImageInput>,
 ): Promise<ToolResult> {
   const deadline = AbortSignal.timeout(60_000)
   const signal = AbortSignal.any([context.signal, deadline])
+  const store = useUnifiedStore()
   const check = () => {
     signal.throwIfAborted()
-    if (!context.isCurrent() || projectId() !== context.projectId)
+    if (!context.isCurrent() || store.projectId !== context.projectId)
       throw viewError('context_expired', '观察的执行归属已失效。')
   }
-  const failure = (error: unknown): string => {
-    if (context.signal.aborted) return 'cancelled：观察已取消。'
-    if (deadline.aborted || (error instanceof Error && error.name === 'TimeoutError'))
-      return 'timeout：观察超时。'
-    if (error instanceof AgentImageSourceError || isAgentImageSourceMissing(error))
-      return 'file_missing：附件原图已不存在。'
-    const code =
-      error && typeof error === 'object' && 'toolCode' in error
-        ? error.toolCode
-        : 'frame_unavailable'
-    return `${code}：${error instanceof Error ? error.message : String(error)}`
-  }
-  const execution: ViewExecution = {
-    signal,
-    check,
-    async encode(source, width, height, item, description) {
-      const result = await encodeAgentVisual(source, width, height, signal, item.region)
-      check()
-      return {
-        blob: result.blob,
-        width: result.conversionParams.width,
-        height: result.conversionParams.height,
-        description: `${description}，${describeViewRegion(item.region)}。`,
-      }
-    },
-  }
-  let target: ViewTarget<T> | undefined
+  const view: ViewExecution = { context, signal, check }
   try {
     check()
-    // 准备阶段同步解析参数，并固定该工具需要的执行快照。
-    target = prepare(execution)
-    const label = target.identify(target.item)
-    let observation: ViewReadResult
-    try {
-      observation = await target.read(target.item)
-      check()
-    } catch (error) {
-      // 失败以工具文本返回；取消或归属失效时由下面的复核中止整个调用。
-      check()
-      const output = `${label}：${failure(error)}`
-      return { success: false, output, error: output }
-    }
-    if (!observation.images.length) throw viewError('frame_unavailable', '没有可提交的观察画面。')
-    // 读取结束并通过归属复核后才暂存，避免失败留下图片引用。
+    const validate = validators[tool]
+    if (!validate(args)) throw viewError('invalid_arguments', ajv.errorsText(validate.errors))
+    const image = await read(args as T, view)
+    check()
+    view.verifySource?.()
     if (!context.stageImage) throw viewError('context_expired', '工具图片暂存入口不可用。')
-    return {
-      success: true,
-      output: observation.note ? `${label}：${observation.note}` : '',
-      attachIds: observation.images.map(context.stageImage),
-    }
+    return { success: true, output: '', attachIds: [context.stageImage(image)] }
   } catch (error) {
-    if (signal.aborted) {
-      const output = failure(error)
-      return { success: false, output, error: output }
-    }
+    if (context.signal.aborted)
+      return buildToolException(tool, viewError('cancelled', '观察已取消。'))
+    if (deadline.aborted || (error instanceof Error && error.name === 'TimeoutError'))
+      return buildToolException(tool, viewError('timeout', '观察超时。'))
+    if (error instanceof AgentImageSourceError || isAgentImageSourceMissing(error))
+      return buildToolException(tool, viewError('file_missing', '原始文件不存在，请先恢复文件。'))
+    if (error instanceof Error && !('toolCode' in error))
+      return buildToolException(
+        tool,
+        viewError(
+          'code' in error && typeof error.code === 'string' ? error.code : 'frame_unavailable',
+          error.message,
+        ),
+      )
     return buildToolException(tool, error)
-  } finally {
-    await target?.dispose?.()
   }
 }

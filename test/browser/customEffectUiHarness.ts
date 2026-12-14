@@ -219,6 +219,7 @@ export async function setEffectSlotParam(
 
 export async function checkEffectOutput(operation: 'capture' | 'captureMany' | 'export') {
   const store = useUnifiedStore()
+  const previous = store.customEffectItems.map((item) => item.runtime.effectInstance)
   try {
     if (operation === 'capture') {
       await store.captureTimelineFrame(0)
@@ -232,8 +233,10 @@ export async function checkEffectOutput(operation: 'capture' | 'captureMany' | '
             videoWidth: 64,
             videoHeight: 64,
             projectName: 'Effect output',
+            frameRate: 2,
             timelineItems: store.timelineItems,
             customEffectItems: store.customEffectItems,
+            recompilePreviewPackage: store.recompileCustomEffectPackage,
             tracks: store.tracks,
             getMediaItem: (id) => store.getMediaItem(id),
             videoQuality: QUALITY_MEDIUM,
@@ -244,7 +247,10 @@ export async function checkEffectOutput(operation: 'capture' | 'captureMany' | '
         )
       })
     }
-    return { ok: true }
+    const rebuilt = store.customEffectItems.every(
+      ({ runtime }, i) => runtime.effectInstance && runtime.effectInstance !== previous[i],
+    )
+    return { ok: true, rebuilt }
   } catch (error) {
     if (!(error instanceof CustomEffectCompilationError)) throw error
     return { ok: false, failures: error.failures }

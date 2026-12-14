@@ -15,3 +15,18 @@ export const AGENT_VIEW_MIN_FRAME_COUNT = 2
 export const AGENT_VIEW_MAX_FRAME_COUNT = 25
 /** Agent 视觉观察在省略 frameCount 时采用的默认抽帧数。 */
 export const AGENT_VIEW_DEFAULT_FRAME_COUNT = AGENT_MAX_IMAGE_COUNT
+
+export const MARK_SHAPES = ['crosshair', 'circle', 'diamond', 'corners'] as const
+export const MARK_PALETTE = {
+  red: [255, 0, 0],
+  green: [0, 255, 0],
+  blue: [0, 0, 255],
+  yellow: [255, 255, 0],
+  cyan: [0, 255, 255],
+  magenta: [255, 0, 255],
+  white: [255, 255, 255],
+  black: [0, 0, 0],
+} as const
+export type MarkShape = (typeof MARK_SHAPES)[number]
+export type MarkColor = keyof typeof MARK_PALETTE
+export const MARK_COLORS = Object.keys(MARK_PALETTE) as MarkColor[]

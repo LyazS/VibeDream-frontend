@@ -1,3 +1,4 @@
+import type { VisualObservation } from '../visualObservation'
 /**
  * 工具执行类型定义
  * 在工具运行时和工具实现之间共享
@@ -45,4 +46,5 @@ export type ToolImageInput = {
   width: number
   height: number
   description: string
+  observation?: VisualObservation
 }

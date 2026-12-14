@@ -808,7 +808,7 @@ describe('sequential tool batches', () => {
     for (const [index, id] of ['a', 'b'].entries()) {
       expect(history[index].content).toEqual([
         { type: 'image', image: expect.any(Object) },
-        { type: 'text', text: `${images.get(id)}：caption ${id}` },
+        { type: 'text', text: `imageId=${images.get(id)}  caption ${id}` },
         { type: 'text', text: `result ${id}` },
       ])
       expect(await (await agent.getImage(images.get(id)!)).blob.text()).toBe(id)
@@ -3195,7 +3195,7 @@ describe('text Agent orchestration', () => {
   })
   it('shares full original schemas and rejects type coercion before executing', () => {
     const runtime = createToolRuntime()
-    expect(agentTools).toHaveLength(33)
+    expect(agentTools).toHaveLength(35)
     expect(agentTools.some((tool) => tool.name === 'inspect_timeline_frames')).toBe(false)
     expect(() =>
       runtime.validate({
@@ -4114,7 +4114,7 @@ it('atomically commits generic tool images, preserves role and ordered captions,
           reference: 'oss://dashscope-instant/test/tool.webp',
         }),
       },
-      { type: 'text', text: `${imageId}：素材 source，at=00:00:01+00，完整画面。` },
+      { type: 'text', text: `imageId=${imageId}  素材 source，at=00:00:01+00，完整画面。` },
       { type: 'text', text: '额外说明' },
     ],
   })

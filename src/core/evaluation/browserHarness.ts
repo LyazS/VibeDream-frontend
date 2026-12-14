@@ -7,7 +7,12 @@ import type { EvalIndexWarmupResult } from '@/types/global'
 import { verifyOnnxWasmAssets } from '@/core/onnx/loader'
 import { verifyTransNetV2Backend } from '@/core/utils/transnetv2/modelRunner'
 import { createToolRuntime } from '@/core/agent/runtime/ToolRuntime'
-import type { ToolImageInput } from '@/core/agent/tools/types'
+import type { AgentToolImage } from '@/core/agent/types'
+import { MessagePartType } from '@/core/agent/types'
+import { AgentSessionStore } from '@/core/agent/runtime/AgentSessionStore'
+import { createToolImageStaging } from '@/core/agent/runtime/ToolImageStaging'
+import { toolResultMessage } from '@/core/agent/session/messages'
+import { toolImageDescription } from '@/core/agent/session/modelHistory'
 
 const READ_ONLY_EVAL_TOOLS = new Set([
   'glob_files',
@@ -18,8 +23,12 @@ const READ_ONLY_EVAL_TOOLS = new Set([
   'read_item',
   'read_clip_keyframe',
   'view_timeline',
+  'view_media',
+  'view_zoom',
+  'mark_point',
 ])
 const WRITE_EVAL_TOOLS = new Set([
+  'compile_effect',
   'write_file',
   'edit_file',
   'mkdir',
@@ -148,7 +157,7 @@ async function blobToBase64(blob: Blob): Promise<string> {
 }
 
 async function exportToolImage(
-  image: ToolImageInput,
+  image: AgentToolImage,
   points: EvalImagePoint[],
 ): Promise<EvalToolImage> {
   const samples: EvalToolImage['samples'] = []
@@ -173,7 +182,8 @@ async function exportToolImage(
     width: image.width,
     height: image.height,
     mimeType: image.blob.type,
-    description: image.description,
+    imageId: image.id,
+    description: toolImageDescription(image.id, image.description),
     base64: await blobToBase64(image.blob),
     samples,
   }
@@ -220,6 +230,9 @@ function installBrowserHarness(): AgentEval {
   const store = useUnifiedStore()
   let preparedProjectId: string | undefined
   const toolRuntime = createToolRuntime()
+  // 固定参数评测使用独立账户分区。通过生产暂存与事务保存观察，便于真实跨调用引用。
+  const evalSessions = new AgentSessionStore()
+  const leaves = new Map<string, string>()
 
   const api: AgentEval = {
     version: 1,
@@ -389,40 +402,57 @@ function installBrowserHarness(): AgentEval {
         throw new Error('EVAL_PROJECT_NOT_READY')
       }
       const id = crypto.randomUUID()
-      const stagedImages: ToolImageInput[] = []
-      const result = await toolRuntime.execute(
-        { id, name, args },
-        {
-          toolCallId: id,
-          userId: 'agent-eval',
-          projectId,
-          sessionId: agentSessionId,
-          modelCallId: id,
-          signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
-          isCurrent: () => store.projectId === projectId && store.agentSessionId === agentSessionId,
-          ...(name === 'view_timeline'
-            ? {
-                stageImage: (image: ToolImageInput) => {
-                  stagedImages.push(image)
-                  return {
-                    type: 'image' as const,
-                    image: { id: `eval-image-${stagedImages.length}` },
-                  }
-                },
-              }
-            : {}),
-        },
-      )
-      if (stagedImages.length === 0) return result
-      const images = await Promise.all(
-        stagedImages.map((image, index) =>
-          exportToolImage(
-            image,
-            imagePoints.filter((point) => point.index === index),
+      const context = {
+        toolCallId: id,
+        userId: 'agent-eval',
+        projectId,
+        sessionId: agentSessionId,
+        modelCallId: id,
+        signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
+        isCurrent: () => store.projectId === projectId && store.agentSessionId === agentSessionId,
+      }
+      const staging = createToolImageStaging(context)
+      try {
+        const result = await toolRuntime.execute(
+          { id, name, args },
+          { ...context, stageImage: staging.stageImage },
+        )
+        const stagedImages = staging.take(result)
+        if (!stagedImages.length) return result
+        const message = toolResultMessage(
+          { type: MessagePartType.TOOL_CALL, tool_call_id: id, tool_name: name, args },
+          result,
+        )
+        const now = new Date().toISOString()
+        await evalSessions.append(
+          {
+            session: {
+              id: agentSessionId,
+              userId: context.userId,
+              projectId,
+              createdAt: now,
+              updatedAt: now,
+            },
+            message,
+            parentId: leaves.get(agentSessionId) ?? null,
+            images: stagedImages,
+            isCurrent: context.isCurrent,
+          },
+          context.signal,
+        )
+        leaves.set(agentSessionId, message.id)
+        const images = await Promise.all(
+          stagedImages.map((image, index) =>
+            exportToolImage(
+              image,
+              imagePoints.filter((point) => point.index === index),
+            ),
           ),
-        ),
-      )
-      return { ...result, images }
+        )
+        return { ...result, images }
+      } finally {
+        staging.dispose()
+      }
     },
     async send(text, attachments = []) {
       if (!text.trim() && attachments.length === 0) throw new Error('EMPTY_AGENT_MESSAGE')

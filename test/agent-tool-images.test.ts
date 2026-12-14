@@ -330,3 +330,53 @@ it('only takes ordered images from its own live invocation and discards late res
   expect(() => late.take({ success: true, output: '' })).toThrow()
   late.dispose()
 })
+
+it('persists a frozen observation and requires its successful tool message to reference the same ID', async () => {
+  const store = new AgentSessionStore()
+  const data = session()
+  const staging = createToolImageStaging({
+    userId: data.userId,
+    projectId: data.projectId,
+    signal: new AbortController().signal,
+    isCurrent: () => true,
+  })
+  const input = image()
+  input.observation = {
+    kind: 'single',
+    version: 'v1',
+    source: { kind: 'timeline', projectId: 'project' },
+    frame: { width: 4000, height: 2000, frame: 105, at: '00:00:03+15' },
+    box: [2400, 850, 2600, 950],
+    point: [2505, 897],
+    shape: 'circle',
+    color: 'cyan',
+  }
+  const ref = staging.stageImage(input)
+  input.observation.point![0] = 2510
+  input.observation.color = 'red'
+  const images = staging.take({ success: true, output: '', attachIds: [ref] })
+  const id = ref.image.id
+  const read = () => store.readImage(data, id, { requireToolReference: true })
+  expect(await read()).toBeUndefined()
+  const message = data.messages[1]!
+  message.toolSuccess = true
+  message.toolName = 'mark_point'
+  message.parts = [{ type: MessagePartType.IMAGE, attachmentId: id }]
+  await seedSession(store, data, images)
+  const record = await read()
+  expect(record).toMatchObject({
+    messageId: message.id,
+    observation: { point: [2505, 897], shape: 'circle', color: 'cyan' },
+  })
+  for (const other of [{ id: 'other' }, { userId: 'other' }, { projectId: 'other' }])
+    expect(
+      await store.readImage({ ...data, ...other }, id, { requireToolReference: true }),
+    ).toBeUndefined()
+  for (const edit of [{ role: 'user' }, { toolSuccess: false }, { parts: [] }]) {
+    await indexedDBService.transaction('agentMessages', 'readwrite', (table) =>
+      table.put({ ...message, sessionKey: record!.sessionKey, parentId: 'u', ...edit }),
+    )
+    expect(await read()).toBeUndefined()
+    expect(await store.readImage(data, id)).toBeDefined()
+  }
+})

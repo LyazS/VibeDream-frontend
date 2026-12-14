@@ -10,6 +10,8 @@ import { updateTrackPropertiesDefinition } from './updateTrackProperties'
 import { removeTrackDefinition } from './removeTrack'
 import { viewMediaDefinition } from './viewMedia'
 import { viewTimelineDefinition } from './viewTimeline'
+import { viewZoomDefinition } from './viewZoom'
+import { markPointDefinition } from './markPoint'
 import { moveClipDefinition } from './moveClip'
 import { splitClipDefinition } from './splitClip'
 import { trimClipDefinition } from './trimClip'
@@ -43,10 +45,15 @@ import { insertClipDefinition } from './insertClip'
 import { importAttachmentDefinition } from './importAttachment'
 
 /**
- * 只读观察工具之间没有前置依赖：同批中其中一个失败（含参数非法）时只记录本次结果，
+ * 引用新图片需要等待前一步提交。同批中某个观察工具失败（含参数非法）时只记录本次结果，
  * 不跳过其余调用。其他工具失败仍会跳过同批后续调用，避免在未知状态上继续编辑。
  */
-export const independentToolNames: ReadonlySet<string> = new Set(['view_media', 'view_timeline'])
+export const independentToolNames: ReadonlySet<string> = new Set([
+  'view_media',
+  'view_timeline',
+  'view_zoom',
+  'mark_point',
+])
 
 /** 模型调用和本地参数校验共享的公开工具契约。 */
 export const agentTools: ModelTool[] = [
@@ -74,6 +81,8 @@ export const agentTools: ModelTool[] = [
   updateTrackPropertiesDefinition,
   removeTrackDefinition,
   viewTimelineDefinition,
+  viewZoomDefinition,
+  markPointDefinition,
   moveClipDefinition,
   splitClipDefinition,
   trimClipDefinition,

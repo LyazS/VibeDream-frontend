@@ -148,6 +148,8 @@
       "update_track_properties": "Update Track Properties",
       "write_clip_keyframe": "Rewrite Clip Keyframe",
       "view_media": "View media",
+      "view_zoom": "Zoom in on image",
+      "mark_point": "Mark point",
       "view_timeline": "View timeline",
       "read_file": "Read File",
       "write_file": "Write File",

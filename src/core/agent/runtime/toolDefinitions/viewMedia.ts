@@ -4,26 +4,9 @@ import {
   AGENT_VIEW_MIN_FRAME_COUNT,
 } from '../../constants/visual'
 import type { ModelTool } from '../../transport/AgentClient'
-
-const timecode = {
-  type: 'string',
-  pattern: '^\\d{2}:[0-5]\\d:[0-5]\\d\\+[0-2]\\d$',
-  description: '时间码，格式 HH:MM:SS+FF，固定 30 FPS。',
-}
+import { timecode } from '../visualParameters'
 
 const viewOptionProperties = {
-  region: {
-    type: 'object',
-    additionalProperties: false,
-    description: '相对于完整正常显示画面的归一化裁剪矩形；左上角为原点，先裁剪再缩放。',
-    properties: {
-      x: { type: 'number', minimum: 0, maximum: 1, description: '左边界，范围 0～1。' },
-      y: { type: 'number', minimum: 0, maximum: 1, description: '上边界，范围 0～1。' },
-      width: { type: 'number', exclusiveMinimum: 0, maximum: 1, description: '裁剪宽度。' },
-      height: { type: 'number', exclusiveMinimum: 0, maximum: 1, description: '裁剪高度。' },
-    },
-    required: ['x', 'y', 'width', 'height'],
-  },
   at: { ...timecode, description: '查看单帧的源文件相对时间。' },
   timeRange: {
     type: 'object',
@@ -112,13 +95,13 @@ Input Semantics
 - 静态图片不能提供 at 或 timeRange；视频必须提供其中一个，两者不能同时提供。
 - 视频时间以源文件为准，不受时间轴裁切、移动和变速影响。
 - at 返回一张单帧图；timeRange 返回一张带时间码的 contact sheet，范围默认采样 ${AGENT_VIEW_DEFAULT_FRAME_COUNT} 帧，允许 ${AGENT_VIEW_MIN_FRAME_COUNT}～${AGENT_VIEW_MAX_FRAME_COUNT} 帧。
-- region 使用完整正常显示画面的归一化坐标，先裁剪再缩放；时间码为 HH:MM:SS+FF，固定 30 FPS，timeRange 为半开区间 [start,end)。
+- 时间码为 HH:MM:SS+FF，固定 30 FPS，timeRange 为半开区间 [start,end)。
 - 如果不知道视频时长，先用 read_file 查看文件说明。时间范围越界时，按错误中返回的有效时长重试。
 
 Returns
 -------
-- 每次调用返回 1 张观察图，工具文本说明来源、时间范围、采样间隔、网格和裁剪区域。
-- 观察画面以独立图片附件返回，图片 ID 仅用于引用本次观察，不能作为 insert_asset 的文件路径或 import_asset 的用户附件 ID。
+- 返回一张完整画面或拼图，紧随的说明给出 imageId 和原始尺寸 sizePx。单帧标尺使用原始像素。
+- 拼图说明列出实际绘制的时间码 frames。放大或选帧请等结果提交后调用 view_zoom，单幅图可直接用 mark_point 校准位置。
 - contact sheet 按行优先排列，每个画面下方标注采样时间码，空白格没有时间码。
 
 Limitations

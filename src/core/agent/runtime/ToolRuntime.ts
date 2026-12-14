@@ -23,7 +23,9 @@ export function createToolRuntime() {
     const validator = validators.get(call.name)
     if (!validator) throw new Error(`TOOL_NOT_FOUND: ${call.name}`)
     if (!validator(call.args))
-      throw new Error(`TOOL_ARGUMENTS_INVALID: ${ajv.errorsText(validator.errors)}`)
+      throw new Error(
+        `TOOL_ARGUMENTS_INVALID: ${independentToolNames.has(call.name) ? 'invalid_arguments ' : ''}${ajv.errorsText(validator.errors)}`,
+      )
   }
 
   /** 校验和加载执行器都不会改动工程。加载后再次核对归属，阻止已取消的调用。 */

@@ -18,6 +18,10 @@ function missingToolResultText(call: ToolCallPart) {
 type Content = (TextContentPart | ImageContentPart)[]
 type Images = ReadonlyMap<string, ResolvedAgentImage>
 
+export function toolImageDescription(id: string, description: string) {
+  return `imageId=${id}  ${description}`
+}
+
 /** 工具图携带观察描述，用户图携带附件标识和原图状态。图片缺失时仅替换对应部件。 */
 function imageContent(id: string, images: Images, role: 'tool' | 'user'): Content {
   const image = images.get(id) ?? { kind: 'unavailable', reason: 'record_missing' }
@@ -26,7 +30,7 @@ function imageContent(id: string, images: Images, role: 'tool' | 'user'): Conten
       return [{ type: 'text', text: `${id}：历史图片不可用，保存的图片记录或 Blob 缺失。` }]
     return [
       { type: 'image', image: image.upload },
-      { type: 'text', text: `${id}：${image.description}` },
+      { type: 'text', text: toolImageDescription(id, image.description) },
     ]
   }
   const identity = `attachmentId=${encodeURIComponent(id)}, name=${encodeURIComponent(image.fileName ?? 'unknown')}`

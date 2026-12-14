@@ -4,6 +4,7 @@ import { createCustomEffectTimelineItem } from '@/core/custom-effects/timelineIt
 
 const mocks = vi.hoisted(() => ({
   failCompile: false,
+  compile: vi.fn<() => Promise<void>>(),
   readPackage: vi.fn(),
   instances: [] as Array<{
     effectPackage: CustomEffectPackage
@@ -17,6 +18,7 @@ vi.mock('@/core/custom-effects/CustomEffectInstance', () => ({
   CustomEffectInstance: class {
     effectPackage: CustomEffectPackage
     ensureCompiled = vi.fn(async () => {
+      await mocks.compile()
       if (mocks.failCompile) throw new Error('compile failed')
     })
     render = vi.fn(async () => undefined)
@@ -65,6 +67,7 @@ function createItem() {
 describe('CustomEffectRegistry', () => {
   beforeEach(() => {
     mocks.failCompile = false
+    mocks.compile.mockReset().mockResolvedValue(undefined)
     mocks.readPackage.mockReset()
     mocks.instances.length = 0
   })
@@ -97,6 +100,39 @@ describe('CustomEffectRegistry', () => {
     expect(item.timelineStatus).toBe('ready')
   })
 
+  it('waits for initial compilation before rereading and for the entire rebuild before rendering', async () => {
+    const registry = new CustomEffectRegistry({} as WebGL2RenderingContext)
+    const first = createItem()
+    const second = createItem()
+    const initial = Promise.withResolvers<void>()
+    const last = Promise.withResolvers<void>()
+    mocks.compile
+      .mockReturnValueOnce(initial.promise)
+      .mockResolvedValueOnce(undefined)
+      .mockReturnValueOnce(last.promise)
+    mocks.readPackage
+      .mockResolvedValueOnce(createPackage('v1'))
+      .mockResolvedValueOnce(createPackage('v2'))
+
+    const compiling = registry.ensureInstance(first)
+    await vi.waitFor(() => expect(mocks.compile).toHaveBeenCalledOnce())
+    const rebuilding = registry.recompilePackage('dir_effect', [first, second])
+    const onReady = vi.fn()
+    const rendering = registry.ensureInstance(first).then(onReady)
+    expect(mocks.readPackage).toHaveBeenCalledOnce()
+    initial.resolve()
+    await compiling
+    await vi.waitFor(() => expect(mocks.compile).toHaveBeenCalledTimes(3))
+    expect(first.timelineStatus).toBe('ready')
+    expect(second.timelineStatus).toBe('loading')
+    expect(onReady).not.toHaveBeenCalled()
+    last.resolve()
+    await Promise.all([rebuilding, rendering])
+    expect(onReady).toHaveBeenCalledWith(first.runtime.effectInstance)
+    expect(first.runtime.effectInstance?.effectPackage.files['main.lua']).toBe('v2')
+    expect(mocks.readPackage).toHaveBeenCalledTimes(2)
+  })
+
   it('caches compile failures until an explicit recompile clears them', async () => {
     mocks.readPackage.mockResolvedValue(createPackage('broken'))
     mocks.failCompile = true
@@ -119,6 +155,51 @@ describe('CustomEffectRegistry', () => {
     expect(item.runtime.effectInstance?.effectPackage.files['main.lua']).toBe('broken')
   })
 
+  it('invalidates prior observations on explicit package recompilation, including failed rebuilds', async () => {
+    mocks.readPackage.mockResolvedValue(createPackage('same'))
+    const registry = new CustomEffectRegistry({} as WebGL2RenderingContext)
+    const item = createItem()
+    await registry.ensureInstance(item)
+    expect(item.runtime.recompileId).toBeUndefined()
+    await registry.recompilePackage('dir_effect', [item])
+    const revision = item.runtime.recompileId
+    expect(revision).toBeTruthy()
+    await registry.ensureInstance(item)
+    expect(item.runtime.recompileId).toBe(revision)
+    mocks.failCompile = true
+    const result = await registry.recompilePackage('dir_effect', [item])
+    expect(result.failures).toHaveLength(1)
+    expect(item.runtime.recompileId).not.toBe(revision)
+  })
+
+  it('rebuilds previews for each offscreen session and keeps image IDs only for identical packages', async () => {
+    const registry = new CustomEffectRegistry({} as WebGL2RenderingContext)
+    const item = createItem()
+    const rebuild = () => registry.recompilePackage('dir_effect', [item], 'offscreen')
+    const withImage = (value: number) => ({
+      ...createPackage('same'),
+      files: { ...createPackage('same').files, 'a.png': new Uint8Array([value]) },
+    })
+    mocks.readPackage
+      .mockResolvedValueOnce(withImage(1))
+      .mockResolvedValueOnce(withImage(1))
+      .mockResolvedValue(withImage(2))
+    await rebuild()
+    const first = item.runtime.effectInstance
+    const version = item.runtime.recompileId
+    await rebuild()
+    expect(first?.dispose).toHaveBeenCalledOnce()
+    expect(item.runtime.effectInstance).not.toBe(first)
+    expect(item.runtime.recompileId).toBe(version)
+    await rebuild()
+    const changed = item.runtime.recompileId
+    expect(changed).not.toBe(version)
+    mocks.readPackage.mockRejectedValueOnce(new Error('missing shader'))
+    expect((await rebuild()).failures).toHaveLength(1)
+    expect(item.runtime.recompileId).not.toBe(changed)
+    expect(mocks.readPackage).toHaveBeenCalledTimes(4)
+  })
+
   it('recompiles every item sharing the package with one package read', async () => {
     mocks.readPackage.mockResolvedValue(createPackage('v1'))
     const registry = new CustomEffectRegistry({} as WebGL2RenderingContext)
@@ -131,6 +212,7 @@ describe('CustomEffectRegistry', () => {
 
     const result = await registry.recompilePackage('dir_effect', [firstItem, secondItem])
 
+    expect(firstItem.runtime.recompileId).toBe(secondItem.runtime.recompileId)
     expect(result.compiledItemIds).toEqual([firstItem.id, secondItem.id])
     expect(result.failures).toEqual([])
     expect(mocks.readPackage).toHaveBeenCalledTimes(2)

@@ -151,7 +151,7 @@
       "openDirectory": "打开效果目录",
       "recompilePackage": "重新编译效果包",
       "recompiling": "编译中...",
-      "recompileHint": "修改效果包内的 Lua、Shader 或配置后，需要重新编译才会生效。",
+      "recompileHint": "保存后可手动重新编译。时间轴截图和视频导出也会重新编译预览效果。",
       "recompileSharedHint": "将同时重新编译使用该效果包的 {count} 个片段。",
       "recompileEmpty": "当前工程没有引用该效果包的片段；拖入时间轴后可重新编译。",
       "recompileRendererUnavailable": "预览渲染器未就绪，暂时无法重新编译。",

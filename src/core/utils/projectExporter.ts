@@ -53,7 +53,10 @@ import {
 } from '@/core/datasource/providers/linked-file/LinkedMediaReader'
 
 import type { LinkedMediaIssue } from '@/core/datasource/providers/linked-file/LinkedFileSource'
-import type { CustomEffectTimelineItemData } from '@/core/custom-effects/types'
+import type {
+  CustomEffectTimelineItemData,
+  RecompilePreviewPackage,
+} from '@/core/custom-effects/types'
 import { cloneCustomEffectTimelineItem } from '@/core/custom-effects/timelineItem'
 
 export const VERIFYING_LINKED_MEDIA_STAGE = 'verifying-linked-media'
@@ -88,6 +91,7 @@ export interface ExportProjectOptions {
   timelineItems: UnifiedTimelineItemData<MediaType>[]
   /** 自定义效果项 */
   customEffectItems?: CustomEffectTimelineItemData[]
+  recompilePreviewPackage?: RecompilePreviewPackage
   /** 工程 ID，效果运行时据此定位效果包 */
   projectId?: string
   /** 轨道列表 */
@@ -451,7 +455,11 @@ export class ExportManager {
       } else {
         this.reportProgress('初始化', 0, '创建 Canvas...')
         const renderer = this.createCanvas(this.config.videoWidth, this.config.videoHeight)
-        await renderer.compileCustomEffects(this.customEffectItems, this.exportAbort.signal)
+        await renderer.compileCustomEffects(
+          this.customEffectItems,
+          this.exportAbort.signal,
+          this.config.recompilePreviewPackage,
+        )
       }
 
       // 阶段 2: 克隆项目

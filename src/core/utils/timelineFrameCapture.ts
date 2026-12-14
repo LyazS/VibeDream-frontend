@@ -12,7 +12,10 @@ import type {
 } from '@/core/timelineitem/runtime/TimelineClipRuntime'
 import { applyAnimationToConfig } from '@/core/utils/animationInterpolation'
 import { WebGLExportRenderer } from '@/core/utils/WebGLExportRenderer'
-import type { CustomEffectTimelineItemData } from '@/core/custom-effects/types'
+import type {
+  CustomEffectTimelineItemData,
+  RecompilePreviewPackage,
+} from '@/core/custom-effects/types'
 import { cloneCustomEffectTimelineItem } from '@/core/custom-effects/timelineItem'
 
 export interface TimelineFrameCaptureOptions {
@@ -20,6 +23,7 @@ export interface TimelineFrameCaptureOptions {
   videoHeight: number
   timelineItems: UnifiedTimelineItemData<MediaType>[]
   customEffectItems?: CustomEffectTimelineItemData[]
+  recompilePreviewPackage?: RecompilePreviewPackage
   projectId?: string
   tracks: { id: string; isVisible: boolean; isMuted: boolean }[]
   getMediaItem: (id: string) => UnifiedMediaItemData | undefined
@@ -109,7 +113,11 @@ export class TimelineFrameCaptureSession {
 
     try {
       const renderer = this.createCanvas(this.config.videoWidth, this.config.videoHeight)
-      await renderer.compileCustomEffects(this.customEffectItems, this.signal)
+      await renderer.compileCustomEffects(
+        this.customEffectItems,
+        this.signal,
+        this.config.recompilePreviewPackage,
+      )
       this.check()
       this.clonedTimelineItems = await this.cloneAndRebuildTimelineItems(
         this.config.timelineItems,

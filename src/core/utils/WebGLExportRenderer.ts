@@ -3,7 +3,15 @@ import type { VisualFrame } from '@/core/timelineitem/runtime/TimelineClipRuntim
 import { TimelineWebGLRenderer } from '@/core/webgl2/renderer/TimelineWebGLRenderer'
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
 import type { MediaType } from '@/core/mediaitem/types'
-import type { CustomEffectTimelineItemData } from '@/core/custom-effects/types'
+import type {
+  CustomEffectTimelineItemData,
+  RecompilePreviewPackage,
+} from '@/core/custom-effects/types'
+import {
+  CustomEffectCompilationError,
+  type CustomEffectCompilationFailure,
+} from '@/core/custom-effects/compilationError'
+import { abortable } from './abortable'
 
 interface WebGLExportRendererOptions {
   width: number
@@ -57,7 +65,17 @@ export class WebGLExportRenderer {
   async compileCustomEffects(
     items: readonly CustomEffectTimelineItemData[],
     signal: AbortSignal,
+    recompilePreviewPackage?: RecompilePreviewPackage,
   ): Promise<void> {
+    // 截帧和视频导出每个会话只走一次。等预览重建完成，离屏实例再独立读包。
+    const failures: CustomEffectCompilationFailure[] = []
+    for (const directoryId of new Set(items.map((item) => item.effectDirectoryId))) {
+      signal.throwIfAborted()
+      if (!recompilePreviewPackage) throw new Error('未提供预览效果包编译接口')
+      const result = await abortable(recompilePreviewPackage(directoryId, 'offscreen'), signal)
+      for (const failure of result.failures) failures.push({ ...failure, directoryId })
+    }
+    if (failures.length) throw new CustomEffectCompilationError(failures)
     await this.renderer.compileCustomEffects(items, signal)
   }
 

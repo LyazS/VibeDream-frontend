@@ -71,6 +71,11 @@ const fixtures: Record<string, Fixture> = {
   },
   remove_track: { required: { trackId } },
   view_timeline: { required: { at: start } },
+  view_zoom: { required: { imageId: 'img', box: [0, 0, 101, 51] }, optional: { at: start } },
+  mark_point: {
+    required: { imageId: 'img', box: [0, 0, 101, 51], point: [100, 50] },
+    optional: { shape: 'circle', color: 'cyan' },
+  },
   move_clip: {
     required: { clipId, start: { from: start, to: end } },
     optional: { trackId: { from: trackId, to: 'track_2' } },
@@ -302,4 +307,64 @@ describe('argument boundaries and nested alternatives', () => {
       `${op} extra field`,
     )
   })
+})
+
+it.each(['view_media', 'view_timeline', 'view_zoom', 'mark_point'])(
+  '%s rejects removed and unknown fields',
+  (name) => {
+    for (const field of ['region', 'items', 'label', 'zoom', 'offset', 'pointId', 'unknown']) {
+      check(name, { ...fixtures[name]!.required, [field]: {} }, false, field)
+    }
+    if (name.startsWith('view_') && name !== 'view_zoom')
+      check(name, { ...fixtures[name]!.required, box: [0, 0, 1, 1] }, false, 'box')
+  },
+)
+it('accepts marker styles only on mark_point and rejects unknown styles', () => {
+  const args = fixtures.mark_point!.required
+  for (const shape of ['crosshair', 'circle', 'diamond', 'corners']) {
+    for (const color of [
+      'auto',
+      'red',
+      'green',
+      'blue',
+      'yellow',
+      'cyan',
+      'magenta',
+      'white',
+      'black',
+    ])
+      check('mark_point', { ...args, shape, color }, true, shape + ' ' + color)
+  }
+  for (const extra of [
+    { shape: 'dot' },
+    { color: '#fff' },
+    { color: 'toString' },
+    { shape: '' },
+    { size: 10 },
+    { opacity: 0.2 },
+    { lineWidth: 1 },
+  ])
+    check('mark_point', { ...args, ...extra }, false, JSON.stringify(extra))
+  for (const name of ['view_media', 'view_timeline', 'view_zoom']) {
+    for (const extra of [{ shape: 'circle' }, { color: 'auto' }])
+      check(name, { ...fixtures[name]!.required, ...extra }, false, JSON.stringify(extra))
+  }
+})
+
+it.each(['mark_point', 'view_zoom'])('%s validates exact pixel tuples', (name) => {
+  for (const box of [
+    [],
+    [0, 1, 2],
+    [0, 0, 1, 1, 2],
+    [0, 0, 1.5, 2],
+    [-1, 0, 1, 1],
+    [0, 0, '1', 1],
+  ]) {
+    check(name, { ...fixtures[name]!.required, box }, false, 'box')
+  }
+  for (const imageId of ['', ' ', 'bad id'])
+    check(name, { ...fixtures[name]!.required, imageId }, false, 'imageId')
+  check(name, { ...fixtures[name]!.required, at: start }, name === 'view_zoom', 'at')
+  for (const point of [[], [1], [0, 0, 1], [0, -1], [0, 1.2]])
+    check(name, { ...fixtures[name]!.required, point }, false, 'point')
 })

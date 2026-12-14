@@ -679,16 +679,17 @@ export function createUnifiedMediaBunnyModule(
     return !!(mCanvas && mWebGLRenderer && isMediaBunnyReady.value && !mediaBunnyError.value)
   }
 
-  /** 显式重新编译当前工程中引用该效果包的所有片段。 */
+  /** 重建当前工程中引用该效果包的所有预览实例。 */
   async function recompileCustomEffectPackage(
     directoryId: string,
+    trigger: 'manual' | 'offscreen' = 'manual',
   ): Promise<CustomEffectCompileResult> {
     const renderer = mWebGLRenderer
     if (!renderer) throw new Error('预览渲染器未初始化')
     const items = timelineModule.customEffectItems.value.filter(
       (item) => item.effectDirectoryId === directoryId,
     )
-    return renderer.recompileCustomEffectPackage(directoryId, items)
+    return renderer.recompileCustomEffectPackage(directoryId, items, trigger)
   }
 
   // ==================== 截帧功能 ====================
@@ -703,6 +704,7 @@ export function createUnifiedMediaBunnyModule(
       timelineItems: timelineModule.timelineItems.value,
       customEffectItems: timelineModule.customEffectItems.value,
       projectId: configModule.projectId.value,
+      recompilePreviewPackage: recompileCustomEffectPackage,
       signal: options.signal,
       timeoutMs: options.timeoutMs,
       prepareMedia: options.prepareMedia,
@@ -717,7 +719,7 @@ export function createUnifiedMediaBunnyModule(
 
   /**
    * 使用独立离屏渲染会话截取指定时间轴帧。
-   * 不会修改当前预览画布、播放状态或播放头位置。
+   * 有效果包时重建预览实例，保持播放状态和播放头位置。
    */
   async function captureTimelineFrame(
     frameNumberN: number,

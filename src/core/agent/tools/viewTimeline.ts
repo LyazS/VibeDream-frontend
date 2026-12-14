@@ -1,101 +1,99 @@
-import { useUnifiedStore } from '@/core/unifiedStore'
 import { framesToTimecode } from '@/core/utils/timeUtils'
-import type { ToolDefinition, ToolExecutionContext, ToolResult } from './types'
+import { useUnifiedStore } from '@/core/unifiedStore'
+import { abortable } from '@/core/utils/abortable'
+import { canvasPixels } from '../services/visualDrawing'
+import type { ToolDefinition, ToolExecutionContext, ToolResult, ToolImageInput } from './types'
 import {
   createViewContactSheet,
-  describeViewContactSheet,
-  describeViewRegion,
-  drawViewCanvasContained,
-  parseViewTimelineItem,
   runViewTool,
+  singleImage,
+  staleObservation,
+  viewError,
   viewSampleFrames,
-  type ViewReadResult,
+  type Selection,
+  type ViewExecution,
   type ViewOptions,
 } from './viewShared'
+import { timelineVersion, verifyTimelineVersion } from './viewVersion'
 
-/** 本次观察的画面来自一份固定的离屏合成快照。 */
 export function executeViewTimeline(
   args: Record<string, unknown>,
   context: ToolExecutionContext,
 ): Promise<ToolResult> {
-  const store = useUnifiedStore()
-  return runViewTool<ViewOptions>(
-    'view_timeline',
-    context,
-    () => store.projectId,
-    (view) => {
-      const duration = store.totalDurationFrames
-      // 在首次异步读取前固定工程快照，整次观察复用该会话。
-      const capture = store.createTimelineFrameCaptureSession({
-        signal: view.signal,
-        prepareMedia: store.ensureMediaReady,
-      })
-      return {
-        item: parseViewTimelineItem(args),
-        identify: () => '当前工程时间轴',
-        async read(item): Promise<ViewReadResult> {
-          const frames = viewSampleFrames(item, duration)
-          if (!item.timeRange) {
-            view.check()
-            const frame = frames[0]!
-            const canvas = await capture.renderToCanvas(frame)
-            view.check()
-            return {
-              images: [
-                await view.encode(
-                  canvas,
-                  canvas.width,
-                  canvas.height,
-                  item,
-                  `当前工程时间轴，at=${framesToTimecode(frame)}`,
-                ),
-              ],
-            }
-          }
+  return runViewTool<ViewOptions>('view_timeline', args, context, readTimeline)
+}
 
-          const timecodes = frames.map(framesToTimecode)
-          let sheet: ReturnType<typeof createViewContactSheet> | undefined
-          try {
-            for (const [index, frame] of frames.entries()) {
-              view.check()
-              // capture 的画布可能在下一帧复用；drawFrame 会在这里立即拷贝到总画布。
-              const canvas = await capture.renderToCanvas(frame)
-              view.check()
-              sheet ??= createViewContactSheet(
-                timecodes.map((timecode) => ({ timecode })),
-                item.region,
-                view.signal,
-                view.check,
-                { width: canvas.width, height: canvas.height },
-              )
-              sheet.drawFrame(index, {
-                timecode: timecodes[index]!,
-                width: canvas.width,
-                height: canvas.height,
-                draw: (ctx, crop) => drawViewCanvasContained(ctx, canvas, crop),
-              })
-            }
-            const result = await sheet!.encode()
-            const note = describeViewContactSheet(item, timecodes, frames.length, result)
-            return {
-              images: [
-                {
-                  blob: result.blob,
-                  width: result.width,
-                  height: result.height,
-                  description: `当前工程时间轴 contact sheet，${note ?? ''}${describeViewRegion(item.region)}。`,
-                },
-              ],
-              note,
-            }
-          } finally {
-            sheet?.dispose()
-          }
-        },
-        dispose: () => capture.dispose(),
+export async function readTimeline(
+  item: ViewOptions,
+  view: ViewExecution,
+  selection?: Selection,
+): Promise<ToolImageInput> {
+  const store = useUnifiedStore()
+  const { signal, check } = view
+  const missing = new Set<string>()
+  for (const clip of store.timelineItems) {
+    if (
+      clip.mediaType === 'audio' ||
+      store.tracks.some((t) => t.id === clip.trackId && !t.isVisible)
+    )
+      continue
+    const media = store.getMediaItem(clip.mediaItemId)
+    if (!media || media.mediaStatus === 'missing')
+      throw viewError('file_missing', '请先恢复时间轴引用的媒体。')
+    if (
+      !(clip.mediaType === 'image'
+        ? media.runtime.bunny?.imageClip
+        : media.runtime.bunny?.bunnyMedia)
+    )
+      missing.add(media.id)
+  }
+  for (const id of missing) {
+    await abortable(store.ensureMediaReady(id), signal)
+    check()
+  }
+  const imageId = selection?.imageId
+  // 快照和版本间禁止 await。预览的临时渲染状态与选中项不进入版本。
+  const origin = timelineVersion(store)
+  if (selection) verifyTimelineVersion(selection, origin, imageId)
+  const duration = store.totalDurationFrames
+  const { width, height } = store.videoResolution
+  const capture = store.createTimelineFrameCaptureSession({
+    signal,
+    prepareMedia: store.ensureMediaReady,
+  })
+  view.verifySource = () => {
+    verifyTimelineVersion(origin, timelineVersion(store), imageId)
+  }
+  let sheet: ReturnType<typeof createViewContactSheet> | undefined
+  try {
+    const frames = viewSampleFrames(item, duration)
+    if (store.customEffectItems.length) {
+      // 初始化会重建预览。新图记录编译后的版本，旧图即使编译失败也要检查是否过期。
+      try {
+        await capture.initialize()
+      } finally {
+        check()
+        const current = timelineVersion(store)
+        if (!selection) origin.source.recompileVersion = current.source.recompileVersion
+        verifyTimelineVersion(origin, current, imageId)
       }
-    },
-  )
+    }
+    const records = frames.map((frame) => ({ frame, at: framesToTimecode(frame), width, height }))
+    if (item.timeRange) sheet = createViewContactSheet(records, view)
+    for (const [index, record] of records.entries()) {
+      check()
+      const canvas = await capture.renderToCanvas(record.frame)
+      check()
+      if (canvas.width !== width || canvas.height !== height) throw staleObservation()
+      // 离屏画布在下一次渲染时会复用，立即拷贝本帧。
+      if (!sheet) return await singleImage(view, origin, record, canvasPixels(canvas), selection)
+      sheet.drawFrame(index, canvasPixels(canvas))
+    }
+    return await sheet!.encode(item, origin)
+  } finally {
+    sheet?.dispose()
+    await capture.dispose()
+  }
 }
 
 export const viewTimelineTool: ToolDefinition = {

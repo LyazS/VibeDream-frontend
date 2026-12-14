@@ -251,7 +251,7 @@ test('effect track auto-arranges clips from the track context menu', async ({ pa
     .toEqual({ start: 300, end: 390 })
 })
 
-test('recompiles an effect package only after the explicit button is clicked', async ({ page }) => {
+test('saving alone keeps the preview until the explicit button is clicked', async ({ page }) => {
   await openWorkspace(page)
   await callHarness(page, 'createEffectProject')
   await expect.poll(() => callHarness(page, 'projectReady')).toBe(true)
@@ -393,15 +393,31 @@ test('blocks capture and video export if any effect fails to compile', async ({ 
   }
   expect(await callHarness(page, 'compiledEffectFile', [itemId, fragmentPath])).toBeNull()
 
-  await callHarness(page, 'saveEffectTextFile', [
-    directoryId,
-    fragmentPath,
-    `#version 300 es
+  const fixed = `#version 300 es
 precision highp float;
 out vec4 color;
-void main() { color = vec4(1.0); }`,
-  ])
-  expect(await callHarness(page, 'checkEffectOutput', ['capture'])).toEqual({ ok: true })
+void main() { color = vec4(1.0); }`
+  await callHarness(page, 'saveEffectTextFile', [directoryId, fragmentPath, fixed])
+  for (const operation of ['capture', 'captureMany']) {
+    expect(await callHarness(page, 'checkEffectOutput', [operation])).toEqual({
+      ok: true,
+      rebuilt: true,
+    })
+  }
+  for (const id of [itemId, otherItemId]) {
+    expect(await callHarness(page, 'compiledEffectFile', [id, fragmentPath])).toBe(fixed)
+  }
+
+  const edited = fixed.replace('vec4(1.0)', 'vec4(0.0, 1.0, 0.0, 1.0)')
+  await callHarness(page, 'saveEffectTextFile', [directoryId, fragmentPath, edited])
+  expect(await callHarness(page, 'compiledEffectFile', [itemId, fragmentPath])).toBe(fixed)
+  expect(await callHarness(page, 'checkEffectOutput', ['export'])).toEqual({
+    ok: true,
+    rebuilt: true,
+  })
+  for (const id of [itemId, otherItemId]) {
+    expect(await callHarness(page, 'compiledEffectFile', [id, fragmentPath])).toBe(edited)
+  }
 })
 
 test('imports a PNG into an effect package and assembles its bytes', async ({ page }) => {

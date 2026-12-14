@@ -68,15 +68,22 @@ export interface CustomEffectPackage {
   files: Record<string, string | Uint8Array>
 }
 
-/** 效果包级手动重新编译的汇总结果。 */
+/** 效果包级重新编译的汇总结果。 */
 export interface CustomEffectCompileResult {
   directoryId: string
   compiledItemIds: string[]
   failures: Array<{ itemId: string; message: string }>
 }
 
+export type RecompilePreviewPackage = (
+  directoryId: string,
+  trigger: 'manual' | 'offscreen',
+) => Promise<CustomEffectCompileResult>
+
 export interface CustomEffectTimelineItemRuntime {
   isInitialized: boolean
+  /** 同包片段共享。手动重编译、离屏重编译读到新内容或编译失败时更新。 */
+  recompileId?: string
   effectInstance?: Raw<CustomEffectInstance>
   error?: string
   /**

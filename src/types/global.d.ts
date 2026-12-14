@@ -92,6 +92,7 @@ export interface EvalImagePoint {
 }
 
 export interface EvalToolImage {
+  imageId: string
   width: number
   height: number
   mimeType: string

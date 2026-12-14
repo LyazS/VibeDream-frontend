@@ -1,3 +1,4 @@
+import { isVisualObservation } from '../visualObservation'
 import type { AgentToolImage } from '../types'
 import type { ToolExecutionContext, ToolResult } from '../tools/types'
 import { AGENT_MAX_IMAGE_COUNT, isAgentToolImage } from '../services/agentImageValidation'
@@ -23,6 +24,10 @@ export function createToolImageStaging(
     }
     if (!isAgentToolImage(image) || images.length >= AGENT_MAX_IMAGE_COUNT)
       throw new Error('INVALID_TOOL_IMAGE')
+    if (image.observation !== undefined) {
+      if (!isVisualObservation(image.observation)) throw new Error('INVALID_VISUAL_OBSERVATION')
+      image.observation = structuredClone(image.observation)
+    }
     images.push(image)
     return { type: 'image', image: { id: image.id } }
   }

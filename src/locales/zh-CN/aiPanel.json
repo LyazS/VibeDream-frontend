@@ -148,6 +148,8 @@
       "update_track_properties": "修改轨道属性",
       "write_clip_keyframe": "重写关键帧",
       "view_media": "查看素材画面",
+      "view_zoom": "查看画面细节",
+      "mark_point": "标点校准",
       "view_timeline": "查看时间轴画面",
       "read_file": "读取文件",
       "write_file": "写入文件",

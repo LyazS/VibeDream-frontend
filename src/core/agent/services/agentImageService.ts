@@ -288,121 +288,83 @@ async function encodeAgentImage(
   try {
     if (bitmap.width * bitmap.height > AGENT_MAX_IMAGE_PIXELS)
       throw new AgentImageProcessingError('imagePixelLimit')
-    return await encodeAgentVisual(bitmap, bitmap.width, bitmap.height, signal, undefined, params)
+    return await encodeAgentVisual(bitmap, bitmap.width, bitmap.height, signal, params)
   } finally {
     bitmap.close()
-  }
-}
-
-/** 相对于正常显示画面的归一化矩形，左上角为原点。 */
-export type AgentViewRegion = { x: number; y: number; width: number; height: number }
-
-/** 将归一化区域转为像素矩形，起点向下、终点向上取整以覆盖目标区域。 */
-export function visualCrop(width: number, height: number, region?: AgentViewRegion) {
-  if (!Number.isFinite(width) || !Number.isFinite(height) || width < 1 || height < 1)
-    throw new AgentImageProcessingError('imageInvalid')
-  const r = region ?? { x: 0, y: 0, width: 1, height: 1 }
-  if (
-    ![r.x, r.y, r.width, r.height].every(Number.isFinite) ||
-    r.x < 0 ||
-    r.y < 0 ||
-    r.width <= 0 ||
-    r.height <= 0 ||
-    r.x + r.width > 1 ||
-    r.y + r.height > 1
-  )
-    throw new Error('invalid_arguments：裁剪区域越界。')
-  const x = Math.floor(r.x * width),
-    y = Math.floor(r.y * height)
-  return {
-    x,
-    y,
-    width: Math.max(1, Math.ceil((r.x + r.width) * width) - x),
-    height: Math.max(1, Math.ceil((r.y + r.height) * height) - y),
   }
 }
 
 /** 编码结果超出字节限制时依次尝试的质量；画面尺寸保持不变，只降低这里的质量。 */
 const AGENT_IMAGE_QUALITY_STEPS = [0.9, 0.8, 0.7, 0.6, 0.55] as const
 
-/** 先按显示坐标裁剪，再等比缩放编码；输入资源由调用者管理，本函数只释放临时画布。 */
-export async function encodeAgentVisual(
-  source:
-    | CanvasImageSource
-    | ((
-        context: CanvasRenderingContext2D,
-        crop: ReturnType<typeof visualCrop>,
-        width: number,
-        height: number,
-      ) => void),
+/** 用户附件保持原有转换规则，不带观察标注。 */
+async function encodeAgentVisual(
+  source: CanvasImageSource,
   width: number,
   height: number,
   signal?: AbortSignal,
-  region?: AgentViewRegion,
   params?: AgentImageConversionParams,
 ): Promise<Pick<AgentImage, 'blob' | 'conversionParams'>> {
   signal?.throwIfAborted()
-  const crop = visualCrop(width, height, region)
-  const scale = Math.min(1, AGENT_MAX_IMAGE_EDGE / Math.max(crop.width, crop.height))
+  const scale = Math.min(1, AGENT_MAX_IMAGE_EDGE / Math.max(width, height))
   const canvas = document.createElement('canvas')
-  canvas.width = params?.width ?? Math.max(1, Math.round(crop.width * scale))
-  canvas.height = params?.height ?? Math.max(1, Math.round(crop.height * scale))
+  canvas.width = params?.width ?? Math.max(1, Math.round(width * scale))
+  canvas.height = params?.height ?? Math.max(1, Math.round(height * scale))
   try {
     const context = canvas.getContext('2d')
     if (!context) throw new AgentImageProcessingError('imageProcessingFailed')
-    const outputMimeType = params?.mimeType ?? 'image/webp'
-    // 历史用户图按保存参数重建且只编码一次；新观察图保持最长边 2048，仅逐级降低编码质量。
-    const qualities = params
-      ? [params.quality ?? AGENT_IMAGE_QUALITY_STEPS[0]]
-      : AGENT_IMAGE_QUALITY_STEPS
-    for (const quality of qualities) {
-      signal?.throwIfAborted()
-      context.clearRect(0, 0, canvas.width, canvas.height)
-      if (typeof source === 'function') source(context, crop, canvas.width, canvas.height)
-      else if (!region) context.drawImage(source, 0, 0, canvas.width, canvas.height)
-      else
-        context.drawImage(
-          source,
-          crop.x,
-          crop.y,
-          crop.width,
-          crop.height,
-          0,
-          0,
-          canvas.width,
-          canvas.height,
-        )
-      const blob = await abortable(
-        new Promise<Blob>((resolve, reject) => {
-          canvas.toBlob(
-            (result) =>
-              result
-                ? resolve(result)
-                : reject(new AgentImageProcessingError('imageEncodingFailed')),
-            outputMimeType,
-            quality,
-          )
-        }),
-        signal,
-      )
-      signal?.throwIfAborted()
-      if (blob.type !== outputMimeType || !blob.size)
-        throw new AgentImageProcessingError('imageEncodingFailed')
-      if (blob.size <= AGENT_MAX_IMAGE_ENCODED_BYTES)
-        return {
-          blob,
-          conversionParams: {
-            width: canvas.width,
-            height: canvas.height,
-            mimeType: outputMimeType,
-            quality,
-          },
-        }
-    }
-    throw new AgentImageProcessingError('imageEncodedSizeLimit')
+    context.drawImage(source, 0, 0, canvas.width, canvas.height)
+    return await encodeAgentCanvas(canvas, signal, params)
   } finally {
     canvas.width = canvas.height = 0
   }
+}
+
+/** 画布由调用方释放。质量重试时复用已完成的画面，不重新解码或重复绘制标注。 */
+export async function encodeAgentCanvas(
+  canvas: HTMLCanvasElement,
+  signal?: AbortSignal,
+  params?: AgentImageConversionParams,
+): Promise<Pick<AgentImage, 'blob' | 'conversionParams'>> {
+  if (
+    !canvas.width ||
+    !canvas.height ||
+    Math.max(canvas.width, canvas.height) > AGENT_MAX_IMAGE_EDGE
+  )
+    throw new AgentImageProcessingError('imageInvalid')
+  const outputMimeType = params?.mimeType ?? 'image/webp'
+  // 历史用户图按保存参数重建且只编码一次；新观察图保持最长边 2048，仅逐级降低编码质量。
+  const qualities = params
+    ? [params.quality ?? AGENT_IMAGE_QUALITY_STEPS[0]]
+    : AGENT_IMAGE_QUALITY_STEPS
+  for (const quality of qualities) {
+    signal?.throwIfAborted()
+    const blob = await abortable(
+      new Promise<Blob>((resolve, reject) => {
+        canvas.toBlob(
+          (result) =>
+            result ? resolve(result) : reject(new AgentImageProcessingError('imageEncodingFailed')),
+          outputMimeType,
+          quality,
+        )
+      }),
+      signal,
+    )
+    signal?.throwIfAborted()
+    if (blob.type !== outputMimeType || !blob.size)
+      throw new AgentImageProcessingError('imageEncodingFailed')
+    if (blob.size <= AGENT_MAX_IMAGE_ENCODED_BYTES)
+      return {
+        blob,
+        conversionParams: {
+          width: canvas.width,
+          height: canvas.height,
+          mimeType: outputMimeType,
+          quality,
+        },
+      }
+  }
+  throw new AgentImageProcessingError('imageEncodedSizeLimit')
 }
 
 export function createAgentImagePreview(blob: Blob) {

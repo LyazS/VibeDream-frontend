@@ -1,3 +1,4 @@
+import { isVisualObservation } from '../visualObservation'
 import { isAgentToolImage } from '../services/agentImageValidation'
 import { indexedDBService } from '@/core/storage/IndexedDBService'
 import {
@@ -110,7 +111,11 @@ function prepareAttachments(
       throw new Error('UNREFERENCED_AGENT_ATTACHMENT')
     ids.add(image.id)
     // 用户原图已在工程文件系统，观察图的 Blob 则跟随本条工具消息提交。
-    if (tool) return { ...snapshot({ ...image, blob: undefined }), blob: image.blob }
+    if (tool) {
+      if (image.observation !== undefined && !isVisualObservation(image.observation))
+        throw new Error('INVALID_VISUAL_OBSERVATION')
+      return { ...snapshot({ ...image, blob: undefined }), blob: image.blob }
+    }
     const { id, userId, projectId, original, conversionParams } = image as AgentAttachment
     return {
       ...snapshot({ id, userId, projectId, original, conversionParams }),
@@ -302,17 +307,20 @@ export class AgentSessionStore {
   async readImage(
     session: SessionIdentity,
     id: string,
-    options: { requireUserReference?: boolean } = {},
+    options: { requireUserReference?: boolean; requireToolReference?: boolean } = {},
   ): Promise<AgentAttachmentRecord | undefined> {
     await this.queue
     const db = await indexedDBService.openDB()
     const owner = this.owner(session.userId, session.projectId)
     const sessionKey = JSON.stringify([owner, session.id])
+    const role = options.requireToolReference
+      ? 'tool'
+      : options.requireUserReference
+        ? 'user'
+        : null
     return new Promise((resolve, reject) => {
       const tx = db.transaction(
-        options.requireUserReference
-          ? ['agentAttachments', 'agentMessages', 'agentSessions']
-          : ['agentAttachments'],
+        role ? ['agentAttachments', 'agentMessages', 'agentSessions'] : ['agentAttachments'],
         'readonly',
       )
       const key = JSON.stringify([sessionKey, id])
@@ -331,19 +339,23 @@ export class AgentSessionStore {
           !image.messageId
         )
           return
-        if (!options.requireUserReference) {
+        if (!role) {
           found = image
           return
         }
-        if (image.recordKind !== 'user_attachment') return
-        // 素材导入只核实这一条用户消息的引用，不再反序列化全部历史。
+        if (image.recordKind !== (role === 'tool' ? 'tool_image' : 'user_attachment')) return
+        // 只核实创建这张图片的已提交消息，不遍历历史图链。
         const head = tx.objectStore('agentSessions').get(sessionKey)
         const source = tx.objectStore('agentMessages').get([sessionKey, image.messageId])
         source.onsuccess = () => {
           const message = source.result as AgentMessageRecord | undefined
           if (
-            head.result &&
-            message?.role === 'user' &&
+            head.result?.data?.id === session.id &&
+            head.result.owner === owner &&
+            head.result.data.userId === session.userId &&
+            head.result.data.projectId === session.projectId &&
+            message?.role === role &&
+            (role !== 'tool' || (message.toolSuccess === true && !!message.toolCallId)) &&
             message.parts.some(
               (part) => part.type === MessagePartType.IMAGE && part.attachmentId === id,
             )
