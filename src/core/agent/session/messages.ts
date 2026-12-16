@@ -41,6 +41,7 @@ export function summarizeCall(call?: AgentModelCall | null) {
   const { id, inputMessageId, assistant } = call
   return {
     id,
+    ...(call.omittedImages ? { omittedImages: call.omittedImages } : {}),
     inputMessageId,
     assistantMessageId: assistant.id,
     status: assistant.modelCallStatus,

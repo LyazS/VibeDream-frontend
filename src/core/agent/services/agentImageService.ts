@@ -18,6 +18,7 @@ import type {
 import { MessagePartType } from '../types'
 import type { AgentSessionStore } from '../runtime/AgentSessionStore'
 import {
+  imageUploaderId,
   uploadAgentImage,
   validProviderUpload,
   type AgentImageUploadScope,
@@ -276,6 +277,7 @@ async function encodeAgentImage(
   mimeType: AgentImageMimeType,
   signal?: AbortSignal,
   params?: AgentImageConversionParams,
+  maxBytes = AGENT_MAX_IMAGE_ENCODED_BYTES,
 ): Promise<Pick<AgentImage, 'blob' | 'conversionParams'>> {
   signal?.throwIfAborted()
   const bitmap = await abortable(
@@ -288,7 +290,7 @@ async function encodeAgentImage(
   try {
     if (bitmap.width * bitmap.height > AGENT_MAX_IMAGE_PIXELS)
       throw new AgentImageProcessingError('imagePixelLimit')
-    return await encodeAgentVisual(bitmap, bitmap.width, bitmap.height, signal, params)
+    return await encodeAgentVisual(bitmap, bitmap.width, bitmap.height, signal, params, maxBytes)
   } finally {
     bitmap.close()
   }
@@ -304,6 +306,7 @@ async function encodeAgentVisual(
   height: number,
   signal?: AbortSignal,
   params?: AgentImageConversionParams,
+  maxBytes = AGENT_MAX_IMAGE_ENCODED_BYTES,
 ): Promise<Pick<AgentImage, 'blob' | 'conversionParams'>> {
   signal?.throwIfAborted()
   const scale = Math.min(1, AGENT_MAX_IMAGE_EDGE / Math.max(width, height))
@@ -314,7 +317,7 @@ async function encodeAgentVisual(
     const context = canvas.getContext('2d')
     if (!context) throw new AgentImageProcessingError('imageProcessingFailed')
     context.drawImage(source, 0, 0, canvas.width, canvas.height)
-    return await encodeAgentCanvas(canvas, signal, params)
+    return await encodeAgentCanvas(canvas, signal, params, maxBytes)
   } finally {
     canvas.width = canvas.height = 0
   }
@@ -325,6 +328,7 @@ export async function encodeAgentCanvas(
   canvas: HTMLCanvasElement,
   signal?: AbortSignal,
   params?: AgentImageConversionParams,
+  maxBytes = AGENT_MAX_IMAGE_ENCODED_BYTES,
 ): Promise<Pick<AgentImage, 'blob' | 'conversionParams'>> {
   if (
     !canvas.width ||
@@ -353,7 +357,7 @@ export async function encodeAgentCanvas(
     signal?.throwIfAborted()
     if (blob.type !== outputMimeType || !blob.size)
       throw new AgentImageProcessingError('imageEncodingFailed')
-    if (blob.size <= AGENT_MAX_IMAGE_ENCODED_BYTES)
+    if (blob.size <= maxBytes)
       return {
         blob,
         conversionParams: {
@@ -510,29 +514,38 @@ class AgentImageResolver {
     const image = await this.store.readImage(session, id)
     check()
     if (!image) return { kind: 'unavailable', reason: 'record_missing' }
+    const uploaderId = imageUploaderId(scope.provider)
     const uploadImage = async (
       blob: Blob,
       metadata: AgentImageUploadInput,
     ): Promise<ProviderUpload> => {
       let upload
       try {
+        // 草稿和工具图可能先于供应商选择生成。只压缩上传副本，不覆盖本地图片。
+        const limit = scope.provider.image_upload?.max_image_bytes
+        if (limit && blob.size > limit) {
+          const compressed = await encodeAgentImage(blob, 'image/webp', signal, undefined, limit)
+          blob = compressed.blob
+          metadata = { ...metadata, byteSize: blob.size, mimeType: blob.type }
+          check()
+        }
         upload = await uploadAgentImage(blob, metadata, scope, signal)
       } catch (error) {
         if (signal.aborted || (error instanceof Error && 'code' in error)) throw error
         throw new AgentImageUploadError(error instanceof Error ? error.message : undefined)
       }
       check()
-      if (!validProviderUpload(upload, scope.provider.id)) throw new AgentImageUploadError()
-      if (!(await this.store.updateImageUpload(image, scope.provider.id, upload, isCurrent)))
+      if (!validProviderUpload(upload, uploaderId)) throw new AgentImageUploadError()
+      if (!(await this.store.updateImageUpload(image, uploaderId, upload, isCurrent)))
         throw new DOMException('图片准备已取消', 'AbortError')
       check()
       return upload
     }
-    const cached = image.providerUploads?.[scope.provider.id]
+    const cached = image.providerUploads?.[uploaderId]
     if (image.recordKind === 'tool_image') {
       // 临时地址过期后重新上传已保存的 Blob，不能按最新素材或时间轴重做历史观察。
       const fileName = image.id
-      if (validProviderUpload(cached, scope.provider.id))
+      if (validProviderUpload(cached, uploaderId))
         return {
           kind: 'image',
           recordKind: image.recordKind,
@@ -568,7 +581,7 @@ class AgentImageResolver {
       if (!(error instanceof AgentImageSourceError)) throw error
     }
     check()
-    if (validProviderUpload(cached, scope.provider.id))
+    if (validProviderUpload(cached, uploaderId))
       return {
         kind: 'image',
         recordKind: image.recordKind,
@@ -637,13 +650,14 @@ export async function prepareAgentImages(
   scope: AgentImageUploadScope,
   signal: AbortSignal,
   isCurrent: () => boolean,
+  messages = session.messages,
 ): Promise<Map<string, ResolvedAgentImage>> {
   const check = () => {
     signal.throwIfAborted()
     if (!isCurrent()) throw new DOMException('图片准备已取消', 'AbortError')
   }
   // 按引用去重后解析或上传全部历史图片，避免同一图片在多条消息中重复上传。
-  const candidates = session.messages.flatMap((message) =>
+  const candidates = messages.flatMap((message) =>
     message.role === 'user' || message.role === 'tool'
       ? message.parts.flatMap((part) =>
           part.type === MessagePartType.IMAGE && part.attachmentId ? [part.attachmentId] : [],
@@ -666,7 +680,9 @@ export async function invalidateAgentImageUploads(
   store: AgentSessionStore,
   providerId: string,
   isCurrent: () => boolean,
+  references?: ReadonlySet<string>,
 ) {
+  const found = new Set<string>()
   const ids = new Set(
     session.messages.flatMap((message) =>
       message.parts.flatMap((part) =>
@@ -677,8 +693,17 @@ export async function invalidateAgentImageUploads(
   for (const id of ids) {
     if (!isCurrent()) return
     const image = await store.readImage(session, id)
-    if (image) await store.updateImageUpload(image, providerId, undefined, isCurrent)
+    if (!image) continue
+    const ref = image.providerUploads?.[providerId]?.reference
+    if (references) {
+      if (!ref || !references.has(ref)) continue
+      if (image.recordKind === 'user_attachment') await readAgentImageSource(image)
+      found.add(ref)
+    }
+    const updated = await store.updateImageUpload(image, providerId, undefined, isCurrent)
+    if (references && !updated) return false
   }
+  return !references || found.size === references.size
 }
 
 export async function reclaimAgentImageOrphans(

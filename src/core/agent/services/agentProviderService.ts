@@ -1,3 +1,4 @@
+import { uploadLightCutImage, validLightCutReference } from '../providers/lightcut/agentImages'
 import { fetchClient } from '@/utils/fetchClient'
 import type { ProviderUpload } from '../types'
 import {
@@ -9,7 +10,20 @@ import {
   validDeepSeekAgentReference,
 } from '../providers/deepseek/agentImages'
 
-export type AgentProviderSnapshot = { id: string; route_hash: string }
+export type OpenCodeBudget = { model: string; max_json_bytes: number }
+export type LightCutImageUpload = { id: 'lightcut'; max_image_bytes: number }
+export type AgentProviderSnapshot = {
+  id: string
+  route_hash: string
+  image_upload?: LightCutImageUpload
+  opencode?: OpenCodeBudget
+}
+
+/** 未指定独立上传器的供应商使用自己的文件服务。 */
+export function imageUploaderId(provider: AgentProviderSnapshot) {
+  return provider.image_upload?.id ?? provider.id
+}
+
 export type AgentImageUploadScope = {
   provider: AgentProviderSnapshot
   projectId: string
@@ -38,12 +52,31 @@ export async function getAgentProvider(
   signal: AbortSignal,
 ): Promise<AgentProviderSnapshot> {
   const query = new URLSearchParams({ project_id: projectId })
-  const { data } = await fetchClient.get<{ provider: AgentProviderSnapshot }>(
-    `/api/agent/provider?${query}`,
-    { signal },
-  )
+  const { data } = await fetchClient.get<{
+    provider: AgentProviderSnapshot
+    image_upload?: LightCutImageUpload
+    opencode?: OpenCodeBudget
+  }>(`/api/agent/provider?${query}`, { signal })
   if (!validAgentProviderSnapshot(data.provider)) throw new Error('PROTOCOL_INVALID')
-  return data.provider
+  const { provider, image_upload, opencode } = data
+  if (
+    image_upload !== undefined &&
+    (image_upload?.id !== 'lightcut' ||
+      !Number.isSafeInteger(image_upload.max_image_bytes) ||
+      image_upload.max_image_bytes <= 0)
+  )
+    throw new Error('PROTOCOL_INVALID')
+  if (provider.id !== 'opencode') return image_upload ? { ...provider, image_upload } : provider
+  if (
+    !image_upload ||
+    !opencode ||
+    typeof opencode.model !== 'string' ||
+    !opencode.model.trim() ||
+    !Number.isSafeInteger(opencode.max_json_bytes) ||
+    opencode.max_json_bytes <= 0
+  )
+    throw new Error('PROTOCOL_INVALID')
+  return { ...provider, image_upload, opencode }
 }
 
 export const agentImageAdapters: ReadonlyMap<
@@ -58,6 +91,7 @@ export const agentImageAdapters: ReadonlyMap<
     ): Promise<ProviderUpload>
   }
 > = new Map([
+  ['lightcut', { validReference: validLightCutReference, upload: uploadLightCutImage }],
   ['deepseek', { validReference: validDeepSeekAgentReference, upload: uploadDeepSeekAgentImage }],
   [
     'dashscope',
@@ -85,7 +119,7 @@ export async function uploadAgentImage(
   scope: AgentImageUploadScope,
   signal: AbortSignal,
 ): Promise<ProviderUpload> {
-  const adapter = agentImageAdapters.get(scope.provider.id)
+  const adapter = agentImageAdapters.get(imageUploaderId(scope.provider))
   if (!adapter)
     throw Object.assign(new Error('当前供应商不支持对话图片'), { code: 'AGENT_IMAGES_UNSUPPORTED' })
   return adapter.upload(blob, input, scope, signal)

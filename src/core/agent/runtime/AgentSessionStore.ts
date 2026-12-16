@@ -118,7 +118,14 @@ function prepareAttachments(
     }
     const { id, userId, projectId, original, conversionParams } = image as AgentAttachment
     return {
-      ...snapshot({ id, userId, projectId, original, conversionParams }),
+      ...snapshot({
+        id,
+        userId,
+        projectId,
+        original,
+        conversionParams,
+        encodedBytes: 'blob' in image && image.blob instanceof Blob ? image.blob.size : undefined,
+      }),
       recordKind: 'user_attachment' as const,
     }
   })

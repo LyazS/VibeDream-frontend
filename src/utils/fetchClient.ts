@@ -63,7 +63,12 @@ export class FetchClient {
     return this.request<T>(url, {
       ...config,
       method: 'POST',
-      body: data instanceof FormData ? data : data === undefined ? undefined : JSON.stringify(data),
+      body:
+        data instanceof FormData || data instanceof Blob
+          ? data
+          : data === undefined
+            ? undefined
+            : JSON.stringify(data),
     })
   }
 

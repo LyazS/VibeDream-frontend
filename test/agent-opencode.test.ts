@@ -1,0 +1,168 @@
+import { expect, it, vi } from 'vitest'
+import { selectImages } from '../src/core/agent/providers/opencode/budget'
+import { getAgentProvider, uploadAgentImage } from '../src/core/agent/services/agentProviderService'
+import { AgentClientError } from '../src/core/agent/transport/AgentClient'
+import { callModel } from '../src/core/agent/loop/callModel'
+import type { AgentSessionStore } from '../src/core/agent/runtime/AgentSessionStore'
+import type { AgentSession, AgentMessage } from '../src/core/agent/types'
+
+const opencode = {
+  model: 'deepseek-v4.1-flash',
+  max_json_bytes: 66060288,
+}
+const image_upload = { id: 'lightcut', max_image_bytes: 1048576 } as const
+const provider = { id: 'opencode', route_hash: 'a'.repeat(64), image_upload, opencode }
+const signal = new AbortController().signal
+function group(id: string, n: number, role = 'user') {
+  return {
+    role,
+    parts: Array.from({ length: n }, () => ({ type: 'image', attachmentId: id })),
+  } as AgentMessage
+}
+const store = (size: number) =>
+  ({
+    readImage: vi.fn(async () => ({
+      recordKind: 'user_attachment',
+      original: { fileName: 'render.png' },
+      encodedBytes: size,
+    })),
+  }) as unknown as Pick<AgentSessionStore, 'readImage'>
+
+it('takes the Go budget from the authenticated route and rejects incomplete settings', async () => {
+  const { id, route_hash } = provider
+  const route = { provider: { id, route_hash }, image_upload }
+  const fetcher = vi
+    .spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(Response.json({ ...route, opencode }))
+    .mockResolvedValueOnce(Response.json(route))
+    .mockResolvedValueOnce(Response.json({ provider: { id, route_hash }, opencode }))
+    .mockResolvedValueOnce(
+      Response.json({ ...route, opencode, image_upload: { ...image_upload, max_image_bytes: -1 } }),
+    )
+    .mockResolvedValueOnce(
+      Response.json({ ...route, opencode: { ...opencode, max_json_bytes: -1 } }),
+    )
+  try {
+    expect(await getAgentProvider('p', signal)).toEqual(provider)
+    for (let i = 0; i < 4; i++)
+      await expect(getAgentProvider('p', signal)).rejects.toThrow('PROTOCOL_INVALID')
+  } finally {
+    fetcher.mockRestore()
+  }
+})
+
+it('uses the configured budget for JSON and the upload copy', async () => {
+  const session = { messages: [group('old', 1), group('latest', 1)] } as AgentSession
+  const budget = { ...opencode, max_json_bytes: 2 * 1024 * 1024 }
+  expect((await selectImages(session, store(1048576), signal, budget, image_upload)).omitted).toBe(
+    1,
+  )
+  expect(
+    (
+      await selectImages(session, store(1048576), signal, budget, {
+        ...image_upload,
+        max_image_bytes: 512 * 1024,
+      })
+    ).omitted,
+  ).toBe(0)
+})
+
+it('counts repeated occurrences, preserves IDs and excludes the oldest images before upload', async () => {
+  const session = {
+    messages: [group('old', 9), ...Array(4).fill(group('middle', 9)), group('latest', 4)],
+  } as AgentSession
+  const small = await selectImages(session, store(100), signal, opencode, image_upload)
+  expect(small.omitted).toBe(0)
+  const db = store(1048576)
+  const result = await selectImages(session, db, signal, opencode, image_upload)
+  expect(result.omitted).toBe(2)
+  expect(result.messages[0]?.parts[0]).toMatchObject({
+    type: 'text',
+    text: expect.stringMatching(/attachmentId=old.*本次未附图/),
+  })
+  expect(session.messages[0]?.parts[0]).toEqual({ type: 'image', attachmentId: 'old' })
+  expect(db.readImage).toHaveBeenCalledTimes(3)
+  expect(result.protectedIds).toEqual(new Set(['latest']))
+})
+it('protects the current user and latest parallel tool batch when bytes exceed the cap', async () => {
+  const session = {
+    messages: [group('latest', 9), ...Array(5).fill(group('a', 8, 'tool'))],
+  } as AgentSession
+  await expect(
+    selectImages(session, store(1048576), signal, opencode, image_upload),
+  ).rejects.toThrow('AGENT_IMAGE_BUDGET_EXCEEDED')
+})
+it('sends the original WebP as an authenticated binary body', async () => {
+  const ref = {
+    providerId: 'lightcut',
+    reference: 'lcimg_' + crypto.randomUUID(),
+    expiresAt: '2099-01-01',
+  }
+  const fetcher = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json(ref))
+  try {
+    const blob = new Blob(['webp'], { type: 'image/webp' })
+    expect(
+      await uploadAgentImage(
+        blob,
+        { fileName: 'a.webp', mimeType: blob.type, byteSize: blob.size, width: 1, height: 1 },
+        { provider, projectId: 'p' },
+        signal,
+      ),
+    ).toEqual(ref)
+    expect(fetcher).toHaveBeenCalledWith(
+      '/api/providers/lightcut/agent/uploads?project_id=p',
+      expect.objectContaining({
+        body: blob,
+        signal,
+        credentials: 'include',
+        headers: expect.objectContaining({
+          'Content-Type': 'image/webp',
+          'X-Lightcut-Agent-Route-Hash': provider.route_hash,
+        }),
+      }),
+    )
+  } finally {
+    fetcher.mockRestore()
+  }
+})
+it.each(['not_accepted', 'accepted', 'unknown'] as const)(
+  'retries a stale reference only once when safe (%s)',
+  async (acceptance) => {
+    const session = {
+      id: crypto.randomUUID(),
+      projectId: 'p',
+      messages: [{ id: 'input' }],
+      usageRecords: {},
+    } as AgentSession
+    const run = { session, provider, controller: new AbortController(), saving: null }
+    const error = new AgentClientError(
+      'AGENT_IMAGE_REFERENCE_INVALID',
+      'call',
+      acceptance,
+      'invalid',
+      undefined,
+      ['one'],
+    )
+    const stream = vi.fn().mockRejectedValue(error)
+    const invalidateImageUploads = vi.fn().mockResolvedValue(true)
+    const services = {
+      client: { stream, waitForIdle: vi.fn() },
+      sessions: { modelHistory: vi.fn().mockResolvedValue([]), invalidateImageUploads },
+      isCurrent: () => true,
+    } as unknown as Parameters<typeof callModel>[1]
+    await expect(callModel(run, services)).rejects.toBe(error)
+    expect(stream).toHaveBeenCalledTimes(acceptance === 'not_accepted' ? 2 : 1)
+    if (acceptance === 'not_accepted') {
+      expect(invalidateImageUploads).toHaveBeenCalledExactlyOnceWith(
+        session,
+        'lightcut',
+        expect.any(Function),
+        new Set(['one']),
+      )
+      const [first, next] = stream.mock.calls
+      expect(first![0].modelCallId).not.toBe(next![0].modelCallId)
+      expect(next![0].agentSessionId).toBe(session.id)
+      expect(Object.keys(session.usageRecords)).toEqual([next![0].modelCallId])
+    } else expect(invalidateImageUploads).not.toHaveBeenCalled()
+  },
+)

@@ -13,6 +13,9 @@
       :reasoning="currentReasoning"
       :model-call-id="store.agentModelCall?.id"
     />
+    <div v-if="store.agentModelCall?.omittedImages" role="status">
+      {{ t('aiPanel.imagesOmitted', { count: store.agentModelCall.omittedImages }) }}
+    </div>
     <div v-if="failedMessage" class="chat-error" role="alert">
       {{ t(getAgentErrorKey(failedMessage.modelCallErrorCode ?? failedMessage.modelCallError)) }}
     </div>

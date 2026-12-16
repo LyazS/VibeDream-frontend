@@ -36,7 +36,7 @@
       "imageProcessingFailed": "无法处理图片",
       "imageSaveFailed": "无法将原图保存到工程",
       "imageEncodingFailed": "图片编码失败",
-      "imageEncodedSizeLimit": "处理后的图片超过 2 MiB",
+      "imageEncodedSizeLimit": "处理后的图片超过 1 MiB",
       "stop": "停止",
       "agent": "智能助手",
       "history": "历史记录",

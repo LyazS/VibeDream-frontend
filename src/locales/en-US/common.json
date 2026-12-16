@@ -36,7 +36,7 @@
       "imageProcessingFailed": "Unable to process the image",
       "imageSaveFailed": "Unable to save the original image to this project",
       "imageEncodingFailed": "Unable to encode the image",
-      "imageEncodedSizeLimit": "The processed image exceeds 2 MiB",
+      "imageEncodedSizeLimit": "The processed image exceeds 1 MiB",
       "stop": "Stop",
       "agent": "Agent",
       "history": "History",

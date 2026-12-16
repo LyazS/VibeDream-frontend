@@ -622,3 +622,48 @@ it('reports provider changes as a recoverable unaccepted request and reuses the 
   await expect(output.finalCompletion()).resolves.toMatchObject({ modelCallId: 'turn-2' })
   expect(sockets).toHaveLength(1)
 })
+
+it.each([true, false])(
+  'checks rejected Go references against the snapshot (valid=%s)',
+  async (valid) => {
+    const c = client()
+    const agentSessionId = crypto.randomUUID()
+    const reference = 'lcimg_' + crypto.randomUUID()
+    const pending = c.stream({
+      ...params,
+      agentSessionId,
+      provider: {
+        ...params.provider,
+        id: 'opencode',
+        image_upload: { id: 'lightcut', max_image_bytes: 1024 },
+        opencode: { model: 'test', max_json_bytes: 65536 },
+      },
+      messages: [
+        {
+          role: 'user',
+          content: [
+            {
+              type: 'image',
+              image: { reference, providerId: 'lightcut', expiresAt: '2099-01-01' },
+            },
+          ],
+        },
+      ],
+    })
+    const socket = sockets[0]!
+    socket.open()
+    await flush()
+    const frame = JSON.parse(socket.sent[0]!)
+    expect(frame).toMatchObject({ agent_session_id: agentSessionId })
+    expect(frame.provider).toEqual({ id: 'opencode', route_hash: params.provider.route_hash })
+    socket.frame('request.rejected', {
+      code: 'AGENT_IMAGE_REFERENCE_INVALID',
+      invalid_references: [valid ? reference : 'lcimg_' + crypto.randomUUID()],
+    })
+    await expect(pending).rejects.toMatchObject(
+      valid
+        ? { acceptance: 'not_accepted', invalidReferences: [reference] }
+        : { code: 'PROTOCOL_INVALID' },
+    )
+  },
+)

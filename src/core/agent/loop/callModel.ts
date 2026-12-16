@@ -1,6 +1,7 @@
+import { AgentClientError } from '../transport/AgentClient'
 import { buildTextMessages } from '../prompts/textMessages'
 import { agentTools } from '../runtime/ToolRuntime'
-import { getAgentProvider } from '../services/agentProviderService'
+import { getAgentProvider, imageUploaderId } from '../services/agentProviderService'
 import { textMessage } from '../session/messages'
 import { AgentMessageRole, MessagePartType, type AgentModelCall } from '../types'
 import type { LoopServices } from './agentLoop'
@@ -17,7 +18,7 @@ async function streamReply(run: AgentRun, services: LoopServices, call: AgentMod
   run.provider ??= await getAgentProvider(projectId, signal)
   if (!isCurrent()) return
   const provider = run.provider
-  const history = await sessions.modelHistory(session, provider, signal, isCurrent)
+  const history = await sessions.modelHistory(session, provider, signal, isCurrent, call)
   if (!isCurrent()) return
   const messages = buildTextMessages(history)
   // 占位用于识别迟到结算。实际用量统一由 AgentClient.onSettlement 提交。
@@ -25,6 +26,7 @@ async function streamReply(run: AgentRun, services: LoopServices, call: AgentMod
   const stream = await client.stream(
     {
       modelCallId: call.id,
+      ...(provider.id === 'opencode' ? { agentSessionId: session.id } : {}),
       provider,
       projectId,
       tools: agentTools,
@@ -69,13 +71,34 @@ export async function callModel(run: AgentRun, services: LoopServices) {
   } catch (error) {
     if (
       services.isCurrent(run) &&
+      run.provider?.image_upload?.id === 'lightcut' &&
+      error instanceof AgentClientError &&
+      error.code === 'AGENT_IMAGE_REFERENCE_INVALID' &&
+      error.acceptance === 'not_accepted' &&
+      error.invalidReferences?.length
+    ) {
+      const call = run.call
+      const cleared = await services.sessions.invalidateImageUploads(
+        session,
+        run.provider.image_upload.id,
+        () => services.isCurrent(run),
+        new Set(error.invalidReferences),
+      )
+      if (!services.isCurrent(run)) return
+      if (!cleared) throw error
+      delete session.usageRecords[call.id]
+      call.id = crypto.randomUUID()
+      return streamReply(run, services, call)
+    }
+    if (
+      services.isCurrent(run) &&
       run.provider &&
       error instanceof Error &&
       'code' in error &&
       error.code === 'AGENT_IMAGE_URL_EXPIRED'
     ) {
       // 清除本会话在该供应商下的图片上传缓存。下次请求重新准备图片，本次请求不自动重试。
-      await services.sessions.invalidateImageUploads(session, run.provider.id, () =>
+      await services.sessions.invalidateImageUploads(session, imageUploaderId(run.provider), () =>
         services.isCurrent(run),
       )
     }

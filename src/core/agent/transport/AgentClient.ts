@@ -16,6 +16,7 @@ export class AgentClientError extends Error {
     public readonly acceptance: Acceptance,
     message = code,
     public readonly provider?: AgentProviderSnapshot,
+    public readonly invalidReferences?: string[],
   ) {
     super(message)
     this.name = 'AgentClientError'
@@ -60,6 +61,7 @@ export type Completion = {
   contextWindowTokens?: number
 }
 export type StreamParams = {
+  agentSessionId?: string
   modelCallId: string
   provider: AgentProviderSnapshot
   messages: ModelMessage[]
@@ -339,10 +341,16 @@ export class AgentClient {
       protocol_version: AGENT_PROTOCOL_VERSION,
       model_call_id: params.modelCallId,
       project_id: params.projectId,
-      provider: params.provider,
+      ...(params.provider.id === 'opencode' ? { agent_session_id: params.agentSessionId } : {}),
+      provider: { id: params.provider.id, route_hash: params.provider.route_hash },
       messages: params.messages,
       tools: params.tools ?? [],
     })
+    if (
+      params.provider.id === 'opencode' &&
+      new TextEncoder().encode(frame).length > 32 * 1024 * 1024
+    )
+      throw new AgentClientError('AGENT_IMAGE_BUDGET_EXCEEDED', params.modelCallId, 'not_accepted')
     call.sent = true
     this.socket!.send(frame)
   }
@@ -594,10 +602,36 @@ export class AgentClient {
         this.release(call)
         return
       }
-      case 'request.rejected':
+      case 'request.rejected': {
         if (typeof v.code !== 'string' || call.accepted) {
           this.close('PROTOCOL_INVALID')
           return
+        }
+        let invalidReferences: string[] | undefined
+        if (v.code === 'AGENT_IMAGE_REFERENCE_INVALID') {
+          const refs = new Set(
+            call.params.messages.flatMap((m) =>
+              typeof m.content === 'string'
+                ? []
+                : m.content.flatMap((p) =>
+                    p.type === 'image' && p.image.providerId === 'lightcut'
+                      ? [p.image.reference]
+                      : [],
+                  ),
+            ),
+          )
+          const invalid = v.invalid_references
+          if (
+            call.params.provider.image_upload?.id !== 'lightcut' ||
+            !Array.isArray(invalid) ||
+            !invalid.length ||
+            new Set(invalid).size !== invalid.length ||
+            !invalid.every((r) => typeof r === 'string' && refs.has(r))
+          ) {
+            this.close('PROTOCOL_INVALID')
+            return
+          }
+          invalidReferences = invalid
         }
         if (v.code === 'AGENT_PROVIDER_CHANGED' && !validAgentProviderSnapshot(v.provider)) {
           this.close('PROTOCOL_INVALID')
@@ -615,10 +649,12 @@ export class AgentClient {
             'not_accepted',
             v.code,
             v.provider as AgentProviderSnapshot | undefined,
+            invalidReferences,
           ),
         )
         this.release(call)
         return
+      }
       case 'model_call.failed':
       case 'model_call.cancelled':
         if (

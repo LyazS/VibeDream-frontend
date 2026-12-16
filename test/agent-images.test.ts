@@ -351,10 +351,20 @@ it('saves byte-identical originals before encoding and records the exact convers
   expect(upload).not.toHaveBeenCalled()
 })
 
+it('accepts exactly 1 MiB without lowering quality', async () => {
+  const { canvas } = stubEncoding()
+  canvas.toBlob.mockImplementationOnce((done) =>
+    done(new Blob([new Uint8Array(1024 * 1024)], { type: 'image/webp' })),
+  )
+  const image = await processAgentImage(new Blob([png()]), undefined, target)
+  expect(image.blob.size).toBe(1048576)
+  expect(image.conversionParams.quality).toBe(0.9)
+})
+
 it('keeps the bounded dimensions and lowers only the quality after an oversized encoding', async () => {
   const { canvas } = stubEncoding(4000, 3000)
   canvas.toBlob.mockImplementationOnce((done) =>
-    done(new Blob([new Uint8Array(2 * 1024 * 1024 + 1)], { type: 'image/webp' })),
+    done(new Blob([new Uint8Array(1024 * 1024 + 1)], { type: 'image/webp' })),
   )
   const image = await processAgentImage(new Blob([png(4000, 3000)]), undefined, target)
   expect(image.conversionParams).toMatchObject({ width: 2048, height: 1536, quality: 0.8 })
@@ -364,7 +374,7 @@ it('keeps the bounded dimensions and lowers only the quality after an oversized 
 it('fails instead of shrinking the bounded dimensions when no quality fits', async () => {
   const { canvas } = stubEncoding(4000, 3000)
   canvas.toBlob.mockImplementation((done) =>
-    done(new Blob([new Uint8Array(2 * 1024 * 1024 + 1)], { type: 'image/webp' })),
+    done(new Blob([new Uint8Array(1024 * 1024 + 1)], { type: 'image/webp' })),
   )
   await expect(
     processAgentImage(new Blob([png(4000, 3000)]), undefined, target),
@@ -944,4 +954,38 @@ it('renews DeepSeek user images from local history after refresh and reuses the 
   expect(decode).toHaveBeenCalledOnce()
   expect((await store.readImage(restored, image.id))?.providerUploads?.deepseek).toEqual(valid)
   expect(restored.messages).toEqual(data.messages)
+})
+
+it('shares a LightCut upload across model routes in one session and ignores model-keyed references', async () => {
+  const store = new AgentSessionStore()
+  const data = session()
+  const image = attachment()
+  await appendLast(store, data, [image])
+  rememberAgentImages(store, data, [image])
+  const uploaded = {
+    providerId: 'lightcut',
+    reference: 'lcimg_' + crypto.randomUUID(),
+    expiresAt: uploadResult().expiresAt,
+  }
+  const old = { ...uploaded, providerId: 'opencode', reference: 'lcimg_' + crypto.randomUUID() }
+  const record = (await store.readImage(data, image.id))!
+  await store.updateImageUpload(record, 'opencode', old, () => true)
+  const upload = vi.spyOn(agentProvider, 'uploadAgentImage').mockResolvedValue(uploaded)
+  for (const id of ['opencode', 'another-model']) {
+    const provider = {
+      id,
+      route_hash: (id === 'opencode' ? 'a' : 'b').repeat(64),
+      image_upload: { id: 'lightcut', max_image_bytes: 1048576 } as const,
+    }
+    const result = await prepareAgentImages(
+      data,
+      store,
+      { provider, projectId: data.projectId },
+      new AbortController().signal,
+      () => true,
+    )
+    expect(result.get(image.id)).toMatchObject({ upload: uploaded })
+  }
+  expect(upload).toHaveBeenCalledOnce()
+  expect((await store.readImage(data, image.id))?.providerUploads?.lightcut).toEqual(uploaded)
 })

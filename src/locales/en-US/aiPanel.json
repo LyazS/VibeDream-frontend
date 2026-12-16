@@ -1,7 +1,13 @@
 {
   "aiPanel": {
     "agent": "Agent",
+    "imagesOmitted": "Skipped {count} older images for this request. They remain in the conversation.",
     "errors": {
+      "imageBudget": "Reduce the number of images or frames, or start a new chat.",
+      "imageStore": "Image storage is unavailable. Try again later.",
+      "providerDenied": "Access denied by the provider. Check workspace permissions.",
+      "rateLimit": "Quota or rate limit reached. Try again later.",
+      "providerKey": "The provider key is missing or invalid.",
       "requestFailed": "The request failed. Please try again.",
       "connectionFailed": "Unable to connect to the Agent. Check your connection and try again.",
       "connectionLost": "The Agent connection was lost. Please try again.",
@@ -20,6 +26,7 @@
       "imageUploadFailed": "Unable to upload conversation images. Check your connection and try again.",
       "imageReadFailed": "Unable to read this conversation image.",
       "imageSourceMissing": "The original image is missing from this project.",
+      "imageRequired": "The original image is missing. Please attach it again.",
       "imageRecordMissing": "This image attachment record is missing.",
       "sessionConflict": "This conversation is out of sync with the saved history. Copy any unsaved content before reloading.",
       "storageFailed": "Unable to access conversation storage. Check your browser storage and reload.",

@@ -7,7 +7,7 @@ export const AGENT_MAX_IMAGE_PIXELS = 40_000_000
 /** 处理后图片允许的最大边长，单位为像素。 */
 export const AGENT_MAX_IMAGE_EDGE = 2048
 /** 处理后图片允许的最大编码字节数。 */
-export const AGENT_MAX_IMAGE_ENCODED_BYTES = 2 * 1024 * 1024
+export const AGENT_MAX_IMAGE_ENCODED_BYTES = 1024 * 1024
 
 /** 时间范围观察至少抽取的帧数。 */
 export const AGENT_VIEW_MIN_FRAME_COUNT = 2

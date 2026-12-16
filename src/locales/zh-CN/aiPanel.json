@@ -1,7 +1,13 @@
 {
   "aiPanel": {
     "agent": "智能助手",
+    "imagesOmitted": "本次请求省略了 {count} 张历史图片，原图仍保留在会话中。",
     "errors": {
+      "imageBudget": "图片或消息过大，请减少图片、抽帧数量或新建会话。",
+      "imageStore": "临时图片服务不可用，请稍后重试。",
+      "providerDenied": "供应商限制了访问，请检查工作区权限。",
+      "rateLimit": "额度或请求速率受限，请稍后重试。",
+      "providerKey": "供应商密钥无效或尚未配置。",
       "requestFailed": "请求失败，请重试。",
       "connectionFailed": "无法连接智能助手，请检查网络后重试。",
       "connectionLost": "智能助手连接已断开，请重试。",
@@ -20,6 +26,7 @@
       "imageUploadFailed": "对话图片上传失败，请检查网络后重试。",
       "imageReadFailed": "无法读取这张对话图片。",
       "imageSourceMissing": "工程中的原图已不存在。",
+      "imageRequired": "工程中的原图已不存在，请重新提供图片。",
       "imageRecordMissing": "这张图片的附件记录已不存在。",
       "sessionConflict": "当前对话与已保存的记录不一致。请先复制未保存的内容，再刷新页面。",
       "storageFailed": "无法访问会话存储，请检查浏览器存储后刷新页面。",

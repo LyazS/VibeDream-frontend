@@ -42,6 +42,7 @@ import {
   textMessage,
   toolCalls,
 } from './messages'
+import { selectImages } from '../providers/opencode/budget'
 import { buildModelHistory } from './modelHistory'
 
 export type AgentSessions = ReturnType<typeof createAgentSessions>
@@ -258,22 +259,44 @@ export function createAgentSessions(
     provider: AgentProviderSnapshot,
     signal: AbortSignal,
     isCurrent: () => boolean,
+    call?: AgentModelCall,
   ) {
+    const selection =
+      provider.opencode && provider.image_upload
+        ? await selectImages(
+            session,
+            sessionStore,
+            signal,
+            provider.opencode,
+            provider.image_upload,
+          )
+        : undefined
+    if (call && selection) call.omittedImages = selection.omitted
+    const messages = selection?.messages ?? session.messages
     const images = await prepareAgentImages(
       session,
       sessionStore,
       { provider, projectId: session.projectId },
       signal,
       isCurrent,
+      messages,
     )
-    return isCurrent() ? buildModelHistory(session.messages, images) : []
+    for (const id of selection?.protectedIds ?? []) {
+      const image = images.get(id)
+      if (!image || image.kind === 'unavailable' || image.source === 'missing')
+        throw Object.assign(new Error('AGENT_IMAGE_REQUIRED'), { code: 'AGENT_IMAGE_REQUIRED' })
+    }
+    return isCurrent() ? buildModelHistory(messages, images) : []
   }
 
   function invalidateImageUploads(
     session: AgentSession,
     providerId: string,
     isCurrent: () => boolean,
+    references?: ReadonlySet<string>,
   ) {
+    if (references)
+      return invalidateAgentImageUploads(session, sessionStore, providerId, isCurrent, references)
     return invalidateAgentImageUploads(session, sessionStore, providerId, isCurrent).catch(
       (error) => onStorageError(session, error),
     )

@@ -47,6 +47,7 @@ export type AgentAttachment = AgentAttachmentScope & {
     width: number
     height: number
   }
+  encodedBytes?: number
   conversionParams: AgentImageConversionParams
 }
 
@@ -55,7 +56,7 @@ export type AgentImage = AgentAttachment & {
   blob: Blob
 }
 
-/** 图片记录的存储索引及临时上传缓存，统一限定到账户、工程和会话。 */
+/** providerId 标识图片上传服务，与调用模型的供应商可不同。 */
 export type ProviderUpload = {
   providerId: string
   reference: string
@@ -167,6 +168,7 @@ export type DisplayMessage = Omit<AgentMessage, 'parts'> & {
 
 /** 一次模型请求对应一条助手消息。工具执行后再次请求模型会生成新的调用 ID。 */
 export type AgentModelCall = {
+  omittedImages?: number
   id: string
   /** 本次请求前的最后一条消息，可能是用户输入，也可能是上一批工具的最后一条结果。 */
   inputMessageId: string
