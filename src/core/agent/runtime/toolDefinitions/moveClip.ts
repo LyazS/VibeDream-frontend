@@ -13,7 +13,7 @@ Use When
 Do NOT Use When
 ---------------
 - 需要按路径把资产库中的媒体文件或效果包插入时间轴时，应使用 insert_asset
-- 需要调整片段边界/时长时，应使用 trim_clip
+- 调整媒体边界用 trim_clip，调整自定义效果区间用 resize_effect
 
 Returns
 --------

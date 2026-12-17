@@ -3,6 +3,7 @@ export type HistoryLabelKey =
   | 'notification.history.command.removeTimelineItem'
   | 'notification.history.command.moveTimelineItem'
   | 'notification.history.command.moveTimelineItemNamed'
+  | 'notification.history.command.resizeEffect'
   | 'notification.history.command.resizeTimelineItem'
   | 'notification.history.command.resizeTimelineItemNamed'
   | 'notification.history.command.trimTimelineItem'
@@ -63,6 +64,7 @@ export const historyLabels = {
     name
       ? label('notification.history.command.moveTimelineItemNamed', { name })
       : label('notification.history.command.moveTimelineItem'),
+  resizeEffect: () => label('notification.history.command.resizeEffect'),
   resizeTimelineItem: (name?: string) =>
     name
       ? label('notification.history.command.resizeTimelineItemNamed', { name })

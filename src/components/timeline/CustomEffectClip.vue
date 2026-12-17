@@ -38,7 +38,10 @@ import { useUnifiedStore } from '@/core/unifiedStore'
 import { useAppI18n } from '@/core/composables/useI18n'
 import { DEFAULT_TRACK_PADDING } from '@/constants/TrackConstants'
 import type { UnifiedTrackData } from '@/core/track/TrackTypes'
-import type { CustomEffectTimelineItemData } from '@/core/custom-effects/types'
+import type {
+  CustomEffectTimeRange,
+  CustomEffectTimelineItemData,
+} from '@/core/custom-effects/types'
 import type { SnapResultState } from '@/core/composables/useTimelineSnap'
 import { DragSourceType, type TimelineItemDragParams } from '@/core/types/drag'
 import { buildClipSelectionId } from '@/core/types/timelineSelection'
@@ -54,7 +57,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   select: [itemId: string, event: MouseEvent]
   contextmenu: [itemId: string, event: MouseEvent]
-  trim: [itemId: string, side: 'left' | 'right', frame: number]
+  resize: [itemId: string, range: CustomEffectTimeRange]
   updateSnapResult: [snapResult: SnapResultState | null]
 }>()
 
@@ -75,7 +78,7 @@ const name = computed(
     unifiedStore.getDirectory(props.item.effectDirectoryId)?.name ?? props.item.effectDirectoryId,
 )
 
-/** 裁剪只依赖 timeRange，不依赖效果包是否已编译完成。 */
+/** 调整区间只依赖 timeRange，不依赖效果包是否已编译完成。 */
 const canResize = computed(() => props.selected && !props.isMultiSelected)
 
 const clipClasses = computed(() => ({
@@ -189,11 +192,11 @@ function handleResizeMove(event: MouseEvent): void {
 
 function handleResizeUp(): void {
   document.removeEventListener('mousemove', handleResizeMove)
-  const side = resizing.value
-  if (side === 'left') {
-    emit('trim', props.item.id, 'left', previewStart.value)
-  } else if (side === 'right') {
-    emit('trim', props.item.id, 'right', previewEnd.value)
+  if (resizing.value) {
+    emit('resize', props.item.id, {
+      timelineStartTime: previewStart.value,
+      timelineEndTime: previewEnd.value,
+    })
   }
   cleanupSnap()
   resizing.value = null
@@ -232,6 +235,8 @@ function cleanupSnap(): void {
 
 onUnmounted(() => {
   document.removeEventListener('mousemove', handleResizeMove)
+  document.removeEventListener('mouseup', handleResizeUp)
+  if (resizing.value) cleanupSnap()
 })
 </script>
 

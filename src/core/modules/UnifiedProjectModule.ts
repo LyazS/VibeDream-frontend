@@ -224,10 +224,9 @@ export function createUnifiedProjectModule(registry: ModuleRegistry) {
             }
             return clonedItem
           }),
-          customEffectItems: timelineModule.customEffectItems.value.map((item) => ({
-            ...cloneCustomEffectTimelineItem(item),
-            timelineStatus: 'loading' as const,
-          })),
+          customEffectItems: timelineModule.customEffectItems.value.map(
+            cloneCustomEffectTimelineItem,
+          ),
         }
       }
 

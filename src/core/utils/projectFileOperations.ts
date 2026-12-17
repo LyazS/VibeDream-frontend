@@ -1,3 +1,4 @@
+import { validateCustomEffectRanges } from '@/core/custom-effects/timing'
 import { orderedMotionBindings, validMotionFollow } from '@/core/tracking/motionFollow'
 import { fileSystemService } from '@/core/managers/filesystem/fileSystemService'
 import {
@@ -94,13 +95,12 @@ export async function loadProjectTimeline(
       !Array.isArray(projectTimeline.timelineItems) ||
       !Array.isArray(projectTimeline.customEffectItems) ||
       projectTimeline.timelineItems.some((item) => item.itemKind !== 'media') ||
-      projectTimeline.customEffectItems.some((item) => item.itemKind !== 'custom-effect')
+      projectTimeline.customEffectItems.some((item) => item?.itemKind !== 'custom-effect')
     ) {
-      throw new Error(
-        '项目内容格式不兼容：需要 3.1.0 的 tracks、timelineItems 和 customEffectItems',
-      )
+      throw new Error('项目内容格式不兼容：需要 tracks、timelineItems 和 customEffectItems')
     }
 
+    validateCustomEffectRanges(projectTimeline.customEffectItems)
     for (const item of projectTimeline.timelineItems) {
       if (!validMotionFollow(item.motionFollow, item.id)) {
         throw new Error('项目内容格式不兼容：无效的片段跟踪轨迹引用')
@@ -206,6 +206,9 @@ export async function saveProject(
 
   try {
     console.log(`💾 保存项目: ${projectId}`)
+
+    if (contentChanged && projectTimeline)
+      validateCustomEffectRanges(projectTimeline.customEffectItems)
 
     // Queue each snapshot at the same point, so a delayed full save cannot overwrite a
     // directory snapshot committed by an import started later.

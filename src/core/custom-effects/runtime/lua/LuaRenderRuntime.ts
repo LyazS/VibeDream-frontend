@@ -28,7 +28,11 @@ import type {
   UniformType,
   VertexAttributeLayout,
 } from '../render-graph/types'
-import { CUSTOM_EFFECT_MAIN_INPUT, type CustomEffectSlotState } from '../../types'
+import {
+  CUSTOM_EFFECT_MAIN_INPUT,
+  type CustomEffectSlotState,
+  type CustomEffectTiming,
+} from '../../types'
 import { decodeSvgFont } from '../svg/font'
 import { SvgDocument } from '../svg/document'
 import { parsePath } from '../vector/path'
@@ -95,11 +99,9 @@ interface HandledResource {
 type LuaState = Record<string, unknown>
 
 export interface CustomEffectFrameOptions {
-  progress: number
+  timing: CustomEffectTiming
   width: number
   height: number
-  frame: number
-  fps: number
   params: Record<string, unknown>
   /** 纹理槽位状态，透传给 Lua 的 `ctx.slots`。 */
   slots?: Record<string, CustomEffectSlotState>
@@ -326,12 +328,9 @@ export class LuaRenderRuntime {
     if (typeof render !== 'function') throw new Error('效果包缺少 render(ctx, state)')
 
     const context: CustomEffectFrameContext = {
-      progress: options.progress,
+      ...options.timing,
       width: options.width,
       height: options.height,
-      time: options.frame / Math.max(1, options.fps),
-      frame: options.frame,
-      fps: options.fps,
       params: options.params,
       slots: options.slots ?? {},
     }

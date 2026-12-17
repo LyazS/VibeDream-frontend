@@ -1,3 +1,6 @@
+import { loadProjectTimeline } from '@/core/utils/projectFileOperations'
+import { CustomEffectRegistry } from '@/core/custom-effects/CustomEffectRegistry'
+import type { CustomEffectTiming } from '@/core/custom-effects/types'
 // 仅由测试开发服务器加载，应用入口不会导入或注册这些方法。
 import { unifiedProjectManager } from '@/core/managers/project/UnifiedProjectManager'
 import { useUnifiedStore } from '@/core/unifiedStore'
@@ -9,7 +12,13 @@ import { exportProjectWithCancel } from '@/core/utils/projectExporter'
 import { QUALITY_MEDIUM } from 'mediabunny'
 
 export async function createEffectProject(): Promise<string> {
-  const project = await unifiedProjectManager.createProject('Custom effect UI smoke')
+  // 保持 16:9，在软件 WebGL 下避免高分辨率预览阻塞拖动和逐帧断言。
+  const project = await unifiedProjectManager.createProject('Custom effect UI smoke', {
+    settings: {
+      videoResolution: { name: '360p', width: 640, height: 360, aspectRatio: '16:9' },
+      timelineDurationFrames: 1800,
+    },
+  })
   await router.push(`/editor/${project.id}`)
   return project.id
 }
@@ -118,6 +127,27 @@ export async function undo(): Promise<void> {
   await useUnifiedStore().undo()
 }
 
+export async function changeOriginalEffect(itemId: string) {
+  const store = useUnifiedStore()
+  const item = store.getCustomEffectItem(itemId)!
+  await store.setCustomEffectParams(item.id, { ...item.effectParams, angle: 45 })
+  const range = { timelineStartTime: 30, timelineEndTime: 60 }
+  await store.resizeCustomEffectItem(item.id, range)
+  // 同一区间第二次提交不应产生历史记录。
+  await store.resizeCustomEffectItem(item.id, range)
+}
+
+export async function redo(): Promise<void> {
+  await useUnifiedStore().redo()
+}
+
+export async function saveAndReadEffectRange(itemId: string) {
+  const store = useUnifiedStore()
+  if (!(await store.manualSave())) throw new Error('Save failed')
+  const timeline = await loadProjectTimeline(store.projectId)
+  return timeline?.customEffectItems.find((item) => item.id === itemId)?.timeRange
+}
+
 export function setEffectTimelineStatus(
   itemId: string,
   status: 'ready' | 'loading' | 'error',
@@ -217,14 +247,17 @@ export async function setEffectSlotParam(
   return store.getCustomEffectItem(itemId)?.effectParams?.[paramKey]
 }
 
-export async function checkEffectOutput(operation: 'capture' | 'captureMany' | 'export') {
+export async function checkEffectOutput(
+  operation: 'capture' | 'captureMany' | 'export',
+  frame = 0,
+) {
   const store = useUnifiedStore()
   const previous = store.customEffectItems.map((item) => item.runtime.effectInstance)
   try {
     if (operation === 'capture') {
-      await store.captureTimelineFrame(0)
+      await store.captureTimelineFrame(frame)
     } else if (operation === 'captureMany') {
-      await store.captureTimelineFrames([0, 1])
+      await store.captureTimelineFrames([frame, frame + 1])
     } else {
       await new Promise<void>((resolve, reject) => {
         exportProjectWithCancel(
@@ -254,5 +287,38 @@ export async function checkEffectOutput(operation: 'capture' | 'captureMany' | '
   } catch (error) {
     if (!(error instanceof CustomEffectCompilationError)) throw error
     return { ok: false, failures: error.failures }
+  }
+}
+
+/** 记录成功完成的渲染请求，区分预览实例和截帧、导出持有的独立快照。 */
+export async function sampleEffectTiming(itemId: string) {
+  const store = useUnifiedStore()
+  const preview: CustomEffectTiming[] = []
+  const capture: CustomEffectTiming[] = []
+  const video: CustomEffectTiming[] = []
+  let offscreen = capture
+  const render = CustomEffectRegistry.prototype.render
+  CustomEffectRegistry.prototype.render = async function (item, request) {
+    await render.call(this, item, request)
+    if (item.id !== itemId) return
+    const samples = item === store.getCustomEffectItem(itemId) ? preview : offscreen
+    samples.push(request.timing)
+  }
+  try {
+    for (const target of [45, 90, 15]) {
+      store.seekToFrame(target)
+      const expected = target === 90 ? 89 : target
+      const deadline = performance.now() + 5000
+      while (preview.at(-1)?.timelineFrame !== expected) {
+        if (performance.now() > deadline) throw new Error('Missing preview frame ' + expected)
+        await new Promise(requestAnimationFrame)
+      }
+    }
+    await store.captureTimelineFrames([45, 90, 15])
+    offscreen = video
+    await checkEffectOutput('export')
+    return { preview, capture, video }
+  } finally {
+    CustomEffectRegistry.prototype.render = render
   }
 }

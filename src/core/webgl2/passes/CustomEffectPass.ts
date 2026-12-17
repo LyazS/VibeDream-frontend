@@ -4,7 +4,7 @@ import type {
   CustomEffectSlotBindings,
   CustomEffectTimelineItemData,
 } from '@/core/custom-effects/types'
-import { computeCustomEffectProgress } from '@/core/custom-effects/progress'
+import { computeCustomEffectTiming } from '@/core/custom-effects/timing'
 import type { EffectSlotBinding } from '@/core/webgl2/utils/EffectSlotPlan'
 
 /** 槽位纹理解析器：由渲染器提供，pass 不直接持有时间轴资源。 */
@@ -55,10 +55,6 @@ export class CustomEffectPass {
 
     const input = ctx.targets.mainTarget.read
     const output = ctx.targets.mainTarget.write
-    const renderFrame = Math.min(
-      ctx.frame,
-      Math.max(this.item.timeRange.timelineStartTime, this.item.timeRange.timelineEndTime - 1),
-    )
 
     try {
       const slots =
@@ -70,9 +66,7 @@ export class CustomEffectPass {
         outputFramebuffer: output.framebuffer,
         width: ctx.canvasWidth,
         height: ctx.canvasHeight,
-        progress: computeCustomEffectProgress(this.item, renderFrame),
-        frame: Math.max(0, renderFrame - this.item.timeRange.timelineStartTime),
-        fps: ctx.fps,
+        timing: computeCustomEffectTiming(this.item.timeRange, ctx.frame, ctx.fps),
         params,
         slots,
       })

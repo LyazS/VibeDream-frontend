@@ -1,5 +1,8 @@
-import type { UnifiedTimeRange } from '@/core/types/timeRange'
-import type { CustomEffectTimelineItemData } from '@/core/custom-effects/types'
+import { copyCustomEffectTimeRange } from '@/core/custom-effects/timing'
+import type {
+  CustomEffectTimeRange,
+  CustomEffectTimelineItemData,
+} from '@/core/custom-effects/types'
 import { historyLabels } from '@/core/modules/historyLabel'
 import {
   CustomEffectCommandBase,
@@ -8,17 +11,21 @@ import {
 } from './CustomEffectCommandBase'
 
 export class MoveCustomEffectTimelineItemCommand extends CustomEffectCommandBase {
-  readonly historyLabel = historyLabels.moveTimelineItem()
+  private readonly oldRange: CustomEffectTimeRange
+  private readonly newRange: CustomEffectTimeRange
 
   constructor(
     private readonly itemId: string,
-    private readonly oldRange: UnifiedTimeRange,
-    private readonly newRange: UnifiedTimeRange,
+    oldRange: CustomEffectTimeRange,
+    newRange: CustomEffectTimeRange,
     private readonly oldTrackId: string,
     private readonly newTrackId: string,
     operations: CustomEffectTimelineOperations,
+    readonly historyLabel = historyLabels.moveTimelineItem(),
   ) {
     super(operations)
+    this.oldRange = copyCustomEffectTimeRange(oldRange, itemId)
+    this.newRange = copyCustomEffectTimeRange(newRange, itemId)
   }
 
   async execute(): Promise<void> {
@@ -33,7 +40,7 @@ export class MoveCustomEffectTimelineItemCommand extends CustomEffectCommandBase
 
   private apply(
     item: CustomEffectTimelineItemData,
-    range: UnifiedTimeRange,
+    range: CustomEffectTimeRange,
     trackId: string,
   ): void {
     this.operations.setCustomEffectItemTimeRange(this.itemId, range)

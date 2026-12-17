@@ -1,3 +1,4 @@
+import { validateCustomEffectRanges } from '@/core/custom-effects/timing'
 import { clearLinkedHandles } from '@/core/datasource/providers/linked-file/LinkedMediaBindings'
 import { fileSystemService } from '@/core/managers/filesystem/fileSystemService'
 import {
@@ -292,6 +293,7 @@ export class UnifiedProjectManager {
     projectId: string,
     content: UnifiedProjectTimeline,
   ): Promise<void> {
+    validateCustomEffectRanges(content.customEffectItems)
     const contentPath = fileSystemService.paths.getProjectTimelinePath(projectId)
     await fileSystemService.writeFile(contentPath, JSON.stringify(content, null, 2))
   }

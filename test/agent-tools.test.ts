@@ -101,9 +101,9 @@ describe('tool runtime', () => {
     expect(mocks.execute).not.toHaveBeenCalled()
   })
 
-  it('exposes all 35 path-first definitions including complete nested move arguments', () => {
-    expect(agentTools).toHaveLength(35)
-    expect(new Set(agentTools.map((tool) => tool.name)).size).toBe(35)
+  it('exposes all 36 path-first definitions including complete nested move arguments', () => {
+    expect(agentTools).toHaveLength(36)
+    expect(new Set(agentTools.map((tool) => tool.name)).size).toBe(36)
     const move = agentTools.find((tool) => tool.name === 'move_clip')!
     expect(move.parameters).toMatchObject({
       properties: {

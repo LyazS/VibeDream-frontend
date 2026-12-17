@@ -59,8 +59,6 @@ function effectItem(
     timeRange: {
       timelineStartTime: start,
       timelineEndTime: end,
-      clipStartTime: 0,
-      clipEndTime: end - start,
     },
     effectParams: options.params,
     runtime: { isInitialized: false, slotParamKeys: options.slotKeys },

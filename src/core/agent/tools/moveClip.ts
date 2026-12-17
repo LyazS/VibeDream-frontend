@@ -7,7 +7,7 @@ import { buildToolError, buildToolSuccess } from './utils/result'
 import {
   createTimelineCommandHelpers,
   executeSingleCommand,
-  findCustomEffectTrackConflict,
+  collectOverlappingEffectClipIds,
   findTrackConflict,
   getExpectedTrackTypeForMedia,
   parseRequiredTimecode,
@@ -93,14 +93,12 @@ async function moveCustomEffectClip(params: {
   }
 
   const duration = clip.timeRange.timelineEndTime - clip.timeRange.timelineStartTime
-  const overlapClipIds: string[] = []
-  const firstConflict = findCustomEffectTrackConflict({
-    trackId: targetTrackId,
-    start: startToFrames,
-    end: startToFrames + duration,
-    excludeClipIds: [clipId],
-  })
-  if (firstConflict) overlapClipIds.push(firstConflict.id)
+  const overlapClipIds = collectOverlappingEffectClipIds(
+    targetTrackId,
+    startToFrames,
+    startToFrames + duration,
+    clipId,
+  )
 
   await store.moveCustomEffectItem(clipId, startToFrames, targetTrackId)
   const afterClip = store.getCustomEffectItem(clipId)

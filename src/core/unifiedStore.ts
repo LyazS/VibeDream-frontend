@@ -69,6 +69,7 @@ import {
   findOverlappingTimelineItems,
 } from '@/core/utils/timelineSearchUtils'
 import type {
+  CustomEffectTimeRange,
   CustomEffectParamDefinition,
   CustomEffectTimelineItemData,
 } from '@/core/custom-effects/types'
@@ -646,7 +647,7 @@ export const useUnifiedStore = defineStore('unified', () => {
       effectDirectoryId,
       trackId,
       startFrame,
-      durationFrames: Math.max(1, Math.round(durationFrames)),
+      durationFrames,
       effectParams: getCustomEffectParamDefaults(effectPackage.config.params),
     })
     await historyOperations.addCustomEffectItemWithHistory(item)
@@ -670,16 +671,11 @@ export const useUnifiedStore = defineStore('unified', () => {
     await historyOperations.moveCustomEffectItemWithHistory(itemId, startFrame, trackId)
   }
 
-  async function trimCustomEffectItem(
+  async function resizeCustomEffectItem(
     itemId: string,
-    side: 'left' | 'right',
-    timelineFrame: number,
+    range: CustomEffectTimeRange,
   ): Promise<void> {
-    await historyOperations.trimCustomEffectItemWithHistory(itemId, side, timelineFrame)
-  }
-
-  async function splitCustomEffectItem(itemId: string, splitFrame: number): Promise<boolean> {
-    return historyOperations.splitCustomEffectItemWithHistory(itemId, splitFrame)
+    await historyOperations.resizeCustomEffectItemWithHistory(itemId, range)
   }
 
   async function duplicateCustomEffectItem(
@@ -688,7 +684,19 @@ export const useUnifiedStore = defineStore('unified', () => {
     const item = unifiedTimelineModule.getCustomEffectItem(itemId)
     if (!item) return null
 
-    const duplicate = createCustomEffectDuplicate(item)
+    return pasteCustomEffectItem(item, item.trackId, item.timeRange.timelineEndTime)
+  }
+
+  async function pasteCustomEffectItem(
+    snapshot: CustomEffectTimelineItemData,
+    trackId: string,
+    startFrame: number,
+  ): Promise<CustomEffectTimelineItemData> {
+    if (unifiedTrackModule.getTrack(trackId)?.type !== 'effect') {
+      throw new Error('自定义效果只能粘贴到 effect 轨道')
+    }
+    const duplicate = createCustomEffectDuplicate(snapshot, startFrame)
+    duplicate.trackId = trackId
     await historyOperations.addCustomEffectItemWithHistory(duplicate)
     unifiedSelectionModule.selectTimelineSelections([buildClipSelectionId(duplicate.id)], 'replace')
     return duplicate
@@ -935,9 +943,9 @@ export const useUnifiedStore = defineStore('unified', () => {
     getCustomEffectItem,
     getCustomEffectItemsByTrack,
     moveCustomEffectItem,
-    trimCustomEffectItem,
-    splitCustomEffectItem,
+    resizeCustomEffectItem,
     duplicateCustomEffectItem,
+    pasteCustomEffectItem,
     removeCustomEffectItem,
     setCustomEffectParams,
     previewCustomEffectParams,

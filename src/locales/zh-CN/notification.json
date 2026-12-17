@@ -17,6 +17,7 @@
         "removeTimelineItem": "删除片段",
         "moveTimelineItem": "移动片段",
         "moveTimelineItemNamed": "移动片段：{name}",
+        "resizeEffect": "调整效果区间",
         "resizeTimelineItem": "调整片段时长",
         "resizeTimelineItemNamed": "调整片段时长：{name}",
         "trimTimelineItem": "裁切片段",

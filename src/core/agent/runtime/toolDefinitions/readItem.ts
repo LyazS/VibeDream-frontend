@@ -12,7 +12,7 @@ Use When
 - 媒体片段：读取 visual、audio 或 timeline 属性组
 - 自定义效果片段：读取 timeline 或 effect 属性组，拿到效果包路径、当前参数值以及每个参数的类型约束
 - 需要在当前播放头或指定时间点读取受关键帧动画影响后的片段实际属性值
-- 需要确认片段所在轨道、时间范围或源区间，再进行 move_clip、trim_clip 或 split_clip
+- 需要确认片段所在轨道、时间范围或源区间，再进行 move_clip、resize_effect、trim_clip 或 split_clip
 
 Do Not Use When
 ---------------

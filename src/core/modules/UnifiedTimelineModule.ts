@@ -1,9 +1,15 @@
+import {
+  copyCustomEffectTimeRange,
+  assertCustomEffectTimeRange,
+  validateCustomEffectRanges,
+} from '@/core/custom-effects/timing'
 import { ref } from 'vue'
 import { cleanupTimelineItemBunny } from '@/core/bunnyUtils/timelineItemSetup'
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
 import type { MediaType } from '@/core/mediaitem/types'
 import type { UnifiedTimeRange } from '@/core/types/timeRange'
 import type {
+  CustomEffectTimeRange,
   CustomEffectTimelineItemData,
   CustomEffectTimelineItemRuntime,
 } from '@/core/custom-effects/types'
@@ -137,6 +143,7 @@ export function createUnifiedTimelineModule(registry: ModuleRegistry) {
   }
 
   async function addCustomEffectItem(item: CustomEffectTimelineItemData): Promise<void> {
+    assertCustomEffectTimeRange(item.timeRange, item.id)
     customEffectItems.value.push(item)
   }
 
@@ -167,29 +174,13 @@ export function createUnifiedTimelineModule(registry: ModuleRegistry) {
     item.effectParams = params ? { ...params } : undefined
   }
 
-  function setCustomEffectItemTimeRange(
-    itemId: string,
-    timeRange: Partial<UnifiedTimeRange>,
-  ): void {
+  function setCustomEffectItemTimeRange(itemId: string, timeRange: CustomEffectTimeRange): void {
     const item = getCustomEffectItem(itemId)
-    if (!item) return
-    const start = Math.max(
-      0,
-      Math.round(timeRange.timelineStartTime ?? item.timeRange.timelineStartTime),
-    )
-    const end = Math.max(
-      start + 1,
-      Math.round(timeRange.timelineEndTime ?? item.timeRange.timelineEndTime),
-    )
-    item.timeRange = {
-      timelineStartTime: start,
-      timelineEndTime: end,
-      clipStartTime: Math.max(0, Math.round(timeRange.clipStartTime ?? 0)),
-      clipEndTime: Math.max(1, Math.round(timeRange.clipEndTime ?? end - start)),
-    }
+    if (item) item.timeRange = copyCustomEffectTimeRange(timeRange, itemId)
   }
 
   function replaceCustomEffectItems(items: CustomEffectTimelineItemData[]): void {
+    validateCustomEffectRanges(items)
     customEffectItems.value = items
   }
 

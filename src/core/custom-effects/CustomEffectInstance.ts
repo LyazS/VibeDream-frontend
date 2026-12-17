@@ -28,11 +28,9 @@ export class CustomEffectInstance {
   async render(request: CustomEffectRenderRequest): Promise<void> {
     await this.ensureCompiled()
     const graph = await this.lua.buildGraph({
-      progress: request.progress,
+      timing: request.timing,
       width: request.width,
       height: request.height,
-      frame: request.frame,
-      fps: request.fps,
       params: request.params,
       slots: request.slots.states,
     })
@@ -55,8 +53,7 @@ export class CustomEffectInstance {
       height: request.height,
       outputFramebuffer: request.outputFramebuffer,
       hostTextures,
-      frame: request.frame,
-      fps: request.fps,
+      time: request.timing.time,
     })
   }
 

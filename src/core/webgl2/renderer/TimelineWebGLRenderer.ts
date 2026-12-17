@@ -35,6 +35,7 @@ interface TimelineWebGLRendererOptions {
   getMediaItem: (mediaItemId: string) => UnifiedMediaItemData | undefined
   trackIndexMap: () => Map<string, number>
   getSelectedTimelineItemId?: () => string | null
+  isPlaying?: () => boolean
 }
 
 type VisualRenderQueueEntry =
@@ -129,7 +130,9 @@ export class TimelineWebGLRenderer {
     })
 
     const isSelectedBoundary = (item: CustomEffectTimelineItemData): boolean =>
-      selectedTimelineItemId === item.id && currentFrame === item.timeRange.timelineEndTime
+      selectedTimelineItemId === item.id &&
+      currentFrame === item.timeRange.timelineEndTime &&
+      !this.options.isPlaying?.()
     const isTrackVisible = (trackId: string): boolean =>
       this.options.getTrack(trackId)?.isVisible === true
     // 只为「本帧活跃」的效果项判断槽位：error / 时间范围外 / 轨道隐藏的效果项既不渲染

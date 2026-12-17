@@ -25,7 +25,7 @@ const effectItem = {
   effectDirectoryId: 'dir_effect',
   trackId: 'track_effect',
   timelineStatus: 'ready',
-  timeRange: { timelineStartTime: 100, timelineEndTime: 140, clipStartTime: 0, clipEndTime: 40 },
+  timeRange: { timelineStartTime: 100, timelineEndTime: 140 },
   effectParams: { from: '' },
   runtime: { isInitialized: false },
 } as CustomEffectTimelineItemData

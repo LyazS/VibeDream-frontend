@@ -63,7 +63,7 @@ Limitations
 -----------
 一次只调整一侧边界。
 newValue 是由 side 指定的时间轴边界新值，使用时间轴时间。
-video/audio 保持当前播放倍速并同步源文件内的时间范围。image 和自定义效果片段只调整时间轴边界。
+video/audio 保持当前播放倍速并同步源文件内的时间范围。image 只调整时间轴边界。自定义效果请使用 resize_effect。
 超出源文件可用范围或时间轴合法边界会报错。`,
   parameters: {
     type: 'object',

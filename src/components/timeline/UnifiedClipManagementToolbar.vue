@@ -57,7 +57,7 @@
         </n-dropdown>
       </template>
       <HoverButton
-        v-if="unifiedStore.selectedClipTimelineItemId"
+        v-if="unifiedStore.selectedClipTimelineItemId && !isEffectSelection"
         :disabled="isSplitButtonDisabled"
         @click="splitSelectedClip"
         :title="t('toolbar.clip.splitTooltip')"
@@ -95,7 +95,11 @@
       </div>
 
       <!-- 边界编辑模式切换 -->
-      <HoverButton @click="toggleEdgeEditMode" :title="edgeEditModeTooltip">
+      <HoverButton
+        v-if="!isEffectSelection"
+        @click="toggleEdgeEditMode"
+        :title="edgeEditModeTooltip"
+      >
         <template #icon>
           <component :is="edgeEditModeIcon" size="14px" />
         </template>
@@ -238,7 +242,6 @@ const overlappingCount = computed(() => {
 
 // 检查选中的项目是否支持裁剪（视频和音频支持，图片不支持）
 const selectedItemSupportsSplit = computed(() => {
-  if (selectedEffectItem.value) return true
   if (!unifiedStore.selectedClipTimelineItemId) return false
   const item = unifiedStore.getTimelineItem(unifiedStore.selectedClipTimelineItemId)
   if (!item) return false
@@ -433,19 +436,9 @@ const isSelectedItemReady = computed(() => {
   return mediaItem.mediaStatus === 'ready'
 })
 
-// 裁剪按钮是否禁用
-const isSplitButtonDisabled = computed(() => {
-  if (selectedEffectItem.value) {
-    const frame = unifiedStore.currentFrame
-    const { timelineStartTime, timelineEndTime } = selectedEffectItem.value.timeRange
-    return (
-      selectedEffectItem.value.timelineStatus !== 'ready' ||
-      frame <= timelineStartTime ||
-      frame >= timelineEndTime
-    )
-  }
-  return !selectedItemSupportsSplit.value || !isSelectedItemReady.value
-})
+const isSplitButtonDisabled = computed(
+  () => !selectedItemSupportsSplit.value || !isSelectedItemReady.value,
+)
 
 const deletableSelectionId = computed(() => unifiedStore.selectedClipTimelineItemId || null)
 
@@ -455,10 +448,7 @@ async function splitSelectedClip() {
   const selectedId = unifiedStore.selectedClipTimelineItemId
   if (!selectedId) return
 
-  if (selectedEffectItem.value) {
-    await unifiedStore.splitCustomEffectItem(selectedId, unifiedStore.currentFrame)
-    return
-  }
+  if (isSplitButtonDisabled.value) return
 
   const item = unifiedStore.getTimelineItem(selectedId)
   const mediaItem = item ? unifiedStore.getMediaItem(item.mediaItemId) : null

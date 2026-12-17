@@ -1,3 +1,4 @@
+import { computeCustomEffectTiming } from '@/core/custom-effects/timing'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it, vi } from 'vitest'
@@ -10,6 +11,10 @@ import {
   DEFAULT_CUSTOM_EFFECT_FULLSCREEN_VERTEX,
 } from '@/core/custom-effects/templates'
 import { getCustomEffectSlotParamKeys } from '@/core/custom-effects/textureSlots'
+
+function timingAt(frame: number) {
+  return computeCustomEffectTiming({ timelineStartTime: 0, timelineEndTime: 31 }, frame, 30)
+}
 
 const wasmUrl = fileURLToPath(new URL('../node_modules/wasmoon/dist/glue.wasm', import.meta.url))
 const defaultFont = readFileSync(new URL('../public/fonts/NotoSansSC-Regular.otf', import.meta.url))
@@ -41,11 +46,9 @@ describe('custom effect Lua runtime', () => {
           externalTextures: getCustomEffectSlotParamKeys(preset.effectParams),
         })
         const graph = await runtime.buildGraph({
-          progress: 0.5,
+          timing: timingAt(15),
           width: 320,
           height: 180,
-          frame: 15,
-          fps: 30,
           params: {},
         })
 
@@ -61,6 +64,45 @@ describe('custom effect Lua runtime', () => {
       }
     },
   )
+
+  it('exposes all seven timing fields to Lua on seeks, boundary previews and single frames', async () => {
+    const runtime = createRuntime()
+    const source = `local rg = require("render_graph")
+local output = rg.outputTarget()
+local font = rg.font("ui", { family = "Noto Sans SC" })
+local label = output:addTextCell("label", { font = font, text = "t", size = 16 })
+function setup() return {} end
+function render(ctx, state)
+  assert(ctx.timelineFrame == ctx.params.expected)
+  assert(ctx.frame == ctx.timelineFrame - 90)
+  assert(ctx.durationFrames == ctx.params.length and ctx.fps == 30)
+  assert(ctx.time == ctx.frame / 30 and ctx.duration == ctx.durationFrames / 30)
+  assert(ctx.progress == (ctx.durationFrames == 1 and 1 or ctx.frame / (ctx.durationFrames - 1)))
+end`
+    try {
+      await runtime.compile(source, { 'main.lua': source })
+      for (const [frame, length] of [
+        [135, 90],
+        [180, 90],
+        [90, 90],
+        [90, 1],
+      ] as const) {
+        const timing = computeCustomEffectTiming(
+          { timelineStartTime: 90, timelineEndTime: 90 + length },
+          frame,
+          30,
+        )
+        await runtime.buildGraph({
+          timing,
+          width: 64,
+          height: 64,
+          params: { expected: Math.min(frame, 89 + length), length },
+        })
+      }
+    } finally {
+      await runtime.close()
+    }
+  })
 
   it('builds text and glyph-run commands from the Lua SDK', async () => {
     const runtime = createRuntime()
@@ -93,11 +135,9 @@ end
     try {
       await runtime.compile(files['main.lua'], files)
       const graph = await runtime.buildGraph({
-        progress: 0.5,
+        timing: timingAt(15),
         width: 320,
         height: 180,
-        frame: 15,
-        fps: 30,
         params: {},
       })
       const commands = graph.passes.flatMap((pass) => pass.commands)
@@ -157,11 +197,9 @@ function render(ctx, state) end
     try {
       await runtime.compile(files['main.lua'], files)
       const graph = await runtime.buildGraph({
-        progress: 0.5,
+        timing: timingAt(15),
         width: 320,
         height: 180,
-        frame: 15,
-        fps: 30,
         params: { intensity: 0.5, angle: 90, lutMix: 0.25 },
       })
 
@@ -225,11 +263,9 @@ end
     try {
       await runtime.compile(files['main.lua'], files)
       const graph = await runtime.buildGraph({
-        progress: 0,
+        timing: timingAt(0),
         width: 4,
         height: 4,
-        frame: 0,
-        fps: 30,
         params: {},
       })
       const outputPass = graph.passes.find((pass) => pass.id === 'output')
@@ -399,11 +435,9 @@ describe('custom effect Lua image textures', () => {
         declaredFiles: Object.keys(files),
       })
       const graph = await runtime.buildGraph({
-        progress: 0,
+        timing: timingAt(0),
         width: 4,
         height: 4,
-        frame: 0,
-        fps: 30,
         params: {},
       })
 
@@ -512,11 +546,9 @@ end
       )
       await expect(
         runtime.buildGraph({
-          progress: 0,
+          timing: timingAt(0),
           width: 4,
           height: 4,
-          frame: 0,
-          fps: 30,
           params: {},
         }),
       ).rejects.toThrow(/main\.lua:8/)
@@ -571,11 +603,9 @@ function render(ctx, state) end
         entryPath: 'main.lua',
       })
       const graph = await runtime.buildGraph({
-        progress: 0,
+        timing: timingAt(0),
         width: 4,
         height: 4,
-        frame: 0,
-        fps: 30,
         params: {},
       })
 
@@ -657,7 +687,7 @@ end
     try {
       await runtime.compile(source, { 'main.lua': source })
       await expect(
-        runtime.buildGraph({ progress: 0, width: 4, height: 4, frame: 0, fps: 30, params: {} }),
+        runtime.buildGraph({ timing: timingAt(0), width: 4, height: 4, params: {} }),
       ).rejects.toThrow(/必须在 setup\(\) 之前创建/)
     } finally {
       await runtime.close()
@@ -684,11 +714,9 @@ end
     try {
       await runtime.compile(source, { 'main.lua': source })
       const graph = await runtime.buildGraph({
-        progress: 0,
+        timing: timingAt(1),
         width: 8,
         height: 8,
-        frame: 1,
-        fps: 30,
         params: {},
       })
       const layout = [...graph.resources.values()].find(
@@ -756,11 +784,9 @@ end
         }),
       })
       const graph = await runtime.buildGraph({
-        progress: 0.5,
+        timing: timingAt(15),
         width: 320,
         height: 180,
-        frame: 15,
-        fps: 30,
         params: {},
         slots: {
           from: { assigned: true, active: true, width: 640, height: 360 },

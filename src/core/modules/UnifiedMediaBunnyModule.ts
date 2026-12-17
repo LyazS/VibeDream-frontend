@@ -140,6 +140,7 @@ export function createUnifiedMediaBunnyModule(
         getMediaItem: (mediaItemId: string) => mediaModule.getMediaItem(mediaItemId),
         trackIndexMap: () => trackModule.trackIndexMap.value,
         getSelectedTimelineItemId: () => selectionModule.selectedClipTimelineItemId.value,
+        isPlaying: () => playback.isPlaying.value,
       })
       timelineModule.setCustomEffectItemRemovedHandler?.((itemId) => {
         mWebGLRenderer?.disposeCustomEffectItem(itemId)

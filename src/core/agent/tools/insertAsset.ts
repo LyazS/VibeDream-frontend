@@ -11,6 +11,7 @@ import { buildToolSuccess } from './utils/result'
 import { buildLibraryToolFailure, LibraryToolError } from './libraryEditShared'
 import { isCustomEffectDirectory, resolveLibraryEntry } from './libraryFileView'
 import {
+  collectOverlappingEffectClipIds,
   buildTimelineItemFromMedia,
   createTimelineCommandHelpers,
   ensureMediaReadyForInsert,
@@ -48,19 +49,6 @@ function parseTimecodeArg(
 function collectOverlappingMediaClipIds(trackId: string, start: number, end: number): string[] {
   return useUnifiedStore()
     .timelineItems.filter(
-      (item) =>
-        item.trackId === trackId &&
-        isTimeRangeOverlapping(
-          { start, end },
-          { start: item.timeRange.timelineStartTime, end: item.timeRange.timelineEndTime },
-        ),
-    )
-    .map((item) => item.id)
-}
-
-function collectOverlappingEffectClipIds(trackId: string, start: number, end: number): string[] {
-  return (useUnifiedStore().customEffectItems || [])
-    .filter(
       (item) =>
         item.trackId === trackId &&
         isTimeRangeOverlapping(
@@ -124,7 +112,8 @@ async function insertEffectPackage(params: {
     params.trackId,
     params.startFrame,
     endFrame,
-  ).filter((id) => id !== item.id)
+    item.id,
+  )
 
   return buildToolSuccess('insert_asset', {
     clipId: item.id,
@@ -163,6 +152,12 @@ export async function executeInsertAsset(
           {
             path: entry.path,
           },
+        )
+      }
+      if (clipStart || clipEnd) {
+        throw new LibraryToolError(
+          'invalid_arguments',
+          '效果包没有源素材入出点，请用 start 和 duration 指定区间。',
         )
       }
       return await insertEffectPackage({

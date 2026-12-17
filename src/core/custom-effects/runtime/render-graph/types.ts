@@ -1,5 +1,5 @@
 /** 自定义效果首版 Render Graph 契约。只覆盖 stateless 全屏/网格绘制所需资源。 */
-import type { CustomEffectSlotState } from '../../types'
+import type { CustomEffectSlotState, CustomEffectTiming } from '../../types'
 
 import type { SvgDocument } from '../svg/document'
 import type { VectorPlan } from '../vector/compiler'
@@ -332,13 +332,9 @@ export interface RenderGraph {
 }
 
 /** 传给 Lua `render(ctx, state)` 的宿主上下文。 */
-export interface CustomEffectFrameContext {
-  progress: number
+export interface CustomEffectFrameContext extends CustomEffectTiming {
   width: number
   height: number
-  time: number
-  frame: number
-  fps: number
   params: Record<string, unknown>
   /** 纹理槽位状态，key 与 external texture 名一致。 */
   slots: Record<string, CustomEffectSlotState>
@@ -355,6 +351,5 @@ export interface ExecuteGraphOptions {
   height: number
   outputFramebuffer: WebGLFramebuffer | null
   hostTextures: Map<ResourceId, HostTextureBinding>
-  frame: number
-  fps?: number
+  time: number
 }

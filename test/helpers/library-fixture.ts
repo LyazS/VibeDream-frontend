@@ -57,8 +57,6 @@ interface FixtureCustomEffectItem {
   timeRange: {
     timelineStartTime: number
     timelineEndTime: number
-    clipStartTime: number
-    clipEndTime: number
   }
   effectParams: Record<string, unknown>
   runtime: { isInitialized: boolean }
@@ -415,8 +413,6 @@ export function createLibraryFixture() {
       timeRange: {
         timelineStartTime: startFrame,
         timelineEndTime: startFrame + durationFrames,
-        clipStartTime: 0,
-        clipEndTime: durationFrames,
       },
       effectParams: {},
       runtime: { isInitialized: false },
@@ -513,45 +509,13 @@ export function createLibraryFixture() {
       const duration = item.timeRange.timelineEndTime - item.timeRange.timelineStartTime
       item.timeRange.timelineStartTime = start
       item.timeRange.timelineEndTime = start + duration
-      item.timeRange.clipStartTime = 0
-      item.timeRange.clipEndTime = duration
       item.trackId = trackId
     },
-    trimCustomEffectItem: async (id: string, side: 'left' | 'right', frame: number) => {
+    resizeCustomEffectItem: async (id: string, range: FixtureCustomEffectItem['timeRange']) => {
       const item = customEffectItems.find((candidate) => candidate.id === id)
       if (!item) return
-      if (side === 'left') item.timeRange.timelineStartTime = frame
-      else item.timeRange.timelineEndTime = frame
-      item.timeRange.clipStartTime = 0
-      item.timeRange.clipEndTime = item.timeRange.timelineEndTime - item.timeRange.timelineStartTime
-    },
-    splitCustomEffectItem: async (id: string, frame: number) => {
-      const item = customEffectItems.find((candidate) => candidate.id === id)
-      if (
-        !item ||
-        frame <= item.timeRange.timelineStartTime ||
-        frame >= item.timeRange.timelineEndTime
-      ) {
-        return false
-      }
-      const originalEnd = item.timeRange.timelineEndTime
-      const originalStart = item.timeRange.timelineStartTime
-      const right = {
-        ...item,
-        id: nextId('effect'),
-        runtime: { isInitialized: false },
-        timeRange: {
-          ...item.timeRange,
-          timelineStartTime: frame,
-          clipStartTime: 0,
-          clipEndTime: originalEnd - frame,
-        },
-      }
-      item.timeRange.timelineEndTime = frame
-      item.timeRange.clipStartTime = 0
-      item.timeRange.clipEndTime = frame - originalStart
-      customEffectItems.push(right)
-      return true
+      item.timeRange = range
+      history.push('调整效果区间')
     },
     removeCustomEffectItem: async (id: string) => {
       const index = customEffectItems.findIndex((item) => item.id === id)

@@ -59,10 +59,16 @@ describe('CustomEffectPass', () => {
       outputFramebuffer: writeFramebuffer,
       width: 320,
       height: 180,
-      frame: 10,
-      fps: 30,
+      timing: {
+        timelineFrame: 20,
+        frame: 10,
+        durationFrames: 20,
+        fps: 30,
+        time: 10 / 30,
+        duration: 20 / 30,
+      },
     })
-    expect(render.mock.calls[0][1].progress).toBeCloseTo(10 / 19, 6)
+    expect(render.mock.calls[0][1].timing.progress).toBeCloseTo(10 / 19, 6)
   })
 
   it('passes through repeated failures and retries after params or compile state change', async () => {

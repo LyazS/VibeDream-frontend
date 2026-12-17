@@ -47,7 +47,7 @@ Returns
 
 Limitations
 -----------
-splitTimes 会去重并按时间升序处理。媒体片段和自定义效果片段都支持分割，分割点必须位于片段内部。`,
+splitTimes 会去重并按时间升序处理。仅支持媒体片段，分割点必须位于片段内部。自定义效果无法切分，可用 resize_effect 调整区间。`,
   parameters: {
     type: 'object',
     properties: {

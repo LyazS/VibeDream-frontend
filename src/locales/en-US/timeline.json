@@ -42,6 +42,7 @@
         "showBeat1": "Show Beat 1",
         "showBeat1234": "Show Beats 1 2 3 4",
         "clearAIMarks": "Clear Auto Beat Marks",
+        "copyEffect": "Copy Effect",
         "duplicateClip": "Duplicate Clip",
         "duplicateClipFailed": "Duplicate clip failed: {error}",
         "clearAllMarkers": "Clear All Markers",
@@ -53,6 +54,7 @@
       },
       "track": {
         "addText": "Add Text",
+        "pasteEffect": "Paste Effect at Playhead",
         "autoArrangeClips": "Auto Arrange Clips",
         "autoArrangeClipsEmpty": "Auto Arrange Clips (No Clips)",
         "renameTrack": "Rename Track",

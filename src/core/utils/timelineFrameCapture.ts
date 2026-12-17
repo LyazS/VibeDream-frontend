@@ -18,7 +18,7 @@ import type {
   RecompilePreviewPackage,
 } from '@/core/custom-effects/types'
 import { cloneCustomEffectTimelineItem } from '@/core/custom-effects/timelineItem'
-import { isCustomEffectItemVisibleAtFrame } from '@/core/custom-effects/progress'
+import { isCustomEffectItemVisibleAtFrame } from '@/core/custom-effects/timing'
 
 export interface TimelineFrameCaptureOptions {
   videoWidth: number

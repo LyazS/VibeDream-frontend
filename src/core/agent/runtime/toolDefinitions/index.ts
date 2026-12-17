@@ -15,6 +15,7 @@ import { markPointDefinition } from './markPoint'
 import { moveClipDefinition } from './moveClip'
 import { splitClipDefinition } from './splitClip'
 import { trimClipDefinition } from './trimClip'
+import { resizeEffectDefinition } from './resizeEffect'
 import { removeItemDefinition } from './removeItem'
 import { readItemDefinition } from './readItem'
 import { updateItemDefinition } from './updateItem'
@@ -86,6 +87,7 @@ export const agentTools: ModelTool[] = [
   moveClipDefinition,
   splitClipDefinition,
   trimClipDefinition,
+  resizeEffectDefinition,
   removeItemDefinition,
   readItemDefinition,
   updateItemDefinition,

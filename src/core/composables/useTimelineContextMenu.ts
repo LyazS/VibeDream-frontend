@@ -1,4 +1,6 @@
-import { ref, computed, type Ref, type Component } from 'vue'
+import { ref, computed, shallowRef, type Ref, type Component } from 'vue'
+import { cloneCustomEffectTimelineItem } from '@/core/custom-effects/timelineItem'
+import type { CustomEffectTimelineItemData } from '@/core/custom-effects/types'
 import { useUnifiedStore } from '@/core/unifiedStore'
 import { useAppI18n } from '@/core/composables/useI18n'
 import {
@@ -58,6 +60,9 @@ export function useTimelineContextMenu(
 ) {
   const unifiedStore = useUnifiedStore()
   const { t } = useAppI18n()
+
+  // 仅在当前工程的时间轴内复用快照，不影响素材库剪贴板。
+  const copiedEffect = shallowRef<{ projectId: string; item: CustomEffectTimelineItemData }>()
 
   // 右键菜单相关
   const showContextMenu = ref(false)
@@ -124,6 +129,17 @@ export function useTimelineContextMenu(
 
     if (customEffectItem) {
       return [
+        {
+          label: t('timeline.contextMenu.clip.copyEffect'),
+          icon: IconComponents.CLIPBOARD,
+          onClick: () => {
+            copiedEffect.value = {
+              projectId: unifiedStore.projectId,
+              item: cloneCustomEffectTimelineItem(customEffectItem),
+            }
+            showContextMenu.value = false
+          },
+        },
         {
           label: t('timeline.contextMenu.clip.duplicateClip'),
           icon: IconComponents.COPY,
@@ -255,6 +271,35 @@ export function useTimelineContextMenu(
     const canDelete = tracks.value.length > 1
 
     const menuItems: MenuItem[] = []
+
+    const snapshot = copiedEffect.value
+    if (
+      track.type === 'effect' &&
+      snapshot &&
+      snapshot.projectId === unifiedStore.projectId &&
+      unifiedStore.getDirectory(snapshot.item.effectDirectoryId)
+    ) {
+      menuItems.push({
+        label: t('timeline.contextMenu.track.pasteEffect'),
+        icon: IconComponents.CLIPBOARD,
+        onClick: async () => {
+          showContextMenu.value = false
+          try {
+            await unifiedStore.pasteCustomEffectItem(
+              snapshot.item,
+              trackId,
+              unifiedStore.currentFrame,
+            )
+          } catch (error) {
+            unifiedStore.messageError(
+              t('timeline.contextMenu.clip.duplicateClipFailed', {
+                error: error instanceof Error ? error.message : String(error),
+              }),
+            )
+          }
+        },
+      })
+    }
 
     menuItems.push({
       label: hasClips

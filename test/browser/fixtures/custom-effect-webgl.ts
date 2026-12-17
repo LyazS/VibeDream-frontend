@@ -1,3 +1,4 @@
+import { computeCustomEffectTiming } from '@/core/custom-effects/timing'
 import { LuaRenderRuntime } from '@/core/custom-effects/runtime/lua/LuaRenderRuntime'
 import {
   WebGLExecutor,
@@ -15,6 +16,10 @@ import {
 } from '@/core/custom-effects/templates'
 import { getCustomEffectSlotParamKeys } from '@/core/custom-effects/textureSlots'
 import type { CustomEffectSlotState } from '@/core/custom-effects/types'
+
+function timingAt(frame: number) {
+  return computeCustomEffectTiming({ timelineStartTime: 0, timelineEndTime: 31 }, frame, 30)
+}
 
 const WIDTH = 64
 const HEIGHT = 64
@@ -202,11 +207,9 @@ async function runPreset(
       }
     }
     const graph = await runtime.buildGraph({
-      progress: 0.5,
+      timing: timingAt(15),
       width: WIDTH,
       height: HEIGHT,
-      frame: 15,
-      fps: 30,
       params: options.params ?? {},
       slots: options.slots?.states,
     })
@@ -215,7 +218,7 @@ async function runPreset(
       height: HEIGHT,
       outputFramebuffer: output.framebuffer,
       hostTextures,
-      frame: 15,
+      time: timingAt(15).time,
     })
 
     const viewport = gl.getParameter(gl.VIEWPORT) as Int32Array
@@ -271,7 +274,7 @@ async function testHalfFloatTexture(gl: WebGL2RenderingContext): Promise<number>
       height: 2,
       outputFramebuffer: null,
       hostTextures: new Map(),
-      frame: 0,
+      time: 0,
     })
     return gl.getError()
   } finally {
@@ -362,11 +365,9 @@ async function testImageTexture(gl: WebGL2RenderingContext): Promise<Record<stri
       declaredFiles: Object.keys(files),
     })
     const graph = await runtime.buildGraph({
-      progress: 0,
+      timing: timingAt(0),
       width: WIDTH,
       height: HEIGHT,
-      frame: 0,
-      fps: 30,
       params: {},
     })
     await executor.execute(graph, {
@@ -374,7 +375,7 @@ async function testImageTexture(gl: WebGL2RenderingContext): Promise<Record<stri
       height: HEIGHT,
       outputFramebuffer: output.framebuffer,
       hostTextures: new Map(),
-      frame: 0,
+      time: 0,
     })
 
     const pixels = readPixels(gl, output.framebuffer)
@@ -419,11 +420,9 @@ end
       declaredFiles: Object.keys(files),
     })
     const graph = await runtime.buildGraph({
-      progress: 0,
+      timing: timingAt(0),
       width: WIDTH,
       height: HEIGHT,
-      frame: 0,
-      fps: 30,
       params: {},
     })
     gl.bindFramebuffer(gl.FRAMEBUFFER, output.framebuffer)
@@ -436,7 +435,7 @@ end
       height: HEIGHT,
       outputFramebuffer: output.framebuffer,
       hostTextures: new Map(),
-      frame: 0,
+      time: 0,
     })
 
     return pixelAt(readPixels(gl, output.framebuffer), 32, 32)
@@ -469,7 +468,7 @@ async function testDataUrlImage(gl: WebGL2RenderingContext): Promise<string> {
       height: 2,
       outputFramebuffer: null,
       hostTextures: new Map(),
-      frame: 0,
+      time: 0,
     })
     return ''
   } catch (error) {
@@ -581,11 +580,9 @@ void main() {
       entryPath: 'main.lua',
     })
     const graph = await runtime.buildGraph({
-      progress: 0,
+      timing: timingAt(0),
       width: WIDTH,
       height: HEIGHT,
-      frame: 0,
-      fps: 30,
       params: {},
     })
     await executor.execute(graph, {
@@ -593,7 +590,7 @@ void main() {
       height: HEIGHT,
       outputFramebuffer: output.framebuffer,
       hostTextures: new Map(),
-      frame: 0,
+      time: 0,
     })
     assertNoGlError('execute')
 

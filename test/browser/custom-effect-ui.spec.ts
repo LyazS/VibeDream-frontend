@@ -85,14 +85,81 @@ test('selecting an effect clip shows properties without canvas box or in-clip bu
   ])
   expect(effectTrackBox?.height).toBe(audioTrackBox?.height)
 
-  // Trim handles depend on selection, not on whether the effect has compiled.
+  // Resize handles depend on selection, not on whether the effect has compiled.
   await callHarness(page, 'setEffectTimelineStatus', [fixture.itemId, 'loading'])
   await expect(page.locator('.resize-handle-left')).toBeVisible()
   await expect(page.locator('.resize-handle-right')).toBeVisible()
 
-  // Split/delete remain available in the existing toolbar.
-  await expect(page.getByTitle('Split selected clip at current time position')).toHaveCount(1)
+  // Only deletion remains available for an effect.
+  await expect(page.getByTitle('Split selected clip at current time position')).toHaveCount(0)
   await expect(page.getByTitle('Delete selected clip')).toHaveCount(1)
+})
+
+test('effect edge drags commit once, clamp to a frame, and save only the active interval', async ({
+  page,
+}) => {
+  await openWorkspace(page)
+  await callHarness(page, 'createEffectProject')
+  await expect.poll(() => callHarness(page, 'projectReady')).toBe(true)
+  const { itemId } = await callHarness<{ itemId: string }>(page, 'createSelectedEffectItem', [
+    'parameter-demo',
+    'Resize',
+    30,
+  ])
+  const range = () => callHarness<{ start: number; end: number }>(page, 'effectItemRange', [itemId])
+  const drag = async (side: string, delta: number) => {
+    const handle = page.locator('.media-type-effect .resize-handle-' + side)
+    await handle.hover()
+    const box = (await handle.boundingBox())!
+    await page.mouse.down()
+    await page.mouse.move(box.x + box.width / 2 + delta, box.y + box.height / 2, { steps: 5 })
+    await page.mouse.up()
+  }
+  expect(await range()).toEqual({ start: 30, end: 120 })
+  await drag('right', 70)
+  await expect.poll(async () => (await range()).end).toBeGreaterThan(120)
+  const extended = await range()
+  const clip = page.locator('.unified-timeline-clip.media-type-effect')
+  await drag('left', (await clip.boundingBox())!.width + 20)
+  await expect.poll(range).toEqual({ start: extended.end - 1, end: extended.end })
+  await callHarness(page, 'undo')
+  expect(await range()).toEqual(extended)
+  await callHarness(page, 'undo')
+  expect(await range()).toEqual({ start: 30, end: 120 })
+  await callHarness(page, 'redo')
+  expect(await callHarness(page, 'saveAndReadEffectRange', [itemId])).toEqual({
+    timelineStartTime: 30,
+    timelineEndTime: extended.end,
+  })
+  await page.reload()
+  await expect.poll(() => callHarness(page, 'projectReady')).toBe(true)
+  expect(await range()).toEqual(extended)
+})
+
+test('paused preview, out-of-order capture and video export share project frame timing', async ({
+  page,
+}) => {
+  await openWorkspace(page)
+  await callHarness(page, 'createEffectProject')
+  await expect.poll(() => callHarness(page, 'projectReady')).toBe(true)
+  const { itemId } = await callHarness<{ itemId: string }>(page, 'createSelectedEffectItem')
+  const result = await callHarness<{ preview: unknown[]; capture: unknown[]; video: unknown[] }>(
+    page,
+    'sampleEffectTiming',
+    [itemId],
+  )
+  const timing = (frame: number) => ({
+    frame,
+    timelineFrame: frame,
+    durationFrames: 90,
+    fps: 30,
+    time: frame / 30,
+    duration: 3,
+    progress: frame / 89,
+  })
+  expect(result.preview).toEqual(expect.arrayContaining([45, 89, 15].map(timing)))
+  expect(result.capture).toEqual([45, 15].map(timing))
+  expect(result.video).toEqual([0, 15, 30, 45, 60, 75].map(timing))
 })
 
 test('parameter demo exposes number, angle, boolean, enum and text controls', async ({ page }) => {
@@ -162,6 +229,33 @@ test('right-click duplicate creates a second effect clip with a fresh id', async
   )
   expect(ids).toContain(fixture.itemId)
   expect(new Set(ids).size).toBe(2)
+})
+
+test('pastes an independent snapshot on another effect track at the playhead', async ({ page }) => {
+  await openWorkspace(page)
+  await callHarness(page, 'createEffectProject')
+  await expect.poll(() => callHarness(page, 'projectReady')).toBe(true)
+  const { itemId } = await callHarness<{ itemId: string }>(page, 'createSelectedEffectItem', [
+    'parameter-demo',
+    'Copy',
+    30,
+  ])
+  const target = await callHarness<string>(page, 'addSecondEffectTrack')
+  await page.locator('.unified-timeline-clip.media-type-effect').click({ button: 'right' })
+  await page.getByText('Copy Effect', { exact: true }).click()
+  await callHarness(page, 'changeOriginalEffect', [itemId])
+  await page.locator(`.track-controls[data-track-id="${target}"]`).click({ button: 'right' })
+  await page.getByText('Paste Effect at Playhead', { exact: true }).click()
+  const { selectedId } = await callHarness<{ selectedId: string }>(page, 'selectedEffectState')
+  expect(selectedId).not.toBe(itemId)
+  expect(await callHarness(page, 'getEffectItemTrackId', [selectedId])).toBe(target)
+  expect(await callHarness(page, 'effectItemRange', [selectedId])).toEqual({ start: 0, end: 90 })
+  expect(await callHarness(page, 'effectParamValue', [selectedId, 'angle'])).toBe(0)
+  await callHarness(page, 'undo')
+  expect(await callHarness(page, 'effectItemRange', [selectedId])).toBeNull()
+  expect(await callHarness(page, 'effectItemRange', [itemId])).toEqual({ start: 30, end: 60 })
+  await callHarness(page, 'undo')
+  expect(await callHarness(page, 'effectItemRange', [itemId])).toEqual({ start: 30, end: 120 })
 })
 
 test('dragging an effect clip moves it to another effect track', async ({ page }) => {
@@ -363,7 +457,9 @@ void main() { color = vec4(v_uv, 0.0, 1.0); }`,
   await expect(directoryProperties.getByText('Recompiled 1 clips.')).toBeVisible()
 })
 
-test('blocks capture and video export if any effect fails to compile', async ({ page }) => {
+test('blocks affected captures and video export when an effect fails to compile', async ({
+  page,
+}) => {
   await openWorkspace(page)
   await callHarness(page, 'createEffectProject')
   await expect.poll(() => callHarness(page, 'projectReady')).toBe(true)
@@ -381,8 +477,10 @@ test('blocks capture and video export if any effect fails to compile', async ({ 
   const fragmentPath = 'shaders/effect.frag'
   await callHarness(page, 'saveEffectTextFile', [directoryId, fragmentPath, 'invalid GLSL'])
 
+  // Frame 0 misses both intervals. A capture at 180 must compile the shared package.
+  expect(await callHarness(page, 'checkEffectOutput', ['capture', 0])).toMatchObject({ ok: true })
   for (const operation of ['capture', 'captureMany', 'export']) {
-    expect(await callHarness(page, 'checkEffectOutput', [operation])).toEqual({
+    expect(await callHarness(page, 'checkEffectOutput', [operation, 180])).toEqual({
       ok: false,
       failures: [itemId, otherItemId].map((id) => ({
         itemId: id,
@@ -399,7 +497,7 @@ out vec4 color;
 void main() { color = vec4(1.0); }`
   await callHarness(page, 'saveEffectTextFile', [directoryId, fragmentPath, fixed])
   for (const operation of ['capture', 'captureMany']) {
-    expect(await callHarness(page, 'checkEffectOutput', [operation])).toEqual({
+    expect(await callHarness(page, 'checkEffectOutput', [operation, 180])).toEqual({
       ok: true,
       rebuilt: true,
     })

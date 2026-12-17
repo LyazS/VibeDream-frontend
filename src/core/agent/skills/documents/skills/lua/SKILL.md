@@ -87,13 +87,18 @@ end
 
 | 字段 | 含义 |
 | --- | --- |
-| `ctx.progress` | 效果片段内的归一化进度，片段首帧 `0`、末帧 `1` |
-| `ctx.time` | 当前时间（秒，= `frame / fps`） |
-| `ctx.frame` | 时间轴帧号（整数） |
+| `ctx.progress` | 多帧时为 frame / (durationFrames - 1)，单帧为 1 |
+| `ctx.time` | 从效果起点算起的局部时间（秒，= `frame / fps`） |
+| `ctx.frame` | 局部整数帧，从 0 开始 |
+| `ctx.timelineFrame` | 工程绝对帧号 |
+| `ctx.durationFrames` | 效果总帧数，结束帧不包含在区间内 |
+| `ctx.duration` | 总秒数，等于 durationFrames / fps |
 | `ctx.fps` | 工程帧率 |
 | `ctx.width` / `ctx.height` | 当前输出尺寸（像素） |
 | `ctx.params` | 参数值表，键名同 `config.params`；`texture` 参数的值是片段 ID 字符串，不要当纹理用 |
 | `ctx.slots` | 槽位状态表，`ctx.slots[参数名] = { assigned, active, width, height }`；`active` 为 false 时采样到 1×1 透明黑 |
+
+转场用 `ctx.progress`，固定频率动画用 `ctx.time`。调整左边界会重设局部时间零点。请根据当前帧直接求值，确保跳帧和逆向预览一致。
 
 槽位纹理通过 `rg.externalTexture("参数名")` 拿到，参数名必须是 `config.params` 里 `type: "texture"` 的键；`MAIN_INPUT` 恒可用，不能用作参数名。
 

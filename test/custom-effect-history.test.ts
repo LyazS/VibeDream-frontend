@@ -3,13 +3,11 @@ import { ref } from 'vue'
 import {
   createCustomEffectDuplicate,
   createCustomEffectTimelineItem,
-  createCustomEffectSplitRight,
 } from '@/core/custom-effects/timelineItem'
 import type { CustomEffectTimelineItemData } from '@/core/custom-effects/types'
 import { AddCustomEffectTimelineItemCommand } from '@/core/modules/commands/AddCustomEffectTimelineItemCommand'
 import { MoveCustomEffectTimelineItemCommand } from '@/core/modules/commands/MoveCustomEffectTimelineItemCommand'
 import { RemoveCustomEffectTimelineItemCommand } from '@/core/modules/commands/RemoveCustomEffectTimelineItemCommand'
-import { SplitCustomEffectTimelineItemCommand } from '@/core/modules/commands/SplitCustomEffectTimelineItemCommand'
 import { SetCustomEffectParamsCommand } from '@/core/modules/commands/SetCustomEffectParamsCommand'
 
 function createOperations() {
@@ -41,7 +39,7 @@ function createOperations() {
 }
 
 describe('custom effect timeline history commands', () => {
-  it('supports add, move, split, remove and undo/redo snapshots', async () => {
+  it('supports add, move, resize, remove and undo/redo snapshots', async () => {
     const operations = createOperations()
     const item = createCustomEffectTimelineItem({
       effectDirectoryId: 'dir_effect',
@@ -63,7 +61,6 @@ describe('custom effect timeline history commands', () => {
       ...oldRange,
       timelineStartTime: 30,
       timelineEndTime: 50,
-      clipEndTime: 20,
     }
     const move = new MoveCustomEffectTimelineItemCommand(
       item.id,
@@ -80,27 +77,35 @@ describe('custom effect timeline history commands', () => {
     expect(operations.getCustomEffectItem(item.id)?.timeRange.timelineStartTime).toBe(10)
     expect(operations.getCustomEffectItem(item.id)?.trackId).toBe('track_effect')
 
-    const beforeSplit = { ...operations.getCustomEffectItem(item.id)! }
-    const right = createCustomEffectSplitRight(operations.getCustomEffectItem(item.id)!, 20)
-    const split = new SplitCustomEffectTimelineItemCommand(
+    const range = { timelineStartTime: 25, timelineEndTime: 26 }
+    const resize = new MoveCustomEffectTimelineItemCommand(
       item.id,
-      beforeSplit,
-      { ...beforeSplit.timeRange, timelineEndTime: 20, clipEndTime: 10 },
-      right,
+      oldRange,
+      range,
+      item.trackId,
+      item.trackId,
       operations,
     )
-    await split.execute()
-    expect(operations.customEffectItems.value).toHaveLength(2)
-    await split.undo()
-    expect(operations.customEffectItems.value).toHaveLength(1)
-    await split.execute()
-    expect(operations.customEffectItems.value).toHaveLength(2)
-
-    const remove = new RemoveCustomEffectTimelineItemCommand(item, operations)
+    range.timelineEndTime = 80
+    await resize.execute()
+    expect(operations.getCustomEffectItem(item.id)?.timeRange).toEqual({
+      timelineStartTime: 25,
+      timelineEndTime: 26,
+    })
+    await resize.undo()
+    expect(operations.getCustomEffectItem(item.id)?.timeRange).toEqual(oldRange)
+    await resize.execute()
+    const remove = new RemoveCustomEffectTimelineItemCommand(
+      operations.getCustomEffectItem(item.id)!,
+      operations,
+    )
     await remove.execute()
-    expect(operations.customEffectItems.value).toHaveLength(1)
+    expect(operations.customEffectItems.value).toHaveLength(0)
     await remove.undo()
-    expect(operations.customEffectItems.value).toHaveLength(2)
+    expect(operations.getCustomEffectItem(item.id)?.timeRange).toEqual({
+      timelineStartTime: 25,
+      timelineEndTime: 26,
+    })
   })
 
   it('applies and undoes effect parameter changes', async () => {
@@ -149,8 +154,6 @@ describe('custom effect timeline history commands', () => {
     expect(duplicate.timeRange).toEqual({
       timelineStartTime: 20,
       timelineEndTime: 40,
-      clipStartTime: 0,
-      clipEndTime: 20,
     })
     expect(duplicate.effectParams).toEqual(item.effectParams)
     expect(duplicate.effectParams).not.toBe(item.effectParams)

@@ -123,6 +123,31 @@ describe('project content load', () => {
     storage.files.set('projects/p1/timeline.json', JSON.stringify(TIMELINE))
   })
 
+  it.each([
+    [
+      { timelineStartTime: 0, timelineEndTime: 10, clipStartTime: 0, clipEndTime: 10 },
+      'clipStartTime',
+    ],
+    [{ timelineStartTime: 2, timelineEndTime: 5, duration: 3 }, 'duration'],
+    [{ timelineStartTime: 0.5, timelineEndTime: 1 }, '整数帧'],
+    [{ timelineStartTime: 0, timelineEndTime: 1.5 }, '整数帧'],
+    [{ timelineStartTime: 1 }, '整数帧'],
+    [{ timelineStartTime: -1, timelineEndTime: 2 }, '0 <= start < end'],
+    [{ timelineStartTime: 1, timelineEndTime: 1 }, '0 <= start < end'],
+    [{ timelineStartTime: 2, timelineEndTime: 1 }, '0 <= start < end'],
+    [null, '起止帧对象'],
+  ] as const)(
+    'rejects invalid effect range %j with the id and cause',
+    async (timeRange, reason) => {
+      const customEffectItems = [{ itemKind: 'custom-effect', id: 'fx_42', timeRange }]
+      storage.files.set(
+        'projects/p1/timeline.json',
+        JSON.stringify({ ...TIMELINE, customEffectItems }),
+      )
+      await expect(loadProjectTimeline('p1')).rejects.toThrow(new RegExp('fx_42.*' + reason))
+    },
+  )
+
   it('rejects circular tracking references even when a link is paused or unconfigured', async () => {
     const timelineItems = ['a', 'b', 'c'].map((id, i) => ({
       id,

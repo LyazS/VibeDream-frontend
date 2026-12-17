@@ -50,7 +50,7 @@
 
 自定义效果片段（返回值为 `itemType: "custom-effect"`）没有 `visual` 和 `audio` 属性组，也没有关键帧通道。它只有 `timeline` 和 `effect` 两个可读属性组：
 
-- `timeline` 返回 `trackId`、`start`、`end`、`duration`。时间范围和轨道由 `move_clip`、`trim_clip`、`split_clip` 修改。
+- `timeline` 返回 `trackId`、`start`、`end`、`duration`。用 `move_clip` 整体移动或换轨，用 `resize_effect` 一次调整 start 和/或 end。效果不支持素材裁剪和切分。
 - `effect` 返回 `effectDirectoryId`、`effectDirectoryPath`（效果包在资产库中的路径）、`params`（当前参数值）和 `definitions`（`config.json` 中每个参数的类型与约束）。
 
 用 `update_item` 修改效果参数，路径写作 `effect.<参数名>`，参数名必须出现在 `groups.effect.definitions` 中。一次写入会按定义把缺失的参数补成默认值。`sampleTime` 对自定义效果片段无效。

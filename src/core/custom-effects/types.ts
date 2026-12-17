@@ -1,5 +1,4 @@
 import type { Raw } from 'vue'
-import type { UnifiedTimeRange } from '@/core/types/timeRange'
 import type { HostTextureBinding } from './runtime/render-graph/types'
 import type { CustomEffectInstance } from './CustomEffectInstance'
 
@@ -95,6 +94,22 @@ export interface CustomEffectTimelineItemRuntime {
   slotParamKeys?: readonly string[]
 }
 
+/** 工程整数帧，左闭右开 [start, end)。 */
+export interface CustomEffectTimeRange {
+  timelineStartTime: number
+  timelineEndTime: number
+}
+
+export interface CustomEffectTiming {
+  timelineFrame: number
+  frame: number
+  durationFrames: number
+  fps: number
+  time: number
+  duration: number
+  progress: number
+}
+
 /**
  * 时间轴上的自定义效果项。
  *
@@ -109,7 +124,7 @@ export interface CustomEffectTimelineItemData {
   trackId: string
 
   timelineStatus: 'ready' | 'loading' | 'error'
-  timeRange: UnifiedTimeRange
+  timeRange: CustomEffectTimeRange
 
   effectParams?: Record<string, unknown>
 
@@ -139,9 +154,7 @@ export interface CustomEffectRenderRequest {
   outputFramebuffer: WebGLFramebuffer | null
   width: number
   height: number
-  progress: number
-  frame: number
-  fps: number
+  timing: CustomEffectTiming
   params: Record<string, unknown>
   slots: CustomEffectSlotBindings
 }

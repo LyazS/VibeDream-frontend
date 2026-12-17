@@ -1,3 +1,4 @@
+import { executeResizeEffect } from '@/core/agent/tools/resizeEffect'
 import { cloneDeep } from 'lodash'
 import { describe, expect, it, vi } from 'vitest'
 import { executeInsertAsset } from '@/core/agent/tools/insertAsset'
@@ -288,7 +289,7 @@ describe('Agent timeline tools with custom effect clips', () => {
     expect(fixture.getCustomEffectItem(clipIds[0]!)).toBeUndefined()
     expect(fixture.getCustomEffectItem(clipIds[1]!)).toBeDefined()
   })
-  it('moves, trims, and splits custom effect clips', async () => {
+  it('moves effects and resizes both boundaries atomically', async () => {
     const {
       fixture,
       effectTrack,
@@ -306,25 +307,85 @@ describe('Agent timeline tools with custom effect clips', () => {
       timelineEndTime: 120,
     })
 
-    const trimmed = await executeTrimClip({
+    const beforeCount = fixture.history.length
+    const resized = await executeResizeEffect({
       clipId: effectId,
-      side: 'end',
-      newValue: framesToTimecode(105),
+      start: framesToTimecode(150),
+      end: framesToTimecode(180),
     })
-    expect(trimmed.success, trimmed.output).toBe(true)
-    expect(JSON.parse(trimmed.output)).toMatchObject({
-      after: { start: framesToTimecode(90), end: framesToTimecode(105) },
+    expect(resized.success, resized.output).toBe(true)
+    expect(JSON.parse(resized.output)).toEqual({
+      tool: 'resize_effect',
+      clipId: effectId,
+      before: { start: framesToTimecode(90), end: framesToTimecode(120) },
+      after: { start: framesToTimecode(150), end: framesToTimecode(180) },
+    })
+    expect(fixture.history.length).toBe(beforeCount + 1)
+    expect(fixture.getCustomEffectItem(effectId)?.timeRange).toEqual({
+      timelineStartTime: 150,
+      timelineEndTime: 180,
     })
 
-    const split = await executeSplitClip({
-      clipId: effectId,
-      splitTimes: [framesToTimecode(98)],
+    const overlap = await executeResizeEffect({ clipId: effectId, start: framesToTimecode(59) })
+    expect(JSON.parse(overlap.output)).toMatchObject({
+      overlapClipIds: [fixture.customEffectItems[1].id],
+      after: { start: framesToTimecode(59), end: framesToTimecode(180) },
     })
-    expect(split.success, split.output).toBe(true)
-    expect(JSON.parse(split.output).newClips).toEqual([
-      { clipId: effectId, start: framesToTimecode(90), end: framesToTimecode(98) },
-      { clipId: expect.any(String), start: framesToTimecode(98), end: framesToTimecode(105) },
-    ])
+    const single = await executeResizeEffect({ clipId: effectId, end: framesToTimecode(60) })
+    expect(JSON.parse(single.output).after).toEqual({
+      start: framesToTimecode(59),
+      end: framesToTimecode(60),
+    })
+  })
+
+  it('rejects media edits on effects and invalid resizes without mutating history or placements', async () => {
+    const {
+      fixture,
+      clipIds: [clipId],
+      mediaClip,
+      effectTrack,
+    } = await setupEffectClips()
+    const before = JSON.stringify([fixture.customEffectItems, fixture.history])
+    expectError(
+      await executeTrimClip({ clipId, side: 'end', newValue: framesToTimecode(75) }),
+      'trim_clip',
+      'unsupported_clip_type',
+    )
+    expectError(
+      await executeSplitClip({ clipId, splitTimes: [framesToTimecode(75)] }),
+      'split_clip',
+      'unsupported_clip_type',
+    )
+    expectError(await executeResizeEffect({ clipId }), 'resize_effect', 'invalid_arguments')
+    expectError(
+      await executeResizeEffect({ clipId, start: framesToTimecode(90) }),
+      'resize_effect',
+      'invalid_range',
+    )
+    expectError(
+      await executeResizeEffect({ clipId, end: 'bad' }),
+      'resize_effect',
+      'invalid_timecode',
+    )
+    expectError(
+      await executeResizeEffect({ clipId: mediaClip.id, end: framesToTimecode(75) }),
+      'resize_effect',
+      'unsupported_clip_type',
+    )
+    expectError(
+      await executeInsertAsset(
+        {
+          path: '/Glow',
+          trackId: effectTrack.id,
+          start: framesToTimecode(0),
+          clipStart: framesToTimecode(1),
+        },
+        context(),
+      ),
+      'insert_asset',
+      'invalid_arguments',
+    )
+    expect(JSON.stringify([fixture.customEffectItems, fixture.history])).toBe(before)
   })
 })
 

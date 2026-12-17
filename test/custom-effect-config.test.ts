@@ -6,7 +6,10 @@ import {
   validateCustomEffectConfig,
 } from '@/core/custom-effects/config'
 import { createDefaultCustomEffectFiles } from '@/core/custom-effects/templates'
-import { computeCustomEffectProgress } from '@/core/custom-effects/progress'
+import {
+  computeCustomEffectTiming,
+  isCustomEffectItemVisibleAtFrame,
+} from '@/core/custom-effects/timing'
 
 describe('custom effect config', () => {
   it('accepts the version 2 config with a lua entry and file manifest', () => {
@@ -233,40 +236,58 @@ describe('custom effect config', () => {
   })
 })
 
-describe('custom effect progress', () => {
-  const item = {
-    timeRange: {
-      timelineStartTime: 30,
-      timelineEndTime: 130,
-      clipStartTime: 0,
-      clipEndTime: 100,
+describe('custom effect timing', () => {
+  const range = { timelineStartTime: 90, timelineEndTime: 180 }
+  it.each([90, 135, 179, 120, 90])(
+    'samples frame %i independently of playback order',
+    (timelineFrame) => {
+      const frame = timelineFrame - 90
+      expect(computeCustomEffectTiming(range, timelineFrame, 30)).toEqual({
+        timelineFrame,
+        frame,
+        durationFrames: 90,
+        fps: 30,
+        time: frame / 30,
+        duration: 3,
+        progress: frame / 89,
+      })
     },
-  }
+  )
 
-  it('maps the first valid frame to 0 and the last valid frame to 1', () => {
-    expect(computeCustomEffectProgress(item, 30)).toBe(0)
-    expect(computeCustomEffectProgress(item, 129)).toBe(1)
-  })
-
-  it('maps the middle of the item linearly', () => {
-    expect(computeCustomEffectProgress(item, 30 + 99 / 2)).toBeCloseTo(0.5, 6)
-  })
-
-  it('clamps frames outside the item and handles a one-frame item', () => {
-    expect(computeCustomEffectProgress(item, 0)).toBe(0)
-    expect(computeCustomEffectProgress(item, 500)).toBe(1)
+  it('rescales progress on extension and resets local time when the start moves', () => {
+    const extended = { ...range, timelineEndTime: 270 }
+    expect(computeCustomEffectTiming(extended, 135, 30)).toMatchObject({
+      time: 1.5,
+      progress: 45 / 179,
+    })
     expect(
-      computeCustomEffectProgress(
-        {
-          timeRange: {
-            timelineStartTime: 0,
-            timelineEndTime: 1,
-            clipStartTime: 0,
-            clipEndTime: 1,
-          },
-        },
-        0,
-      ),
-    ).toBe(1)
+      computeCustomEffectTiming({ ...extended, timelineStartTime: 120 }, 135, 30),
+    ).toMatchObject({ time: 0.5, progress: 15 / 149 })
+  })
+
+  it('keeps the end exclusive and samples the last valid frame for selected boundary preview', () => {
+    expect(isCustomEffectItemVisibleAtFrame({ timeRange: range }, 180)).toBe(false)
+    expect(computeCustomEffectTiming(range, 180, 30)).toEqual(
+      computeCustomEffectTiming(range, 179, 30),
+    )
+    expect(
+      computeCustomEffectTiming({ timelineStartTime: 180, timelineEndTime: 181 }, 180, 30),
+    ).toEqual({
+      timelineFrame: 180,
+      frame: 0,
+      durationFrames: 1,
+      fps: 30,
+      time: 0,
+      duration: 1 / 30,
+      progress: 1,
+    })
+  })
+
+  it.each([0, -1, NaN, Infinity])('rejects invalid fps %s', (fps) => {
+    expect(() => computeCustomEffectTiming(range, 90, fps)).toThrow('fps')
+  })
+  it('requires valid integer frames', () => {
+    expect(() => computeCustomEffectTiming(range, 90.5, 30)).toThrow()
+    expect(() => computeCustomEffectTiming({ ...range, timelineEndTime: 90 }, 90, 30)).toThrow()
   })
 })

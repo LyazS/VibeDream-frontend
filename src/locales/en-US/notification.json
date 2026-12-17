@@ -17,6 +17,7 @@
         "removeTimelineItem": "Delete clip",
         "moveTimelineItem": "Move clip",
         "moveTimelineItemNamed": "Move clip: {name}",
+        "resizeEffect": "Resize effect",
         "resizeTimelineItem": "Resize clip",
         "resizeTimelineItemNamed": "Resize clip: {name}",
         "trimTimelineItem": "Trim clip",

@@ -41,7 +41,7 @@ function setupStore(effectParams: Record<string, unknown> = {}) {
     itemKind: 'custom-effect' as const,
     effectDirectoryId: 'dir_effect',
     trackId: 'track_effect',
-    timeRange: range(30, 120),
+    timeRange: { timelineStartTime: 30, timelineEndTime: 120 },
     effectParams: { ...effectParams },
     runtime: { isInitialized: false },
   }

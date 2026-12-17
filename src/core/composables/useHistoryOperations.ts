@@ -48,10 +48,8 @@ import {
   AddCustomEffectTimelineItemCommand,
   RemoveCustomEffectTimelineItemCommand,
   MoveCustomEffectTimelineItemCommand,
-  SplitCustomEffectTimelineItemCommand,
   SetCustomEffectParamsCommand,
   areCustomEffectParamsEqual,
-  getCustomEffectRange,
 } from '@/core/modules/commands/timelineCommands'
 import { ApplyChangePlanCommand } from '@/core/modules/commands/ApplyChangePlanCommand'
 import {
@@ -66,7 +64,7 @@ import { MoveTrackCommand } from '@/core/modules/commands/MoveTrackCommand'
 import { TimelineItemQueries } from '@/core/timelineitem/queries'
 import { duplicateTimelineItem } from '@/core/timelineitem/runtime/factory'
 import { ClearAllKeyframesCommand } from '@/core/modules/commands/keyframeCommands'
-import { buildClipSelectionId, type TimelineSelectionId } from '@/core/types/timelineSelection'
+import type { TimelineSelectionId } from '@/core/types/timelineSelection'
 import type { ChangePlan } from '@/core/property-system'
 import type { AnimationChannelKey } from '@/core/timelineitem/model/render'
 import type { TrimTimelineItemSide } from '@/core/modules/commands/timelineCommands'
@@ -80,9 +78,12 @@ import { historyLabels } from '@/core/modules/historyLabel'
 import { isTextAsset } from '@/core/asset/types'
 import {
   cloneCustomEffectTimelineItem,
-  createCustomEffectSplitRight,
+  createCustomEffectTimeRange,
 } from '@/core/custom-effects/timelineItem'
-import type { CustomEffectTimelineItemData } from '@/core/custom-effects/types'
+import type {
+  CustomEffectTimeRange,
+  CustomEffectTimelineItemData,
+} from '@/core/custom-effects/types'
 interface PlaybackRateUpdate {
   playbackRate: number
 }
@@ -256,16 +257,9 @@ export function useHistoryOperations(
     const item = unifiedTimelineModule.getCustomEffectItem(itemId)
     if (!item) return
 
-    const oldRange = getCustomEffectRange(item)
+    const oldRange = item.timeRange
     const duration = oldRange.timelineEndTime - oldRange.timelineStartTime
-    const newStart = Math.max(0, Math.round(newPositionFrames))
-    const newRange = {
-      ...oldRange,
-      timelineStartTime: newStart,
-      timelineEndTime: newStart + duration,
-      clipStartTime: 0,
-      clipEndTime: duration,
-    }
+    const newRange = createCustomEffectTimeRange(newPositionFrames, duration)
     const finalTrackId = newTrackId ?? item.trackId
     if (finalTrackId !== item.trackId) {
       const targetTrack = unifiedTrackModule.getTrack(finalTrackId)
@@ -276,7 +270,8 @@ export function useHistoryOperations(
         throw new Error('自定义效果只能移动到 effect 轨道')
       }
     }
-    if (newStart === oldRange.timelineStartTime && finalTrackId === item.trackId) return
+    if (newRange.timelineStartTime === oldRange.timelineStartTime && finalTrackId === item.trackId)
+      return
 
     await unifiedHistoryModule.executeCommand(
       new MoveCustomEffectTimelineItemCommand(
@@ -290,33 +285,18 @@ export function useHistoryOperations(
     )
   }
 
-  async function trimCustomEffectItemWithHistory(
+  async function resizeCustomEffectItemWithHistory(
     itemId: string,
-    side: 'left' | 'right',
-    timelineFrame: number,
+    newRange: CustomEffectTimeRange,
   ): Promise<void> {
     const item = unifiedTimelineModule.getCustomEffectItem(itemId)
     if (!item) return
-
-    const oldRange = getCustomEffectRange(item)
-    const frame = Math.max(0, Math.round(timelineFrame))
-    const newStart =
-      side === 'left' ? Math.min(frame, oldRange.timelineEndTime - 1) : oldRange.timelineStartTime
-    const newEnd =
-      side === 'right' ? Math.max(frame, oldRange.timelineStartTime + 1) : oldRange.timelineEndTime
-    const newRange = {
-      ...oldRange,
-      timelineStartTime: newStart,
-      timelineEndTime: newEnd,
-      clipStartTime: 0,
-      clipEndTime: newEnd - newStart,
-    }
+    const oldRange = item.timeRange
     if (
       newRange.timelineStartTime === oldRange.timelineStartTime &&
       newRange.timelineEndTime === oldRange.timelineEndTime
-    ) {
+    )
       return
-    }
 
     await unifiedHistoryModule.executeCommand(
       new MoveCustomEffectTimelineItemCommand(
@@ -326,43 +306,9 @@ export function useHistoryOperations(
         item.trackId,
         item.trackId,
         unifiedTimelineModule,
+        historyLabels.resizeEffect(),
       ),
     )
-  }
-
-  async function splitCustomEffectItemWithHistory(
-    itemId: string,
-    splitFrame: number,
-  ): Promise<boolean> {
-    const item = unifiedTimelineModule.getCustomEffectItem(itemId)
-    if (!item) return false
-
-    const frame = Math.round(splitFrame)
-    if (frame <= item.timeRange.timelineStartTime || frame >= item.timeRange.timelineEndTime) {
-      return false
-    }
-
-    const leftBefore = cloneCustomEffectTimelineItem(item)
-    const leftAfter = {
-      ...item.timeRange,
-      timelineEndTime: frame,
-      clipStartTime: 0,
-      clipEndTime: frame - item.timeRange.timelineStartTime,
-    }
-
-    // The split helper generates a fresh ID and resets the right-hand runtime.
-    const rightItem = createCustomEffectSplitRight(item, frame)
-    await unifiedHistoryModule.executeCommand(
-      new SplitCustomEffectTimelineItemCommand(
-        itemId,
-        leftBefore,
-        leftAfter,
-        rightItem,
-        unifiedTimelineModule,
-      ),
-    )
-    unifiedSelectionModule.selectTimelineSelections([buildClipSelectionId(rightItem.id)], 'replace')
-    return true
   }
 
   async function setCustomEffectParamsWithHistory(
@@ -1065,8 +1011,7 @@ export function useHistoryOperations(
     addCustomEffectItemWithHistory,
     removeCustomEffectItemWithHistory,
     moveCustomEffectItemWithHistory,
-    trimCustomEffectItemWithHistory,
-    splitCustomEffectItemWithHistory,
+    resizeCustomEffectItemWithHistory,
     setCustomEffectParamsWithHistory,
     moveTimelineItemWithHistory,
     updatePlaybackRateWithHistory,

@@ -8,7 +8,6 @@ import { DEFAULT_BLEND_MODE } from '@/core/timelineitem/model/blendMode'
 import type { MediaType, UnifiedMediaItemData } from '@/core/mediaitem/types'
 import type { UnifiedTrackType } from '@/core/track/TrackTypes'
 import type { UnifiedTimeRange } from '@/core/types/timeRange'
-import type { CustomEffectTimelineItemData } from '@/core/custom-effects/types'
 import { useUnifiedStore } from '@/core/unifiedStore'
 import { framesToTimecode } from '@/core/utils/timeUtils'
 import { isTimeRangeOverlapping } from '@/core/utils/timeOverlapUtils'
@@ -111,25 +110,23 @@ export function findTrackConflict(params: {
   })
 }
 
-export function findCustomEffectTrackConflict(params: {
-  trackId: string
-  start: number
-  end: number
-  excludeClipIds?: string[]
-}): CustomEffectTimelineItemData | undefined {
-  const store = useUnifiedStore()
-  const excludeIds = new Set(params.excludeClipIds || [])
-
-  return (store.customEffectItems || []).find((item) => {
-    if (item.trackId !== params.trackId || excludeIds.has(item.id)) return false
-    return isTimeRangeOverlapping(
-      { start: params.start, end: params.end },
-      {
-        start: item.timeRange.timelineStartTime,
-        end: item.timeRange.timelineEndTime,
-      },
+export function collectOverlappingEffectClipIds(
+  trackId: string,
+  start: number,
+  end: number,
+  excludeId: string,
+): string[] {
+  return useUnifiedStore()
+    .customEffectItems.filter(
+      (item) =>
+        item.id !== excludeId &&
+        item.trackId === trackId &&
+        isTimeRangeOverlapping(
+          { start, end },
+          { start: item.timeRange.timelineStartTime, end: item.timeRange.timelineEndTime },
+        ),
     )
-  })
+    .map((item) => item.id)
 }
 
 export async function executeSingleCommand(command: SimpleCommand): Promise<void> {

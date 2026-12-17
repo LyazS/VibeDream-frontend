@@ -1,3 +1,4 @@
+import { createCustomEffectTimeRange } from '@/core/custom-effects/timelineItem'
 /**
  * 统一架构下的批量命令实现
  * 基于"核心数据与行为分离"的响应式重构版本
@@ -179,15 +180,9 @@ export class BatchAutoArrangeCustomEffectTrackCommand extends BaseBatchCommand {
 
     let currentPositionFrames = 0
     for (const item of sortedItems) {
-      const oldRange = { ...item.timeRange }
-      const durationFrames = Math.max(1, oldRange.timelineEndTime - oldRange.timelineStartTime)
-      const newRange = {
-        ...oldRange,
-        timelineStartTime: currentPositionFrames,
-        timelineEndTime: currentPositionFrames + durationFrames,
-        clipStartTime: 0,
-        clipEndTime: durationFrames,
-      }
+      const oldRange = item.timeRange
+      const durationFrames = oldRange.timelineEndTime - oldRange.timelineStartTime
+      const newRange = createCustomEffectTimeRange(currentPositionFrames, durationFrames)
 
       if (oldRange.timelineStartTime !== currentPositionFrames) {
         this.addCommand(

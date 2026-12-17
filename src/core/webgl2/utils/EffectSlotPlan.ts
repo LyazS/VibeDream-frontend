@@ -1,7 +1,7 @@
 import type { MediaType } from '@/core/mediaitem/types'
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
 import { TimelineItemQueries } from '@/core/timelineitem/queries'
-import { isCustomEffectItemVisibleAtFrame } from '@/core/custom-effects/progress'
+import { isCustomEffectItemVisibleAtFrame } from '@/core/custom-effects/timing'
 import type { CustomEffectTimelineItemData } from '@/core/custom-effects/types'
 import { normalizeCustomEffectSlotValue } from '@/core/custom-effects/textureSlots'
 

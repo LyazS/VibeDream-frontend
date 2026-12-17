@@ -207,7 +207,7 @@
                 :is-multi-selected="unifiedStore.isTimelineSelectionMultiSelectMode"
                 @contextmenu="handleEffectContextMenu"
                 @select="handleEffectSelect"
-                @trim="handleEffectTrim"
+                @resize="unifiedStore.resizeCustomEffectItem"
                 @update-snap-result="handleEffectSnapResult"
               />
             </div>
@@ -554,14 +554,6 @@ function handleEffectSelect(itemId: string, event: MouseEvent): void {
 
 function handleEffectContextMenu(itemId: string, event: MouseEvent): void {
   handleTimelineItemContextMenu(event, itemId)
-}
-
-async function handleEffectTrim(
-  itemId: string,
-  side: 'left' | 'right',
-  frame: number,
-): Promise<void> {
-  await unifiedStore.trimCustomEffectItem(itemId, side, frame)
 }
 
 function handleEffectSnapResult(snapResult: SnapResultState | null): void {

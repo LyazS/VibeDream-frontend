@@ -22,6 +22,7 @@ import { removeItemTool } from './removeItem'
 import { removeTrackTool } from './removeTrack'
 import { splitClipTool } from './splitClip'
 import { trimClipTool } from './trimClip'
+import { resizeEffectTool } from './resizeEffect'
 import { writeClipKeyframeTool } from './writeClipKeyframe'
 import { readFileTool } from './readFile'
 import { writeFileTool } from './writeFile'
@@ -101,6 +102,7 @@ registerTool(removeItemTool)
 registerTool(removeTrackTool)
 registerTool(splitClipTool)
 registerTool(trimClipTool)
+registerTool(resizeEffectTool)
 registerTool(writeClipKeyframeTool)
 registerTool(readFileTool)
 registerTool(writeFileTool)

@@ -80,6 +80,7 @@ const fixtures: Record<string, Fixture> = {
     required: { clipId, start: { from: start, to: end } },
     optional: { trackId: { from: trackId, to: 'track_2' } },
   },
+  resize_effect: { required: { clipId, end } },
   split_clip: { required: { clipId, splitTimes: [end] } },
   trim_clip: { required: { clipId, side: 'end', newValue: end } },
   remove_item: { required: { itemIds: [clipId] } },
@@ -232,6 +233,12 @@ describe('argument boundaries and nested alternatives', () => {
       }
     },
   )
+
+  it('allows one or both effect boundaries with valid absolute timecodes', () => {
+    check('resize_effect', { clipId, start }, true, 'left')
+    check('resize_effect', { clipId, start, end }, true, 'both')
+    check('resize_effect', { clipId, start: '00:00:00+30' }, false, 'invalid frame')
+  })
 
   it('combines trim_clip sides with 30 fps timecode boundaries', () => {
     for (const side of ['start', 'end', 'middle']) {

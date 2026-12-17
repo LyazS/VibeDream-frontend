@@ -1,7 +1,9 @@
 import type { Ref } from 'vue'
 import { generateCommandId } from '@/core/utils/idGenerator'
-import type { UnifiedTimeRange } from '@/core/types/timeRange'
-import type { CustomEffectTimelineItemData } from '@/core/custom-effects/types'
+import type {
+  CustomEffectTimeRange,
+  CustomEffectTimelineItemData,
+} from '@/core/custom-effects/types'
 import { HistoryPreconditionError } from './HistoryPreconditionError'
 import type { SimpleCommand } from './types'
 import type { HistoryLabel } from '@/core/modules/historyLabel'
@@ -12,7 +14,7 @@ export interface CustomEffectTimelineOperations {
   addCustomEffectItem(item: CustomEffectTimelineItemData): Promise<void>
   removeCustomEffectItem(itemId: string): Promise<void>
   getCustomEffectItem(itemId: string): CustomEffectTimelineItemData | undefined
-  setCustomEffectItemTimeRange(itemId: string, timeRange: Partial<UnifiedTimeRange>): void
+  setCustomEffectItemTimeRange(itemId: string, timeRange: CustomEffectTimeRange): void
   setCustomEffectItemParams(itemId: string, params: Record<string, unknown> | undefined): void
 }
 
@@ -46,10 +48,6 @@ export function requireCustomEffectItem(
     throw new HistoryPreconditionError(`自定义效果项不存在，无法${action}`)
   }
   return item
-}
-
-export function getCustomEffectRange(item: CustomEffectTimelineItemData): UnifiedTimeRange {
-  return { ...item.timeRange }
 }
 
 /** 参数只允许标量值，按引用比较即可。 */

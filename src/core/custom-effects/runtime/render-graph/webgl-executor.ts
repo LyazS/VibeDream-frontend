@@ -292,7 +292,7 @@ export class WebGLExecutor {
 
     const passWidth = target?.width ?? options.width
     const passHeight = target?.height ?? options.height
-    const time = options.frame / Math.max(1, options.fps ?? 30)
+    const time = options.time
     for (let index = 0; index < pass.commands.length; ) {
       if (this.destroyed) return
       const command = pass.commands[index]

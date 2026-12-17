@@ -42,6 +42,7 @@
         "showBeat1": "显示节拍 1",
         "showBeat1234": "显示节拍 1 2 3 4",
         "clearAIMarks": "清除自动节拍",
+        "copyEffect": "复制效果到剪贴板",
         "duplicateClip": "复制片段",
         "duplicateClipFailed": "复制片段失败：{error}",
         "clearAllMarkers": "清除所有标记",
@@ -53,6 +54,7 @@
       },
       "track": {
         "addText": "添加文本",
+        "pasteEffect": "在播放头粘贴效果",
         "autoArrangeClips": "自动排列片段",
         "autoArrangeClipsEmpty": "自动排列片段（无片段）",
         "renameTrack": "重命名轨道",
