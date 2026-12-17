@@ -1,3 +1,8 @@
+import { isEqual } from 'lodash'
+import { withStorageLock } from '@/core/storage/withStorageLock'
+import { extractSourceData } from '@/core/datasource/core/DataSourceTypes'
+import type { UnifiedMediaItemData } from '@/core/mediaitem/types'
+import { validateSubjectTracks, type SubjectTrack } from '@/core/tracking/track'
 import { toRaw } from 'vue'
 import {
   withProjectLibraryLock,
@@ -12,7 +17,10 @@ import {
   createLinkedMediaReader,
   verifyLinkedContent,
 } from '@/core/datasource/providers/linked-file/LinkedMediaReader'
-import { isLinkedFileRecord } from '@/core/datasource/providers/linked-file/LinkedFileSource'
+import {
+  isLinkedFileLocation,
+  isLinkedFileRecord,
+} from '@/core/datasource/providers/linked-file/LinkedFileSource'
 import { fileSystemService } from '@/core/managers/filesystem/fileSystemService'
 import { FileSystemError } from '@/core/filesystem/errors/FileSystemError'
 import { ErrorCode } from '@/core/filesystem/errors/ErrorCodes'
@@ -610,7 +618,95 @@ export class AssetPersistenceService {
       : new AssetOperationError('workspace_changed', '素材所属工程或工作区已切换')
   }
 
+  // Serialize the entire read/merge/write, including publication to the reactive asset.
+  // The filesystem's project lock alone only serializes individual writes.
+  private withMediaLock<T>(context: AssetPersistenceContext, id: string, run: () => Promise<T>) {
+    const key =
+      'lightcut:media-meta:' + JSON.stringify([context.workspaceKey, context.projectId, id])
+    return withStorageLock(key, async () => {
+      const locks = globalThis.navigator?.locks
+      return locks?.request ? locks.request(key, { mode: 'exclusive' }, run) : run()
+    })
+  }
+
+  async commitSubjectTrack(
+    asset: UnifiedMediaItemData,
+    context: AssetPersistenceContext,
+    previous: SubjectTrack | undefined,
+    next: SubjectTrack | undefined,
+  ): Promise<void> {
+    const id = previous?.id ?? next?.id
+    if (!id || (next && id !== next.id)) {
+      throw new Error('轨迹 ID 无效')
+    }
+    const assertActive = () => {
+      context.assertActive()
+      this.assertAssetActive(asset)
+      if (
+        asset.mediaType !== 'video' ||
+        (this.library && toRaw(this.library.getAsset(asset.id)) !== toRaw(asset))
+      ) {
+        throw new Error('素材已变化')
+      }
+      if (
+        !isEqual(
+          asset.metadata?.subjectTracks?.find((track) => track.id === id),
+          previous,
+        )
+      ) {
+        throw new Error('轨迹已变化，请重新打开')
+      }
+    }
+
+    await this.withMediaLock(context, asset.id, async () => {
+      assertActive()
+      const meta = parseAssetMetaFile(await this.storage.readMeta(context.projectId, asset.id))
+      assertActive()
+      const metadata = meta.metadata
+      if (
+        meta.id !== asset.id ||
+        meta.family !== 'media' ||
+        metadata?.mediaType !== 'video' ||
+        !isEqual(metadata.source, extractSourceData(asset.source))
+      )
+        throw new Error('素材记录已变化')
+
+      validateSubjectTracks(metadata.subjectTracks)
+      const tracks = (metadata.subjectTracks ?? []).slice()
+      const index = tracks.findIndex((track) => track.id === id)
+      if (!isEqual(tracks[index], previous)) throw new Error('轨迹版本冲突，请重新打开')
+      if (next) tracks[index < 0 ? tracks.length : index] = next
+      else tracks.splice(index, 1)
+      validateSubjectTracks(tracks)
+      if (tracks.length) metadata.subjectTracks = tracks
+      else delete metadata.subjectTracks
+      meta.updatedAt = new Date().toISOString()
+      await this.storage.writeMeta(context.projectId, meta, {
+        workspaceKey: context.workspaceKey,
+        assertActive,
+      })
+      assertActive()
+      asset.updatedAt = meta.updatedAt
+      if (tracks.length) asset.metadata = { ...asset.metadata, subjectTracks: tracks }
+      else if (asset.metadata) delete asset.metadata.subjectTracks
+    })
+  }
+
   async saveMeta(
+    asset: UnifiedLibraryAssetData,
+    context: AssetPersistenceContext = this.contextForAsset(asset),
+    linkedCommit?: LinkedMetaCommit,
+  ): Promise<boolean> {
+    const source = isMediaAsset(asset) ? asset.source : undefined
+    if (!isMediaAsset(asset) || asset.mediaType !== 'video')
+      return this.writeMeta(asset, context, linkedCommit)
+    return this.withMediaLock(context, asset.id, async () => {
+      if (asset.source !== source) return false
+      return this.writeMeta(asset, context, linkedCommit)
+    })
+  }
+
+  private async writeMeta(
     asset: UnifiedLibraryAssetData,
     context: AssetPersistenceContext = this.contextForAsset(asset),
     linkedCommit?: LinkedMetaCommit,
@@ -640,6 +736,28 @@ export class AssetPersistenceService {
           }
         : this.registry.getFamily(asset.family)?.serializeMeta(serializedAsset as never)
       if (!meta) throw new Error(`资产 Family 未注册: ${asset.family}`)
+      // A different tab may have changed the track list since this asset loaded.
+      // Only commitSubjectTrack may change the references of an existing video.
+      if (
+        isMediaAsset(asset) &&
+        asset.mediaType === 'video' &&
+        meta.metadata &&
+        !(linkedCommit && 'initial' in linkedCommit) &&
+        (await this.storage.metaExists(context.projectId, asset.id))
+      ) {
+        const current = parseAssetMetaFile(await this.storage.readMeta(context.projectId, asset.id))
+        if (current.id !== asset.id || current.family !== 'media') throw new Error('素材身份已变化')
+        if (
+          current.metadata?.source &&
+          !isEqual(current.metadata.source, extractSourceData(asset.source))
+        ) {
+          throw new Error('素材来源已变化')
+        }
+        const tracks = current.metadata?.subjectTracks
+        validateSubjectTracks(tracks)
+        if (tracks) meta.metadata.subjectTracks = tracks
+        else delete meta.metadata.subjectTracks
+      }
       await this.storage.writeMetaContent(
         context.projectId,
         meta.id,
@@ -806,11 +924,13 @@ export class AssetPersistenceService {
   async scanProjectMeta(context: AssetPersistenceContext = this.captureContext()): Promise<{
     metaFiles: AssetMetaFile[]
     invalidMetaFiles: InvalidAssetMetaRecord[]
+    hasEmptyFiles: boolean
     complete: boolean
   }> {
     const metaFiles: AssetMetaFile[] = []
     const invalidMetaFiles: InvalidAssetMetaRecord[] = []
     let complete = true
+    let hasEmptyFiles = false
     try {
       context.assertActive()
       const paths = await this.storage.scanMetaFiles(context.projectId, toStorageOptions(context))
@@ -820,7 +940,10 @@ export class AssetPersistenceService {
         let rawMeta: unknown = null
         try {
           rawMeta = await this.storage.readMeta(context.projectId, id)
-          if (rawMeta === null) continue
+          if (rawMeta === null) {
+            hasEmptyFiles = true
+            continue
+          }
           const meta = parseAssetMetaFile(rawMeta)
           if (meta.id !== id) {
             throw new AssetMetaValidationError(
@@ -853,7 +976,7 @@ export class AssetPersistenceService {
       complete = false
       console.warn('[AssetPersistence] 扫描资产 Meta 失败', error)
     }
-    return { metaFiles, invalidMetaFiles, complete }
+    return { metaFiles, invalidMetaFiles, complete, hasEmptyFiles }
   }
 
   async reconcileLinkedHandles(
@@ -868,7 +991,7 @@ export class AssetPersistenceService {
     for (const meta of metaFiles) {
       if (meta.family !== 'media') continue
       const source = meta.metadata?.source
-      if (isLinkedFileRecord(source)) referenced.add(source.handleId)
+      if (isLinkedFileLocation(source)) referenced.add(source.handleId)
     }
     await pruneLinkedHandles(scope, referenced)
   }

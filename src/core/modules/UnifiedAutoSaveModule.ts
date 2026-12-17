@@ -102,6 +102,7 @@ export function createUnifiedAutoSaveModule(
   let debouncedSave: ReturnType<typeof debounce> | null = null
   let throttledSave: ReturnType<typeof throttle> | null = null
   let retryCount = 0
+  let retryTimer: ReturnType<typeof setTimeout> | undefined
 
   // 监听器清理函数数组
   const unwatchFunctions: (() => void)[] = []
@@ -147,13 +148,18 @@ export function createUnifiedAutoSaveModule(
       () => ({
         name: asset.name,
         parentDirectoryId: asset.parentDirectoryId,
-        metadata: isMediaAsset(asset) ? asset.metadata : undefined,
+        // Track commits already await their own .meta write.
+        metadata: isMediaAsset(asset)
+          ? JSON.stringify({
+              indexing: asset.metadata?.indexing,
+              musicAnalysis: asset.metadata?.musicAnalysis,
+            })
+          : undefined,
       }),
       (newValues, oldValues) => {
         const nameChanged = newValues.name !== oldValues.name
         const parentDirectoryChanged = newValues.parentDirectoryId !== oldValues.parentDirectoryId
-        const metadataChanged =
-          JSON.stringify(newValues.metadata) !== JSON.stringify(oldValues.metadata)
+        const metadataChanged = newValues.metadata !== oldValues.metadata
         if (nameChanged || parentDirectoryChanged || metadataChanged) {
           console.log(`📝 [AutoSave] 检测到资产变化: ${asset.id}`, {
             nameChanged,
@@ -240,69 +246,44 @@ export function createUnifiedAutoSaveModule(
    * 清除所有定时器
    */
   function clearTimers() {
+    clearTimeout(retryTimer)
     debouncedSave?.cancel()
     throttledSave?.cancel()
     debouncedSave = null
     throttledSave = null
   }
 
-  /**
-   * 执行保存操作
-   * 🔥 改进：使用累积的标记，保存后清空标记
-   */
+  // Consume only this snapshot. A clip may change while the previous
+  // timeline.json is still saving, so newer changes must remain pending.
   async function performSave(): Promise<boolean> {
+    const state = autoSaveState.value
     if (projectModule.isSaving.value) {
-      console.log('🔄 [AutoSave] 正在保存中，跳过此次自动保存')
+      if (state.isEnabled) debouncedSave?.()
       return false
     }
-
+    const { configChanged, contentChanged, directoryChanged } = state
+    if (!configChanged && !contentChanged && !directoryChanged) return true
+    clearTimeout(retryTimer)
+    state.configChanged = state.contentChanged = state.directoryChanged = false
     try {
-      // 🔥 核心改进：读取累积的标记
-      const saveOptions = {
-        configChanged: autoSaveState.value.configChanged,
-        contentChanged: autoSaveState.value.contentChanged,
-        directoryChanged: autoSaveState.value.directoryChanged,
-      }
-
-      console.log('💾 [AutoSave] 开始自动保存...', saveOptions)
-
-      await projectModule.saveCurrentProject(saveOptions)
-
-      // 更新状态
-      autoSaveState.value.lastSaveTime = new Date()
-      autoSaveState.value.saveCount++
+      await projectModule.saveCurrentProject({ configChanged, contentChanged, directoryChanged })
+      state.lastSaveTime = new Date()
+      state.saveCount++
       retryCount = 0
-
-      // 🔥 核心改进：清空累积的标记
-      autoSaveState.value.configChanged = false
-      autoSaveState.value.contentChanged = false
-      autoSaveState.value.directoryChanged = false
-
-      console.log('✅ [AutoSave] 自动保存成功')
-
       return true
     } catch (error) {
       console.error('❌ [AutoSave] 自动保存失败:', error)
-      autoSaveState.value.errorCount++
-
-      // 重试机制（保持标记不清空，下次重试时继续使用）
-      if (retryCount < finalConfig.maxRetries) {
+      state.errorCount++
+      state.configChanged ||= configChanged
+      state.contentChanged ||= contentChanged
+      state.directoryChanged ||= directoryChanged
+      // Keep the failed flags for the next edit or manual retry even after the retry limit.
+      if (state.isEnabled && retryCount < finalConfig.maxRetries) {
         retryCount++
-        console.log(`🔄 [AutoSave] 准备重试 (${retryCount}/${finalConfig.maxRetries})`)
-
-        // 延迟重试
-        setTimeout(() => {
-          performSave() // 递归重试，标记保持不变
-        }, 5000 * retryCount) // 递增延迟
+        retryTimer = setTimeout(() => void performSave(), 5000 * retryCount)
       } else {
-        console.error('❌ [AutoSave] 达到最大重试次数，停止自动保存')
         retryCount = 0
-        // 重试失败后也清空标记，避免一直积累
-        autoSaveState.value.configChanged = false
-        autoSaveState.value.contentChanged = false
-        autoSaveState.value.directoryChanged = false
       }
-
       return false
     }
   }
@@ -370,7 +351,8 @@ export function createUnifiedAutoSaveModule(
    * 🔥 改进：手动保存前设置所有标记为true
    */
   async function manualSave(): Promise<boolean> {
-    clearTimers() // 清除自动保存定时器
+    debouncedSave?.cancel()
+    throttledSave?.cancel()
     // 手动保存时，标记所有类型的变化
     autoSaveState.value.configChanged = true
     autoSaveState.value.contentChanged = true

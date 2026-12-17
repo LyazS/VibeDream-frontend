@@ -3,6 +3,10 @@ import { bytesToHex } from '@noble/hashes/utils.js'
 
 const CHUNK_SIZE = 4 * 1024 * 1024
 
+export function hashBytes(bytes: Uint8Array): string {
+  return bytesToHex(sha256(bytes))
+}
+
 export async function hashBlob(blob: Blob, signal?: AbortSignal): Promise<string> {
   signal?.throwIfAborted()
   const hasher = sha256.create()

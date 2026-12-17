@@ -32,6 +32,10 @@ const ORT_WASM_MODULE_FILE_NAME = 'ort-wasm-simd-threaded.asyncify.mjs'
 const REQUIRED_MODEL_IDS = [
   'beat_this_small0',
   'transnetv2',
+  'tgtrack-s224',
+  'tgtrack-b384',
+  'sam2.1-hiera-tiny-encoder',
+  'sam2.1-hiera-tiny-decoder',
   'htdemucs-core',
   ...Array.from({ length: 8 }, (_, index) => `harmonix-fold${index}`),
 ]
@@ -122,6 +126,8 @@ async function buildManifest() {
     for (const filePath of modelFiles.sort()) {
       const relativePath = path.relative(modelSourcesDir, filePath)
       const modelId = toModelId(relativePath)
+      // Older checkouts can leave retired tracking exports in model-sources.
+      if (modelId.startsWith('tgtrack-') && !REQUIRED_MODEL_IDS.includes(modelId)) continue
 
       if (manifest[modelId]) {
         throw new Error(`重复的模型 ID: ${modelId}`)
@@ -137,11 +143,6 @@ async function buildManifest() {
         sha256: version.slice('sha256-'.length),
         chunks,
       }
-    }
-
-    const missingModels = REQUIRED_MODEL_IDS.filter((modelId) => !manifest[modelId])
-    if (missingModels.length > 0) {
-      throw new Error(`缺少运行时模型: ${missingModels.join(', ')}`)
     }
   }
 
@@ -230,6 +231,14 @@ export type WasmManifest = typeof wasmManifest
   await fs.writeFile(outputFile, content, 'utf8')
 }
 
+// Check the inputs before clearing the last usable local asset set.
+const available = (await collectOnnxFiles(modelSourcesDir)).map(toModelId)
+const missing = REQUIRED_MODEL_IDS.filter((id) => !available.includes(id))
+if (missing.length) {
+  throw new Error(
+    `缺少运行时模型: ${missing.join(', ')}。跟踪模型见 model-sources/tracking/README.md`,
+  )
+}
 await fs.rm(assetsDir, { recursive: true, force: true })
 const generated = await buildManifest()
 await writeManifestFiles(generated)

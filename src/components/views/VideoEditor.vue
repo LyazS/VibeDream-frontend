@@ -47,6 +47,7 @@
 import { onMounted, onUnmounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { useUnifiedStore } from '@/core/unifiedStore'
+import { openTrackingSession } from '@/core/tracking/session'
 import VideoPreviewEngine from '@/components/panels/VideoPreviewEngine.vue'
 import EditorTopBar from '@/components/panels/EditorTopBar.vue'
 import LoadingOverlay from '@/components/base/LoadingOverlay.vue'
@@ -61,6 +62,8 @@ const isAgentEval = import.meta.env.VITE_AGENT_EVAL === 'true'
 const routeProjectId = route.params.projectId
 const projectId = typeof routeProjectId === 'string' ? routeProjectId : ''
 const loadError = ref('')
+let releaseTracking: (() => Promise<void>) | undefined
+let closed = false
 
 function exportEvalWorkspace() {
   void import('@/core/evaluation/browserHarness').then(({ downloadEvalWorkspace }) =>
@@ -96,10 +99,16 @@ onMounted(async () => {
     // Vue 不会等待异步生命周期钩子，拆成 onBeforeMount / onMounted 两段并行执行时，
     // 素材恢复会读到尚未写入的工程 ID，被误判为「工程已切换」。
     await unifiedStore.preloadProjectSettings(projectId)
+    if (closed) return
+    releaseTracking = await openTrackingSession(projectId)
+    if (closed) return await releaseTracking?.()
     await unifiedStore.loadProjectContent(projectId)
+    if (closed) return
     unifiedStore.enableAutoSave()
     console.log('✅ [LIFECYCLE] 工程打开完成:', unifiedStore.projectName)
   } catch (error) {
+    await releaseTracking?.()
+    releaseTracking = undefined
     console.error('❌ [LIFECYCLE] 打开工程失败:', error)
     loadError.value = error instanceof Error ? error.message : String(error)
     unifiedStore.messageError(t('editor.loadFailed'))
@@ -111,9 +120,12 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  closed = true
   unifiedStore.leaveAgentProject()
   // 禁用自动保存（模块化版本）
   unifiedStore.disableAutoSave()
+  unifiedStore.clearHistory()
+  void releaseTracking?.()
   // 清理键盘快捷键
   window.removeEventListener('keydown', handleKeydown)
 })

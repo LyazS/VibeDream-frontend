@@ -1,9 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { ref } from 'vue'
+import { nextTick, ref } from 'vue'
 import { MODULE_NAMES, type ModuleRegistry } from '@/core/modules/ModuleRegistry'
+import { createUnifiedAutoSaveModule } from '@/core/modules/UnifiedAutoSaveModule'
 import { createUnifiedProjectModule } from '@/core/modules/UnifiedProjectModule'
 
-const storage = vi.hoisted(() => ({ files: new Map<string, string>() }))
+const storage = vi.hoisted(() => ({
+  files: new Map<string, string>(),
+  write: vi.fn(async (path: string, text: string) => {
+    storage.files.set(path, text)
+  }),
+}))
 
 const mediaLoader = vi.hoisted(() => ({
   loadAssetsFromMeta: vi.fn(async () => []),
@@ -21,6 +27,7 @@ vi.mock('@/core/managers/filesystem/fileSystemService', async () => {
       paths,
       workspaceKey: 'workspace',
       checkPermission: async () => ({ hasAccess: true }),
+      writeFile: storage.write,
       readFile: async (path: string) => {
         const content = storage.files.get(path)
         if (content === undefined) {
@@ -48,7 +55,7 @@ vi.mock('@/core/composables/useI18n', () => ({
 }))
 
 vi.mock('@/core/composables/useProjectThumbnailService', () => ({
-  useProjectThumbnailService: () => ({ generateProjectThumbnail: vi.fn() }),
+  useProjectThumbnailService: () => ({ generateProjectThumbnail: vi.fn(async () => {}) }),
 }))
 
 vi.mock('@/core/jobs', () => ({
@@ -65,21 +72,36 @@ const TIMELINE = {
 function createTestModule() {
   const config = {
     projectId: ref(''),
+    projectName: ref('Test'),
+    projectDescription: ref(''),
+    projectCreatedAt: ref('2026-01-01T00:00:00.000Z'),
+    projectVersion: ref('4.0.0'),
     projectUpdatedAt: ref('2026-01-01T00:00:00.000Z'),
     videoResolution: ref('1080p'),
     timelineDurationFrames: ref(0),
   }
+  const timelineItems = ref<
+    {
+      id: string
+      mediaItemId: string
+      timeRange: { timelineEndTime: number }
+      runtime: { isInitialized: boolean }
+    }[]
+  >([])
   const modules = new Map<string, unknown>([
     [MODULE_NAMES.CONFIG, config],
-    [MODULE_NAMES.TIMELINE, { timelineItems: ref([]), customEffectItems: ref([]) }],
+    [MODULE_NAMES.TIMELINE, { timelineItems, customEffectItems: ref([]) }],
     [MODULE_NAMES.TRACK, { tracks: ref([]), addTrack: vi.fn() }],
     [MODULE_NAMES.MEDIA_ASSET, { mediaItems: ref([]), getMediaItem: vi.fn() }],
-    [MODULE_NAMES.ASSET, { addAsset: vi.fn() }],
+    [MODULE_NAMES.ASSET, { addAsset: vi.fn(), registerAssetLifecycleListener: vi.fn() }],
     [
       MODULE_NAMES.DIRECTORY,
       {
         activeTabId: ref<string | null>(null),
         openTabs: ref([]),
+        viewMode: ref('grid'),
+        sortBy: ref('name'),
+        sortOrder: ref('asc'),
         directories: ref(new Map()),
         getAssetIdsInDirectory: vi.fn(() => []),
         getAssetDirectoryId: vi.fn(() => null),
@@ -88,7 +110,9 @@ function createTestModule() {
     [MODULE_NAMES.PLAYBACK, { stop: vi.fn(async () => {}) }],
   ])
   const registry = { get: (name: string) => modules.get(name) } as unknown as ModuleRegistry
-  return { project: createUnifiedProjectModule(registry), config }
+  const project = createUnifiedProjectModule(registry)
+  modules.set(MODULE_NAMES.PROJECT, project)
+  return { project, config, registry, timelineItems }
 }
 
 describe('project content load', () => {
@@ -96,6 +120,44 @@ describe('project content load', () => {
     vi.clearAllMocks()
     storage.files.clear()
     storage.files.set('projects/p1/timeline.json', JSON.stringify(TIMELINE))
+  })
+
+  it('keeps clip edits pending during an earlier save and after a failed timeline write', async () => {
+    vi.useFakeTimers()
+    const { registry, config, timelineItems, project } = createTestModule()
+    config.projectId.value = 'p1'
+    timelineItems.value = [
+      {
+        id: 'clip',
+        mediaItemId: 'm',
+        runtime: { isInitialized: false },
+        timeRange: { timelineEndTime: 5 },
+      },
+    ]
+    const autosave = createUnifiedAutoSaveModule(registry, { debounceTime: 10, maxRetries: 0 })
+    const disk = () =>
+      JSON.parse(storage.files.get('projects/p1/timeline.json')!).timelineItems[0].timeRange
+        .timelineEndTime
+    try {
+      const initial = autosave.manualSave()
+      timelineItems.value[0].timeRange.timelineEndTime = 6
+      await nextTick()
+      expect(await initial).toBe(true)
+      expect(disk()).toBe(5)
+      expect(autosave.autoSaveState.value.contentChanged).toBe(true)
+      storage.write.mockRejectedValueOnce(new Error('Disk full'))
+      await vi.advanceTimersByTimeAsync(10)
+      expect(autosave.autoSaveState.value.contentChanged).toBe(true)
+      expect(project.projectStatus.value).toBe('editor.saveFailed')
+      expect(disk()).toBe(5)
+      expect(await autosave.manualSave()).toBe(true)
+      expect(project.projectStatus.value).toBe('editor.savedAt')
+      expect(disk()).toBe(6)
+      expect(autosave.autoSaveState.value.contentChanged).toBe(false)
+    } finally {
+      autosave.destroy()
+      vi.useRealTimers()
+    }
   })
 
   it('使用传入的工程 ID 恢复素材，不依赖项目设置是否已写入', async () => {

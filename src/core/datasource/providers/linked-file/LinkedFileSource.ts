@@ -8,11 +8,12 @@ interface LinkedFileIdentity {
   type: 'linked-file'
   handleId: string
   size: number
-  contentSha256: string
 }
 
-export type LinkedFileRecord = LinkedFileIdentity &
+export type LinkedFileLocation = LinkedFileIdentity &
   ({ handleKind: 'file' } | { handleKind: 'directory'; relativePath: string })
+
+export type LinkedFileRecord = LinkedFileLocation & { contentSha256: string }
 
 export type LinkedMediaIssue =
   | 'permission'
@@ -48,7 +49,8 @@ export function splitLinkedRelativePath(path: string): string[] {
   return parts
 }
 
-export function isLinkedFileRecord(value: unknown): value is LinkedFileRecord {
+// A damaged digest still leaves a reference to the handle. It must never authorize a read.
+export function isLinkedFileLocation(value: unknown): value is LinkedFileLocation {
   if (!value || typeof value !== 'object') return false
   const record = value as Record<string, unknown>
   if (
@@ -57,9 +59,7 @@ export function isLinkedFileRecord(value: unknown): value is LinkedFileRecord {
     !record.handleId ||
     typeof record.size !== 'number' ||
     !Number.isSafeInteger(record.size) ||
-    record.size < 0 ||
-    typeof record.contentSha256 !== 'string' ||
-    !/^[a-f0-9]{64}$/.test(record.contentSha256)
+    record.size < 0
   )
     return false
 
@@ -71,6 +71,15 @@ export function isLinkedFileRecord(value: unknown): value is LinkedFileRecord {
   } catch {
     return false
   }
+}
+
+export function isLinkedFileRecord(value: unknown): value is LinkedFileRecord {
+  return (
+    isLinkedFileLocation(value) &&
+    'contentSha256' in value &&
+    typeof value.contentSha256 === 'string' &&
+    /^[a-f0-9]{64}$/.test(value.contentSha256)
+  )
 }
 
 export function extractLinkedFileRecord(source: LinkedFileSourceData): LinkedFileRecord {

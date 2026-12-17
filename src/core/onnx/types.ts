@@ -43,6 +43,7 @@ export interface OnnxModelConfig {
   chunks?: readonly OnnxModelChunk[]
   executionProviders: readonly OnnxExecutionProvider[]
   graphOptimizationLevel?: ort.InferenceSession.SessionOptions['graphOptimizationLevel']
+  wasmGraphOptimizationLevel?: ort.InferenceSession.SessionOptions['graphOptimizationLevel']
   allowExtraInputs?: boolean
   allowExtraOutputs?: boolean
   cache?: OnnxModelCacheOptions

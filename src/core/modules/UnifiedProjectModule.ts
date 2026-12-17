@@ -49,6 +49,7 @@ export function createUnifiedProjectModule(registry: ModuleRegistry) {
 
   // 项目保存状态
   const isSaving = ref(false)
+  const timelineSaveFailed = ref(false)
 
   // 项目加载状态
   const isLoading = ref(false)
@@ -76,6 +77,7 @@ export function createUnifiedProjectModule(registry: ModuleRegistry) {
    */
   const projectStatus = computed(() => {
     if (isSaving.value) return t('editor.savingStatus')
+    if (timelineSaveFailed.value) return t('editor.saveFailed')
 
     // 格式化时间为 HH:MM:SS
     const lastSaved = new Date(configModule.projectUpdatedAt.value)
@@ -263,6 +265,7 @@ export function createUnifiedProjectModule(registry: ModuleRegistry) {
         saveOptions = { ...options, directoryChanged: true }
       }
 
+      if (contentChanged) timelineSaveFailed.value = false
       console.log(`✅ 项目保存成功: ${configModule.projectName.value}`)
 
       // 异步启动缩略图生成
@@ -278,6 +281,7 @@ export function createUnifiedProjectModule(registry: ModuleRegistry) {
           })
       }
     } catch (error) {
+      if (options?.contentChanged) timelineSaveFailed.value = true
       console.error('保存项目失败:', error)
       throw error
     } finally {

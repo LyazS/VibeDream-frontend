@@ -42,3 +42,5 @@ src/core/utils/music-analysis/wasm/target/
 # Browser regression artifacts
 /test-results/
 /playwright-report/
+
+model-sources/tracking/*.onnx

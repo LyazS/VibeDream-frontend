@@ -75,7 +75,6 @@ export class SplitTimelineItemCommand implements SimpleCommand {
 
     // 保存原始项目的完整重建元数据
     this.originalTimelineItemData = TimelineItemFactory.clone(originalTimelineItem)
-
     // 生成分割后项目的ID（n个分割点产生n+1个片段）
     const fragmentCount = splitTimeFrames.length + 1
     this.splitItemIds = Array.from({ length: fragmentCount }, () => generateTimelineItemId())
@@ -113,7 +112,12 @@ export class SplitTimelineItemCommand implements SimpleCommand {
 
     // 构建所有分割点（包括起点和终点）
     const allSplitPoints = [timelineStartTimeFrames, ...sortedSplitPoints, timelineEndTimeFrames]
-
+    // 相邻片段共用同一组素材切点，变速片段也只取整一次。
+    const sourceCuts = sortedSplitPoints.map((frame) => {
+      const ratio = (frame - timelineStartTimeFrames) / timelineDurationFrames
+      return clipStartTimeFrames + Math.round(clipDurationFrames * ratio)
+    })
+    const sourceBounds = [clipStartTimeFrames, ...sourceCuts, clipEndTimeFrames]
     console.log('🔄 分割点信息:', {
       originalTimeRange,
       sortedSplitPoints,
@@ -148,18 +152,12 @@ export class SplitTimelineItemCommand implements SimpleCommand {
         // 计算片段时长
         const fragmentDurationFrames = fragmentEndTime - fragmentStartTime
 
-        // 计算片段在素材中的起始和结束时间
-        const fragmentClipStartTime =
-          clipStartTimeFrames + Math.round(clipDurationFrames * fragmentStartRatio)
-        const fragmentClipEndTime =
-          clipStartTimeFrames + Math.round(clipDurationFrames * fragmentEndRatio)
-
         console.log(`🎬 [Split] 片段 ${i + 1} 关键帧切割参数:`, {
           fragmentStartTime,
           fragmentEndTime,
           fragmentDurationFrames,
-          fragmentClipStartTime,
-          fragmentClipEndTime,
+          fragmentClipStartTime: sourceBounds[i],
+          fragmentClipEndTime: sourceBounds[i + 1],
           fragmentStartRatio,
           fragmentEndRatio,
         })
@@ -206,24 +204,10 @@ export class SplitTimelineItemCommand implements SimpleCommand {
       const fragmentStartTime = allSplitPoints[i]
       const fragmentEndTime = allSplitPoints[i + 1]
 
-      // 计算片段在原始时间轴中的相对位置
-      const relativeTimelineFrames = fragmentStartTime - timelineStartTimeFrames
-      const relativeRatio = relativeTimelineFrames / timelineDurationFrames
-
-      // 计算片段在素材中的起始和结束时间
-      const fragmentClipStartTime =
-        clipStartTimeFrames + Math.round(clipDurationFrames * relativeRatio)
-      const fragmentClipEndTime =
-        clipStartTimeFrames +
-        Math.round(
-          clipDurationFrames *
-            ((fragmentEndTime - timelineStartTimeFrames) / timelineDurationFrames),
-        )
-
       // 创建片段的时间范围
       const fragmentTimeRange: UnifiedTimeRange = {
-        clipStartTime: fragmentClipStartTime,
-        clipEndTime: fragmentClipEndTime,
+        clipStartTime: sourceBounds[i],
+        clipEndTime: sourceBounds[i + 1],
         timelineStartTime: fragmentStartTime,
         timelineEndTime: fragmentEndTime,
       }
@@ -332,7 +316,6 @@ export class SplitTimelineItemCommand implements SimpleCommand {
         }
       }
 
-
       const mediaItem = this.mediaModule.getMediaItem(this.originalTimelineItemData.mediaItemId)
       const splitPointsDesc = this.splitTimeFrames.map((t) => framesToTimecode(t)).join(', ')
       console.log(
@@ -380,7 +363,6 @@ export class SplitTimelineItemCommand implements SimpleCommand {
           console.error(`❌ timeline item resolve 启动失败: ${originalItem.id}`, error)
         })
       }
-
 
       const mediaItem = this.mediaModule.getMediaItem(this.originalTimelineItemData.mediaItemId)
       console.log(`↩️ 已撤销分割时间轴项目: ${mediaItem?.name || '未知素材'}`)

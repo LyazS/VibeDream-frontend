@@ -1,4 +1,5 @@
 import { fileURLToPath, URL } from 'node:url'
+import { existsSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 
 import { defineConfig } from 'vite'
@@ -42,6 +43,9 @@ function excludeR2HostedModelChunks() {
 // https://vite.dev/config/
 export default defineConfig({
   define: {
+    'import.meta.env.LOCAL_TRACKING_MODELS': existsSync(
+      fileURLToPath(new URL('./.model-assets/models/tgtrack-s224', import.meta.url)),
+    ),
     'import.meta.env.VITE_AGENT_LOG_BUILD': JSON.stringify(
       process.env.CF_PAGES_COMMIT_SHA || process.env.AGENT_LOG_BUILD || new Date().toISOString(),
     ),

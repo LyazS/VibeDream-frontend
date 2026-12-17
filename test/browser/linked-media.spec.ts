@@ -366,13 +366,16 @@ test('lets only the two admitted files finish on cancel and refuses writes after
   )
 })
 
-test('keeps timeline references for a damaged v2 link missing its SHA-256', async ({ page }) => {
+test('preserves the clip and its subject tracks when a linked asset loses its SHA-256', async ({
+  page,
+}) => {
   const projectId = await project(page)
   await call(page, 'seedMedia', 'take.webm')
   await linkFiles(page, ['take.webm'])
   await expect.poll(() => call(page, 'getMedia')).toHaveLength(1)
   const [media] = await call(page, 'getMedia')
   const clip = await call(page, 'attachTrimmedClip', media.id, 2, 15)
+  const track = await call(page, 'linkedClipTrack', true)
   await call(page, 'removeContentDigest', media.id)
   await openProject(page, projectId)
   expect(await call(page, 'getMedia')).toMatchObject([
@@ -382,6 +385,7 @@ test('keeps timeline references for a damaged v2 link missing its SHA-256', asyn
     mediaId: media.id,
     timeRange: clip!.timeRange,
   })
+  expect(await call(page, 'linkedClipTrack')).toEqual(track)
   expect(await call(page, 'getBindingIds')).toHaveLength(1)
 })
 

@@ -107,6 +107,12 @@
               :current-frame="currentFrame"
             />
 
+            <TrackingProperties
+              v-else-if="activePropertyTab === 'tracking'"
+              :key="selectedTimelineItem.id"
+              :clip="selectedTimelineItem"
+            />
+
             <!-- 预留标签占位 -->
             <div v-else class="tab-placeholder-state">
               <component :is="IconComponents.CHECKBOX_BLANK" size="32px" />
@@ -159,6 +165,7 @@ import { getStatusText } from '@/core/timelineitem/queries'
 import { IconComponents } from '@/constants/iconComponents'
 import type { PropertyTabKey } from '@/core/modules/UnifiedUIModule'
 
+import TrackingProperties from '@/components/tracking/TrackingProperties.vue'
 import UnifiedClipProperties from '@/components/properties/unified/UnifiedClipProperties.vue'
 import MediaItemProperties from '@/components/properties/MediaItemProperties.vue'
 import TextAssetProperties from '@/components/properties/TextAssetProperties.vue'
@@ -187,7 +194,15 @@ const basePropertyTabs = [
   { key: 'animation', labelKey: 'properties.tabs.animation' },
 ] as const
 
-const propertyTabs = computed(() => basePropertyTabs)
+const propertyTabs = computed(() => {
+  const item = selectedTimelineItem.value
+  return item?.mediaType === 'video' &&
+    item.timelineStatus === 'ready' &&
+    !unifiedStore.selectedLibraryAssetId &&
+    !unifiedStore.isLibraryAssetMultiSelectMode
+    ? [...basePropertyTabs, { key: 'tracking', labelKey: 'properties.tracking.tab' }] as const
+    : basePropertyTabs
+})
 
 const activePropertyTab = computed<PropertyTabKey>({
   get: () => unifiedStore.activePropertyTab,

@@ -200,7 +200,7 @@ export class UnifiedProjectManager {
   }
 
   /**
-   * 保存项目内容（只保存content.json）
+   * 保存项目内容（只保存 timeline.json）
    */
   async saveProjectTimeline(
     projectId: string,

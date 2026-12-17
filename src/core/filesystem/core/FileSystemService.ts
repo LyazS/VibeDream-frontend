@@ -10,6 +10,10 @@ export interface ProjectWriteOptions {
   assertActive?: () => void
 }
 
+function projectFilesKey(workspaceKey: string | null, projectId: string) {
+  return `project-files:${JSON.stringify([workspaceKey, projectId])}`
+}
+
 /**
  * 统一的文件系统服务
  * 通过适配器模式支持不同的存储后端
@@ -81,7 +85,7 @@ export class FileSystemService {
       if (!workspaceKey || workspaceKey !== this.workspaceKey) throw new Error('工作区已切换')
       options?.assertActive?.()
     }
-    const lockKey = `project-files:${JSON.stringify([workspaceKey, projectId])}`
+    const lockKey = projectFilesKey(workspaceKey, projectId)
     const assertWritable = () => {
       assertActive()
       if (this.deletingProjects.has(lockKey)) throw new Error('工程正在删除')
@@ -107,6 +111,10 @@ export class FileSystemService {
   }
 
   // ==================== 文件操作（委托给适配器） ====================
+
+  waitForProjectWrites(projectId: string, workspaceKey: string): Promise<void> {
+    return withStorageLock(projectFilesKey(workspaceKey, projectId), async () => {})
+  }
 
   async readFile(path: string): Promise<string> {
     try {

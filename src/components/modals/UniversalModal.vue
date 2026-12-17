@@ -226,6 +226,7 @@ const handleConfirm = () => {
   flex: 1;
   overflow-y: auto;
   padding: var(--spacing-lg) var(--spacing-xxl);
+  color: var(--color-text-secondary);
   text-wrap: pretty;
 }
 

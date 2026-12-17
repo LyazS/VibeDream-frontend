@@ -126,6 +126,22 @@ export class PathResolver {
     return this.join(this.getProjectPath(projectId), 'timeline.json')
   }
 
+  getTrackingDirPath(projectId: string): string {
+    if (!/^[a-zA-Z0-9_-]+$/.test(projectId)) throw new Error('Invalid tracking project ID')
+    return this.join(this.getProjectPath(projectId), 'tracking')
+  }
+
+  /** 以素材 ID 隔离轨迹文件，同一素材内按逐帧数据的 SHA-256 复用。 */
+  getTrackingDataPath(projectId: string, mediaItemId: string, hash: string): string {
+    if (!/^[a-zA-Z0-9_-]+$/.test(mediaItemId)) throw new Error('Invalid tracking media ID')
+    if (!/^[a-f0-9]{64}$/.test(hash)) throw new Error('Invalid tracking data hash')
+    return this.join(this.getTrackingDirPath(projectId), `${mediaItemId}-${hash}.bin`)
+  }
+
+  isTrackingDataFileName(name: string): boolean {
+    return /^[a-zA-Z0-9_-]+-[a-f0-9]{64}\.bin$/.test(name)
+  }
+
   /**
    * 获取项目目录配置文件路径
    */

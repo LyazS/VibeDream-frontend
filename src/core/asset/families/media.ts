@@ -7,6 +7,7 @@ import type {
   AssetImportInput,
 } from '@/core/asset/types'
 import { assetStorageService, type AssetStorageService } from '@/core/asset/storage'
+import { validateSubjectTracks } from '@/core/tracking/track'
 import { toPackageFileContent } from '@/core/asset/content'
 import { createAssetMetaFile } from '@/core/asset/meta'
 import {
@@ -17,8 +18,9 @@ import {
 } from '@/core/datasource/core/DataSourceTypes'
 import {
   createLinkedFileSource,
+  isLinkedFileLocation,
   isLinkedFileRecord,
-  type LinkedFileRecord,
+  type LinkedFileLocation,
 } from '@/core/datasource/providers/linked-file/LinkedFileSource'
 import {
   createUnifiedMediaItemData,
@@ -33,10 +35,11 @@ import { MEDIA_FORMATS, type MediaFormatDefinition } from '@/core/asset/definiti
 interface MediaAssetMetadata extends Record<string, unknown> {
   mediaType: MediaTypeOrUnknown
   duration?: number
-  source: BaseDataSourcePersistedData
+  source: BaseDataSourcePersistedData | LinkedFileLocation
   mediaStatus?: 'error' | 'cancelled' | 'missing'
   indexing?: UnifiedMediaItemMetadata['indexing']
   musicAnalysis?: UnifiedMediaItemMetadata['musicAnalysis']
+  subjectTracks?: UnifiedMediaItemMetadata['subjectTracks']
 }
 
 const MEDIA_TYPES = ['video', 'image', 'audio', 'unknown']
@@ -86,9 +89,9 @@ function parseMediaMetadata(value: unknown): MediaAssetMetadata {
 
   const rawSource = value.source ?? { type: 'user-selected' }
   if (!isPlainObject(rawSource)) throw new Error('媒体 source 无效')
-  let source: BaseDataSourcePersistedData
+  let source: MediaAssetMetadata['source']
   if (rawSource.type === 'linked-file') {
-    if (!isLinkedFileRecord(rawSource)) throw new Error('媒体 source 无效')
+    if (!isLinkedFileLocation(rawSource)) throw new Error('媒体 source 无效')
     source = rawSource
   } else if (rawSource.type === 'user-selected') {
     source = { type: 'user-selected' }
@@ -104,6 +107,8 @@ function parseMediaMetadata(value: unknown): MediaAssetMetadata {
     throw new Error('媒体 mediaStatus 无效')
   }
 
+  validateSubjectTracks(value.subjectTracks)
+  if (value.subjectTracks && mediaType !== 'video') throw new Error('主体轨迹仅适用于视频素材')
   const duration = readMediaDuration(value.duration)
   const indexing = readOptionalObject<NonNullable<UnifiedMediaItemMetadata['indexing']>>(
     value.indexing,
@@ -140,9 +145,10 @@ function parseMediaMetadata(value: unknown): MediaAssetMetadata {
   }
 }
 
-function createMediaSource(source: BaseDataSourcePersistedData): UnifiedDataSourceData {
+function createMediaSource(source: MediaAssetMetadata['source']): UnifiedDataSourceData {
   if (source.type === 'linked-file') {
-    return createLinkedFileSource(source as LinkedFileRecord)
+    // 保留损坏链接对应的时间轴片段和轨迹。缺失摘要时不传入可读记录，加载器会标记 damaged。
+    return createLinkedFileSource(isLinkedFileRecord(source) ? source : undefined)
   }
   return DataSourceFactory.createUserSelectedSourceFromBaseData(source)
 }
@@ -197,6 +203,7 @@ export function createMediaFamilyDefinition(
       const source = metadata
         ? createMediaSource(metadata.source)
         : DataSourceFactory.createUserSelectedSourceFromBaseData({ type: 'user-selected' })
+      if (source.type === 'linked-file' && !source.record) throw new Error('媒体 source 无效')
       return createUnifiedMediaItemData(input.id, input.name, source, {
         ext: input.content.extension,
         format: input.format.id,
@@ -210,6 +217,7 @@ export function createMediaFamilyDefinition(
         mediaStatus: metadata?.mediaStatus ?? 'pending',
         metadata: metadata
           ? {
+              ...(metadata.subjectTracks ? { subjectTracks: metadata.subjectTracks } : {}),
               ...(metadata.indexing ? { indexing: metadata.indexing } : {}),
               ...(metadata.musicAnalysis ? { musicAnalysis: metadata.musicAnalysis } : {}),
             }
@@ -231,8 +239,9 @@ export function createMediaFamilyDefinition(
         duration: metadata.duration,
         mediaStatus: metadata.mediaStatus ?? 'pending',
         metadata:
-          metadata.indexing || metadata.musicAnalysis
+          metadata.indexing || metadata.musicAnalysis || metadata.subjectTracks
             ? {
+                ...(metadata.subjectTracks ? { subjectTracks: metadata.subjectTracks } : {}),
                 ...(metadata.indexing ? { indexing: metadata.indexing } : {}),
                 ...(metadata.musicAnalysis ? { musicAnalysis: metadata.musicAnalysis } : {}),
               }
@@ -245,6 +254,7 @@ export function createMediaFamilyDefinition(
     },
 
     serializeMeta(asset) {
+      validateSubjectTracks(asset.metadata?.subjectTracks)
       const terminalStatuses: MediaStatus[] = ['error', 'cancelled', 'missing']
       const metadata: MediaAssetMetadata = {
         mediaType: asset.mediaType,

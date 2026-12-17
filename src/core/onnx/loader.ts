@@ -329,9 +329,8 @@ async function createOnnxModelRunner(
     stage: 'initializing-session',
   })
 
-  const sessionOptions = {
-    graphOptimizationLevel: config.graphOptimizationLevel ?? 'all',
-  }
+  const graphOptimizationLevel = config.graphOptimizationLevel ?? 'all'
+  const wasmOptimization = config.wasmGraphOptimizationLevel ?? graphOptimizationLevel
   const executionProviders = await resolveExecutionProviders(config)
   let executionProvider = executionProviders[0] ?? 'wasm'
   const sessionInitializationStartedAt = performance.now()
@@ -339,7 +338,7 @@ async function createOnnxModelRunner(
 
   try {
     session = await ort.InferenceSession.create(modelBytes, {
-      ...sessionOptions,
+      graphOptimizationLevel: executionProvider === 'wasm' ? wasmOptimization : graphOptimizationLevel,
       executionProviders,
     })
   } catch (error) {
@@ -352,7 +351,7 @@ async function createOnnxModelRunner(
       `WebGPU 会话初始化失败 (${getErrorMessage(error)})，回退到 WASM/CPU`,
     )
     session = await ort.InferenceSession.create(modelBytes, {
-      ...sessionOptions,
+      graphOptimizationLevel: wasmOptimization,
       executionProviders: ['wasm'],
     })
     executionProvider = 'wasm'
