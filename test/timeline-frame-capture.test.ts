@@ -1,6 +1,8 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 import { setupTimelineItemBunny } from '@/core/bunnyUtils/timelineItemSetup'
 import type { CustomEffectTimelineItemData } from '@/core/custom-effects/types'
+import { setVisualPositionOverlay } from '@/core/property-system/render-state'
+import { getResolvedRenderConfig } from '@/core/timelineitem/queries/render'
 import { TimelineFrameCaptureSession } from '@/core/utils/timelineFrameCapture'
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
 import type { UnifiedMediaItemData } from '@/core/mediaitem/types'
@@ -16,9 +18,6 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/core/managers/filesystem/fileSystemService', () => ({ fileSystemService: {} }))
 vi.mock('@/core/unifiedStore', () => ({ useUnifiedStore: vi.fn() }))
 vi.mock('@/core/bunnyUtils/timelineItemSetup', () => ({ setupTimelineItemBunny: vi.fn() }))
-vi.mock('@/core/timelineitem/runtime/factory', () => ({
-  TimelineItemFactory: { clone: (item: unknown) => structuredClone(item) },
-}))
 vi.mock('@/core/utils/WebGLExportRenderer', () => ({
   WebGLExportRenderer: class {
     constructor(options: unknown) {
@@ -171,9 +170,10 @@ it('keeps borrowed media resources and metadata from the initial snapshot across
     mediaType: 'image',
     trackId: 'track',
     timeRange: { timelineStartTime: 0, timelineEndTime: 60, clipStartTime: 0, clipEndTime: 60 },
-    baseRenderConfig: { visual: {} },
+    baseRenderConfig: { visual: { x: 10 } },
     runtime: {},
   } as UnifiedTimelineItemData<'image'>
+  setVisualPositionOverlay(item, { x: 20 })
   vi.mocked(setupTimelineItemBunny).mockImplementationOnce(async (item, mediaItem) => {
     await gate.promise
     const imageBitmap = mediaItem?.runtime.bunny?.imageClip
@@ -196,10 +196,15 @@ it('keeps borrowed media resources and metadata from the initial snapshot across
     getMediaItem,
   })
   const pending = capture.captureFrame(0)
+  setVisualPositionOverlay(item, { x: 30 })
   media.name = 'later edit'
   media.runtime.bunny!.imageClip = replacement as ImageBitmap
   gate.resolve()
   await pending
+  const captured = mocks.render.mock.calls[0]![0][0] as UnifiedTimelineItemData<'image'>
+  expect(captured.id).toBe(item.id)
+  expect(getResolvedRenderConfig(captured).visual.x).toBe(10)
+  expect(getResolvedRenderConfig(item).visual.x).toBe(30)
   const options = mocks.rendererOptions.mock.calls[0]![0]
   expect(options.getMediaItem('photo').name).toBe('original')
   expect(options.getMediaItem('photo').runtime.bunny.imageClip).toBe(originalBitmap)

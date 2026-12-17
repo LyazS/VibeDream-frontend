@@ -1,5 +1,6 @@
 import { nextTick, ref } from 'vue'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { readSubjectTrackIndex } from '@/core/tracking/storage'
 import { ModuleRegistry, MODULE_NAMES } from '@/core/modules/ModuleRegistry'
 import {
   createUnifiedMediaBunnyModule,
@@ -13,6 +14,7 @@ const preview = vi.hoisted(() => ({
   clearBuffers: vi.fn(),
 }))
 
+vi.mock('@/core/tracking/storage', () => ({ readSubjectTrackIndex: vi.fn() }))
 vi.mock('mediabunny', () => ({ canEncodeAudio: async () => true }))
 vi.mock('@mediabunny/mp3-encoder', () => ({ registerMp3Encoder: vi.fn() }))
 vi.mock('@/core/mediabunny/worker-timer', () => ({
@@ -60,7 +62,11 @@ function deferred<T>() {
 
 let mediaBunny: UnifiedMediaBunnyModule | undefined
 
-async function setUp(endFrameN: number, timelineItems: unknown[] = []) {
+async function setUp(
+  endFrameN: number,
+  timelineItems: { id: string }[] = [],
+  mediaItems: { id: string }[] = [],
+) {
   const audioContext = {
     currentTime: 0,
     state: 'running' as AudioContextState,
@@ -82,9 +88,13 @@ async function setUp(endFrameN: number, timelineItems: unknown[] = []) {
   const registry = new ModuleRegistry()
   registry.register(MODULE_NAMES.TIMELINE, {
     timelineItems: ref(timelineItems),
+    getTimelineItem: (id: string) => timelineItems.find((item) => item.id === id),
     customEffectItems: ref([]),
   })
-  registry.register(MODULE_NAMES.MEDIA_ASSET, {})
+  registry.register(MODULE_NAMES.MEDIA_ASSET, {
+    mediaItems: ref(mediaItems),
+    getMediaItem: (id: string) => mediaItems.find((media) => media.id === id),
+  })
   registry.register(MODULE_NAMES.CONFIG, {})
   registry.register(MODULE_NAMES.TRACK, { getTrack: () => undefined })
   registry.register(MODULE_NAMES.SELECTION, { selectedClipTimelineItemId: ref(null) })
@@ -192,6 +202,44 @@ afterEach(async () => {
   vi.useRealTimers()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
+})
+
+it('renders while tracking is pending and picks up the result on the next paused preview tick', async () => {
+  const pending = deferred<Awaited<ReturnType<typeof readSubjectTrackIndex>>>()
+  vi.mocked(readSubjectTrackIndex).mockReturnValueOnce(pending.promise)
+  const tick = vi.fn(async () => ({ video: { close: vi.fn() } }))
+  const source = {
+    ...clipWithDecoder(tick, 60),
+    id: 'source',
+    mediaItemId: 'asset',
+    baseRenderConfig: { visual: { x: 10, y: 20, width: 100, height: 100, rotation: 0 } },
+  }
+  const target = {
+    ...clipWithDecoder(tick, 60),
+    motionFollow: {
+      enabled: true,
+      source: { clipId: source.id, subjectTrackId: 'runner' },
+    },
+  }
+  const media = {
+    id: 'asset',
+    metadata: { subjectTracks: [{ id: 'runner', start: 0, end: 30, dataHash: 'v1' }] },
+    runtime: { bunny: { bunnyMedia: { width: 100, height: 100 } } },
+  }
+  await setUp(60, [target, source], [media])
+  await tickPreview()
+  await tickPreview()
+  expect(preview.render).toHaveBeenCalledTimes(2)
+  expect(target.runtime).toMatchObject({ motion: { status: 'loadingTrack' } })
+  pending.resolve({ intervals: [], boxAt: () => [70, 45, 10, 10] })
+  await nextTick()
+  await tickPreview()
+  expect(target.runtime).toMatchObject({ motion: { origin: { x: 35, y: 20 } } })
+  expect(readSubjectTrackIndex).toHaveBeenCalledOnce()
+  expect(media.runtime).toHaveProperty('trackingCache')
+  await mediaBunny!.destroy()
+  mediaBunny = undefined
+  expect(media.runtime).not.toHaveProperty('trackingCache')
 })
 
 it('updates the playhead immediately and samples the latest seek on the throttled preview', async () => {

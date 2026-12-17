@@ -360,6 +360,7 @@ export const useUnifiedStore = defineStore('unified', () => {
     }
     const runtime = media.runtime.bunny
     delete media.runtime.bunny
+    delete media.runtime.trackingCache
     await disposeBunnyObjects(runtime)
     assertActive()
     markLinkedMediaReadable(media, file)
@@ -472,6 +473,7 @@ export const useUnifiedStore = defineStore('unified', () => {
       getSlotParamKeys: getCustomEffectSlotKeys,
       setParams: historyOperations.setCustomEffectParamsWithHistory,
     },
+    historyOperations.setMotionFollowWithHistory,
   )
 
   /**
@@ -729,12 +731,12 @@ export const useUnifiedStore = defineStore('unified', () => {
   }
 
   /**
-   * 从时间轴拖拽视频/图片片段时，是否要把属性面板钉在当前选中的效果片段上。
+   * 从时间轴拖拽视频/图片片段时，保持已展开的轨迹或纹理槽位，直到拖拽结束。
    *
    * 片段拖拽会在 dragstart 里先更新选中项，属性区因此会切走并卸载槽位，
    * drop 事件也就到不了槽位。这里在拖拽开始前判断并跳过选择更新。
    */
-  function shouldPinEffectSlotPanel(draggedItemId: string): boolean {
+  function shouldPinDropTargetPanel(draggedItemId: string): boolean {
     const dragged = unifiedTimelineModule.getTimelineItem(draggedItemId)
     if (!dragged) return false
     if (
@@ -746,6 +748,10 @@ export const useUnifiedStore = defineStore('unified', () => {
 
     const selectedId = unifiedSelectionModule.selectedClipTimelineItemId.value
     if (!selectedId || selectedId === draggedItemId) return false
+    const selected = unifiedTimelineModule.getTimelineItem(selectedId)
+    if (selected?.motionFollow?.enabled && unifiedUIModule.activePropertyTab.value === 'basic') {
+      return true
+    }
 
     const effectItem = unifiedTimelineModule.getCustomEffectItem(selectedId)
     if (!effectItem) return false
@@ -804,6 +810,7 @@ export const useUnifiedStore = defineStore('unified', () => {
     setAIMarksModeWithHistory: historyOperations.setAIMarksModeWithHistory,
     clearAIMarksWithHistory: historyOperations.clearAIMarksWithHistory,
     setTimelineAnchorSourceWithHistory: historyOperations.setTimelineAnchorSourceWithHistory,
+    setMotionFollowWithHistory: historyOperations.setMotionFollowWithHistory,
     setMusicStructureOverlayVisibleWithHistory:
       historyOperations.setMusicStructureOverlayVisibleWithHistory,
     duplicateTimelineItemWithHistory: historyOperations.duplicateTimelineItemWithHistory,
@@ -936,7 +943,7 @@ export const useUnifiedStore = defineStore('unified', () => {
     previewCustomEffectParams,
     getCustomEffectParamDefinitions,
     getCustomEffectSlotKeys,
-    shouldPinEffectSlotPanel,
+    shouldPinDropTargetPanel,
     recompileCustomEffectPackage: unifiedMediaBunnyModule.recompileCustomEffectPackage,
 
     // ==================== 统一项目模块状态和方法 ====================

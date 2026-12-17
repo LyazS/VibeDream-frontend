@@ -371,9 +371,9 @@ function handleDragStart(event: DragEvent) {
   // 3. 暂停播放
   unifiedStore.pause()
 
-  // 4. 确保项目被选中。把视频/图片片段拖进效果槽位时保持属性面板停在效果片段上，
+  // 4. 确保项目被选中。拖入轨迹或效果槽位时保持属性面板停在目标片段上，
   //    否则槽位组件会在 dragstart 后被卸载，drop 事件永远到不了槽位。
-  if (!unifiedStore.shouldPinEffectSlotPanel(props.data.id)) {
+  if (!unifiedStore.shouldPinDropTargetPanel(props.data.id)) {
     const selectionId = buildClipSelectionId(props.data.id)
     if (!unifiedStore.selectedTimelineSelectionIds.has(selectionId)) {
       unifiedStore.selectTimelineSelection(selectionId)

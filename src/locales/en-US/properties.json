@@ -1,6 +1,21 @@
 {
   "properties": {
     "tracking": {
+      "following": "Following",
+      "follow": "Follow track",
+      "dropVideo": "Drop a video clip from the timeline",
+      "removeSource": "Remove",
+      "trajectory": "Track",
+      "chooseTrack": "Select a track",
+      "noTracks": "Add a track in the source clip’s Tracking tab first.",
+      "invalidSource": "Drop another ready video clip. Chained tracking is unavailable.",
+      "missingSource": "Source clip missing. It may have been split or deleted. Drop a new source clip.",
+      "missingTrack": "Track missing or deleted. Choose another track or turn off tracking.",
+      "gapShort": "No sample · (0, 0)",
+      "gap": "No sample at this frame. Origin is (0, 0).",
+      "loadingTrack": "Loading track…",
+      "effectTakeover": "An effect texture slot takes over this clip. Its transform is inactive.",
+      "deleteFollowers": "{count} linked clip(s) will need a new track.",
       "tab": "Tracking",
       "tracks": "Subject tracks",
       "add": "Add track",

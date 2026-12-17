@@ -1,5 +1,5 @@
 import { RENDERER_FPS } from '@/core/mediabunny/constant'
-import { REVIEW_THRESHOLD, type Frames, type Span, type SubjectTrack } from './track'
+import { REVIEW_THRESHOLD, type Box, type Frames, type Span, type SubjectTrack } from './track'
 
 // LCTR v1, little-endian. The separate flag plane keeps every Float32 aligned.
 const MAGIC = 0x5254434c
@@ -87,6 +87,11 @@ export function encodeTrack(frames: Frames) {
 /** Only allocate frame objects when opening a draft.
  * For a trimmed list row compute the visible summary directly from the binary. */
 export function readTrackData(buffer: ArrayBuffer, expected: TrackStats, visible?: Span) {
+  const { stats, frames, intervals } = indexTrackData(buffer, expected, visible)
+  return { stats, frames, intervals }
+}
+
+export function indexTrackData(buffer: ArrayBuffer, expected: TrackStats, visible?: Span) {
   const view = new DataView(buffer)
   check(buffer.byteLength >= HEADER && view.getUint32(0, true) === MAGIC)
   check(view.getUint16(4, true) === VERSION && view.getUint16(6, true) === RENDERER_FPS)
@@ -102,6 +107,7 @@ export function readTrackData(buffer: ArrayBuffer, expected: TrackStats, visible
   const stats: TrackStats = { start: first, end: first, count: 0, reviewCount: 0 }
   let n = 0
   let end = 0
+  const offsets: number[] = []
   const intervals: Span[] = []
   let reviews = 0
   for (let r = 0; r < runs; r++) {
@@ -110,6 +116,7 @@ export function readTrackData(buffer: ArrayBuffer, expected: TrackStats, visible
     check(r === 0 ? start === expected.start : start > end)
     end = start + length
     check(length > 0 && end <= MAX_FRAME && n + length <= count)
+    offsets.push(n)
     intervals.push({ start, end })
     for (let i = start; i < end; i++, n++) {
       const offset = base + n * SAMPLE
@@ -131,5 +138,25 @@ export function readTrackData(buffer: ArrayBuffer, expected: TrackStats, visible
     }
   }
   check(n === count && end === expected.end && reviews === expected.reviewCount)
-  return { stats, frames, intervals }
+  // Seek directly into a verified run. Missing samples never borrow a neighbouring box.
+  function boxAt(frame: number): Box | undefined {
+    let lo = 0
+    let hi = intervals.length
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1
+      const { start, end } = intervals[mid]
+      if (frame < start) hi = mid
+      else if (frame >= end) lo = mid + 1
+      else {
+        const at = base + (offsets[mid] + frame - start) * SAMPLE
+        return [
+          view.getFloat32(at, true),
+          view.getFloat32(at + 4, true),
+          view.getFloat32(at + 8, true),
+          view.getFloat32(at + 12, true),
+        ]
+      }
+    }
+  }
+  return { stats, frames, intervals, boxAt }
 }

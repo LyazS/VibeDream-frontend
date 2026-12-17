@@ -9,6 +9,7 @@
  * - 通过联合类型和类型守卫处理运行时类型检查
  */
 
+import type { MotionFollow, MotionStatus } from '@/core/tracking/motionFollow'
 import type { Raw } from 'vue'
 import type { MediaType } from '@/core/mediaitem'
 import type { UnifiedTimeRange } from '@/core/types/timeRange'
@@ -83,6 +84,18 @@ export interface UnifiedTimelineItemRuntime<T extends MediaType = MediaType> {
   clipRuntime?: Raw<TimelineClipRuntime>
   /** 动画插值后的临时配置（运行时数据，不持久化） */
   renderConfig?: TimelineBaseRenderConfig<T>
+  /** 当前片段实例的临时编辑值，提交或取消后按属性组清除，克隆时不继承。 */
+  overlay?: {
+    visual?: Partial<Pick<VisualProps, 'x' | 'y' | 'width' | 'height' | 'rotation' | 'blendIntensity'>>
+    audio?: Pick<AudioProps, 'volume'>
+  }
+  /** 当前帧的运动状态，不改写片段的局部变换或关键帧。 */
+  motion?: {
+    /** 跟踪中心的画布坐标，缺省时不叠加位移。 */
+    origin?: { x: number; y: number }
+    /** 加载、缺帧或引用异常，正常跟踪时为空。 */
+    status?: MotionStatus
+  }
   /**
    * 标识时间轴项目是否已经从 mediaItem 初始化过（必选字段）
    * - true: 已经初始化，不应该再从 mediaItem 同步数据
@@ -175,6 +188,7 @@ export interface UnifiedTimelineItemData<T extends MediaType = MediaType> {
   anchorSource?: TimelineAnchorSource
   /** 是否在当前音频片段的波形上绘制音乐结构色带。 */
   musicStructureOverlay?: MusicStructureOverlay
+  motionFollow?: MotionFollow
   // ==================== 配置（类型安全） ====================
   baseRenderConfig: TimelineBaseRenderConfig<T>
   // ==================== 动画配置（类型安全） ====================

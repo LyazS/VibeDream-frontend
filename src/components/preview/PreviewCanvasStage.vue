@@ -606,7 +606,7 @@ function findTimelineItemAtPosition(
       continue
     }
 
-    const renderConfig = TimelineItemQueries.getResolvedRenderConfig(item).visual
+    const renderConfig = TimelineItemQueries.getCanvasVisual(item)
 
     const isHit = isPointInRotatedBoundingBox(canvasPoint, {
       x: renderConfig.x,

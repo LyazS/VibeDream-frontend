@@ -1,3 +1,4 @@
+import { validMotionFollow } from '@/core/tracking/motionFollow'
 import { fileSystemService } from '@/core/managers/filesystem/fileSystemService'
 import {
   SUPPORTED_PROJECT_FORMAT_VERSIONS,
@@ -98,6 +99,12 @@ export async function loadProjectTimeline(
       throw new Error(
         '项目内容格式不兼容：需要 3.1.0 的 tracks、timelineItems 和 customEffectItems',
       )
+    }
+
+    for (const item of projectTimeline.timelineItems) {
+      if (!validMotionFollow(item.motionFollow, item.id)) {
+        throw new Error('项目内容格式不兼容：无效的片段跟踪轨迹引用')
+      }
     }
 
     console.log(`✅ [Project Content Load] 项目内容加载成功:`, {

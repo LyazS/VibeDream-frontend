@@ -267,6 +267,7 @@ export function createUnifiedMediaModule(registry: ModuleRegistry) {
         console.warn('释放素材解码资源失败', error)
       })
       delete asset.runtime.bunny
+      delete asset.runtime.trackingCache
       if (asset.source.type === 'linked-file') delete asset.source.checkedFile
     },
   })

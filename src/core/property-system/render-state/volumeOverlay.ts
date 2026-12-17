@@ -1,30 +1,21 @@
-import { reactive } from 'vue'
+import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
 import { audioVolumeSchema } from '../schema/animatablePropertySchemas'
+import { clearOverlay, setOverlay } from './overlay'
 
 interface VolumeOverlayEntry {
   volume: number
 }
 
-const volumeOverlays = reactive(new Map<string, VolumeOverlayEntry>())
-
-function clampVolume(volume: number): number {
-  return Math.min(1, Math.max(0, volume))
+export function setAudioVolumeOverlay(item: UnifiedTimelineItemData, volume: number): void {
+  setOverlay(item, audioVolumeSchema, volume)
 }
 
-export function setAudioVolumeOverlay(timelineItemId: string, volume: number): void {
-  if (!audioVolumeSchema.supportsTransientOverlay) {
-    throw new Error(`Transient overlay is not supported: ${audioVolumeSchema.propertyId}`)
-  }
-
-  volumeOverlays.set(timelineItemId, {
-    volume: clampVolume(volume),
-  })
+export function getAudioVolumeOverlay(
+  item: UnifiedTimelineItemData,
+): VolumeOverlayEntry | undefined {
+  return item.runtime.overlay?.audio
 }
 
-export function getAudioVolumeOverlay(timelineItemId: string): VolumeOverlayEntry | undefined {
-  return volumeOverlays.get(timelineItemId)
-}
-
-export function clearAudioVolumeOverlay(timelineItemId: string): void {
-  volumeOverlays.delete(timelineItemId)
+export function clearAudioVolumeOverlay(item: UnifiedTimelineItemData): void {
+  clearOverlay(item, audioVolumeSchema)
 }

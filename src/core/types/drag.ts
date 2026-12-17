@@ -55,6 +55,7 @@ export enum DropTargetType {
   FOLDER = 'folder', // 文件夹
   TAB = 'tab', // 垂直标签页
   TIMELINE_TRACK = 'timeline-track', // 时间轴轨道
+  MOTION_FOLLOW = 'motion-follow',
   EFFECT_PARAM_SLOT = 'effect-param-slot', // 效果参数纹理槽位
 }
 
@@ -162,6 +163,7 @@ export type DropTargetInfo =
   | TimelineTrackDropTargetInfo
   | FolderOrTabDropTargetInfo
   | EffectParamSlotDropTargetInfo
+  | { targetType: DropTargetType.MOTION_FOLLOW; targetId: string; position?: never }
 
 // ==================== 拖拽预览数据（保留现有定义） ====================
 

@@ -60,6 +60,9 @@
             : t(affected === 1 ? 'deleteSingle' : 'deleteImpact', { count: affected })
         }}
       </div>
+      <div v-if="deleting?.track === track && followerCount" class="warn">
+        {{ t('deleteFollowers', { count: followerCount }) }}
+      </div>
     </div>
     <p v-if="error" class="warn">{{ t('saveError') }}</p>
     <TrackingModal v-if="editor" v-bind="editor" @close="editor = undefined" />
@@ -169,6 +172,19 @@ watch(
 const error = ref(false)
 const deleting = shallowRef<{ track: SubjectTrack; button: EventTarget }>()
 const intervals = shallowRef<Span[]>()
+const followerCount = computed(() => {
+  const trackId = deleting.value?.track.id
+  if (!trackId) return 0
+  const sourceIds = new Set(
+    store.timelineItems
+      .filter((clip) => clip.mediaType === 'video' && clip.mediaItemId === props.clip.mediaItemId)
+      .map((clip) => clip.id),
+  )
+  return store.timelineItems.filter((item) => {
+    const source = item.motionFollow?.source
+    return source?.subjectTrackId === trackId && sourceIds.has(source.clipId)
+  }).length
+})
 const affected = computed(() => {
   const runs = intervals.value
   if (!runs) return

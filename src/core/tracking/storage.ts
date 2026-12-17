@@ -1,7 +1,7 @@
-import type { AssetPersistenceContext } from '@/core/asset/persistence'
+import { assetPersistenceService, type AssetPersistenceContext } from '@/core/asset/persistence'
 import { fileSystemService as fs } from '@/core/managers/filesystem/fileSystemService'
 import { hashBlob, hashBytes } from '@/core/utils/hashBlob'
-import { checkTrackSize, encodeTrack, readTrackData } from './binary'
+import { checkTrackSize, encodeTrack, indexTrackData, readTrackData } from './binary'
 import type { Span, SubjectTrack, TrackDraft } from './track'
 
 export async function readSubjectTrack(
@@ -9,6 +9,21 @@ export async function readSubjectTrack(
   mediaItemId: string,
   track: SubjectTrack,
   visible?: Span,
+) {
+  return readTrackData(await readVerifiedBytes(context, mediaItemId, track), track, visible)
+}
+
+export async function readSubjectTrackIndex(mediaItemId: string, track: SubjectTrack) {
+  const bytes = await readVerifiedBytes(assetPersistenceService.captureContext(), mediaItemId, track)
+  // Passing a span skips expansion into editable per-frame objects.
+  const { intervals, boxAt } = indexTrackData(bytes, track, track)
+  return { intervals, boxAt }
+}
+
+async function readVerifiedBytes(
+  context: AssetPersistenceContext,
+  mediaItemId: string,
+  track: SubjectTrack,
 ) {
   context.assertActive()
   const path = fs.paths.getTrackingDataPath(context.projectId, mediaItemId, track.dataHash)
@@ -19,7 +34,7 @@ export async function readSubjectTrack(
   if (hashBytes(new Uint8Array(buffer)) !== track.dataHash) {
     throw new Error('Subject track checksum mismatch')
   }
-  return readTrackData(buffer, track, visible)
+  return buffer
 }
 
 /** Publish a descriptor only after its immutable payload is readable and verified. */

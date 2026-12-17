@@ -48,12 +48,12 @@ export class ChainBuilder {
         itemPassBuild.outputTextureId,
         renderConfig.visual.blendMode ?? DEFAULT_BLEND_MODE,
         () => {
-          const config = TimelineItemQueries.getResolvedRenderConfig(item)
+          const visual = TimelineItemQueries.getCanvasVisual(item)
           return {
-            x: config.visual.x,
-            y: config.visual.y,
-            rotationRadians: degreesToRadians(-config.visual.rotation),
-            blendIntensity: config.visual.blendIntensity ?? 1,
+            x: visual.x,
+            y: visual.y,
+            rotationRadians: degreesToRadians(-visual.rotation),
+            blendIntensity: visual.blendIntensity ?? 1,
           }
         },
       ),

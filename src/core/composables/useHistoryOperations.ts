@@ -1,3 +1,6 @@
+import { isEqual } from 'lodash'
+import type { MotionFollow } from '@/core/tracking/motionFollow'
+import { UpdateMotionFollowCommand } from '@/core/modules/commands/UpdateMotionFollowCommand'
 import type { MediaType } from '@/core'
 import type {
   AIMarkMode,
@@ -628,6 +631,14 @@ export function useHistoryOperations(
     return true
   }
 
+  async function setMotionFollowWithHistory(id: string, next: MotionFollow) {
+    const item = getEditableTimelineItemOrWarn(id, '修改跟踪轨迹')
+    if (!item || !TimelineItemQueries.hasVisualProperties(item) || isEqual(next, item.motionFollow)) return
+    await unifiedHistoryModule.executeCommand(
+      new UpdateMotionFollowCommand(id, item.motionFollow, next, unifiedTimelineModule),
+    )
+  }
+
   async function setMusicStructureOverlayVisibleWithHistory(
     timelineItemId: string,
     visible: boolean,
@@ -1066,6 +1077,7 @@ export function useHistoryOperations(
     setAIMarksModeWithHistory,
     clearAIMarksWithHistory,
     setTimelineAnchorSourceWithHistory,
+    setMotionFollowWithHistory,
     setMusicStructureOverlayVisibleWithHistory,
     duplicateTimelineItemWithHistory,
     resizeTimelineItemWithHistory,

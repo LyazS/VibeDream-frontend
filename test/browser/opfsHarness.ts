@@ -7,6 +7,12 @@ import { createMediaFileImportService } from '@/core/media-import/MediaFileImpor
 import { assetPersistenceService } from '@/core/asset/persistence'
 import { readSubjectTrack, writeSubjectTrack } from '@/core/tracking/storage'
 import { validateSubjectTracks, type Frames } from '@/core/tracking/track'
+import {
+  clearVisualBlendIntensityOverlay,
+  clearVisualPositionOverlay,
+  setVisualBlendIntensityOverlay,
+  setVisualPositionOverlay,
+} from '@/core/property-system/render-state'
 import router from '@/router'
 
 export { fileSystemService }
@@ -307,4 +313,170 @@ export async function middleTrack() {
   await store.undo()
   store.selectTimelineSelection('clip:tracking')
   return trackingHistory()
+}
+
+export async function createMotionClips(mediaId: string) {
+  const store = useUnifiedStore()
+  await selectTrackingClip(mediaId, 28)
+  const source = store.getTimelineItem('tracking')!
+  const asset = store.getMediaItem(mediaId)!
+  const context = assetPersistenceService.captureContext()
+  const track = await writeSubjectTrack(context, mediaId, {
+    id: 'runner',
+    name: 'Runner',
+    frames: {
+      4: { box: [44, 20, 8, 8], score: 1 },
+      6: { box: [12, 20, 8, 8], score: 1 },
+    },
+  })
+  await assetPersistenceService.commitSubjectTrack(asset, context, undefined, track)
+  const ids = new Set(store.tracks.map((track) => track.id))
+  await store.addTrackWithHistory('video')
+  const targetTrack = store.tracks.find((track) => !ids.has(track.id))!
+  await store.duplicateTimelineItemWithHistory(source.id, 0, targetTrack.id)
+  const target = store.timelineItems.find((item) => item.id !== source.id)!
+  await store.ensureTimelineItemReady(target.id)
+  store.setTimelineItemTimeRangeForCmd(target.id, source.timeRange)
+  if (target.mediaType !== 'video') throw Error('Expected a video')
+  Object.assign(source.baseRenderConfig.visual, {
+    x: 0,
+    y: 0,
+    rotation: 0,
+    width: 960,
+    height: 720,
+  })
+  Object.assign(target.baseRenderConfig.visual, {
+    x: 20,
+    y: 0,
+    rotation: 0,
+    width: 120,
+    height: 90,
+  })
+  store.selectTimelineSelection('clip:' + target.id)
+  store.seekToFrame(0)
+  return target.id
+}
+
+export async function motionAction(id: string, action?: string | number) {
+  const store = useUnifiedStore()
+  const target = store.getTimelineItem(id)!
+  if (typeof action === 'number') store.seekToFrame(action)
+  if (action === 'undo') await store.undo()
+  if (action === 'redo') await store.redo()
+  if (action === 'select') {
+    await store.ensureTimelineItemReady('tracking')
+    await store.ensureTimelineItemReady(id)
+    store.selectTimelineSelection('clip:' + id)
+    store.seekToFrame(0)
+  }
+  if (action === 'preview') {
+    setVisualPositionOverlay(store.getTimelineItem('tracking')!, { x: 100 })
+    setVisualBlendIntensityOverlay(target, 0)
+  }
+  if (action === 'endPreview') {
+    clearVisualPositionOverlay(store.getTimelineItem('tracking')!)
+    clearVisualBlendIntensityOverlay(target)
+  }
+  if (action === 'split') await store.splitTimelineItemAtTimeWithHistory('tracking', [2])
+  if (action === 'delete') {
+    const asset = store.getMediaItem(target.mediaItemId)!
+    await assetPersistenceService.commitSubjectTrack(
+      asset,
+      assetPersistenceService.captureContext(),
+      asset.metadata!.subjectTracks![0],
+      undefined,
+    )
+  }
+  return {
+    selected: store.selectedClipTimelineItemId,
+    binding: target.motionFollow,
+    previewBlend: target.runtime.overlay?.visual?.blendIntensity,
+    x: target.runtime.motion?.origin?.x ?? 0,
+    status: target.runtime.motion?.status,
+  }
+}
+
+// 让离屏输出从冷缓存开始，在轨迹读取完成前禁止提交第一帧。
+export async function motionPixels(exportMp4 = false, failRead = false) {
+  const { WebGLExportRenderer } = await import('@/core/utils/WebGLExportRenderer')
+  const store = useUnifiedStore()
+  const source = store.getTimelineItem('tracking')!
+  const media = store.getMediaItem(source.mediaItemId)!
+  const fs = fileSystemService
+  const read = fs.readFileAsBlob
+  const render = WebGLExportRenderer.prototype.render
+  let loaded = false
+  delete media.runtime.trackingCache
+  fs.readFileAsBlob = async function (path) {
+    if (!path.endsWith('.bin')) return read.call(fs, path)
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+    )
+    if (failRead) throw new Error('Simulated track read failure')
+    const data = await read.call(fs, path)
+    loaded = true
+    return data
+  }
+  WebGLExportRenderer.prototype.render = function (...args) {
+    if (!loaded) throw new Error('Offscreen render started before track load')
+    return render.apply(this, args)
+  }
+  store.toggleTrackVisibility(source.trackId)
+  try {
+    if (exportMp4) {
+      const { ExportManager } = await import('@/core/utils/projectExporter')
+      const { Input, MP4, QUALITY_MEDIUM, BlobSource, VideoSampleSink } = await import('mediabunny')
+      const exporter = new ExportManager({
+        exportType: 'video',
+        videoWidth: 720,
+        videoHeight: 360,
+        projectName: 'Motion follow',
+        timelineItems: store.timelineItems,
+        tracks: store.tracks,
+        getMediaItem: store.getMediaItem,
+        videoQuality: QUALITY_MEDIUM,
+        audioQuality: QUALITY_MEDIUM,
+      })
+      const bytes = await exporter.export()
+      const input = new Input({
+        source: new BlobSource(new Blob([new Uint8Array(bytes)])),
+        formats: [MP4],
+      })
+      try {
+        const sink = new VideoSampleSink((await input.getPrimaryVideoTrack())!)
+        const ctx = new OffscreenCanvas(720, 360).getContext('2d')!
+        const results = []
+        for (const frame of [0, 1, 2]) {
+          const sample = await sink.getSample((frame + 0.5) / 30)
+          if (!sample) throw Error('Missing exported frame')
+          sample.draw(ctx, 0, 0)
+          sample.close()
+          results.push(
+            [260, 20, -220].map((x) => ctx.getImageData(360 + x, 180, 1, 1).data[0] > 180),
+          )
+        }
+        return results
+      } finally {
+        input.dispose()
+      }
+    }
+    const frames = await store.captureTimelineFrames([0, 1, 2])
+    return await Promise.all(
+      frames.map(async (blob) => {
+        const image = await createImageBitmap(blob)
+        const ctx = new OffscreenCanvas(image.width, image.height).getContext('2d')!
+        ctx.drawImage(image, 0, 0)
+        image.close()
+        return [260, 20, -220].map(
+          (x) =>
+            ctx.getImageData(ctx.canvas.width / 2 + x, ctx.canvas.height / 2, 1, 1).data[0] > 180,
+        )
+      }),
+    )
+  } finally {
+    fs.readFileAsBlob = read
+    WebGLExportRenderer.prototype.render = render
+    delete media.runtime.trackingCache
+    store.toggleTrackVisibility(source.trackId)
+  }
 }

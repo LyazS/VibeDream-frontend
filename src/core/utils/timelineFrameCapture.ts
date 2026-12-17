@@ -10,6 +10,7 @@ import type {
   TimelineClipRuntime,
   VisualFrame,
 } from '@/core/timelineitem/runtime/TimelineClipRuntime'
+import { prepareMotionFollow } from '@/core/tracking/motionFollow'
 import { applyAnimationToConfig } from '@/core/utils/animationInterpolation'
 import { WebGLExportRenderer } from '@/core/utils/WebGLExportRenderer'
 import type {
@@ -54,6 +55,7 @@ export interface CaptureTimelineFrameOptions {
 export class TimelineFrameCaptureSession {
   private canvas: HTMLCanvasElement | null = null
   private webglRenderer: WebGLExportRenderer | null = null
+  private applyMotion?: (frame: number) => void
   private clonedTimelineItems: UnifiedTimelineItemData<MediaType>[] = []
   private customEffectItems: CustomEffectTimelineItemData[] = []
   /** 当前截帧会话独占的 runtime，连续截帧期间复用这些缓存。 */
@@ -163,6 +165,13 @@ export class TimelineFrameCaptureSession {
         this.config.getMediaItem,
       )
       this.check()
+      this.applyMotion = await abortable(
+        prepareMotionFollow(this.clonedTimelineItems, this.config.getMediaItem, (item) =>
+          this.isTrackVisible(item.trackId),
+        ),
+        this.signal,
+      )
+      this.check()
       this.initialized = true
     } catch (error) {
       await this.dispose()
@@ -216,6 +225,7 @@ export class TimelineFrameCaptureSession {
 
     const runtimes = [...this.clipRuntimes.values()]
     this.clipRuntimes.clear()
+    this.applyMotion = undefined
     this.clonedTimelineItems = []
 
     this.webglRenderer?.dispose()
@@ -256,11 +266,21 @@ export class TimelineFrameCaptureSession {
     this.clonedTimelineItems = []
     this.clipRuntimes.clear()
 
+    // A hidden clip can still provide upright dimensions to a visible follower.
+    const sourceClipIds = new Set(
+      originalItems.flatMap((item) => {
+        const binding = item.motionFollow
+        return binding?.enabled && binding.source?.subjectTrackId && this.isTrackVisible(item.trackId)
+          ? [binding.source.clipId]
+          : []
+      }),
+    )
     for (const originalItem of originalItems) {
       this.check()
       const clonedItem = originalItem
       this.clonedTimelineItems.push(clonedItem)
-      if (clonedItem.mediaType === 'audio' || !this.isTrackVisible(clonedItem.trackId)) continue
+      const visible = this.isTrackVisible(clonedItem.trackId)
+      if (clonedItem.mediaType === 'audio' || (!visible && !sourceClipIds.has(clonedItem.id))) continue
 
       const mediaItem = getMediaItem(clonedItem.mediaItemId)
       if (!mediaItem) {
@@ -279,6 +299,7 @@ export class TimelineFrameCaptureSession {
         mediaItem.runtime.bunny = { ...source?.runtime.bunny }
       }
 
+      if (!visible) continue
       await abortable(setupTimelineItemBunny(clonedItem, mediaItem), this.signal, () => {
         void clonedItem.runtime.clipRuntime?.dispose()
       })
@@ -342,6 +363,7 @@ export class TimelineFrameCaptureSession {
       throw new Error('离屏渲染器未初始化')
     }
 
+    this.applyMotion?.(frameIn30fps)
     await this.webglRenderer.render(
       this.clonedTimelineItems,
       frameIn30fps,

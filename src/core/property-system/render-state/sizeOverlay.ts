@@ -1,29 +1,22 @@
-import { reactive } from 'vue'
+import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
 import { visualSizeSchema } from '../schema/animatablePropertySchemas'
+import { clearOverlay, setOverlay } from './overlay'
 
 interface SizeOverlayEntry {
   width?: number
   height?: number
 }
 
-const sizeOverlays = reactive(new Map<string, SizeOverlayEntry>())
-
-export function setVisualSizeOverlay(timelineItemId: string, patch: SizeOverlayEntry): void {
-  if (!visualSizeSchema.supportsTransientOverlay) {
-    throw new Error(`Transient overlay is not supported: ${visualSizeSchema.propertyId}`)
-  }
-
-  const current = sizeOverlays.get(timelineItemId) ?? {}
-  sizeOverlays.set(timelineItemId, {
-    ...current,
-    ...patch,
-  })
+export function setVisualSizeOverlay(item: UnifiedTimelineItemData, patch: SizeOverlayEntry): void {
+  setOverlay(item, visualSizeSchema, patch)
 }
 
-export function getVisualSizeOverlay(timelineItemId: string): SizeOverlayEntry | undefined {
-  return sizeOverlays.get(timelineItemId)
+export function getVisualSizeOverlay(item: UnifiedTimelineItemData): SizeOverlayEntry | undefined {
+  const visual = item.runtime.overlay?.visual
+  if (visual?.width === undefined && visual?.height === undefined) return undefined
+  return { width: visual.width, height: visual.height }
 }
 
-export function clearVisualSizeOverlay(timelineItemId: string): void {
-  sizeOverlays.delete(timelineItemId)
+export function clearVisualSizeOverlay(item: UnifiedTimelineItemData): void {
+  clearOverlay(item, visualSizeSchema)
 }

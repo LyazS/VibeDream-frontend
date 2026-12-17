@@ -1,6 +1,21 @@
 {
   "properties": {
     "tracking": {
+      "following": "跟踪中",
+      "follow": "跟踪轨迹",
+      "dropVideo": "拖入时间轴视频片段",
+      "removeSource": "移除",
+      "trajectory": "轨迹",
+      "chooseTrack": "请选择轨迹",
+      "noTracks": "请先在来源片段的「跟踪」页新增轨迹。",
+      "invalidSource": "请拖入其他已就绪的视频片段。暂不支持多层跟踪。",
+      "missingSource": "来源片段已失效，可能已被切分或删除。请重新拖入来源片段。",
+      "missingTrack": "找不到原跟踪轨迹，可能已被删除。请重新选择或取消勾选。",
+      "gapShort": "无记录 · (0, 0)",
+      "gap": "当前帧无轨迹，中心为 (0, 0)",
+      "loadingTrack": "正在读取轨迹…",
+      "effectTakeover": "当前画面由效果纹理槽接管，片段变换暂不生效。",
+      "deleteFollowers": "另有 {count} 个片段引用此轨迹，删除后需要重新选择。",
       "tab": "跟踪",
       "tracks": "主体轨迹",
       "add": "新增轨迹",

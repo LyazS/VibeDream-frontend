@@ -5,6 +5,8 @@
  * 播放时上报时钟对应的时间轴帧和结束事件，暂停时监听播放头并节流采样。
  */
 
+import { applyMotionFollowToConfig } from '@/core/tracking/motionFollow'
+import { releaseIdleTracks } from '@/core/tracking/trackCache'
 import { ref, watch, type Ref } from 'vue'
 import { workerTimer } from '@/core/mediabunny/worker-timer'
 import { RENDERER_FPS, AUDIO_DEFAULT_SAMPLE_RATE } from '@/core/mediabunny/constant'
@@ -201,6 +203,7 @@ export function createUnifiedMediaBunnyModule(
       mBufferManager = null
     }
     releaseAllPreviewResources(timelineModule.timelineItems.value)
+    for (const media of mediaModule.mediaItems.value) delete media.runtime.trackingCache
 
     // 清理引用（不删除 canvas 元素，由 Vue 组件管理）
     mWebGLRenderer?.dispose()
@@ -252,6 +255,7 @@ export function createUnifiedMediaBunnyModule(
       requestCanvasRender(currentTimeN)
 
       renderRunCntN++
+      if (renderRunCntN % (10 * RENDERER_FPS) === 0) releaseIdleTracks(mediaModule.mediaItems.value)
     }, mExpectFrameTimeMs)
 
     console.log('🎬 MediaBunny 渲染循环已启动')
@@ -289,6 +293,15 @@ export function createUnifiedMediaBunnyModule(
     const selectedTimelineItemId = selectionModule.selectedClipTimelineItemId.value
 
     for (const item of timelineItems) {
+      // 此时所有来源片段的当帧动画均已求值，跟踪不依赖时间轴遍历顺序。
+      if (item.motionFollow?.enabled || item.runtime.motion) {
+        applyMotionFollowToConfig(
+          item,
+          currentFrameN,
+          timelineModule.getTimelineItem,
+          mediaModule.getMediaItem,
+        )
+      }
       const runtime = item.runtime.clipRuntime
       if (!runtime?.capabilities.visual) {
         continue

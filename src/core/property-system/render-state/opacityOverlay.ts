@@ -1,35 +1,25 @@
-import { reactive } from 'vue'
+import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
 import { visualBlendIntensitySchema } from '../schema/animatablePropertySchemas'
+import { clearOverlay, setOverlay } from './overlay'
 
 interface BlendIntensityOverlayEntry {
   blendIntensity: number
 }
 
-const blendIntensityOverlays = reactive(new Map<string, BlendIntensityOverlayEntry>())
-
-function clampBlendIntensity(blendIntensity: number): number {
-  return Math.min(1, Math.max(0, blendIntensity))
-}
-
 export function setVisualBlendIntensityOverlay(
-  timelineItemId: string,
+  item: UnifiedTimelineItemData,
   blendIntensity: number,
 ): void {
-  if (!visualBlendIntensitySchema.supportsTransientOverlay) {
-    throw new Error(`Transient overlay is not supported: ${visualBlendIntensitySchema.propertyId}`)
-  }
-
-  blendIntensityOverlays.set(timelineItemId, {
-    blendIntensity: clampBlendIntensity(blendIntensity),
-  })
+  setOverlay(item, visualBlendIntensitySchema, blendIntensity)
 }
 
 export function getVisualBlendIntensityOverlay(
-  timelineItemId: string,
+  item: UnifiedTimelineItemData,
 ): BlendIntensityOverlayEntry | undefined {
-  return blendIntensityOverlays.get(timelineItemId)
+  const blendIntensity = item.runtime.overlay?.visual?.blendIntensity
+  return blendIntensity === undefined ? undefined : { blendIntensity }
 }
 
-export function clearVisualBlendIntensityOverlay(timelineItemId: string): void {
-  blendIntensityOverlays.delete(timelineItemId)
+export function clearVisualBlendIntensityOverlay(item: UnifiedTimelineItemData): void {
+  clearOverlay(item, visualBlendIntensitySchema)
 }

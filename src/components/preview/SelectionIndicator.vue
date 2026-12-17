@@ -147,7 +147,7 @@ const selectedItem = computed(() => {
 const visualConfig = computed<VisualProps | null>(() => {
   if (!selectedItem.value) return null
   if (!TimelineItemQueries.hasVisualProperties(selectedItem.value)) return null
-  return TimelineItemQueries.getResolvedRenderConfig(selectedItem.value).visual
+  return TimelineItemQueries.getCanvasVisual(selectedItem.value)
 })
 
 // 是否等比缩放

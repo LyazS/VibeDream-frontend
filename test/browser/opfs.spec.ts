@@ -814,3 +814,81 @@ test('first point selection confirms a frame before running subject tracks', asy
   await expect(anchors).toHaveCount(1)
   await expect(page.getByText('Tracked 1 / 10 frames')).toBeVisible()
 })
+
+test('subject tracks drive a second clip through drag, gaps, capture and history', async ({
+  page,
+}, testInfo) => {
+  await openWorkspace(page)
+  await callHarness(page, 'createProject')
+  await expect.poll(() => callHarness(page, 'projectReady')).toBe(true)
+  const { mediaId } = await callHarness<{ mediaId: string }>(page, 'importVideo')
+  const id = await callHarness<string>(page, 'createMotionClips', [mediaId])
+  const action = (op?: string | number) => callHarness(page, 'motionAction', [id, op])
+  const panel = page.locator('.motion-follow')
+  const toggle = panel.getByRole('checkbox')
+  await toggle.check()
+  const drop = panel.locator('.dropzone')
+  await drop.scrollIntoViewIfNeeded()
+  await expect(drop).toHaveCSS('opacity', '1')
+  await panel.screenshot({ path: testInfo.outputPath('motion-empty.png') })
+  await page.locator('[data-timeline-item-id="tracking"]').dragTo(drop)
+  await expect(drop).toContainText('red.webm')
+  expect(await action()).toHaveProperty('binding.source', { clipId: 'tracking' })
+  await panel.locator('.n-select').click()
+  await page.getByText('Runner', { exact: true }).click()
+  await expect.poll(() => action()).toMatchObject({ selected: id, x: 240 })
+  await page.screenshot({ path: testInfo.outputPath('motion-follow.png') })
+  await action(1)
+  await expect.poll(() => action()).toMatchObject({ x: 0, status: 'gap' })
+  await action(2)
+  await expect.poll(() => action()).toMatchObject({ x: -240 })
+  const expectedPixels = [
+    [true, false, false],
+    [false, true, false],
+    [false, false, true],
+  ]
+  // Temporary source movement and follower opacity must affect only the live preview.
+  await action('preview')
+  await expect.poll(() => action()).toMatchObject({ x: -140, previewBlend: 0 })
+  // Keep preview outside the tracked interval so it cannot warm the cache for exact output.
+  await action(12)
+  await expect.poll(() => action()).toMatchObject({ x: 0, status: 'gap' })
+  for (const exportMp4 of [false, true]) {
+    await expect(callHarness(page, 'motionPixels', [exportMp4, true])).rejects.toThrow(
+      '无法读取跟踪轨迹',
+    )
+    expect(await callHarness(page, 'motionPixels', [exportMp4])).toEqual(expectedPixels)
+  }
+  await action(2)
+  await expect.poll(() => action()).toMatchObject({ x: -140, previewBlend: 0 })
+  await action('endPreview')
+  await expect.poll(() => action()).toMatchObject({ x: -240 })
+  const original = { binding: { source: { clipId: 'tracking', subjectTrackId: 'runner' } } }
+  for (const op of ['split', 'redo']) {
+    await action(op)
+    await expect.poll(() => action()).toMatchObject({ ...original, x: 0, status: 'missingSource' })
+    await expect(panel).toContainText('Source clip missing')
+    await expect(panel.locator('.n-select')).toHaveCount(0)
+    await action('undo')
+    await expect.poll(() => action()).toMatchObject({ ...original, x: -240 })
+    await expect(panel).toContainText('Runner')
+  }
+  await callHarness(page, 'saveTrackingProject')
+  await page.evaluate(() => localStorage.setItem('preferred-language', 'zh-CN'))
+  await page.reload()
+  await expect.poll(() => callHarness(page, 'projectReady')).toBe(true)
+  await action('select')
+  await expect.poll(() => action()).toMatchObject({ x: 240 })
+  expect(await action()).toHaveProperty('binding.source', original.binding.source)
+  await panel.scrollIntoViewIfNeeded()
+  await expect(panel).toContainText('跟踪中')
+  await panel.screenshot({ path: testInfo.outputPath('motion-follow-zh.png') })
+  await toggle.uncheck()
+  await action('delete')
+  await action('undo')
+  await expect(toggle).toBeChecked()
+  await expect(panel).toContainText('找不到原跟踪轨迹')
+  await panel.screenshot({ path: testInfo.outputPath('motion-missing-zh.png') })
+  await action('redo')
+  await expect(toggle).not.toBeChecked()
+})

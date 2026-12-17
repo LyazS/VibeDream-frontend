@@ -1,26 +1,22 @@
-import { reactive } from 'vue'
+import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
 import { visualRotationSchema } from '../schema/animatablePropertySchemas'
+import { clearOverlay, setOverlay } from './overlay'
 
 interface RotationOverlayEntry {
   rotation: number
 }
 
-const rotationOverlays = reactive(new Map<string, RotationOverlayEntry>())
-
-export function setVisualRotationOverlay(timelineItemId: string, rotation: number): void {
-  if (!visualRotationSchema.supportsTransientOverlay) {
-    throw new Error(`Transient overlay is not supported: ${visualRotationSchema.propertyId}`)
-  }
-
-  rotationOverlays.set(timelineItemId, {
-    rotation,
-  })
+export function setVisualRotationOverlay(item: UnifiedTimelineItemData, rotation: number): void {
+  setOverlay(item, visualRotationSchema, rotation)
 }
 
-export function getVisualRotationOverlay(timelineItemId: string): RotationOverlayEntry | undefined {
-  return rotationOverlays.get(timelineItemId)
+export function getVisualRotationOverlay(
+  item: UnifiedTimelineItemData,
+): RotationOverlayEntry | undefined {
+  const rotation = item.runtime.overlay?.visual?.rotation
+  return rotation === undefined ? undefined : { rotation }
 }
 
-export function clearVisualRotationOverlay(timelineItemId: string): void {
-  rotationOverlays.delete(timelineItemId)
+export function clearVisualRotationOverlay(item: UnifiedTimelineItemData): void {
+  clearOverlay(item, visualRotationSchema)
 }

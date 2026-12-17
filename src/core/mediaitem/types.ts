@@ -3,6 +3,7 @@
  * 基于"核心数据与行为分离"的响应式重构方案
  */
 
+import type { TrackingCacheEntry } from '@/core/tracking/trackCache'
 import type { SubjectTrack } from '@/core/tracking/track'
 import { reactive } from 'vue'
 import type { Raw } from 'vue'
@@ -65,6 +66,7 @@ export interface UnifiedMediaItemData extends LibraryAssetBase {
   // ==================== 运行时对象（状态相关） ====================
   runtime: {
     bunny?: BunnyObjects
+    trackingCache?: Raw<Map<string, TrackingCacheEntry>>
   }
 
   // ==================== 元数据（状态相关） ====================

@@ -36,6 +36,8 @@ import type {
 import { TimelineItemQueries } from '@/core/timelineitem/queries'
 import { AudioSegmentRenderer } from '@/core/mediabunny/audio-segment-renderer'
 import { RENDERER_FPS, AUDIO_DEFAULT_SAMPLE_RATE } from '@/core/mediabunny/constant'
+import { prepareMotionFollow } from '@/core/tracking/motionFollow'
+import { abortable } from './abortable'
 import { applyAnimationToConfig } from '@/core/utils/animationInterpolation'
 import { calculateExportTotalFrames } from '@/core/utils/exportDuration'
 import { setupTimelineItemBunny } from '@/core/bunnyUtils/timelineItemSetup'
@@ -145,6 +147,7 @@ export class ExportManager {
   private audioSegmentRenderer: AudioSegmentRenderer | null = null
 
   // 克隆的时间轴项目
+  private applyMotion?: (frame: number) => void
   private clonedTimelineItems: UnifiedTimelineItemData<MediaType>[] = []
 
   // 导出会话独立的效果项，避免覆盖预览实例的运行状态。
@@ -345,6 +348,7 @@ export class ExportManager {
       throw new Error('WebGL 导出渲染器未初始化')
     }
 
+    this.applyMotion?.(frameIn30fps)
     await this.webglRenderer.render(
       this.clonedTimelineItems,
       frameIn30fps,
@@ -468,6 +472,18 @@ export class ExportManager {
         this.config.timelineItems,
         this.getExportMedia,
       )
+
+      if (!isAudioOnly) {
+        this.applyMotion = await abortable(
+          prepareMotionFollow(
+            this.clonedTimelineItems,
+            this.getExportMedia,
+            (item) =>
+              this.config.tracks.find((track) => track.id === item.trackId)?.isVisible !== false,
+          ),
+          this.exportAbort.signal,
+        )
+      }
 
       // 阶段 3: 创建 MediaBunny 组件
       this.reportProgress('准备', 10, '初始化编码器...')
@@ -648,6 +664,7 @@ export class ExportManager {
       ),
     )
     this.clipRuntimes.clear()
+    this.applyMotion = undefined
     this.clonedTimelineItems = []
     await Promise.allSettled([...this.ownedSnapshots].map(disposeVerifiedMedia))
     this.ownedSnapshots.clear()
