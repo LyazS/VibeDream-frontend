@@ -1,3 +1,4 @@
+import { times, spanUs } from './helpers/tracking'
 import { encodeTrack, indexTrackData } from '@/core/tracking/binary'
 import { runSmoothing } from '@/core/tracking/smoothingClient'
 import { nextTick, ref } from 'vue'
@@ -235,7 +236,7 @@ it('renders raw while smoothing and refreshes the paused frame without another t
   }
   const media = {
     id: 'asset',
-    metadata: { subjectTracks: [{ id: 'runner', start: 0, end: 30, dataHash: 'v1' }] },
+    metadata: { subjectTracks: [{ id: 'runner', ...spanUs(0, 30), dataHash: 'v1' }] },
     runtime: { bunny: { bunnyMedia: { width: 100, height: 100 } } },
   }
   await setUp(60, [target, source], [media])
@@ -245,12 +246,15 @@ it('renders raw while smoothing and refreshes the paused frame without another t
   expect(target.runtime).toMatchObject({ motion: { status: 'loadingTrack' } })
   const worker = deferred<Float32Array>()
   vi.mocked(runSmoothing).mockReturnValueOnce(worker.promise)
-  const { blob, stats } = encodeTrack({
-    0: { box: [70, 45, 10, 10], score: 1 },
-    1: { box: [71, 45, 10, 10], score: 1 },
-    2: { box: [70, 45, 10, 10], score: 1 },
-  })
-  pending.resolve(indexTrackData(await blob.arrayBuffer(), stats, stats))
+  const { blob, stats } = encodeTrack(
+    {
+      0: { box: [70, 45, 10, 10], score: 1 },
+      1: { box: [71, 45, 10, 10], score: 1 },
+      2: { box: [70, 45, 10, 10], score: 1 },
+    },
+    times,
+  )
+  pending.resolve(indexTrackData(await blob.arrayBuffer(), stats))
   await vi.waitFor(() =>
     expect(target.runtime).toMatchObject({
       motion: { status: 'smoothing', origin: { x: 35, y: 20 } },

@@ -1,4 +1,4 @@
-import type { TimelineClipRuntime } from '@/core/timelineitem/runtime/TimelineClipRuntime'
+import type { BunnyMedia } from '@/core/mediabunny/bunny-media'
 import type { TrackSource } from './track'
 
 export function drawUpright(
@@ -20,41 +20,75 @@ export function drawUpright(
   }
 }
 
-/** Borrow each frame until the next iteration. Decode reverse batches forward,
- * retaining only bounded VideoFrame handles, never full-resolution RGBA arrays. */
+// Packet order is decode order (notably with B frames). Keep the original
+// timestamp origin used by the timeline, even if the first PTS is nonzero.
+export async function sourceTimes(media: BunnyMedia, signal?: AbortSignal) {
+  const pts: number[] = []
+  let last = -Infinity
+  let end = 0
+  for await (const packet of await media.videoPacketMetadata()) {
+    signal?.throwIfAborted()
+    pts.push(Math.round(packet.timestamp * 1e6))
+    if (packet.timestamp > last) {
+      last = packet.timestamp
+      end = last + packet.duration
+    }
+  }
+  const times = new Float64Array(pts.length + 1)
+  times.set(pts)
+  times.subarray(0, pts.length).sort()
+  times[pts.length] = Math.round((end > last ? end : media.duration) * 1e6)
+  if (!pts.length || times.some((t, i) => !Number.isSafeInteger(t) || (i > 0 && t <= times[i - 1])))
+    throw new Error('无效的视频帧时间戳')
+  return times
+}
+
+/** Frames are borrowed until the next iteration. Decode reverse batches
+ * forward and keep only bounded VideoFrame handles. */
 export async function* readFrames(
-  runtime: TimelineClipRuntime,
-  source: TrackSource,
+  media: BunnyMedia,
+  times: Float64Array,
   start: number,
   last: number,
   signal: AbortSignal,
 ) {
+  const samples = media.videoSamplesFunc()
+  if (!samples || Math.min(start, last) < 0 || Math.max(start, last) >= times.length - 1)
+    throw new Error('Invalid source frame range')
   const reverse = start > last
-  const step = reverse ? -1 : 1
-  const budget = Math.floor((48 * 1024 * 1024) / (source.width * source.height * 4))
-  const size = reverse ? Math.max(1, Math.min(12, budget)) : 240
-  const length = Math.abs(last - start) + 1
-  const reader = runtime.clone()
+  const budget = Math.floor((48 * 1024 * 1024) / (media.width * media.height * 4))
+  const size = Math.max(1, Math.min(12, budget))
   const pending: { index: number; image: VideoFrame }[] = []
   try {
-    for (let offset = 0; offset < length; offset += size) {
-      const batch = Array.from(
-        { length: Math.min(size, length - offset) },
-        (_, i) => start + step * (offset + i),
-      )
-      if (reverse) batch.reverse()
-      let read = 0
-      for await (const { clipFrame, videoFrame, clockwiseRotation } of reader.iterateVisualFrames(
-        batch,
-        { signal },
-      )) {
-        signal.throwIfAborted()
-        if (!videoFrame || clockwiseRotation !== source.rotation || clipFrame !== batch[read++])
-          throw new Error('Missing or changed video sample')
-        if (reverse) pending.push({ index: clipFrame, image: videoFrame.clone() })
-        else yield { index: clipFrame, image: videoFrame }
+    for (let high = Math.max(start, last); high >= Math.min(start, last); ) {
+      signal.throwIfAborted()
+      const low = reverse ? Math.max(last, high - size + 1) : start
+      let next = low
+      // Seek just inside the requested frame so rounded microseconds cannot
+      // select its predecessor. Stop on count, including the very last frame.
+      for await (const sample of samples((times[low] + 0.5) / 1e6)) {
+        if (!sample) throw new Error('Missing video sample')
+        let image: VideoFrame
+        try {
+          signal.throwIfAborted()
+          if (Math.round(sample.timestamp * 1e6) !== times[next])
+            throw new Error('Unexpected video PTS')
+          image = sample.toVideoFrame()
+        } finally {
+          sample.close()
+        }
+        const frame = { index: next++, image }
+        if (reverse) pending.push(frame)
+        else {
+          try {
+            yield frame
+          } finally {
+            image.close()
+          }
+        }
+        if (next > high) break
       }
-      if (read !== batch.length) throw new Error('Incomplete video samples')
+      if (next !== high + 1) throw new Error('Incomplete video samples')
       while (pending.length) {
         signal.throwIfAborted()
         const frame = pending.pop()!
@@ -64,9 +98,9 @@ export async function* readFrames(
           frame.image.close()
         }
       }
+      high = low - 1
     }
   } finally {
     for (const frame of pending) frame.image.close()
-    await reader.dispose()
   }
 }

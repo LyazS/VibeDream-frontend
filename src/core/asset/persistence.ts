@@ -2,7 +2,7 @@ import { isEqual } from 'lodash'
 import { withStorageLock } from '@/core/storage/withStorageLock'
 import { extractSourceData } from '@/core/datasource/core/DataSourceTypes'
 import type { UnifiedMediaItemData } from '@/core/mediaitem/types'
-import { validateSubjectTracks, type SubjectTrack } from '@/core/tracking/track'
+import { splitStoredTracks, validateSubjectTracks, type SubjectTrack } from '@/core/tracking/track'
 import { toRaw } from 'vue'
 import {
   withProjectLibraryLock,
@@ -671,14 +671,13 @@ export class AssetPersistenceService {
       )
         throw new Error('素材记录已变化')
 
-      validateSubjectTracks(metadata.subjectTracks)
-      const tracks = (metadata.subjectTracks ?? []).slice()
+      const { tracks, unsupported } = splitStoredTracks(metadata.subjectTracks)
       const index = tracks.findIndex((track) => track.id === id)
       if (!isEqual(tracks[index], previous)) throw new Error('轨迹版本冲突，请重新打开')
       if (next) tracks[index < 0 ? tracks.length : index] = next
       else tracks.splice(index, 1)
       validateSubjectTracks(tracks)
-      if (tracks.length) metadata.subjectTracks = tracks
+      if (tracks.length || unsupported.length) metadata.subjectTracks = [...tracks, ...unsupported]
       else delete metadata.subjectTracks
       meta.updatedAt = new Date().toISOString()
       await this.storage.writeMeta(context.projectId, meta, {
@@ -754,7 +753,7 @@ export class AssetPersistenceService {
           throw new Error('素材来源已变化')
         }
         const tracks = current.metadata?.subjectTracks
-        validateSubjectTracks(tracks)
+        splitStoredTracks(tracks)
         if (tracks) meta.metadata.subjectTracks = tracks
         else delete meta.metadata.subjectTracks
       }

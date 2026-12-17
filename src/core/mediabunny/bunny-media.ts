@@ -1,6 +1,7 @@
 import {
   Input,
   BlobSource,
+  EncodedPacketSink,
   VideoSampleSink,
   AudioBufferSink,
   AudioSampleSink,
@@ -134,6 +135,14 @@ export class BunnyMedia {
       this.videoTrack.computeDuration(),
     ])
     return { start: Math.max(0, first), end }
+  }
+
+  async videoPacketMetadata() {
+    await this.ready
+    if (!this.videoTrack) throw new Error('素材没有视频轨道')
+    return new EncodedPacketSink(this.videoTrack).packets(undefined, undefined, {
+      metadataOnly: true,
+    })
   }
 
   videoSamplesAtTimestamps():

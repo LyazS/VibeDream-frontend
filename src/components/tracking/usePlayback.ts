@@ -1,17 +1,13 @@
 import { onBeforeUnmount, ref, type Ref } from 'vue'
-import type {
-  TimelineClipRuntime,
-  VisualFrame,
-} from '@/core/timelineitem/runtime/TimelineClipRuntime'
+import type { BunnyMedia } from '@/core/mediabunny/bunny-media'
 import { drawUpright, readFrames } from '@/core/tracking/reader'
-import { RENDERER_FPS } from '@/core/mediabunny/constant'
 import type { Span, TrackSource } from '@/core/tracking/track'
 
 export function usePlayback(
-  runtime: TimelineClipRuntime,
+  video: BunnyMedia,
+  times: Float64Array,
   source: TrackSource,
   initial: number,
-  extent: Span,
   range: Ref<Span>,
 ) {
   const index = ref(initial)
@@ -21,19 +17,7 @@ export function usePlayback(
   const loading = ref(false)
   let context: CanvasRenderingContext2D | null = null
   let reader: AbortController | undefined
-  let animation: number | undefined
-  let pending: number | undefined
   let dragging = false
-
-  // The modal's clock is in source frames, even on trimmed or retimed clips.
-  const { start: clipStartTime, end: clipEndTime } = extent
-  const preview = runtime.clone()
-  preview.setTimeRange({
-    clipStartTime,
-    clipEndTime,
-    timelineStartTime: clipStartTime,
-    timelineEndTime: clipEndTime,
-  })
 
   function attachCanvas(canvas: HTMLCanvasElement) {
     context = canvas.getContext('2d')
@@ -47,10 +31,6 @@ export function usePlayback(
   function cancelRead() {
     reader?.abort()
     reader = undefined
-    if (animation !== undefined) cancelAnimationFrame(animation)
-    if (dragging) preview.releasePreviewResources()
-    animation = undefined
-    pending = undefined
     dragging = false
     playing.value = false
     loading.value = false
@@ -64,51 +44,44 @@ export function usePlayback(
     failed.value = false
   }
 
-  function scrub(frame: number) {
-    if (!dragging) {
-      cancelRead()
-      dragging = true
-      loading.value = true
-      failed.value = false
-    }
+  // Coalesce pointer moves while one seek is decoding. Releasing the
+  // pointer cancels that loop and performs an exact read of the final PTS.
+  async function scrub(frame: number) {
     index.value = frame
-    if (shown.value === frame) pending = undefined
-    if (animation === undefined && shown.value !== frame) animation = requestAnimationFrame(paint)
-  }
-
-  function drawSample(sample: VisualFrame | null) {
-    if (!context || !sample?.videoSample || sample.clockwiseRotation !== source.rotation) {
-      throw new Error('Missing or changed video sample')
-    }
-    const frame = sample.videoSample.toVideoFrame()
+    if (dragging) return
+    cancelRead()
+    dragging = true
+    loading.value = true
+    const controller = new AbortController()
+    reader = controller
+    const { signal } = controller
     try {
-      drawUpright(context, source, frame)
-    } finally {
-      frame.close()
-    }
-    shown.value = sample.frameNumber
-  }
-
-  function paint() {
-    animation = undefined
-    if (!context || !dragging || shown.value === index.value) return
-    try {
-      // Finish one sample before retargeting. Otherwise continuous reverse
-      // dragging can invalidate every in-flight decode before it reaches the screen.
-      pending ??= index.value
-      const sample = preview.peekVisualFrame(pending)
-      if (sample?.frameNumber === pending) {
-        drawSample(sample)
-        pending = undefined
-        if (shown.value === index.value) return
-        pending = index.value
-        preview.peekVisualFrame(pending)
+      while (!signal.aborted && shown.value !== index.value) {
+        const target = index.value
+        for await (const { image } of readFrames(video, times, target, target, signal)) {
+          if (signal.aborted || !context) return
+          drawUpright(context, source, image)
+          shown.value = target
+          failed.value = false
+        }
       }
-      animation = requestAnimationFrame(paint)
     } catch {
-      // Release still performs an exact seek if preview decoding is unavailable.
-      pending = undefined
+      // Retry on release.
+    } finally {
+      if (!signal.aborted) dragging = false
     }
+  }
+
+  function wait(delay: number, signal: AbortSignal) {
+    return new Promise<void>((resolve) => {
+      const timer = setTimeout(finish, delay)
+      function finish() {
+        clearTimeout(timer)
+        signal.removeEventListener('abort', finish)
+        resolve()
+      }
+      signal.addEventListener('abort', finish, { once: true })
+    })
   }
 
   async function read(start: number, play = false) {
@@ -123,16 +96,12 @@ export function usePlayback(
     failed.value = false
     let clock = 0
     try {
-      if (!play) {
-        const sample = await preview.waitVisualFrame(start, { signal })
-        if (!signal.aborted) drawSample(sample)
-        return
-      }
-      const end = range.value.end - 1
-      for await (const sample of readFrames(preview, source, start, end, signal)) {
+      const end = play ? range.value.end - 1 : start
+      for await (const sample of readFrames(video, times, start, end, signal)) {
+        if (signal.aborted) return
         if (sample.index === start) clock = performance.now()
-        const delay = clock + (1000 * (sample.index - start)) / RENDERER_FPS - performance.now()
-        if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay))
+        const delay = clock + (times[sample.index] - times[start]) / 1000 - performance.now()
+        if (delay > 0) await wait(delay, signal)
         if (signal.aborted) return
         loading.value = false
         display(sample.index, sample.image)
@@ -155,7 +124,6 @@ export function usePlayback(
   }
   onBeforeUnmount(() => {
     cancelRead()
-    void preview.dispose()
     context = null
   })
   return {

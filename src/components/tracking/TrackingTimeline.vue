@@ -1,6 +1,6 @@
 <template>
   <div class="transport">
-    <span class="timecode">{{ time(index) }}</span>
+    <span class="timecode">{{ time(times[index]) }}</span>
     <div class="controls">
       <HoverButton
         :title="t('prevFrame')"
@@ -54,7 +54,7 @@
           :key="anchor"
           type="button"
           class="anchor"
-          :style="{ left: percent(anchor + 0.5) }"
+          :style="{ left: center(anchor) }"
           :title="
             t(summary.temporary.has(anchor) ? 'protectedAnchor' : 'jumpAnchor', {
               number: anchor + 1,
@@ -69,18 +69,19 @@
       </div>
       <i v-if="processed" class="processed" :style="position(processed)" />
     </div>
-    <div class="head" :style="{ left: percent(index + 0.5) }" />
+    <div class="head" :style="{ left: center(index) }" />
   </div>
 </template>
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import HoverButton from '@/components/base/HoverButton.vue'
 import { IconComponents } from '@/constants/iconComponents'
-import { framesToTimecodeCompact as time } from '@/core/utils/timeUtils'
+import { timecode as time, frameAt } from '@/core/tracking/time'
 import { clamp } from '@/core/preview/transformOverlay'
 import type { Span, summarize } from '@/core/tracking/track'
 import { useTrackingText } from './text'
 const props = defineProps<{
+  times: Float64Array
   clip: Span
   bounds: Span
   index: number
@@ -94,19 +95,18 @@ const emit = defineEmits<{
   play: []
 }>()
 const t = useTrackingText()
-const duration = computed(() => props.clip.end - props.clip.start)
+const start = computed(() => props.times[props.clip.start])
+const duration = computed(() => props.times[props.clip.end] - start.value)
 const strip = ref<HTMLDivElement>()
 const ticks = computed(() => {
-  const step = Math.max(1, Math.ceil(duration.value / 8))
-  return Array.from(
-    { length: Math.ceil(duration.value / step) },
-    (_, i) => props.clip.start + i * step,
-  )
+  const length = Math.min(8, props.clip.end - props.clip.start)
+  return Array.from({ length }, (_, i) => start.value + (duration.value * i) / length)
 })
-const percent = (index: number) => (100 * (index - props.clip.start)) / duration.value + '%'
+const percent = (us: number) => (100 * (us - start.value)) / duration.value + '%'
+const center = (i: number) => percent((props.times[i] + props.times[i + 1]) / 2)
 const position = (span: Span) => ({
-  left: percent(span.start),
-  width: (100 * (span.end - span.start)) / duration.value + '%',
+  left: percent(props.times[span.start]),
+  width: (100 * (props.times[span.end] - props.times[span.start])) / duration.value + '%',
 })
 
 let drag: { id: number; index?: number } | undefined
@@ -125,13 +125,15 @@ function finish(event: PointerEvent) {
 function move(event: PointerEvent) {
   if (drag?.id !== event.pointerId || props.locked) return
   const bounds = strip.value!.getBoundingClientRect()
-  const index =
-    props.clip.start +
-    clamp(
-      Math.floor(((event.clientX - bounds.left) * duration.value) / bounds.width),
-      0,
-      duration.value - 1,
-    )
+  const index = frameAt(
+    props.times,
+    start.value +
+      clamp(
+        Math.floor(((event.clientX - bounds.left) * duration.value) / bounds.width),
+        0,
+        duration.value - 1,
+      ),
+  )
   if (drag.index === index) return
   drag.index = index
   emit('seek', index, true)

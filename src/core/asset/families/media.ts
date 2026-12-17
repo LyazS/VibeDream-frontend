@@ -7,7 +7,7 @@ import type {
   AssetImportInput,
 } from '@/core/asset/types'
 import { assetStorageService, type AssetStorageService } from '@/core/asset/storage'
-import { validateSubjectTracks } from '@/core/tracking/track'
+import { splitStoredTracks, validateSubjectTracks } from '@/core/tracking/track'
 import { toPackageFileContent } from '@/core/asset/content'
 import { createAssetMetaFile } from '@/core/asset/meta'
 import {
@@ -107,7 +107,7 @@ function parseMediaMetadata(value: unknown): MediaAssetMetadata {
     throw new Error('媒体 mediaStatus 无效')
   }
 
-  validateSubjectTracks(value.subjectTracks)
+  const { tracks } = splitStoredTracks(value.subjectTracks)
   if (value.subjectTracks && mediaType !== 'video') throw new Error('主体轨迹仅适用于视频素材')
   const duration = readMediaDuration(value.duration)
   const indexing = readOptionalObject<NonNullable<UnifiedMediaItemMetadata['indexing']>>(
@@ -128,12 +128,14 @@ function parseMediaMetadata(value: unknown): MediaAssetMetadata {
     'duration',
     'indexing',
     'musicAnalysis',
+    'subjectTracks',
   ]) {
     delete extras[key]
   }
 
   return {
     ...extras,
+    ...(tracks.length ? { subjectTracks: tracks } : {}),
     mediaType: mediaType as MediaTypeOrUnknown,
     source,
     ...(mediaStatus === undefined

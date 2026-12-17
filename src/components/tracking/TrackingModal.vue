@@ -186,6 +186,7 @@
       <TrackingTimeline
         :bounds="bounds"
         :clip="clip"
+        :times="times"
         :index="index"
         :playing="playing"
         :locked="!!busy"

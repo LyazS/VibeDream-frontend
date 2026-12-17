@@ -1,3 +1,4 @@
+import { times, spanUs, us } from './helpers/tracking'
 import { indexTrackData, encodeTrack } from '@/core/tracking/binary'
 import { smoothTrack } from '@/core/tracking/smoothing'
 import { runSmoothing } from '@/core/tracking/smoothingClient'
@@ -53,12 +54,12 @@ function fixture() {
       },
     },
     metadata: {
-      subjectTracks: [{ id: 'runner', name: 'Runner', dataHash: 'v1', start: 60, end: 240 }],
+      subjectTracks: [{ id: 'runner', name: 'Runner', dataHash: 'v1', ...spanUs(60, 240) }],
     },
   } as Media
   const track = media.metadata!.subjectTracks![0]
   const boxAt = vi.fn((frame: number): Box | undefined =>
-    frame === 152 ? undefined : [40, 80, 20, 40],
+    frame === us(152) ? undefined : [40, 80, 20, 40],
   )
   vi.mocked(runSmoothing)
     .mockReset()
@@ -71,8 +72,8 @@ function fixture() {
       ]),
     )
     delete frames[152]
-    const { blob, stats } = encodeTrack(frames)
-    return { ...indexTrackData(await blob.arrayBuffer(), stats, stats), boxAt }
+    const { blob, stats } = encodeTrack(frames, times)
+    return { ...indexTrackData(await blob.arrayBuffer(), stats), sampleAt: boxAt }
   })
   const effect = createCustomEffectTimelineItem({
     effectDirectoryId: 'pkg',
@@ -130,7 +131,7 @@ describe('effect subject tracks', () => {
     const { sample, boxAt, track, media, effect } = fixture()
     expect(sample(135).current).toEqual({ target: gap, empty: unassigned })
     await waitTrackingIndex(media, track)
-    expect(await trackIntersectsClip(media, track, { start: 152, end: 153 })).toBe(false)
+    expect(await trackIntersectsClip(media, track, spanUs(152, 153))).toBe(false)
     for (const [start, end] of [
       [90, 180],
       [90, 270],
@@ -149,7 +150,7 @@ describe('effect subject tracks', () => {
         height: 30,
         rotation: 90,
       })
-      expect(boxAt).toHaveBeenLastCalledWith(150)
+      expect(boxAt.mock.lastCall?.[0]).toBe(us(150))
       expect(frame.sampleAt('target', 136)).toEqual(gap)
       expect(frame.sampleAt('target', 180)).toEqual(gap)
       expect(frame.sampleAt('target', 89)).toEqual(gap)
@@ -298,8 +299,8 @@ it('projects independent strengths and chained size changes identically for Lua 
       return [146 + i, { box: [50 - w / 2 + (i === 4 ? 6 : 0), 100 - w / 2, w, w], score: 1 }]
     }),
   )
-  const { blob, stats } = encodeTrack(frames)
-  load.mockResolvedValue(indexTrackData(await blob.arrayBuffer(), stats, stats))
+  const { blob, stats } = encodeTrack(frames, times)
+  load.mockResolvedValue(indexTrackData(await blob.arrayBuffer(), stats))
   Object.assign(track, stats)
   const root = {
     ...clip,
@@ -314,7 +315,7 @@ it('projects independent strengths and chained size changes identically for Lua 
     followSize: true,
     positionSmoothing: 0,
     sizeSmoothing: 0,
-    sizeReferenceFrame: 146,
+    sizeReferenceUs: us(146),
   }
   effect.runtime.subjectTrackParamKeys = ['raw', 'smooth']
   const raw = { ...target, positionSmoothing: 0, sizeSmoothing: 0 }
@@ -344,4 +345,37 @@ it('projects independent strengths and chained size changes identically for Lua 
   expect(normalizeSubjectTrackBinding(raw)).toEqual(raw)
   for (const invalid of [null, NaN, 101, -1, '50', 0.5])
     expect(normalizeSubjectTrackBinding({ ...raw, sizeSmoothing: invalid })).toBeUndefined()
+})
+
+it('samples retimed 60 fps PTS in preview, pinned effects and Lua seeks', async () => {
+  const { clip, track, sample, pin, effect, media } = fixture()
+  clip.timeRange = {
+    timelineStartTime: 134,
+    timelineEndTime: 194,
+    clipStartTime: 60,
+    clipEndTime: 90,
+  }
+  effect.effectParams = { target: { ...target, positionSmoothing: 0, sizeSmoothing: 0 } }
+  const pts = Float64Array.from({ length: 124 }, (_, i) => Math.round((i * 1e6) / 60))
+  const { blob, stats } = encodeTrack(
+    {
+      120: { box: [40, 80, 20, 40], score: 1 },
+      121: { box: [41, 80, 20, 40], score: 1 },
+      122: { box: [42, 80, 20, 40], score: 1 },
+    },
+    pts,
+  )
+  Object.assign(track, stats)
+  load.mockResolvedValue(indexTrackData(await blob.arrayBuffer(), stats))
+  await waitTrackingIndex(media, track)
+  for (const pinned of [false, true]) {
+    if (pinned) await pin()
+    const result = sample(135)
+    for (const i of [0, 1, 2]) {
+      const point = result.sampleAt('target', 134 + i)
+      expect(point).toMatchObject({ active: true })
+      expect(point.v).toBeCloseTo(0.75 - (8 * i) / 1080)
+      expect(point).toEqual(sample(134 + i).current.target)
+    }
+  }
 })

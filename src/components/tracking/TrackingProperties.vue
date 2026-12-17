@@ -33,7 +33,7 @@
           <span :id="'track-info-' + track.id" class="secondary">
             <span v-if="unavailable" class="warn">{{ t('unavailable') }}</span>
             <template v-else-if="summary">
-              {{ time(summary.start) }} – {{ time(summary.end) }}
+              {{ time(summary.startUs) }} – {{ time(summary.endUs) }}
             </template>
           </span>
         </span>
@@ -76,17 +76,18 @@ import { isEqual } from 'lodash'
 import { IconComponents } from '@/constants/iconComponents'
 import { useUnifiedStore } from '@/core/unifiedStore'
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
-import { framesToTimecodeCompact as time } from '@/core/utils/timeUtils'
-import { timelineFrameToSourceFrame } from '@/core/utils/timelineMarkerUtils'
-import { generateIdWithPrefix } from '@/core/utils/idGenerator'
+import { sourceTimes } from '@/core/tracking/reader'
 import {
-  clipSpan,
+  timelineToSourceUs,
+  clipTime,
+  sourceSpan,
+  frameAt,
   intersects,
-  type Span,
-  type TrackDraft,
-  type TrackSource,
-  type SubjectTrack,
-} from '@/core/tracking/track'
+  timecode as time,
+  type TimeSpan,
+} from '@/core/tracking/time'
+import { generateIdWithPrefix } from '@/core/utils/idGenerator'
+import { type TrackDraft, type TrackSource, type SubjectTrack } from '@/core/tracking/track'
 import { assetPersistenceService } from '@/core/asset/persistence'
 import type { TrackStats } from '@/core/tracking/binary'
 import { readSubjectTrack, writeSubjectTrack } from '@/core/tracking/storage'
@@ -104,8 +105,10 @@ const source = computed<TrackSource | undefined>(() => {
   if (!video?.width || !video.height) return
   return { width: video.width, height: video.height, rotation: video.clockwiseRotation }
 })
+const lifetime = new AbortController()
 let closed = false
 onBeforeUnmount(() => {
+  lifetime.abort()
   closed = true
 })
 const session = assetPersistenceService.captureContext()
@@ -116,22 +119,20 @@ const context = {
     if (closed) throw new Error('跟踪面板已关闭')
   },
 }
-const range = computed(() => clipSpan(props.clip.timeRange))
+const range = computed(() => clipTime(props.clip.timeRange))
 const opening = ref(false)
 const unavailable = ref(new Set<string>())
-const summaries = ref(new Map<string, { stats: TrackStats; intervals: Span[] }>())
+const summaries = ref(new Map<string, { stats: TrackStats; intervals: TimeSpan[] }>())
 const candidates = computed(() => {
   const span = range.value
   return tracks.value
     .filter((track) => intersects(span, track))
     .map((track) => {
-      const summary =
-        span.start <= track.start && track.end <= span.end
-          ? track
-          : summaries.value.get(track.id)?.stats
+      const data = summaries.value.get(track.id)
+      const summary = data?.stats
       const status = summary?.reviewCount
         ? 'review'
-        : summary?.count === span.end - span.start
+        : data?.intervals.some((run) => run.startUs <= span.startUs && run.endUs >= span.endUs)
           ? 'done'
           : 'partial'
       return {
@@ -172,7 +173,7 @@ watch(
 )
 const error = ref(false)
 const deleting = shallowRef<{ track: SubjectTrack; button: EventTarget }>()
-const intervals = shallowRef<Span[]>()
+const intervals = shallowRef<TimeSpan[]>()
 const followerCount = computed(() => {
   const trackId = deleting.value?.track.id
   if (!trackId) return 0
@@ -201,7 +202,7 @@ const affected = computed(() => {
   const ids = new Set<string>()
   for (const item of store.timelineItems) {
     if (item.mediaType !== 'video' || item.mediaItemId !== props.clip.mediaItemId) continue
-    const span = clipSpan(item.timeRange)
+    const span = clipTime(item.timeRange)
     if (runs.some((run) => intersects(run, span))) ids.add(item.id)
   }
   return ids.size
@@ -236,10 +237,11 @@ async function open(original?: SubjectTrack, restart = false) {
   const clip = props.clip
   const runtime = clip.runtime.clipRuntime
   const asset = media.value
-  const file = asset?.runtime.bunny?.bunnyMedia?.getOriFile()
+  const video = asset?.runtime.bunny?.bunnyMedia
+  const file = video?.getOriFile()
   const input = source.value
   const span = range.value
-  if (!asset || !file || !runtime || !input) return
+  if (!asset || !video || !file || !runtime || !input) return
   const current = () => {
     context.assertActive()
     return (
@@ -261,6 +263,10 @@ async function open(original?: SubjectTrack, restart = false) {
     error.value = false
     await store.pause()
     if (!current()) return
+    const times = await sourceTimes(video, lifetime.signal)
+    if (!current()) return
+    const bounds = sourceSpan(times, span)
+    const at = timelineToSourceUs(clip, store.currentFrame) ?? span.startUs
     let number = tracks.value.length + 1
     while (tracks.value.some((row) => row.name === t('defaultName', { number }))) number++
     const draft: TrackDraft = {
@@ -270,7 +276,7 @@ async function open(original?: SubjectTrack, restart = false) {
     }
     if (original && !restart) {
       try {
-        const data = await readSubjectTrack(context, asset.id, original)
+        const data = await readSubjectTrack(context, asset.id, original, times)
         if (!current()) return
         if (unavailable.value.delete(original.id)) {
           retryList.value++
@@ -287,15 +293,17 @@ async function open(original?: SubjectTrack, restart = false) {
       source: input,
       restart,
       file,
-      runtime,
-      initial: timelineFrameToSourceFrame(clip, store.currentFrame) ?? span.start,
+      video,
+      times,
+      bounds,
+      initial: Math.max(bounds.start, Math.min(bounds.end - 1, frameAt(times, at))),
       track: draft,
       async save(updated) {
         if (!current()) return false
         const saved =
           original && !restart && updated.frames === draft.frames
             ? { ...original, name: updated.name }
-            : await writeSubjectTrack(context, asset.id, updated)
+            : await writeSubjectTrack(context, asset.id, updated, times)
         if (!current()) return false
         try {
           await assetPersistenceService.commitSubjectTrack(asset, context, original, saved)
@@ -318,8 +326,7 @@ async function deleteTrack(track: SubjectTrack, event: MouseEvent) {
   if (deleting.value?.track !== track) {
     const pending = { track, button: event.currentTarget }
     deleting.value = pending
-    intervals.value =
-      track.count === track.end - track.start ? [track] : summaries.value.get(track.id)?.intervals
+    intervals.value = summaries.value.get(track.id)?.intervals
     if (!intervals.value) {
       try {
         const data = await readSubjectTrack(context, asset.id, track, range.value)

@@ -13,7 +13,7 @@ import { strengths, type SmoothingSettings } from '@/core/tracking/smoothingConf
 import type { Box, SubjectTrack } from '@/core/tracking/track'
 import { peekTrackSample, waitTrackSampler } from '@/core/tracking/trackCache'
 import { resolveRenderConfigAtFrame } from '@/core/utils/animationInterpolation'
-import { timelineFrameToSourceFrame } from '@/core/utils/timelineMarkerUtils'
+import { timelineToSourceUs } from '@/core/tracking/time'
 import { normalizeSubjectTrackBinding } from './config'
 import type {
   CustomEffectTimelineItemData as Effect,
@@ -29,7 +29,7 @@ interface Layer {
   clip: Clip<'video'>
   width: number
   height: number
-  sample: (index: number) => { box: Box; scale: number } | undefined
+  sample: (sourceUs: number) => { box: Box; scale: number } | undefined
 }
 
 // 从目标向上追溯。每个来源的框只贡献一次平移，遇到空段就停止继承。
@@ -114,7 +114,7 @@ export async function prepareEffectSubjectTracks(
           signal?.throwIfAborted()
           const { width, height } = video
           if (!(width > 0 && height > 0)) throw new Error('跟踪来源尺寸无效 ' + clip.id)
-          const { boxAt, index } = await waitTrackSampler(
+          const { sampleAt, index } = await waitTrackSampler(
             media,
             track,
             settings,
@@ -123,15 +123,15 @@ export async function prepareEffectSubjectTracks(
           signal?.throwIfAborted()
           const ref =
             follower && follow?.followSize
-              ? sizeReference(follower, clip, index, follow.sizeReferenceFrame)
+              ? sizeReference(follower, clip, index, follow.sizeReferenceUs)
               : undefined
-          const reference = ref === undefined ? undefined : boxAt(ref)
+          const reference = ref === undefined ? undefined : sampleAt(ref)
           layers.push({
             clip,
             width,
             height,
             sample(at) {
-              const box = boxAt(at)
+              const box = sampleAt(at)
               if (box) return { box, scale: followScale(box, reference) }
             },
           })
@@ -169,11 +169,11 @@ function previewChain(
           if (typeof result === 'string') return
           const ref =
             follower && follow?.followSize
-              ? sizeReference(follower, clip, result.index, follow.sizeReferenceFrame)
+              ? sizeReference(follower, clip, result.index, follow.sizeReferenceUs)
               : undefined
           return {
             box: result.box,
-            scale: followScale(result.box, ref === undefined ? undefined : result.boxAt(ref)),
+            scale: followScale(result.box, ref === undefined ? undefined : result.sampleAt(ref)),
           }
         },
       }
@@ -196,8 +196,8 @@ function project(
 ): SubjectTrackSample {
   const target = layers[0]
   if (!target) return { assigned: false, active: false }
-  const index = timelineFrameToSourceFrame(target.clip, frame)
-  const box = index === undefined ? undefined : target.sample(index)?.box
+  const sourceUs = timelineToSourceUs(target.clip, frame)
+  const box = sourceUs === undefined ? undefined : target.sample(sourceUs)?.box
   if (!box || !target.width || !target.height) return { assigned: true, active: false }
 
   // Current preview includes live overlays. For Lua seeks, compose the ancestors
@@ -207,7 +207,7 @@ function project(
     const parents = []
     for (let i = 1; i < layers.length; i++) {
       const parent = layers[i]
-      const at = timelineFrameToSourceFrame(parent.clip, frame)
+      const at = timelineToSourceUs(parent.clip, frame)
       const sample = at === undefined ? undefined : parent.sample(at)
       if (!sample || !parent.width || !parent.height) break
       parents.push({ parent, ...sample })

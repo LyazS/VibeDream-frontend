@@ -1,6 +1,7 @@
 import { markRaw, ref } from 'vue'
 import type { UnifiedMediaItemData as Media } from '@/core/mediaitem/types'
-import { intersects, type Span, type SubjectTrack } from './track'
+import { intersects, type TimeSpan } from './time'
+import type { SubjectTrack, Box } from './track'
 import { SMOOTHING_VERSION, strengths, type SmoothingSettings } from './smoothingConfig'
 import { mixBox } from './smoothing'
 import { runSmoothing } from './smoothingClient'
@@ -20,7 +21,6 @@ export interface TrackingCacheEntry {
   lastUsed: number
   ready: Promise<void>
   index?: TrackIndex
-  hasLongRun?: boolean
   smoothing?: SmoothingTask
   error?: Error
 }
@@ -63,12 +63,12 @@ export function peekTrackingIndex(media: Media, track: SubjectTrack) {
   return entry.index
 }
 
-/** Never block preview or borrow a box from a different frame. */
-export function peekTrackingBox(media: Media, track: SubjectTrack, frame: number) {
-  if (frame < track.start || frame >= track.end) return 'gap'
+/** Preview never waits for track I/O. */
+export function peekTrackingBox(media: Media, track: SubjectTrack, sourceTimeUs: number) {
+  if (sourceTimeUs < track.startUs || sourceTimeUs >= track.endUs) return 'gap'
   const entry = getEntry(media, track)
   if (!entry.index) return entry.error ? 'unavailable' : 'loadingTrack'
-  return entry.index.boxAt(frame) ?? 'gap'
+  return entry.index.sampleAt(sourceTimeUs) ?? 'gap'
 }
 
 /** A single read makes all frames available to an exact render or the trimmed-track selector. */
@@ -85,8 +85,7 @@ function smoothing(entry: TrackingCacheEntry, index: TrackIndex, settings: Smoot
   const { positionSmoothing, sizeSmoothing } = settings
   if (!(positionSmoothing || sizeSmoothing)) return
   if (entry.smoothing?.version === SMOOTHING_VERSION) return entry.smoothing
-  entry.hasLongRun ??= index.intervals.some((run) => run.end - run.start >= 3)
-  if (!entry.hasLongRun) return
+  if (!index.hasLongRun) return
   const task: SmoothingTask = {
     version: SMOOTHING_VERSION,
     ready: runSmoothing(index.copySamples).then(
@@ -121,35 +120,32 @@ function sampler(
   bounds?: Bounds,
   candidates?: Float32Array,
 ) {
-  if (!candidates) return index.boxAt
-  return (frame: number) => {
-    const raw = index.boxAt(frame)
-    return raw && mixBox(raw, candidates, index.sampleIndex(frame)!, settings, bounds)
-  }
+  if (!candidates) return index.sampleAt
+  const adjust = (box: Box, i: number) => mixBox(box, candidates, i, settings, bounds)
+  return (us: number) => index.sampleAt(us, adjust)
 }
 
 export function peekTrackSample(
   media: Media,
   track: SubjectTrack,
-  frame: number,
+  sourceTimeUs: number,
   settings: SmoothingSettings,
   bounds?: Bounds,
 ) {
-  if (frame < track.start || frame >= track.end) return 'gap'
+  if (sourceTimeUs < track.startUs || sourceTimeUs >= track.endUs) return 'gap'
   const entry = getEntry(media, track)
   const index = entry.index
   if (!index) return entry.error ? 'unavailable' : 'loadingTrack'
-  const raw = index.boxAt(frame)
-  if (!raw) return 'gap'
+  // Do not start a worker for a seek into a hole in a sparse track.
+  if (!entry.smoothing && index.hasLongRun && !index.sampleIndex(sourceTimeUs)) return 'gap'
   const task = smoothing(entry, index, settings)
-  const candidates = task?.candidates
-  const box = candidates
-    ? mixBox(raw, candidates, index.sampleIndex(frame)!, settings, bounds)
-    : raw
+  const sampleAt = sampler(index, settings, bounds, task?.candidates)
+  const box = sampleAt(sourceTimeUs)
+  if (!box) return 'gap'
   return {
     box,
     index,
-    boxAt: sampler(index, settings, bounds, candidates),
+    sampleAt,
     status: task && smoothingStatus(media, track),
   }
 }
@@ -170,15 +166,19 @@ export async function waitTrackSampler(
     await task.ready
     if (task.error) throw task.error
   }
-  return { index, boxAt: sampler(index, frozen, bounds, task?.candidates) }
+  return { index, sampleAt: sampler(index, frozen, bounds, task?.candidates) }
+}
+
+export async function visibleTrackStats(media: Media, track: SubjectTrack, range: TimeSpan) {
+  if (!intersects(range, track)) return
+  if (range.startUs <= track.startUs && range.endUs >= track.endUs) return track
+  const { stats } = (await waitTrackingIndex(media, track)).read(range)
+  if (stats.count) return stats
 }
 
 /** 片段可能正好裁进稀疏轨迹的空段。完整覆盖时无需打开轨迹文件。 */
-export async function trackIntersectsClip(media: Media, track: SubjectTrack, range: Span) {
-  if (!intersects(range, track)) return false
-  if (range.start <= track.start && range.end >= track.end) return true
-  const { intervals } = await waitTrackingIndex(media, track)
-  return intervals.some((run) => intersects(range, run))
+export async function trackIntersectsClip(media: Media, track: SubjectTrack, range: TimeSpan) {
+  return !!(await visibleTrackStats(media, track, range))
 }
 
 export function retryFailedTracks(media: Media) {

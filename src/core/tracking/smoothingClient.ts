@@ -16,7 +16,12 @@ export function runSmoothing(copy: () => Samples) {
         }
         worker.onerror = (event) => reject(new Error(event.message))
         worker.onmessageerror = () => reject(new Error('无法读取平滑结果'))
-        worker.postMessage(data, [data.samples, data.confirmed.buffer, data.ends.buffer])
+        worker.postMessage(data, [
+          data.samples,
+          data.times.buffer,
+          data.confirmed.buffer,
+          data.ends.buffer,
+        ])
       })
     } finally {
       worker.terminate()

@@ -312,8 +312,8 @@ it('discovers saved subjects and atomically binds, matches and clears a subjectT
   const track = {
     id: 'runner',
     name: 'Runner',
-    start: 1,
-    end: 10,
+    startUs: 33333,
+    endUs: 333333,
     reviewCount: 1,
     dataHash: 'not-exposed',
   }
@@ -404,4 +404,53 @@ describe('effect property schema', () => {
       }),
     ).toThrow('TOOL_ARGUMENTS_INVALID')
   })
+})
+
+it('uses the same VFR display intervals for visible review counts and binding checks', async () => {
+  const { effectItem, videoItem, setCustomEffectParams } = setupStore()
+  const { encodeTrack, indexTrackData } = await import('@/core/tracking/binary')
+  const { readSubjectTrackIndex } = await import('@/core/tracking/storage')
+  const { blob, stats } = encodeTrack(
+    {
+      0: { box: [1, 2, 3, 4], score: 0.2 },
+      2: { box: [2, 2, 3, 4], score: 1 },
+    },
+    new Float64Array([0, 40000, 100000, 140000]),
+  )
+  vi.mocked(readSubjectTrackIndex).mockResolvedValueOnce(
+    indexTrackData(await blob.arrayBuffer(), stats),
+  )
+  const track = { id: 'vfr', name: 'VFR', dataHash: 'test', ...stats }
+  const media = { id: videoItem.mediaItemId, runtime: {}, metadata: { subjectTracks: [track] } }
+  Object.assign(hoisted.store!, {
+    getMediaItem: () => media,
+    getCustomEffectParamDefinitions: async () => ({ target: { type: 'subjectTrack' } }),
+  })
+  const read = async () =>
+    payload(await executeReadItem({ itemId: videoItem.id, propertyGroups: ['timeline'] })).groups
+      ?.timeline.subjectTracks
+  const bind = async () =>
+    payload(
+      await executeUpdateItem({
+        itemId: effectItem.id,
+        match: { 'effect.target': null },
+        apply: {
+          'effect.target': {
+            clipId: videoItem.id,
+            subjectTrackId: track.id,
+            positionSmoothing: 0,
+            sizeSmoothing: 0,
+          },
+        },
+      }),
+    )
+  Object.assign(videoItem.timeRange, { clipStartTime: 1, clipEndTime: 3 })
+  expect(await read()).toEqual([{ id: 'vfr', name: 'VFR', reviewCount: 1 }])
+  videoItem.timeRange.clipStartTime = 2
+  expect(await read()).toEqual([])
+  expect((await bind()).code).toBe('effect_track_invalid')
+  expect(setCustomEffectParams).not.toHaveBeenCalled()
+  videoItem.timeRange.clipEndTime = 4
+  expect(await read()).toEqual([{ id: 'vfr', name: 'VFR', reviewCount: 0 }])
+  expect((await bind()).changed).toBe(true)
 })

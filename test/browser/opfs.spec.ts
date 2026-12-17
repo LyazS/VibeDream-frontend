@@ -159,7 +159,7 @@ async function checkTrackingFiles(page: Page, count: number) {
     expect(track).not.toHaveProperty('frames')
     expect(track).not.toHaveProperty('source')
     expect(track.dataHash).toMatch(/^[a-f0-9]{64}$/)
-    expect(files[`${mediaItemId}-${track.dataHash}.bin`]).toBe(24 + track.count * 21)
+    expect(files[`${mediaItemId}-${track.dataHash}.bin`]).toBe(28 + track.count * 29)
   }
   return files
 }
@@ -176,15 +176,16 @@ test('editing trimmed subject tracks keeps hidden frames and updates the shared 
   expect(copyId).toBe('original')
   await callHarness(page, 'saveTrackingProject')
   const shared = await checkTrackingFiles(page, 1)
-  expect(Object.values(shared)).toEqual([150])
+  expect(Object.values(shared)).toEqual([202])
   await page.locator('.property-tabs').getByText('Tracking', { exact: true }).click()
-  // The only low-confidence sample is hidden by the trim.
-  await expect(page.locator('.properties-panel .entry')).toContainText('Complete')
+  // The low-confidence sample is hidden, but frame 10 starts at 333 ms,
+  // just before the 333333 us out point. It has no record.
+  await expect(page.locator('.properties-panel .entry')).toContainText('Partial')
   const button = (name: string) => page.getByRole('button', { name, exact: true })
-  await expect(button('Edit Subject')).toContainText('00:00+08 – 00:00+10')
+  await expect(button('Edit Subject')).toContainText('00:00.267 – 00:00.333')
   await button('Edit Subject').click()
-  await expect(page.locator('.modal-overlay .ruler span').first()).toHaveText('00:00+08')
-  await expect(page.getByText('Tracked 2 / 2 frames')).toBeVisible()
+  await expect(page.locator('.modal-overlay .ruler span').first()).toHaveText('00:00.233')
+  await expect(page.getByText('Tracked 3 / 4 frames')).toBeVisible()
   await button('Correct subject').click()
   const box = page.locator('.candidate')
   await box.hover()
@@ -197,7 +198,7 @@ test('editing trimmed subject tracks keeps hidden frames and updates the shared 
   await button('Save track').click()
   await expect(button('Save track')).toBeHidden()
   await callHarness(page, 'saveTrackingProject')
-  expect(Object.values(await checkTrackingFiles(page, 1))).toEqual([150, 150])
+  expect(Object.values(await checkTrackingFiles(page, 1))).toEqual([202, 202])
   const { tracks } = await callHarness<{
     tracks: { track: { id: string; dataHash: string; reviewCount: number } }[]
   }>(page, 'trackingDiskState')
@@ -224,7 +225,7 @@ test('editing trimmed subject tracks keeps hidden frames and updates the shared 
   await page.keyboard.press('Escape')
   expect(await callHarness(page, 'trackingFragments')).toMatchObject([
     { start: 4, tracks: [{ frames: [4, 5, 6, 7, 8, 9] }] },
-    { start: 8, tracks: [{ id: copyId, frames: [8, 9] }] },
+    { start: 8, tracks: [{ id: copyId, frames: [7, 8, 9] }] },
   ])
 })
 
@@ -241,8 +242,8 @@ test('scrubs and stops subject tracks on the source clock of a retimed clip', as
   const viewport = page.locator('.viewport.selecting')
   await expect(viewport).toBeVisible()
   const clock = page.locator('.modal-overlay .transport > span')
-  await expect(page.locator('.modal-overlay .ruler span').first()).toHaveText('00:00+04')
-  await expect(clock).toHaveText('00:00+04')
+  await expect(page.locator('.modal-overlay .ruler span').first()).toHaveText('00:00.133')
+  await expect(clock).toHaveText('00:00.133')
   const transport = page.locator('.modal-overlay .transport')
   await expect(transport.getByRole('button')).toHaveCount(3)
   const bar = (await transport.boundingBox())!
@@ -250,20 +251,7 @@ test('scrubs and stops subject tracks on the source clock of a retimed clip', as
   const readout = (await clock.boundingBox())!
   expect(Math.abs(play.x + play.width / 2 - (bar.x + bar.width / 2))).toBeLessThan(1)
   expect(Math.abs(readout.x - bar.x)).toBeLessThan(1)
-  const canvas = page.locator('.picture canvas').first()
-  // The fixture is solid red. Record the timestamp of the actual frame drawn.
-  await canvas.evaluate((node) => {
-    const ctx = (node as HTMLCanvasElement).getContext('2d')!
-    const draw = ctx.drawImage.bind(ctx)
-    ctx.drawImage = new Proxy(draw, {
-      apply(target, thisArg, args) {
-        if (args[0] instanceof VideoFrame) {
-          node.dataset.sample = String(args[0].timestamp)
-        }
-        return Reflect.apply(target, thisArg, args)
-      },
-    })
-  })
+  const canvas = await observeTrackingCanvas(page)
   const strip = (await page.locator('.modal-overlay .strip').boundingBox())!
   const move = (i: number) => page.mouse.move(strip.x + ((i + 0.5) * strip.width) / 20, strip.y + 6)
   await move(1)
@@ -271,8 +259,8 @@ test('scrubs and stops subject tracks on the source clock of a retimed clip', as
   for (const i of [4, 10, 18, 13, 6]) await move(i)
   await expect(canvas).toHaveAttribute('data-sample', '333000')
   await move(19)
-  // At 23/30 s the WebM sample at 767 ms hasn't started. The sample at 733 ms is current.
-  await expect(canvas).toHaveAttribute('data-sample', '733000')
+  // Step and drag select the actual 24th frame at its own PTS.
+  await expect(canvas).toHaveAttribute('data-sample', '767000')
   await expect(page.getByText('Frame 24', { exact: true })).toBeVisible()
   await move(2)
   await expect(canvas).toHaveAttribute('data-sample', '200000')
@@ -286,7 +274,7 @@ test('scrubs and stops subject tracks on the source clock of a retimed clip', as
   await expect(viewport).toBeVisible()
   await expect(page.getByText('Frame 20', { exact: true })).toBeVisible()
   await expect(canvas).toHaveAttribute('data-sample', '633000')
-  await expect(clock).toHaveText('00:00+19')
+  await expect(clock).toHaveText('00:00.633')
   const picture = (await canvas.boundingBox())!
   await page.mouse.move(picture.x + picture.width / 4, picture.y + picture.height / 4)
   await page.mouse.down()
@@ -334,7 +322,7 @@ test('scrubs and stops subject tracks on the source clock of a retimed clip', as
   await anchor20.click()
   await expect(page.getByText('Frame 20', { exact: true })).toBeVisible()
   await expect(canvas).toHaveAttribute('data-sample', '633000')
-  await expect(clock).toHaveText('00:00+19')
+  await expect(clock).toHaveText('00:00.633')
   await expect(page.locator('.picture svg rect')).toHaveCSS('stroke-width', '3px')
   await page.keyboard.press('ArrowRight')
   await expect(page.getByText('Frame 21', { exact: true })).toBeVisible()
@@ -384,7 +372,7 @@ test('scrubs and stops subject tracks on the source clock of a retimed clip', as
   await expect(button('Stop and keep')).toBeVisible({ timeout: 3000 })
   await expect(anchor20).toBeDisabled()
   await anchor20.click({ force: true })
-  await expect(clock).toHaveText('00:00+21')
+  await expect(clock).toHaveText('00:00.700')
   await expect(page.locator('.modal-overlay aside .progress .done')).toHaveAttribute(
     'title',
     'Frame 22',
@@ -432,13 +420,13 @@ test('scrubs and stops subject tracks on the source clock of a retimed clip', as
   await expect(anchors).toHaveCount(4)
   await button('Cancel').click()
 
-  // At 2x speed, timeline cuts 8 and 9 land on source frames 20 and 22.
+  // Cuts at 666667 and 733333 us cross the display intervals of frames 19 and 22.
   const original = await callHarness(page, 'trackingFragments')
   const beforeSplit = await checkTrackingFiles(page, 1)
   const split = await callHarness(page, 'trackingFragments', [[9, 8]])
   expect(split).toMatchObject([
     { start: 4, end: 20, tracks: [{ frames: [19] }] },
-    { start: 20, end: 22, tracks: [{ frames: [20, 21] }] },
+    { start: 20, end: 22, tracks: [{ frames: [19, 20, 21, 22] }] },
     { start: 22, end: 24, tracks: [{ frames: [22] }] },
   ])
   expect(await callHarness(page, 'trackingFragments', ['undo'])).toEqual(original)
@@ -559,7 +547,7 @@ test('keeps subject tracks editable after OPFS reload without downloading models
   await drawBox()
   await button('Save track').click()
   const card = button('Edit Walker')
-  await expect(card).toContainText('00:00+04 – 00:00+05')
+  await expect(card).toContainText('00:00.133 – 00:00.167')
   await expect(panel.locator('.track-card')).toHaveCount(2)
   await expect(panel.getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0)
   const remove = panel.getByRole('button', { name: 'Delete', exact: true })
@@ -574,7 +562,7 @@ test('keeps subject tracks editable after OPFS reload without downloading models
   await expect(page.locator('.preview-stage-content .guides')).toHaveCount(0)
   await page.screenshot({ path: testInfo.outputPath('tracking-list.png') })
   await callHarness(page, 'saveTrackingProject')
-  expect(Object.values(await checkTrackingFiles(page, 2))).toEqual([45])
+  expect(Object.values(await checkTrackingFiles(page, 2))).toEqual([57])
   await page.reload()
   await expect.poll(() => callHarness(page, 'projectReady')).toBe(true)
   const restored = await callHarness<{
@@ -637,7 +625,7 @@ test('keeps subject tracks editable after OPFS reload without downloading models
   await callHarness(page, 'removeTrackingClip')
   await page.reload()
   await expect.poll(() => callHarness(page, 'projectReady')).toBe(true)
-  expect(Object.values(await checkTrackingFiles(page, 1))).toEqual([45])
+  expect(Object.values(await checkTrackingFiles(page, 1))).toEqual([57])
   const reused = await callHarness<{ tracks: { name: string }[] }>(page, 'selectTrackingClip', [
     mediaId,
   ])
@@ -713,12 +701,12 @@ test('subject tracks expand to both sides without adding confirmations or cleari
   await expect(page.locator('.picture svg rect')).toHaveCSS('stroke-width', '3px')
   const clock = page.locator('.modal-overlay .transport > span')
   const firstTick = page.locator('.modal-overlay .ruler span').first()
-  await expect(firstTick).toHaveText('00:00+04')
-  await expect(clock).toHaveText('00:00+04')
+  await expect(firstTick).toHaveText('00:00.133')
+  await expect(clock).toHaveText('00:00.133')
   await expect(page.getByText('Frame 5', { exact: true })).toBeVisible()
   await button('Include earlier').click()
-  await expect(firstTick).toHaveText('00:00+00')
-  await expect(clock).toHaveText('00:00+04')
+  await expect(firstTick).toHaveText('00:00.000')
+  await expect(clock).toHaveText('00:00.133')
   await expect(anchors).toHaveCount(1)
   await expect(page.getByText('Frame 5', { exact: true })).toBeVisible()
   await expect(page.locator('.clip-range')).toBeVisible()
@@ -851,7 +839,7 @@ test('subject tracks drive a second clip through drag, gaps, capture and history
   await size.press('Home')
   await expect
     .poll(() => action())
-    .toMatchObject({ binding: { followSize: true, sizeReferenceFrame: 4, sizeSmoothing: 0 } })
+    .toMatchObject({ binding: { followSize: true, sizeReferenceUs: 133333, sizeSmoothing: 0 } })
   await action('undo')
   await expect(size).toHaveValue('70')
   await action('redo')
@@ -871,15 +859,18 @@ test('subject tracks drive a second clip through drag, gaps, capture and history
   await expect(size).toBeDisabled()
   await expect(size).toHaveValue('0')
   await followSize.check()
-  await expect.poll(() => action()).toMatchObject({ binding: { sizeReferenceFrame: 4 } })
+  await expect.poll(() => action()).toMatchObject({ binding: { sizeReferenceUs: 133333 } })
   await page.screenshot({ path: testInfo.outputPath('motion-follow.png') })
+  // At 166667 us the 133 ms frame is still displayed until 167 ms.
   await action(1)
+  await expect.poll(() => action()).toMatchObject({ x: 240 })
+  await action(3)
   await expect.poll(() => action()).toMatchObject({ x: 0, status: 'gap' })
   await action(2)
   await expect.poll(() => action()).toMatchObject({ x: -240 })
   const expectedPixels = [
     { x: 260, width: 120, height: 90 },
-    { x: 20, width: 120, height: 90 },
+    { x: 260, width: 120, height: 90 },
     enlarged,
   ]
   // Temporary source movement and follower opacity must affect only the live preview.
@@ -984,9 +975,64 @@ test('subject tracks chain through a duplicate, reject loops and render hidden a
     expect(await callHarness(page, 'motionPixels', [exportMp4]), exportMp4 ? 'MP4' : 'PNG').toEqual(
       [
         { x: 260, width: 120, height: 90 },
-        { x: 20, width: 120, height: 90 },
+        { x: 260, width: 120, height: 90 },
         { x: -220, width: 120, height: 90 },
       ],
     )
   }
+})
+
+test('subject tracks decode every presentation timestamp in both directions', async ({ page }) => {
+  await openWorkspace(page)
+  const check = (name: string) =>
+    page.evaluate(async (name) => {
+      const entry = '/test/browser/trackingHarness.ts'
+      return (await import(/* @vite-ignore */ entry)).checkSourceClock(name)
+    }, name)
+  for (const fps of [24, 30, 60]) {
+    expect(await check(String(fps))).toEqual({ counts: [10 * fps, 10 * fps], times: [0, 10000000] })
+  }
+  expect(await check('vfr')).toEqual({ counts: [3, 3], times: [0, 40000, 100000, 120000] })
+  expect(await check('offset')).toEqual({ counts: [3, 3], times: [250000, 290000, 350000, 370000] })
+})
+
+async function observeTrackingCanvas(page: Page) {
+  const canvas = page.locator('.picture canvas').first()
+  // Observe the decoded frame separately from the transport label.
+  await canvas.evaluate((node) => {
+    const ctx = (node as HTMLCanvasElement).getContext('2d')!
+    const draw = ctx.drawImage.bind(ctx)
+    ctx.drawImage = new Proxy(draw, {
+      apply(target, thisArg, args) {
+        if (args[0] instanceof VideoFrame) {
+          node.dataset.sample = String(args[0].timestamp)
+        }
+        return Reflect.apply(target, thisArg, args)
+      },
+    })
+  })
+  return canvas
+}
+
+test('subject tracks scrub and step to the same VFR frame', async ({ page }) => {
+  await openWorkspace(page)
+  await callHarness(page, 'createProject')
+  await expect.poll(() => callHarness(page, 'projectReady')).toBe(true)
+  const { mediaId } = await callHarness<{ mediaId: string }>(page, 'importVideo', ['track-vfr.mp4'])
+  await callHarness(page, 'selectTrackingClip', [mediaId, 4, 4, 0])
+  await page.locator('.property-tabs').getByText('Tracking', { exact: true }).click()
+  await page.getByRole('button', { name: 'Add track' }).click()
+  const canvas = await observeTrackingCanvas(page)
+  const modal = page.locator('.modal-overlay')
+  const step = modal.getByTitle('Next frame', { exact: true })
+  await step.click()
+  await expect(canvas).toHaveAttribute('data-sample', '40000')
+  await step.click()
+  await expect(canvas).toHaveAttribute('data-sample', '100000')
+  // At 75% of 120 ms we are still on the second of three frames.
+  const strip = modal.locator('.strip')
+  const bounds = (await strip.boundingBox())!
+  await strip.click({ position: { x: bounds.width * 0.75, y: 6 } })
+  await expect(canvas).toHaveAttribute('data-sample', '40000')
+  await expect(modal.locator('.timecode')).toHaveText('00:00.040')
 })

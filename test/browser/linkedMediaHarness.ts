@@ -1,3 +1,4 @@
+import { sourceTimes } from '@/core/tracking/reader'
 import {
   AudioBufferSink,
   BlobSource,
@@ -262,11 +263,16 @@ export async function linkedClipTrack(create = false) {
   const clip = store.getTimelineItem('linked-trim')!
   const media = store.getMediaItem(clip.mediaItemId)!
   if (create) {
-    const track = await writeSubjectTrack(context, media.id, {
-      id: 'linked-track',
-      name: 'Subject',
-      frames: { 2: { box: [2, 4, 8, 12], score: 1, confirmed: true } },
-    })
+    const track = await writeSubjectTrack(
+      context,
+      media.id,
+      {
+        id: 'linked-track',
+        name: 'Subject',
+        frames: { 2: { box: [2, 4, 8, 12], score: 1, confirmed: true } },
+      },
+      await sourceTimes(media.runtime.bunny!.bunnyMedia!),
+    )
     await assetPersistenceService.commitSubjectTrack(media, context, undefined, track)
     await store.saveCurrentProject({ contentChanged: true })
   }
@@ -274,7 +280,7 @@ export async function linkedClipTrack(create = false) {
   return {
     id: track.id,
     hash: track.dataHash,
-    frames: (await readSubjectTrack(context, media.id, track)).frames,
+    stats: (await readSubjectTrack(context, media.id, track, track)).stats,
   }
 }
 

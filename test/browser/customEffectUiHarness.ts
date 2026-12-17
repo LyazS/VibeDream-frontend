@@ -1,3 +1,4 @@
+import { sourceTimes } from '@/core/tracking/reader'
 import { loadProjectTimeline } from '@/core/utils/projectFileOperations'
 import { CustomEffectRegistry } from '@/core/custom-effects/CustomEffectRegistry'
 import type { CustomEffectTiming } from '@/core/custom-effects/types'
@@ -329,21 +330,27 @@ export async function createSpotlightFixture() {
   const { writeSubjectTrack } = await import('@/core/tracking/storage')
   const store = useUnifiedStore()
   const { mediaId } = await importVideo()
-  await selectTrackingClip(mediaId, 28)
+  // Sample at 133333, 169697 and 206061 us so the middle query falls in the WebM gap.
+  await selectTrackingClip(mediaId, 28, 22)
   const clip = store.getTimelineItem('tracking')!
   if (clip.mediaType !== 'video') throw Error('Expected video')
   Object.assign(clip.baseRenderConfig.visual, { x: 0, y: 0, rotation: 0, width: 480, height: 360 })
   const context = assetPersistenceService.captureContext()
-  const track = await writeSubjectTrack(context, mediaId, {
-    id: 'runner',
-    name: 'Runner',
-    frames: {
-      4: { box: [44, 20, 8, 8], score: 0.1 },
-      6: { box: [12, 20, 8, 8], score: 1 },
-      7: { box: [13, 20, 8, 8], score: 1 },
-      8: { box: [12, 20, 8, 8], score: 1 },
+  const track = await writeSubjectTrack(
+    context,
+    mediaId,
+    {
+      id: 'runner',
+      name: 'Runner',
+      frames: {
+        4: { box: [44, 20, 8, 8], score: 0.1 },
+        6: { box: [12, 20, 8, 8], score: 1 },
+        7: { box: [13, 20, 8, 8], score: 1 },
+        8: { box: [12, 20, 8, 8], score: 1 },
+      },
     },
-  })
+    await sourceTimes(store.getMediaItem(mediaId)!.runtime.bunny!.bunnyMedia!),
+  )
   await assetPersistenceService.commitSubjectTrack(
     store.getMediaItem(mediaId)!,
     context,

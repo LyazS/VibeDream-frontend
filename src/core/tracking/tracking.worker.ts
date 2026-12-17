@@ -1,5 +1,4 @@
 import { BunnyMedia } from '@/core/mediabunny/bunny-media'
-import { MediaBunnyTimelineClipRuntime } from '@/core/timelineitem/runtime/MediaBunnyTimelineClipRuntime'
 import type { OnnxModelLoadOptions } from '@/core/onnx'
 import { loadTrackingModel } from './models'
 import { createPixelReader } from './pixels'
@@ -19,7 +18,7 @@ function send(message: TrackingReply, transfer: Transferable[] = []) {
   self.postMessage(message, { transfer })
 }
 
-async function openSource({ file, source, clip }: TrackingInput) {
+async function openSource({ file, source }: TrackingInput) {
   const media = new BunnyMedia(file)
   try {
     await media.ready
@@ -29,13 +28,7 @@ async function openSource({ file, source, clip }: TrackingInput) {
       media.clockwiseRotation !== source.rotation
     )
       throw new Error('Tracking decoder dimensions or rotation do not match the preview')
-    const runtime = new MediaBunnyTimelineClipRuntime('video', media, {
-      timelineStartTime: clip.start,
-      timelineEndTime: clip.end,
-      clipStartTime: clip.start,
-      clipEndTime: clip.end,
-    })
-    return { runtime, source, pixels: createPixelReader(source) }
+    return { media, source, pixels: createPixelReader(source) }
   } catch (error) {
     await media.dispose()
     throw error
@@ -89,12 +82,12 @@ async function execute(job: TrackingJob, signal: AbortSignal) {
     }
   }
   try {
-    const { runtime, source, pixels } = (opened ??= await openSource(input))
+    const { media, source, pixels } = (opened ??= await openSource(input))
     signal.throwIfAborted()
     const read = (first: number, last: number) => {
       if (Math.min(first, last) < input.clip.start || Math.max(first, last) >= input.clip.end)
         throw new RangeError('Invalid source frame range')
-      return readFrames(runtime, source, first, last, signal)
+      return readFrames(media, input.times, first, last, signal)
     }
     if (job.type === 'segment') {
       if (selected?.index !== job.index) {
