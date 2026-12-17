@@ -1,3 +1,4 @@
+import { trackingCache } from '@/core/tracking/trackCache'
 import { fileSystemService } from '@/core/managers/filesystem/fileSystemService'
 /**
  * 项目导出工具
@@ -251,7 +252,7 @@ export class ExportManager {
             ...media.metadata,
             subjectTracks: media.metadata.subjectTracks.map((track) => ({ ...track })),
           },
-          runtime: {},
+          runtime: { trackingCache: trackingCache(media) },
         })
       }
     }

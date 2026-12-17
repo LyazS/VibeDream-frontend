@@ -815,17 +815,20 @@ test('first point selection confirms a frame before running subject tracks', asy
   await expect(page.getByText('Tracked 1 / 10 frames')).toBeVisible()
 })
 
+// 与 MP4 输出使用相同的像素坐标，减轻软件 WebGL 预览的负担。
+const motionResolution = { name: 'Motion', width: 720, height: 360, aspectRatio: '2:1' }
+
 test('subject tracks drive a second clip through drag, gaps, capture and history', async ({
   page,
 }, testInfo) => {
   await openWorkspace(page)
-  await callHarness(page, 'createProject')
+  await callHarness(page, 'createProject', [motionResolution])
   await expect.poll(() => callHarness(page, 'projectReady')).toBe(true)
   const { mediaId } = await callHarness<{ mediaId: string }>(page, 'importVideo')
   const id = await callHarness<string>(page, 'createMotionClips', [mediaId])
   const action = (op?: string | number) => callHarness(page, 'motionAction', [id, op])
   const panel = page.locator('.motion-follow')
-  const toggle = panel.getByRole('checkbox')
+  const toggle = panel.locator('.toggle input')
   await toggle.check()
   const drop = panel.locator('.dropzone')
   await drop.scrollIntoViewIfNeeded()
@@ -837,15 +840,47 @@ test('subject tracks drive a second clip through drag, gaps, capture and history
   await panel.locator('.n-select').click()
   await page.getByText('Runner', { exact: true }).click()
   await expect.poll(() => action()).toMatchObject({ selected: id, x: 240 })
+  const position = panel.getByRole('slider', { name: 'Position smoothing' })
+  const size = panel.getByRole('slider', { name: 'Size smoothing' })
+  await expect(position).toHaveValue('60')
+  await expect(size).toHaveValue('70')
+  await expect(size).toBeDisabled()
+  const followSize = panel.getByRole('checkbox', { name: 'Follow size' })
+  await followSize.check()
+  await expect(size).toBeEnabled()
+  await size.press('Home')
+  await expect
+    .poll(() => action())
+    .toMatchObject({ binding: { followSize: true, sizeReferenceFrame: 4, sizeSmoothing: 0 } })
+  await action('undo')
+  await expect(size).toHaveValue('70')
+  await action('redo')
+  await expect(size).toHaveValue('0')
+  await action(2)
+  await expect.poll(() => action()).toMatchObject({ x: -240, scale: 1.5 })
+  const enlarged = { x: -220, width: 180, height: 135 }
+  expect(await callHarness(page, 'motionPreviewGeometry')).toEqual(enlarged)
+  await followSize.uncheck()
+  await expect.poll(() => action()).toMatchObject({ x: -240, scale: 1 })
+  expect(await callHarness(page, 'motionPreviewGeometry')).toEqual({
+    x: -220,
+    width: 120,
+    height: 90,
+  })
+  await action(0)
+  await expect(size).toBeDisabled()
+  await expect(size).toHaveValue('0')
+  await followSize.check()
+  await expect.poll(() => action()).toMatchObject({ binding: { sizeReferenceFrame: 4 } })
   await page.screenshot({ path: testInfo.outputPath('motion-follow.png') })
   await action(1)
   await expect.poll(() => action()).toMatchObject({ x: 0, status: 'gap' })
   await action(2)
   await expect.poll(() => action()).toMatchObject({ x: -240 })
   const expectedPixels = [
-    [true, false, false],
-    [false, true, false],
-    [false, false, true],
+    { x: 260, width: 120, height: 90 },
+    { x: 20, width: 120, height: 90 },
+    enlarged,
   ]
   // Temporary source movement and follower opacity must affect only the live preview.
   await action('preview')
@@ -857,7 +892,9 @@ test('subject tracks drive a second clip through drag, gaps, capture and history
     await expect(callHarness(page, 'motionPixels', [exportMp4, true])).rejects.toThrow(
       '无法读取跟踪轨迹',
     )
-    expect(await callHarness(page, 'motionPixels', [exportMp4])).toEqual(expectedPixels)
+    expect(await callHarness(page, 'motionPixels', [exportMp4]), exportMp4 ? 'MP4' : 'PNG').toEqual(
+      expectedPixels,
+    )
   }
   await action(2)
   await expect.poll(() => action()).toMatchObject({ x: -140, previewBlend: 0 })
@@ -897,7 +934,7 @@ test('subject tracks chain through a duplicate, reject loops and render hidden a
   page,
 }) => {
   await openWorkspace(page)
-  await callHarness(page, 'createProject')
+  await callHarness(page, 'createProject', [motionResolution])
   await expect.poll(() => callHarness(page, 'projectReady')).toBe(true)
   const { mediaId } = await callHarness<{ mediaId: string }>(page, 'importVideo')
   const id = await callHarness<string>(page, 'createMotionClips', [mediaId])
@@ -914,7 +951,7 @@ test('subject tracks chain through a duplicate, reject loops and render hidden a
     await panel.locator('.n-select').click()
     await page.getByText('Runner', { exact: true }).click()
   }
-  await panel.getByRole('checkbox').check()
+  await panel.locator('.toggle input').check()
   await bind('tracking')
   await expect.poll(() => action(id)).toMatchObject({ x: 240 })
   const copy = await callHarness<string>(page, 'duplicateMotionFollower', [id])
@@ -929,9 +966,14 @@ test('subject tracks chain through a duplicate, reject loops and render hidden a
   await expect.poll(() => action(id)).toMatchObject({ x: 240 })
 
   await action('tracking', 'select')
-  await panel.getByRole('checkbox').check()
+  await panel.locator('.toggle input').check()
   await drag(id)
-  expect(await action('tracking')).toHaveProperty('binding', { enabled: true })
+  expect(await action('tracking')).toHaveProperty('binding', {
+    positionSmoothing: 60,
+    sizeSmoothing: 70,
+    followSize: false,
+    enabled: true,
+  })
   await action(copy, 'hide')
   await callHarness(page, 'saveTrackingProject')
   await page.reload()
@@ -939,10 +981,12 @@ test('subject tracks chain through a duplicate, reject loops and render hidden a
   await action(id, 'select')
   await expect.poll(() => action(id)).toMatchObject({ x: 240 })
   for (const exportMp4 of [false, true]) {
-    expect(await callHarness(page, 'motionPixels', [exportMp4])).toEqual([
-      [true, false, false],
-      [false, true, false],
-      [false, false, true],
-    ])
+    expect(await callHarness(page, 'motionPixels', [exportMp4]), exportMp4 ? 'MP4' : 'PNG').toEqual(
+      [
+        { x: 260, width: 120, height: 90 },
+        { x: 20, width: 120, height: 90 },
+        { x: -220, width: 120, height: 90 },
+      ],
+    )
   }
 })

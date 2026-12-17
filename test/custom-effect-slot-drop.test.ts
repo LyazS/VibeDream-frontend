@@ -134,7 +134,15 @@ describe('EffectParamSlotTargetHandler', () => {
 it('preserves a subject on re-drop, clears only its track on replacement and rejects other sources', async () => {
   const effect = {
     ...effectItem,
-    effectParams: { from: '', target: { clipId: videoItem.id, subjectTrackId: 'runner' } },
+    effectParams: {
+      from: '',
+      target: {
+        positionSmoothing: 0,
+        sizeSmoothing: 45,
+        clipId: videoItem.id,
+        subjectTrackId: 'runner',
+      },
+    },
     runtime: { isInitialized: true, subjectTrackParamKeys: ['target'] },
   }
   const setParams = vi.fn()
@@ -167,7 +175,7 @@ it('preserves a subject on re-drop, clears only its track on replacement and rej
   await handler.handleDrop(event, timelineDrag('new'), target)
   expect(setParams).toHaveBeenCalledWith(
     effect.id,
-    { from: '', target: { clipId: 'new' } },
+    { from: '', target: { positionSmoothing: 0, sizeSmoothing: 45, clipId: 'new' } },
     effect.effectParams,
   )
 })

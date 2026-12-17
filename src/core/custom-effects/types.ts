@@ -1,6 +1,8 @@
+import type { SmoothingSettings } from '@/core/tracking/smoothingConfig'
 import type { Raw } from 'vue'
 import type { HostTextureBinding } from './runtime/render-graph/types'
 import type { CustomEffectInstance } from './CustomEffectInstance'
+import type { PinnedSubjectTracks } from './subjectTracks'
 
 /** 素材库中自定义效果目录的类型标识。 */
 export const CUSTOM_EFFECT_DIRECTORY_TYPE = 'custom-effect'
@@ -26,7 +28,7 @@ export interface CustomEffectConfig {
   params?: Record<string, CustomEffectParamDefinition>
 }
 
-export interface SubjectTrackBinding {
+export interface SubjectTrackBinding extends SmoothingSettings {
   clipId: string
   subjectTrackId?: string
 }
@@ -120,9 +122,10 @@ export interface CustomEffectTimelineItemRuntime {
    * 因此这几处不需要再自己读 `config.json`。
    */
   slotParamKeys?: readonly string[]
+  smoothingPreview?: { key: string; settings: SmoothingSettings }
   subjectTrackParamKeys?: readonly string[]
   /** 仅在离屏快照中持有已校验的轨迹和尺寸。 */
-  pinnedSubjectTracks?: import('./subjectTracks').PinnedSubjectTracks
+  pinnedSubjectTracks?: PinnedSubjectTracks
 }
 
 /** 工程整数帧，左闭右开 [start, end)。 */

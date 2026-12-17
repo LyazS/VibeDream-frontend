@@ -68,5 +68,14 @@ export function getCanvasVisual(
 ) {
   const visual = getResolvedRenderConfig(item).visual
   const origin = item.runtime.motion?.origin
-  return origin ? { ...visual, x: visual.x + origin.x, y: visual.y + origin.y } : visual
+  const scale = item.runtime.motion?.scale ?? 1
+  return origin
+    ? {
+        ...visual,
+        x: visual.x + origin.x,
+        y: visual.y + origin.y,
+        width: visual.width * scale,
+        height: visual.height * scale,
+      }
+    : visual
 }

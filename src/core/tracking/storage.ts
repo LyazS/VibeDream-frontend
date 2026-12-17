@@ -20,8 +20,12 @@ export async function readSubjectTrackIndex(mediaItemId: string, track: SubjectT
     track,
   )
   // Passing a span skips expansion into editable per-frame objects.
-  const { intervals, boxAt, needsReview } = indexTrackData(bytes, track, track)
-  return { intervals, boxAt, needsReview }
+  const { intervals, boxAt, needsReview, sampleIndex, copySamples } = indexTrackData(
+    bytes,
+    track,
+    track,
+  )
+  return { intervals, boxAt, needsReview, sampleIndex, copySamples }
 }
 
 async function readVerifiedBytes(

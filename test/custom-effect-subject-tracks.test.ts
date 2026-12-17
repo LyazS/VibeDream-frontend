@@ -1,3 +1,6 @@
+import { indexTrackData, encodeTrack } from '@/core/tracking/binary'
+import { smoothTrack } from '@/core/tracking/smoothing'
+import { runSmoothing } from '@/core/tracking/smoothingClient'
 import { describe, expect, it, vi } from 'vitest'
 import { createGroupKeyframe, ensureTrack } from '@/core/animation/engine'
 import {
@@ -23,11 +26,12 @@ import { waitTrackingIndex, trackIntersectsClip } from '@/core/tracking/trackCac
 import { readSubjectTrackIndex } from '@/core/tracking/storage'
 import { applyAnimationToConfig } from '@/core/utils/animationInterpolation'
 
+vi.mock('@/core/tracking/smoothingClient', () => ({ runSmoothing: vi.fn() }))
 vi.mock('@/core/unifiedStore', () => ({ useUnifiedStore: vi.fn() }))
 vi.mock('@/core/tracking/storage', () => ({ readSubjectTrackIndex: vi.fn() }))
 const load = vi.mocked(readSubjectTrackIndex)
 const size = { canvasWidth: 1920, canvasHeight: 1080, outputWidth: 960, outputHeight: 540 }
-const target = { clipId: 'a', subjectTrackId: 'runner' }
+const target = { positionSmoothing: 60, sizeSmoothing: 70, clipId: 'a', subjectTrackId: 'runner' }
 const unassigned = { assigned: false, active: false }
 const gap = { assigned: true, active: false }
 
@@ -56,13 +60,19 @@ function fixture() {
   const boxAt = vi.fn((frame: number): Box | undefined =>
     frame === 152 ? undefined : [40, 80, 20, 40],
   )
-  load.mockReset().mockResolvedValue({
-    boxAt,
-    needsReview: () => false,
-    intervals: [
-      { start: 60, end: 152 },
-      { start: 153, end: 240 },
-    ],
+  vi.mocked(runSmoothing)
+    .mockReset()
+    .mockImplementation(async (copy) => smoothTrack(copy()))
+  load.mockReset().mockImplementation(async () => {
+    const frames = Object.fromEntries(
+      Array.from({ length: 180 }, (_, i) => [
+        i + 60,
+        { box: [40, 80, 20, 40], score: 1, confirmed: true },
+      ]),
+    )
+    delete frames[152]
+    const { blob, stats } = encodeTrack(frames)
+    return { ...indexTrackData(await blob.arrayBuffer(), stats, stats), boxAt }
   })
   const effect = createCustomEffectTimelineItem({
     effectDirectoryId: 'pkg',
@@ -107,7 +117,8 @@ describe('effect subject tracks', () => {
       { ...target, dataHash: 'v1' },
     ])
       expect(normalizeSubjectTrackBinding(value)).toBeUndefined()
-    expect(normalizeSubjectTrackBinding({ clipId: ' a ' })).toEqual({ clipId: 'a' })
+    expect(normalizeSubjectTrackBinding({ clipId: 'a' })).toBeUndefined()
+    expect(normalizeSubjectTrackBinding({ ...target, clipId: ' a ' })).toEqual(target)
     const { effect } = fixture()
     const copy = createCustomEffectDuplicate(effect)
     expect(copy.effectParams).toEqual(effect.effectParams)
@@ -155,7 +166,13 @@ describe('effect subject tracks', () => {
       timeRange: { ...clip.timeRange, clipStartTime: 61, clipEndTime: 151 },
     }
     clips.push(parent)
-    clip.motionFollow = { enabled: true, source: { clipId: 'b', subjectTrackId: 'runner' } }
+    clip.motionFollow = {
+      positionSmoothing: 60,
+      sizeSmoothing: 70,
+      followSize: false,
+      enabled: true,
+      source: { clipId: 'b', subjectTrackId: 'runner' },
+    }
     for (const [item, factor] of [
       [clip, 1],
       [parent, 2],
@@ -185,7 +202,7 @@ describe('effect subject tracks', () => {
 
   it('pins sparse indexes and dimensions, distinguishes invalid references from partial input', async () => {
     const { sample, pin, media, effect, clip } = fixture()
-    effect.effectParams!.empty = { clipId: 'missing' }
+    effect.effectParams!.empty = { positionSmoothing: 60, sizeSmoothing: 70, clipId: 'missing' }
     await pin()
     delete media.runtime.trackingCache
     media.metadata!.subjectTracks = []
@@ -238,7 +255,13 @@ describe('effect subject tracks', () => {
     const ref = { ...target, clipId: other.id }
     effect.runtime.subjectTrackParamKeys = ['target', 'second']
     effect.effectParams!.second = ref
-    clip.motionFollow = { enabled: true, source: ref }
+    clip.motionFollow = {
+      positionSmoothing: 60,
+      sizeSmoothing: 70,
+      followSize: false,
+      enabled: true,
+      source: { clipId: ref.clipId, subjectTrackId: ref.subjectTrackId },
+    }
     await pin()
     const apply = await prepareMotionFollow(
       orderedMotionClips(clips, () => true),
@@ -265,4 +288,60 @@ describe('effect subject tracks', () => {
       rotation: 90,
     })
   })
+})
+
+it('projects independent strengths and chained size changes identically for Lua seeks and current frames', async () => {
+  const { clip, clips, effect, media, track, sample, pin, getMedia } = fixture()
+  const frames = Object.fromEntries(
+    Array.from({ length: 9 }, (_, i) => {
+      const w = i === 4 ? 30 : 20
+      return [146 + i, { box: [50 - w / 2 + (i === 4 ? 6 : 0), 100 - w / 2, w, w], score: 1 }]
+    }),
+  )
+  const { blob, stats } = encodeTrack(frames)
+  load.mockResolvedValue(indexTrackData(await blob.arrayBuffer(), stats, stats))
+  Object.assign(track, stats)
+  const root = {
+    ...clip,
+    id: 'root',
+    runtime: {},
+    baseRenderConfig: { visual: { ...clip.baseRenderConfig.visual, x: 0, y: 0, rotation: 0 } },
+  }
+  clips.push(root)
+  clip.motionFollow = {
+    enabled: true,
+    source: { clipId: root.id, subjectTrackId: track.id },
+    followSize: true,
+    positionSmoothing: 0,
+    sizeSmoothing: 0,
+    sizeReferenceFrame: 146,
+  }
+  effect.runtime.subjectTrackParamKeys = ['raw', 'smooth']
+  const raw = { ...target, positionSmoothing: 0, sizeSmoothing: 0 }
+  effect.effectParams = { raw, smooth: { ...target, positionSmoothing: 100, sizeSmoothing: 100 } }
+  await pin()
+  const apply = await prepareMotionFollow(
+    orderedMotionClips(clips, () => true),
+    getMedia,
+  )
+  const seek = sample(134)
+  apply!(135)
+  const direct = sample(135).current
+  expect(direct.raw).toMatchObject({
+    width: 180,
+    height: 33.75,
+    u: 0.5 + 528 / 1920,
+    v: 0.5 + (270 - 72) / 1080,
+  })
+  expect(direct.smooth).not.toEqual(direct.raw)
+  for (const key of ['raw', 'smooth']) expect(seek.sampleAt(key, 135)).toEqual(direct[key])
+  raw.sizeSmoothing = 100
+  clip.motionFollow.followSize = false
+  media.runtime.trackingCache!.clear()
+  apply!(135)
+  expect(sample(135).current).toEqual(direct)
+  expect(runSmoothing).toHaveBeenCalledOnce()
+  expect(normalizeSubjectTrackBinding(raw)).toEqual(raw)
+  for (const invalid of [null, NaN, 101, -1, '50', 0.5])
+    expect(normalizeSubjectTrackBinding({ ...raw, sizeSmoothing: invalid })).toBeUndefined()
 })

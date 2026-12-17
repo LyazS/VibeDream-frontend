@@ -19,9 +19,11 @@
       <SubjectTrackField
         ref="field"
         v-if="follow?.enabled"
-        :source="follow.source"
         :clip="clip"
-        @change="commit({ enabled: true, source: $event })"
+        @change="
+          commit({ ...follow, enabled: true, source: undefined, sizeReferenceFrame: undefined })
+        "
+        @motion="commit"
       />
     </Transition>
   </section>
@@ -32,7 +34,9 @@ import { computed, nextTick, ref } from 'vue'
 import { IconComponents } from '@/constants/iconComponents'
 import { useUnifiedStore } from '@/core/unifiedStore'
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
-import type { MotionFollow } from '@/core/tracking/motionFollow'
+import { INITIAL_SMOOTHING } from '@/core/tracking/smoothingConfig'
+import { waitTrackingIndex } from '@/core/tracking/trackCache'
+import { sizeReference, type MotionFollow } from '@/core/tracking/motionFollow'
 import { useTrackingText } from './text'
 import SubjectTrackField from './SubjectTrackField.vue'
 const section = ref<HTMLElement>()
@@ -41,8 +45,25 @@ const props = defineProps<{ clip: UnifiedTimelineItemData }>()
 const store = useUnifiedStore()
 const t = useTrackingText()
 const follow = computed(() => props.clip.motionFollow)
-function commit(next: MotionFollow) {
-  return store.setMotionFollowWithHistory(props.clip.id, next)
+async function commit(next: MotionFollow) {
+  const clip = props.clip
+  const before = clip.motionFollow
+  const source = next.source && store.getTimelineItem(next.source.clipId)
+  const media = source && store.getMediaItem(source.mediaItemId)
+  const track = media?.metadata?.subjectTracks?.find((t) => t.id === next.source?.subjectTrackId)
+  if (
+    next.followSize &&
+    source &&
+    media &&
+    track &&
+    (!before?.followSize || before.source?.subjectTrackId !== track.id)
+  ) {
+    const preferred = store.currentFrame
+    const index = await waitTrackingIndex(media, track).catch(() => undefined)
+    if (clip !== props.clip || clip.motionFollow !== before) return
+    if (index) next.sizeReferenceFrame = sizeReference(clip, source, index, undefined, preferred)
+  }
+  return store.setMotionFollowWithHistory(clip.id, next)
 }
 async function reveal() {
   await nextTick()
@@ -50,7 +71,11 @@ async function reveal() {
 }
 async function toggle(event: Event) {
   const enabled = (event.target as HTMLInputElement).checked
-  await commit({ ...follow.value, enabled })
+  await commit(
+    follow.value
+      ? { ...follow.value, enabled }
+      : { ...INITIAL_SMOOTHING, followSize: false, enabled },
+  )
   if (enabled) await reveal()
 }
 </script>

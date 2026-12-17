@@ -586,10 +586,43 @@ test('subject spotlight binds a video without takeover and survives save, captur
   await drop.scrollIntoViewIfNeeded()
   await page.locator('[data-timeline-item-id="tracking"]').dragTo(drop)
   await expect(drop).toContainText('red.webm')
-  expect(await binding()).toEqual({ clipId: 'tracking' })
+  expect(await binding()).toEqual({ positionSmoothing: 60, sizeSmoothing: 70, clipId: 'tracking' })
+  await expect(field.getByRole('slider')).toHaveCount(2)
+  await expect(field.getByRole('slider').first()).toBeDisabled()
   await field.locator('.n-select').click()
   await page.locator('.n-base-select-option').filter({ hasText: 'Runner' }).click()
-  const bound = { clipId: 'tracking', subjectTrackId: 'runner' }
+  const original = {
+    positionSmoothing: 60,
+    sizeSmoothing: 70,
+    clipId: 'tracking',
+    subjectTrackId: 'runner',
+  }
+  await expect.poll(binding).toEqual(original)
+  const position = field.getByRole('slider', { name: 'Position smoothing' })
+  const size = field.getByRole('slider', { name: 'Size smoothing' })
+  await expect(size).toBeEnabled()
+  await expect(field.getByRole('checkbox')).toHaveCount(0)
+  await position.hover()
+  const rect = (await position.boundingBox())!
+  const drag = async () => {
+    await page.mouse.move(rect.x + 0.6 * rect.width, rect.y + rect.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(rect.x + rect.width, rect.y + rect.height / 2, { steps: 6 })
+  }
+  await drag()
+  await expect(position).toHaveValue('100')
+  expect(await binding()).toEqual(original)
+  await page.keyboard.press('Escape')
+  await page.mouse.up()
+  await expect(position).toHaveValue('60')
+  expect(await binding()).toEqual(original)
+  await drag()
+  await page.mouse.up()
+  await expect.poll(binding).toMatchObject({ positionSmoothing: 100 })
+  await callHarness(page, 'undo')
+  await expect.poll(binding).toEqual(original)
+  await size.press('Home')
+  const bound = { ...original, positionSmoothing: 60, sizeSmoothing: 0 }
   await expect.poll(binding).toEqual(bound)
   await expect(field).toContainText('Needs review')
   await field.locator('.remove').click()

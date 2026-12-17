@@ -807,6 +807,13 @@ it('versions animation and effect parameters, ignoring package file edits, playh
     timeRange: { timelineStartTime: 0, timelineEndTime: 30 },
     baseRenderConfig: { visual: { x: 10 } },
     animation: { groups: [{ keyframes: [{ value: 15 }] }] },
+    motionFollow: {
+      enabled: true,
+      positionSmoothing: 60,
+      sizeSmoothing: 70,
+      followSize: true,
+      sizeReferenceFrame: 0,
+    },
   }
   const effect = {
     id: 'fx',
@@ -846,6 +853,12 @@ it('versions animation and effect parameters, ignoring package file edits, playh
     () => clip.timeRange.timelineStartTime++,
     () => clip.baseRenderConfig.visual.x++,
     () => clip.animation.groups[0]!.keyframes[0]!.value++,
+    () => clip.motionFollow.positionSmoothing++,
+    () => clip.motionFollow.sizeSmoothing++,
+    () => clip.motionFollow.sizeReferenceFrame++,
+    () => {
+      clip.motionFollow.followSize = false
+    },
     () => {
       asset.runtime.bunny.imageClip = { ...bitmap }
     },

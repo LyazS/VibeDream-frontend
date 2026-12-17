@@ -1,3 +1,4 @@
+import { SMOOTHING_VERSION } from '@/core/tracking/smoothingConfig'
 import { normalizeSubjectTrackBinding } from '@/core/custom-effects/config'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex } from '@noble/hashes/utils.js'
@@ -58,8 +59,7 @@ export function timelineVersion(store: Store) {
   const media = new Map<string, string>()
   // 跟踪来源即使隐藏，也能改变已观察的画面。只将实际引用的轨迹版本纳入校验。
   const byId = new Map(store.timelineItems.map((clip) => [clip.id, clip]))
-  function trackVersion(value: unknown) {
-    const binding = normalizeSubjectTrackBinding(value)
+  function trackVersion(binding: { clipId: string; subjectTrackId?: string } | undefined) {
     if (!binding?.subjectTrackId) return
     const clip = byId.get(binding.clipId)
     if (clip?.mediaType !== 'video') return
@@ -85,7 +85,7 @@ export function timelineVersion(store: Store) {
         timeRange,
         baseRenderConfig,
         animation,
-        motion,
+        motion: item.motionFollow,
         trackVersion: trackVersion(motion),
       }
     })
@@ -94,7 +94,7 @@ export function timelineVersion(store: Store) {
     ({ id, trackId, effectDirectoryId, timeRange, effectParams, runtime }) => {
       if (runtime.recompileId) recompiles.add(runtime.recompileId)
       const subjectVersions = Object.values(effectParams ?? {})
-        .map(trackVersion)
+        .map((value) => trackVersion(normalizeSubjectTrackBinding(value)))
         .filter(Boolean)
       return { id, trackId, effectDirectoryId, timeRange, effectParams, subjectVersions }
     },
@@ -106,7 +106,16 @@ export function timelineVersion(store: Store) {
       projectId: store.projectId,
       recompileVersion: [...recompiles].sort().join(',') || undefined,
     },
-    version: versionHash([store.projectId, width, height, tracks, items, [...media], effects]),
+    version: versionHash([
+      SMOOTHING_VERSION,
+      store.projectId,
+      width,
+      height,
+      tracks,
+      items,
+      [...media],
+      effects,
+    ]),
   }
 }
 

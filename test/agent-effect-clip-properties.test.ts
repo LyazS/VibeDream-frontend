@@ -338,18 +338,35 @@ it('discovers saved subjects and atomically binds, matches and clears a subjectT
         apply: { 'effect.target': value },
       }),
     )
-  const binding = { clipId: videoItem.id, subjectTrackId: track.id }
+  const binding = {
+    positionSmoothing: 60,
+    sizeSmoothing: 70,
+    clipId: videoItem.id,
+    subjectTrackId: track.id,
+  }
+  expect((await update({ clipId: videoItem.id, subjectTrackId: track.id })).code).toBe(
+    'invalid_value_type',
+  )
   expect((await update({ ...binding, extra: 0 })).code).toBe('invalid_value_type')
-  expect((await update({ clipId: audioItem.id })).code).toBe('effect_track_source_invalid')
+  expect((await update({ ...binding, clipId: audioItem.id })).code).toBe(
+    'effect_track_source_invalid',
+  )
   expect((await update({ ...binding, subjectTrackId: 'deleted' })).code).toBe(
     'effect_track_invalid',
   )
   expect(setCustomEffectParams).not.toHaveBeenCalled()
   expect((await update(binding)).changed).toBe(true)
   Object.assign(effectItem.effectParams, { target: binding })
-  expect((await update(null, { subjectTrackId: track.id, clipId: videoItem.id })).changed).toBe(
-    true,
-  )
+  expect(
+    (
+      await update(null, {
+        subjectTrackId: track.id,
+        clipId: videoItem.id,
+        positionSmoothing: 60,
+        sizeSmoothing: 70,
+      })
+    ).changed,
+  ).toBe(true)
   expect(setCustomEffectParams.mock.calls.at(-1)![1]).not.toHaveProperty('target')
 })
 

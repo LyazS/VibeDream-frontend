@@ -1,3 +1,4 @@
+import { INITIAL_SMOOTHING, strengths } from '@/core/tracking/smoothingConfig'
 import { normalizeSubjectTrackBinding } from '@/core/custom-effects/config'
 import type { UnifiedTimelineModule } from '@/core/modules/UnifiedTimelineModule'
 import {
@@ -54,8 +55,10 @@ export class EffectSubjectTrackTargetHandler implements DropTargetHandler {
       if (!keys?.includes(key) || this.resolve(data, target)?.effect !== effect)
         return { success: false }
       const before = effect.effectParams ?? {}
-      if (normalizeSubjectTrackBinding(before[key])?.clipId !== clipId) {
-        await this.deps.setParams(effect.id, { ...before, [key]: { clipId } }, before)
+      const previous = normalizeSubjectTrackBinding(before[key])
+      if (previous?.clipId !== clipId) {
+        const binding = { ...strengths(previous ?? INITIAL_SMOOTHING), clipId }
+        await this.deps.setParams(effect.id, { ...before, [key]: binding }, before)
       }
       return { success: true }
     } catch (error) {

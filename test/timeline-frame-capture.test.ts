@@ -290,9 +290,16 @@ it('validates complete track references only for effects reached by the capture 
     for (const item of effects) item.runtime.subjectTrackParamKeys = ['target']
   })
   const stale = effectItem('stale', 'fx', 9, 12)
-  stale.effectParams = { target: { clipId: 'deleted', subjectTrackId: 'runner' } }
+  stale.effectParams = {
+    target: {
+      positionSmoothing: 60,
+      sizeSmoothing: 70,
+      clipId: 'deleted',
+      subjectTrackId: 'runner',
+    },
+  }
   const partial = effectItem('partial', 'fx', 0, 9)
-  partial.effectParams = { target: { clipId: 'deleted' } }
+  partial.effectParams = { target: { positionSmoothing: 60, sizeSmoothing: 70, clipId: 'deleted' } }
   const session = new TimelineFrameCaptureSession({
     videoWidth: 100,
     videoHeight: 100,

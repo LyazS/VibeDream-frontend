@@ -6,9 +6,13 @@
  */
 
 import { effectPreviewFrame } from '@/core/custom-effects/timing'
-import { applyMotionFollowToConfig, orderedMotionBindings } from '@/core/tracking/motionFollow'
-import { releaseIdleTracks } from '@/core/tracking/trackCache'
-import { computed, ref, watch, type Ref } from 'vue'
+import {
+  applyMotionFollowToConfig,
+  orderedMotionBindings,
+  refreshSizeReferences,
+} from '@/core/tracking/motionFollow'
+import { releaseIdleTracks, trackingRevision } from '@/core/tracking/trackCache'
+import { computed, ref, watch, watchEffect, type Ref } from 'vue'
 import { workerTimer } from '@/core/mediabunny/worker-timer'
 import { RENDERER_FPS, AUDIO_DEFAULT_SAMPLE_RATE } from '@/core/mediabunny/constant'
 import { throttle } from 'lodash'
@@ -703,8 +707,28 @@ export function createUnifiedMediaBunnyModule(
       { immediate: true },
     )
 
+    const stopReferences = watchEffect(() =>
+      refreshSizeReferences(motionClips.value, mediaModule.getMediaItem),
+    )
+    const stopTracking = watch(trackingRevision, () => {
+      if (playback.isPlaying.value || !mRenderLoopCleanup) return
+      const frame = playback.currentFrame.value
+      const selected = timelineModule.customEffectItems.value.find(
+        (item) => item.id === selectionModule.selectedClipTimelineItemId.value,
+      )
+      const preview = effectPreviewFrame(
+        frame,
+        selected,
+        false,
+        (id) => trackModule.getTrack(id)?.isVisible === true,
+      )
+      requestCanvasRender(preview, preview !== frame)
+    })
+
     // 画布销毁或重新绑定时同时撤销监听和待执行的定位。
     mPlaybackListenersCleanup = () => {
+      stopTracking()
+      stopReferences()
       stopWatchingFrame()
       stopWatchingDuration()
       throttledSeekToFrame.cancel()

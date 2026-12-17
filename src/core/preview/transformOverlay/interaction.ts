@@ -53,6 +53,7 @@ export function getDragPreviewPosition(
 export function createTransformScaleSession(
   startEvent: ScaleStartEventPayload,
   initialGeometry: {
+    motionScale?: number
     width: number
     height: number
     x: number
@@ -67,8 +68,9 @@ export function createTransformScaleSession(
     isProportional: startEvent.isProportional,
     startX: startEvent.clientX,
     startY: startEvent.clientY,
-    initialWidth: initialGeometry.width,
-    initialHeight: initialGeometry.height,
+    motionScale: initialGeometry.motionScale,
+    initialWidth: initialGeometry.width * (initialGeometry.motionScale ?? 1),
+    initialHeight: initialGeometry.height * (initialGeometry.motionScale ?? 1),
     initialX: initialGeometry.x,
     initialY: initialGeometry.y,
     initialRotation: initialGeometry.rotation,
@@ -95,7 +97,7 @@ export function getScalePreviewGeometry(
     canvasResolution,
   )
 
-  return calculateScaledSize({
+  const result = calculateScaledSize({
     initialWidth: session.initialWidth,
     initialHeight: session.initialHeight,
     initialX: session.initialX,
@@ -106,6 +108,9 @@ export function getScalePreviewGeometry(
     isProportional: session.isProportional,
     elementRotation: session.initialRotation,
   })
+  // The handle travels in canvas pixels. Only dimensions are scaled about the local center.
+  const scale = session.motionScale ?? 1
+  return { ...result, width: result.width / scale, height: result.height / scale }
 }
 
 export function createTransformRotationSession(

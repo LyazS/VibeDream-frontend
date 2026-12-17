@@ -412,6 +412,7 @@ function handleScaleStart(event: ScaleStartEventPayload) {
   const config = TimelineItemQueries.getResolvedRenderConfig(item).visual
 
   scaleState.value = createTransformScaleSession(event, {
+    motionScale: item.runtime.motion?.scale,
     width: config.width,
     height: config.height,
     x: config.x,

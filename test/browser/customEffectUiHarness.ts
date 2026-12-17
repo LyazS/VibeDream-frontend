@@ -340,6 +340,8 @@ export async function createSpotlightFixture() {
     frames: {
       4: { box: [44, 20, 8, 8], score: 0.1 },
       6: { box: [12, 20, 8, 8], score: 1 },
+      7: { box: [13, 20, 8, 8], score: 1 },
+      8: { box: [12, 20, 8, 8], score: 1 },
     },
   })
   await assetPersistenceService.commitSubjectTrack(

@@ -57,6 +57,9 @@ export interface MainRenderTarget {
 export interface DrawSourceUniforms {
   x: number
   y: number
+  /** 含跟随倍率的画布尺寸，独立于局部纹理的整数像素尺寸。 */
+  width: number
+  height: number
   rotationRadians: number
   blendIntensity: number
 }

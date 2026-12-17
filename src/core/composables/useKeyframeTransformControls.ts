@@ -662,7 +662,7 @@ export function useUnifiedKeyframeVisualControls(options: UnifiedKeyframeVisualC
     if (!item || !canOperateVisualChannels.value || !currentRenderConfig) return
 
     const canvasWidth = unifiedStore.videoResolution.width
-    const itemWidth = currentRenderConfig.width ?? 0
+    const itemWidth = (currentRenderConfig.width ?? 0) * (item.runtime.motion?.scale ?? 1)
     const targetX =
       mode === 'left'
         ? -canvasWidth / 2 + itemWidth / 2
@@ -679,7 +679,7 @@ export function useUnifiedKeyframeVisualControls(options: UnifiedKeyframeVisualC
     if (!item || !canOperateVisualChannels.value || !currentRenderConfig) return
 
     const canvasHeight = unifiedStore.videoResolution.height
-    const itemHeight = currentRenderConfig.height ?? 0
+    const itemHeight = (currentRenderConfig.height ?? 0) * (item.runtime.motion?.scale ?? 1)
     const targetY =
       mode === 'top'
         ? canvasHeight / 2 - itemHeight / 2

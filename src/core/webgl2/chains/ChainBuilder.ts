@@ -52,6 +52,8 @@ export class ChainBuilder {
           return {
             x: visual.x,
             y: visual.y,
+            width: visual.width,
+            height: visual.height,
             rotationRadians: degreesToRadians(-visual.rotation),
             blendIntensity: visual.blendIntensity ?? 1,
           }

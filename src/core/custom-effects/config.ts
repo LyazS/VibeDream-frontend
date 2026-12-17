@@ -1,3 +1,4 @@
+import { validStrength } from '@/core/tracking/smoothingConfig'
 import type {
   CustomEffectConfig,
   CustomEffectParamDefinition,
@@ -234,13 +235,27 @@ export function getSubjectTrackParamKeys(params?: Record<string, CustomEffectPar
 }
 
 export function normalizeSubjectTrackBinding(value: unknown): SubjectTrackBinding | undefined {
-  if (!isRecord(value) || Object.keys(value).some((k) => k !== 'clipId' && k !== 'subjectTrackId'))
+  if (
+    !isRecord(value) ||
+    Object.keys(value).some(
+      (k) => !['clipId', 'subjectTrackId', 'positionSmoothing', 'sizeSmoothing'].includes(k),
+    )
+  )
     return
-  const { clipId, subjectTrackId } = value
-  if (typeof clipId !== 'string' || !clipId.trim()) return
-  if (!('subjectTrackId' in value)) return { clipId: clipId.trim() }
-  if (typeof subjectTrackId !== 'string' || !subjectTrackId.trim()) return
-  return { clipId: clipId.trim(), subjectTrackId: subjectTrackId.trim() }
+  const { clipId, subjectTrackId, positionSmoothing, sizeSmoothing } = value
+  if (
+    typeof clipId !== 'string' ||
+    !clipId.trim() ||
+    !validStrength(positionSmoothing) ||
+    !validStrength(sizeSmoothing)
+  )
+    return
+  const binding: SubjectTrackBinding = { clipId: clipId.trim(), positionSmoothing, sizeSmoothing }
+  if ('subjectTrackId' in value) {
+    if (typeof subjectTrackId !== 'string' || !subjectTrackId.trim()) return
+    binding.subjectTrackId = subjectTrackId.trim()
+  }
+  return binding
 }
 
 /** 按参数定义限制范围并格式化。 */

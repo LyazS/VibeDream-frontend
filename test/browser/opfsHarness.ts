@@ -7,6 +7,7 @@ import { createMediaFileImportService } from '@/core/media-import/MediaFileImpor
 import { assetPersistenceService } from '@/core/asset/persistence'
 import { readSubjectTrack, writeSubjectTrack } from '@/core/tracking/storage'
 import { validateSubjectTracks, type Frames } from '@/core/tracking/track'
+import type { VideoResolution } from '@/core/types'
 import {
   clearVisualBlendIntensityOverlay,
   clearVisualPositionOverlay,
@@ -17,8 +18,11 @@ import router from '@/router'
 
 export { fileSystemService }
 
-export async function createProject() {
-  const project = await unifiedProjectManager.createProject('OPFS media regression')
+export async function createProject(videoResolution?: VideoResolution) {
+  const project = await unifiedProjectManager.createProject(
+    'OPFS media regression',
+    videoResolution ? { settings: { videoResolution, timelineDurationFrames: 1800 } } : undefined,
+  )
   await router.push(`/editor/${project.id}`)
   return project.id
 }
@@ -326,7 +330,7 @@ export async function createMotionClips(mediaId: string) {
     name: 'Runner',
     frames: {
       4: { box: [44, 20, 8, 8], score: 1 },
-      6: { box: [12, 20, 8, 8], score: 1 },
+      6: { box: [10, 18, 12, 12], score: 1 },
     },
   })
   await assetPersistenceService.commitSubjectTrack(asset, context, undefined, track)
@@ -414,6 +418,56 @@ export async function motionAction(id: string, action?: string | number) {
     previewBlend: target.runtime.overlay?.visual?.blendIntensity,
     x: target.runtime.motion?.origin?.x ?? 0,
     status: target.runtime.motion?.status,
+    scale: target.runtime.motion?.scale,
+  }
+}
+
+// 隐藏来源后，红色区域只来自跟随素材。直接量像素，避免把选框或 runtime 倍率当成渲染结果。
+function motionGeometry(ctx: OffscreenCanvasRenderingContext2D) {
+  const { width, height } = ctx.canvas
+  // MP4 的 4:2:0 色度采样会混合边缘的红色和黑色，按两种颜色的中点分界。
+  const threshold = 128
+  const row = ctx.getImageData(0, height / 2, width, 1).data
+  let left = width
+  let right = -1
+  for (let x = 0; x < width; x++) {
+    if (row[4 * x] < threshold) continue
+    left = Math.min(left, x)
+    right = x
+  }
+  if (right < 0) throw new Error('Missing follower pixels')
+  const center = (left + right + 1) / 2
+  const column = ctx.getImageData(center, 0, 1, height).data
+  let rows = 0
+  for (let y = 0; y < height; y++) if (column[4 * y] >= threshold) rows++
+  return { x: center - width / 2, width: right - left + 1, height: rows }
+}
+
+export async function motionPreviewGeometry() {
+  const { PresentPass } = await import('@/core/webgl2/passes/PresentPass')
+  const store = useUnifiedStore()
+  const trackId = store.getTimelineItem('tracking')!.trackId
+  const render = PresentPass.prototype.render
+  store.toggleTrackVisibility(trackId)
+  try {
+    // 在浏览器清空 WebGL 默认帧缓冲之前读取预览，不包含 DOM 选框。
+    return await new Promise<ReturnType<typeof motionGeometry>>((resolve, reject) => {
+      PresentPass.prototype.render = function (ctx) {
+        render.call(this, ctx)
+        if (ctx.frame !== store.currentFrame) return
+        try {
+          const canvas = new OffscreenCanvas(ctx.canvasWidth, ctx.canvasHeight)
+          const copy = canvas.getContext('2d')!
+          copy.drawImage(ctx.gl.canvas, 0, 0)
+          resolve(motionGeometry(copy))
+        } catch (error) {
+          reject(error)
+        }
+      }
+    })
+  } finally {
+    PresentPass.prototype.render = render
+    store.toggleTrackVisibility(trackId)
   }
 }
 
@@ -472,9 +526,7 @@ export async function motionPixels(exportMp4 = false, failRead = false) {
           if (!sample) throw Error('Missing exported frame')
           sample.draw(ctx, 0, 0)
           sample.close()
-          results.push(
-            [260, 20, -220].map((x) => ctx.getImageData(360 + x, 180, 1, 1).data[0] > 180),
-          )
+          results.push(motionGeometry(ctx))
         }
         return results
       } finally {
@@ -488,10 +540,7 @@ export async function motionPixels(exportMp4 = false, failRead = false) {
         const ctx = new OffscreenCanvas(image.width, image.height).getContext('2d')!
         ctx.drawImage(image, 0, 0)
         image.close()
-        return [260, 20, -220].map(
-          (x) =>
-            ctx.getImageData(ctx.canvas.width / 2 + x, ctx.canvas.height / 2, 1, 1).data[0] > 180,
-        )
+        return motionGeometry(ctx)
       }),
     )
   } finally {

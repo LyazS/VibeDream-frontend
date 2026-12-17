@@ -1,3 +1,4 @@
+import { trackingCache } from '@/core/tracking/trackCache'
 import { prepareEffectSubjectTracks } from '@/core/custom-effects/subjectTracks'
 import { cloneDeep } from 'lodash'
 import { abortable } from './abortable'
@@ -84,7 +85,12 @@ export class TimelineFrameCaptureSession {
       if (!captured) {
         captured = {
           ...cloneDeep({ ...original, runtime: {} }),
-          runtime: { bunny: { ...original.runtime?.bunny } },
+          runtime: {
+            bunny: { ...original.runtime?.bunny },
+            trackingCache: original.metadata?.subjectTracks?.length
+              ? trackingCache(original)
+              : undefined,
+          },
         }
         this.mediaSources.set(id, original)
         media.set(id, captured)

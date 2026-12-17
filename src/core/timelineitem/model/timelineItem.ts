@@ -10,6 +10,7 @@
  */
 
 import type { MotionFollow, MotionStatus } from '@/core/tracking/motionFollow'
+import type { SmoothingSettings } from '@/core/tracking/smoothingConfig'
 import type { Raw } from 'vue'
 import type { MediaType } from '@/core/mediaitem'
 import type { UnifiedTimeRange } from '@/core/types/timeRange'
@@ -86,11 +87,15 @@ export interface UnifiedTimelineItemRuntime<T extends MediaType = MediaType> {
   renderConfig?: TimelineBaseRenderConfig<T>
   /** 当前片段实例的临时编辑值，提交或取消后按属性组清除，克隆时不继承。 */
   overlay?: {
-    visual?: Partial<Pick<VisualProps, 'x' | 'y' | 'width' | 'height' | 'rotation' | 'blendIntensity'>>
+    visual?: Partial<
+      Pick<VisualProps, 'x' | 'y' | 'width' | 'height' | 'rotation' | 'blendIntensity'>
+    >
     audio?: Pick<AudioProps, 'volume'>
   }
+  smoothingPreview?: SmoothingSettings
   /** 当前帧的运动状态，不改写片段的局部变换或关键帧。 */
   motion?: {
+    scale?: number
     /** 跟踪中心的画布坐标，缺省时不叠加位移。 */
     origin?: { x: number; y: number }
     /** 加载、缺帧或引用异常，正常跟踪时为空。 */

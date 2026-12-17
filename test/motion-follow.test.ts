@@ -1,3 +1,9 @@
+import { smoothTrack } from '@/core/tracking/smoothing'
+import { runSmoothing } from '@/core/tracking/smoothingClient'
+import {
+  createTransformScaleSession,
+  getScalePreviewGeometry,
+} from '@/core/preview/transformOverlay/interaction'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { UnifiedMediaItemData } from '@/core/mediaitem/types'
 import { cloneTimelineItem } from '@/core/timelineitem/runtime/factory'
@@ -9,6 +15,8 @@ import {
   orderedMotionClips,
   prepareMotionFollow,
   validMotionFollow,
+  sizeReference,
+  refreshSizeReferences,
   wouldCreateMotionCycle,
 } from '@/core/tracking/motionFollow'
 import {
@@ -16,6 +24,8 @@ import {
   releaseIdleTracks,
   retryFailedTracks,
   waitTrackingIndex,
+  waitTrackSampler,
+  peekTrackSample,
 } from '@/core/tracking/trackCache'
 import { readSubjectTrackIndex } from '@/core/tracking/storage'
 import { encodeTrack, indexTrackData } from '@/core/tracking/binary'
@@ -25,12 +35,26 @@ import {
   setVisualPositionOverlay,
 } from '@/core/property-system/render-state'
 
+vi.mock('@/core/tracking/smoothingClient', () => ({ runSmoothing: vi.fn() }))
 vi.mock('@/core/tracking/storage', () => ({ readSubjectTrackIndex: vi.fn() }))
 const load = vi.mocked(readSubjectTrackIndex)
 const center = () => [45, 90, 10, 20] as Box
 
+const stubIndex = (boxAt: (frame: number) => Box | undefined = center) => ({
+  intervals: [],
+  needsReview: () => false,
+  sampleIndex: () => undefined,
+  copySamples: () => {
+    throw Error('Unexpected smoothing of an empty index')
+  },
+  boxAt,
+})
+
 beforeEach(() => {
-  load.mockReset().mockResolvedValue({ intervals: [], needsReview: () => false, boxAt: center })
+  vi.mocked(runSmoothing)
+    .mockReset()
+    .mockImplementation(async (copy) => smoothTrack(copy()))
+  load.mockReset().mockResolvedValue(stubIndex())
 })
 
 function fixture() {
@@ -49,6 +73,9 @@ function fixture() {
     baseRenderConfig: { visual: { x: 20, y: 40, width: 120, height: 60, rotation: 15 } },
     runtime: {},
     motionFollow: {
+      positionSmoothing: 60,
+      sizeSmoothing: 70,
+      followSize: false,
       enabled: true,
       source: { clipId: 'source', subjectTrackId: 'runner' },
     },
@@ -149,11 +176,17 @@ describe('motion follow', () => {
     parent.baseRenderConfig.visual.y = 200
     parent.timeRange.clipStartTime += 1
     parent.timeRange.clipEndTime += 1
-    source.motionFollow = { enabled: true, source: { clipId: parent.id, subjectTrackId: track.id } }
+    source.motionFollow = {
+      positionSmoothing: 60,
+      sizeSmoothing: 70,
+      followSize: false,
+      enabled: true,
+      source: { clipId: parent.id, subjectTrackId: track.id },
+    }
     const sibling = cloneTimelineItem(item, { id: 'sibling' })
     const clips = [item, sibling, source, parent]
     const boxAt = vi.fn((frame: number) => (frame === 123 ? undefined : center()))
-    load.mockResolvedValue({ intervals: [], needsReview: () => false, boxAt })
+    load.mockResolvedValue(stubIndex(boxAt))
     await waitTrackingIndex(media, track)
 
     render(120, clips)
@@ -188,6 +221,9 @@ describe('motion follow', () => {
     const { item, source, media } = fixture()
     const parent = cloneTimelineItem(source, { id: 'parent' })
     source.motionFollow = {
+      positionSmoothing: 60,
+      sizeSmoothing: 70,
+      followSize: false,
       enabled: true,
       source: { clipId: parent.id, subjectTrackId: 'deleted' },
     }
@@ -206,7 +242,13 @@ describe('motion follow', () => {
     expect(wouldCreateMotionCycle('another', source.id, getClip)).toBe(false)
     await expect(exact()).resolves.toBeTypeOf('function')
     source.motionFollow.enabled = true
-    parent.motionFollow = { enabled: true, source: { clipId: source.id, subjectTrackId: 'runner' } }
+    parent.motionFollow = {
+      positionSmoothing: 60,
+      sizeSmoothing: 70,
+      followSize: false,
+      enabled: true,
+      source: { clipId: source.id, subjectTrackId: 'runner' },
+    }
     await expect(exact()).rejects.toThrow('循环引用')
   })
 
@@ -258,7 +300,7 @@ describe('motion follow', () => {
       apply!(120)
       output(getCanvasVisual(item))
     })
-    finishRead({ intervals: [], needsReview: () => false, boxAt: center })
+    finishRead(stubIndex())
     await waitTrackingIndex(media, track)
     expect(output).not.toHaveBeenCalled()
     Object.assign(video, { width: 100, height: 200 })
@@ -297,7 +339,7 @@ describe('motion follow', () => {
     const current = media.metadata!.subjectTracks[0]
     render(120)
     await waitTrackingIndex(media, current)
-    finish({ intervals: [], needsReview: () => false, boxAt: () => [0, 0, 10, 10] })
+    finish(stubIndex(() => [0, 0, 10, 10]))
     await old
     render(120)
     expect(getCanvasVisual(item)).toMatchObject({ x: 120, y: 90 })
@@ -386,12 +428,168 @@ describe('motion follow', () => {
   it('validates persisted IDs without requiring that the referenced source still exists', () => {
     const { item } = fixture()
     expect(validMotionFollow(undefined, item.id)).toBe(true)
-    expect(validMotionFollow({ enabled: true }, item.id)).toBe(true)
-    expect(validMotionFollow({ enabled: true, source: { clipId: 'source' } }, item.id)).toBe(true)
+    expect(validMotionFollow({ enabled: true }, item.id)).toBe(false)
+    for (const bad of [
+      { sizeSmoothing: undefined },
+      { positionSmoothing: 101 },
+      { sizeReferenceFrame: -1 },
+      { followSize: undefined },
+    ]) {
+      expect(validMotionFollow({ ...item.motionFollow!, ...bad }, item.id)).toBe(false)
+    }
+    expect(
+      validMotionFollow(
+        { ...item.motionFollow!, enabled: true, source: { clipId: 'source' } },
+        item.id,
+      ),
+    ).toBe(true)
     expect(validMotionFollow(item.motionFollow, item.id)).toBe(true)
     for (const clipId of [item.id, '', null, undefined]) {
       Object.assign(item.motionFollow!.source!, { clipId })
       expect(validMotionFollow(item.motionFollow, item.id)).toBe(false)
     }
+  })
+})
+
+describe('size following and smoothing snapshots', () => {
+  async function setup() {
+    const f = fixture()
+    const frames: Record<number, TrackFrame> = {}
+    for (let i = 120; i < 129; i++) {
+      const w = i === 124 ? 30 : 20
+      frames[i] = { box: [50 - w / 2 + (i === 124 ? 8 : 0), 100 - w / 2, w, w], score: 1 }
+    }
+    const { blob, stats } = encodeTrack(frames)
+    const index = indexTrackData(await blob.arrayBuffer(), stats, stats)
+    load.mockResolvedValue(index)
+    Object.assign(f.track, stats)
+    await waitTrackingIndex(f.media, f.track)
+    return { ...f, index, clips: orderedMotionBindings([f.item, f.source]) }
+  }
+
+  it('selects reachable references at 2x, repairs deletions and locks the scale across seeks and edits', async () => {
+    const { item, source, media, render, index, clips } = await setup()
+    const follow = item.motionFollow!
+    Object.assign(follow, {
+      positionSmoothing: 0,
+      sizeSmoothing: 0,
+      followSize: true,
+      sizeReferenceFrame: 999,
+    })
+    expect(sizeReference(item, source, index, undefined, 122)).toBe(124)
+    expect(sizeReference(item, source, index, undefined, 119)).toBe(120)
+    const sparse = encodeTrack({
+      121: { box: center(), score: 1 },
+      126: { box: center(), score: 1 },
+    })
+    expect(
+      sizeReference(item, source, indexTrackData(await sparse.blob.arrayBuffer(), sparse.stats)),
+    ).toBe(126)
+    refreshSizeReferences(clips, () => media)
+    expect(follow.sizeReferenceFrame).toBe(120)
+    const split = cloneTimelineItem(item, {
+      timeRange: { ...item.timeRange, timelineStartTime: 122 },
+    })
+    expect(sizeReference(split, source, index, split.motionFollow!.sizeReferenceFrame)).toBe(120)
+    split.motionFollow!.sizeSmoothing = 55
+    expect(follow.sizeSmoothing).toBe(0)
+    const apply = await prepareMotionFollow(clips, () => media)
+    for (const frame of [122, 120, 125, 122]) {
+      render(frame)
+      const visual = getCanvasVisual(item)
+      expect(visual.width).toBe(frame === 122 ? 180 : 120)
+      expect(visual.height).toBe(frame === 122 ? 90 : 60)
+      if (frame === 125) expect(item.runtime.motion?.scale).toBe(1)
+      apply!(frame)
+      expect(getCanvasVisual(item)).toEqual(visual)
+    }
+    follow.followSize = false
+    follow.sizeSmoothing = 70
+    render(122)
+    expect(getCanvasVisual(item)).toMatchObject({ width: 120, height: 60 })
+    apply!(122)
+    expect(getCanvasVisual(item)).toMatchObject({ width: 180, height: 90 })
+    expect(runSmoothing).not.toHaveBeenCalled()
+  })
+
+  it('bypasses holes and zero strengths, shares one job and pins separate strengths before completion', async () => {
+    const { item, render, media, track, index, clips } = await setup()
+    const pending = Promise.withResolvers<Float32Array>()
+    vi.mocked(runSmoothing).mockReturnValueOnce(pending.promise)
+    const follow = item.motionFollow!
+    follow.positionSmoothing = 0
+    render(122)
+    const raw = getCanvasVisual(item)
+    expect(peekTrackSample(media, track, 888, { positionSmoothing: 60, sizeSmoothing: 70 })).toBe(
+      'gap',
+    )
+    expect(runSmoothing).not.toHaveBeenCalled()
+    follow.positionSmoothing = 100
+    render(122)
+    expect(item.runtime.motion?.status).toBe('smoothing')
+    expect(getCanvasVisual(item)).toEqual(raw)
+    const exact = prepareMotionFollow(clips, () => media)
+    const half = waitTrackSampler(media, track, { positionSmoothing: 50, sizeSmoothing: 0 })
+    follow.positionSmoothing = 0
+    pending.resolve(smoothTrack(index.copySamples()))
+    const apply = await exact
+    apply!(122)
+    const full = getCanvasVisual(item)
+    expect(full.y).not.toBeCloseTo(raw.y)
+    expect((await half).boxAt(124)![0]).toBeCloseTo(35 + (8 + (90 - full.y) / 8) / 2, 4)
+    Object.assign(follow, {
+      positionSmoothing: 100,
+      followSize: true,
+      sizeReferenceFrame: 120,
+      sizeSmoothing: 100,
+    })
+    render(122)
+    expect(getCanvasVisual(item).y).toBeCloseTo(full.y, 5)
+    expect(getCanvasVisual(item).width).toBeLessThan(180)
+    expect(runSmoothing).toHaveBeenCalledOnce()
+    expect(index.boxAt(124)).toEqual([43, 85, 30, 30])
+  })
+
+  it('keeps stale worker results out of the new hash and requires retry before exact output', async () => {
+    const { media, track, index, render, item, clips } = await setup()
+    const old = Promise.withResolvers<Float32Array>()
+    vi.mocked(runSmoothing).mockReturnValueOnce(old.promise).mockRejectedValueOnce(Error('worker'))
+    render(122)
+    const pinned = waitTrackSampler(media, track, { positionSmoothing: 60, sizeSmoothing: 70 })
+    track.dataHash = 'v2'
+    await expect(prepareMotionFollow(clips, () => media)).rejects.toThrow('轨迹平滑失败')
+    old.resolve(smoothTrack(index.copySamples()))
+    await pinned
+    render(122)
+    expect(item.runtime.motion?.status).toBe('smoothingFailed')
+    retryFailedTracks(media)
+    await prepareMotionFollow(clips, () => media)
+    render(122)
+    expect(item.runtime.motion?.status).toBeUndefined()
+    expect(load).toHaveBeenCalledTimes(2)
+    expect(runSmoothing).toHaveBeenCalledTimes(3)
+  })
+
+  it('writes handle deltas back to local dimensions without scaling position offsets', () => {
+    const session = createTransformScaleSession(
+      {
+        handleType: 'edge',
+        handlePosition: 'right',
+        clientX: 0,
+        clientY: 0,
+        isProportional: false,
+      },
+      { x: 20, y: 40, width: 120, height: 60, rotation: 0, motionScale: 2 },
+    )
+    const size = { width: 500, height: 500 }
+    expect(
+      getScalePreviewGeometry(
+        session,
+        { clientX: 10, clientY: 0 } as MouseEvent,
+        { zoom: 1, offsetX: 0, offsetY: 0 },
+        size,
+        size,
+      ),
+    ).toEqual({ width: 130, height: 60, x: 30, y: 40 })
   })
 })

@@ -171,5 +171,13 @@ export function indexTrackData(buffer: ArrayBuffer, expected: TrackStats, visibl
       view.getFloat32(base + index * SAMPLE + 16, true) < REVIEW_THRESHOLD
     )
   }
-  return { stats, frames, intervals, boxAt, needsReview }
+  // Transfer only copies. The verified DataView remains usable for editing and raw preview.
+  function copySamples() {
+    return {
+      samples: buffer.slice(base, flags),
+      confirmed: new Uint8Array(buffer.slice(flags)),
+      ends: Uint32Array.from(offsets, (_, i) => offsets[i + 1] ?? count),
+    }
+  }
+  return { stats, frames, intervals, boxAt, needsReview, sampleIndex, copySamples }
 }

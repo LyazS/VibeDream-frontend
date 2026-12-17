@@ -18,7 +18,8 @@ import {
   type SubjectTrack,
   type TrackFrame,
 } from '@/core/tracking/track'
-import { encodeTrack, readTrackData } from '@/core/tracking/binary'
+import { smoothTrack, mixBox } from '@/core/tracking/smoothing'
+import { encodeTrack, indexTrackData, readTrackData } from '@/core/tracking/binary'
 import { readSubjectTrack, writeSubjectTrack } from '@/core/tracking/storage'
 import { fileSystemService as fs } from '@/core/managers/filesystem/fileSystemService'
 import { timelineFrameToSourceFrame } from '@/core/utils/timelineMarkerUtils'
@@ -474,5 +475,116 @@ describe('clip subject tracking', () => {
     expect(() => validateSubjectTracks([track])).not.toThrow()
     expect(() => validateSubjectTracks([track, track])).toThrow()
     expect(() => validateSubjectTracks([{ ...track, source }])).toThrow()
+  })
+})
+
+describe('adaptive Kalman and RTS track smoothing', () => {
+  async function solve(frames: Frames) {
+    const { blob, stats } = encodeTrack(frames)
+    const index = indexTrackData(await blob.arrayBuffer(), stats, stats)
+    const candidates = smoothTrack(index.copySamples())
+    const boxAt = (i: number, positionSmoothing = 100, sizeSmoothing = 100) => {
+      const raw = index.boxAt(i)
+      return (
+        raw && mixBox(raw, candidates, index.sampleIndex(i)!, { positionSmoothing, sizeSmoothing })
+      )
+    }
+    return { index, candidates, boxAt }
+  }
+  async function axis(offset: (t: number) => number, score = 1, confirmed = false) {
+    const frames: Frames = {}
+    for (let i = 0; i < 41; i++)
+      frames[i] = {
+        box: [450 + offset(i - 20), 450, 100, 100],
+        score: i === 20 ? score : 1,
+        confirmed: i === 20 && confirmed,
+      }
+    const result = await solve(frames)
+    return (t: number, strength = 100) => result.boxAt(t + 20, strength, 0)![0] - 450
+  }
+
+  it('matches the independent double-precision reference sequences', async () => {
+    const jitter = await axis((t) => [0, 2, -2, 1, -1, 2, -2, 1, -1, 0][(t + 20) % 10])
+    const rms = Math.sqrt(
+      Array.from({ length: 20 }, (_, i) => jitter(i - 10) ** 2).reduce((a, b) => a + b) / 20,
+    )
+    expect(rms).toBeCloseTo(0.026, 2)
+    expect((await axis((t) => 8 * t))(0)).toBeCloseTo(0, 2)
+    const stop = await axis((t) => 8 * Math.min(t, 0))
+    expect(stop(0)).toBeCloseTo(-0.995, 2)
+    expect(Math.max(...Array.from({ length: 20 }, (_, i) => stop(i + 1)))).toBeCloseTo(0.265, 2)
+    const bounce = await axis((t) => -8 * Math.abs(t))
+    expect(bounce(0)).toBeCloseTo(-1.823, 2)
+    expect(bounce(1)).toBeCloseTo(-7.304, 2)
+    const bump = (t: number) => (t ? 0 : 5)
+    expect((await axis(bump))(0)).toBeCloseTo(1.522, 2)
+    expect((await axis(bump, 0.1))(0)).toBeCloseTo(0.869, 2)
+    const spike = (t: number) => (t ? 0 : 40)
+    const filtered = await axis(spike, 0.1)
+    expect(filtered(0)).toBe(0)
+    expect(filtered(0, 60)).toBe(16)
+    expect(filtered(0, 0)).toBe(40)
+    expect((await axis(spike, 0.1, true))(0)).toBe(40)
+  })
+
+  it('keeps sparse offsets, shared hard endpoints, short runs and original review flags intact', async () => {
+    const frames: Frames = { 2: frame(1), 10: frame(2), 11: frame(3), 1000000: frame(4) }
+    for (let i = 40; i < 52; i++) frames[i] = frame(i % 2, [40, 44, 45, 51].includes(i))
+    const { index, candidates, boxAt } = await solve(frames)
+    expect(index.frames).toEqual({})
+    expect(candidates.length).toBe(Object.keys(frames).length * 4)
+    for (const i of [2, 11, 45, 40, 1000000, 10, 44, 51, 40])
+      expect(boxAt(i)).toEqual(frames[i].box)
+    expect(boxAt(12)).toBeUndefined()
+    frames[42].box[0] += 1
+    expect((await solve(frames)).boxAt(46)).toEqual(boxAt(46))
+    expect(index.boxAt(42)).toEqual(frame(0).box)
+  })
+
+  it('skips a size spike independently and respects jumps and consecutive low scores', async () => {
+    const frames: Frames = {}
+    for (let i = 0; i < 21; i++) frames[i] = { box: [450, 450, 100, 100], score: 1 }
+    frames[10] = { box: [403, 400, 200, 200], score: 0.1 }
+    const { boxAt, index } = await solve(frames)
+    expect(index.needsReview(10)).toBe(true)
+    expect(boxAt(10)![2]).toBeCloseTo(100, 3)
+    expect(boxAt(10)![0]).toBeGreaterThan(450)
+    expect(boxAt(10, 0, 50)![2]).toBeCloseTo(Math.sqrt(20000), 3)
+    expect(boxAt(10, 0, 0)).toEqual(frames[10].box)
+    frames[11].score = 0.1
+    expect((await solve(frames)).boxAt(10)).toEqual(frames[10].box)
+    frames[10] = { box: [600, 450, 100, 100], score: 1 }
+    expect((await solve(frames)).boxAt(10)).toEqual(frames[10].box)
+    frames[11].score = 1
+    frames[10] = { box: [492, 449, 100, 102], score: 0.1 }
+    const corrected = (await solve(frames)).boxAt(10)!
+    expect(corrected[0]).toBeCloseTo(450, 3)
+    expect(corrected[3]).toBeGreaterThan(100)
+  })
+
+  it('clamps only enabled components, handles tiny boxes and drops an entire overflowing segment', async () => {
+    const values = new Float32Array([1, 99, Math.log(200), Math.log(200)])
+    const bounds = { width: 100, height: 100 }
+    expect(
+      mixBox([0, 0, 10, 10], values, 0, { positionSmoothing: 0, sizeSmoothing: 70 }, bounds),
+    ).toEqual([0, 0, 10, 10])
+    expect(
+      mixBox([0, 0, 10, 10], values, 0, { positionSmoothing: 100, sizeSmoothing: 0 }, bounds),
+    ).toEqual([0, 90, 10, 10])
+    expect(
+      mixBox([0, 0, 10, 10], values, 0, { positionSmoothing: 60, sizeSmoothing: 100 }, bounds),
+    ).toEqual([0, 0, 100, 100])
+    const tiny: TrackFrame = { box: [0, 0, 1e-30, 1e-30], score: 1 }
+    expect((await solve({ 0: tiny, 1: tiny, 2: tiny })).boxAt(1)![2]).toBeGreaterThan(0)
+    const huge: TrackFrame = { box: [0, 3e38, 10, 3e38], score: 1 }
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const { candidates, boxAt, index } = await solve({ 0: huge, 1: huge, 2: huge })
+      expect(candidates.every(Number.isNaN)).toBe(true)
+      expect(boxAt(1)).toEqual(index.boxAt(1))
+      expect(warn).toHaveBeenCalledOnce()
+    } finally {
+      warn.mockRestore()
+    }
   })
 })

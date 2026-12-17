@@ -48,9 +48,11 @@ export class MotionFollowTargetHandler implements DropTargetHandler {
     const result = this.resolve(data, target)
     if (!result) return { success: false }
     const { source, item } = result
-    if (item.motionFollow?.source?.clipId !== source.id) {
+    if (item.motionFollow && item.motionFollow.source?.clipId !== source.id) {
       await this.commit(item.id, {
+        ...item.motionFollow,
         enabled: true,
+        sizeReferenceFrame: undefined,
         source: { clipId: source.id },
       })
     }

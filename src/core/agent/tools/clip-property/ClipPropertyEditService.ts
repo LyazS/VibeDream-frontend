@@ -979,7 +979,7 @@ async function validateEffectParamValue(params: {
       if (!binding)
         throw toolError(
           'invalid_value_type',
-          `${label} 需要 clipId 与可选的 subjectTrackId，清空时传 null`,
+          `${label} 需要 clipId、positionSmoothing 和 sizeSmoothing（0–100 整数），subjectTrackId 可选，清空时传 null`,
           { path },
         )
       const store = useUnifiedStore()

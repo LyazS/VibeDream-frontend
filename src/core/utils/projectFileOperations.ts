@@ -1,3 +1,4 @@
+import { normalizeSubjectTrackBinding } from '@/core/custom-effects/config'
 import { validateCustomEffectRanges } from '@/core/custom-effects/timing'
 import { orderedMotionBindings, validMotionFollow } from '@/core/tracking/motionFollow'
 import { fileSystemService } from '@/core/managers/filesystem/fileSystemService'
@@ -100,14 +101,7 @@ export async function loadProjectTimeline(
       throw new Error('项目内容格式不兼容：需要 tracks、timelineItems 和 customEffectItems')
     }
 
-    validateCustomEffectRanges(projectTimeline.customEffectItems)
-    for (const item of projectTimeline.timelineItems) {
-      if (!validMotionFollow(item.motionFollow, item.id)) {
-        throw new Error('项目内容格式不兼容：无效的片段跟踪轨迹引用')
-      }
-    }
-
-    orderedMotionBindings(projectTimeline.timelineItems)
+    validateTimeline(projectTimeline)
 
     console.log(`✅ [Project Content Load] 项目内容加载成功:`, {
       轨道数量: projectTimeline.tracks.length,
@@ -207,8 +201,7 @@ export async function saveProject(
   try {
     console.log(`💾 保存项目: ${projectId}`)
 
-    if (contentChanged && projectTimeline)
-      validateCustomEffectRanges(projectTimeline.customEffectItems)
+    if (contentChanged && projectTimeline) validateTimeline(projectTimeline)
 
     // Queue each snapshot at the same point, so a delayed full save cannot overwrite a
     // directory snapshot committed by an import started later.
@@ -238,5 +231,22 @@ export async function saveProject(
   } catch (error) {
     console.error(`❌ 保存项目失败: ${projectId}`, error)
     throw error
+  }
+}
+
+function validateTimeline(timeline: UnifiedProjectTimeline) {
+  validateCustomEffectRanges(timeline.customEffectItems)
+  for (const item of timeline.timelineItems) {
+    if (!validMotionFollow(item.motionFollow, item.id)) {
+      throw new Error('项目内容格式不兼容：无效的片段跟踪轨迹引用 ' + item.id)
+    }
+  }
+  orderedMotionBindings(timeline.timelineItems)
+  for (const item of timeline.customEffectItems) {
+    for (const [key, value] of Object.entries(item.effectParams ?? {})) {
+      if (typeof value === 'object' && !normalizeSubjectTrackBinding(value)) {
+        throw new Error('项目内容格式不兼容：无效的效果主体轨迹引用 ' + item.id + ' / ' + key)
+      }
+    }
   }
 }

@@ -46,20 +46,56 @@
         @update:value="selectTrack"
       />
     </div>
+    <template v-if="source && sourceClip && media">
+      <template v-for="key in sliders" :key="key">
+        <label v-if="clip && key === 'sizeSmoothing'" class="size-toggle">
+          <input
+            type="checkbox"
+            :checked="!!clip.motionFollow?.followSize"
+            :disabled="!selected"
+            @change="toggleSize"
+          />
+          {{ t('followSize') }}
+        </label>
+        <label class="field slider" :class="{ disabled: disabled(key) }">
+          <span>{{ t(key) }}</span>
+          <input
+            type="range"
+            min="0"
+            max="100"
+            step="1"
+            :aria-label="t(key)"
+            :disabled="disabled(key)"
+            :value="values[key]"
+            :aria-valuetext="values[key] + '%'"
+            @keydown="cancelled = false"
+            @pointerdown="begin"
+            @pointercancel="cancel"
+            @input="preview(key, $event)"
+            @change="finish(key, $event)"
+          />
+          <output>{{ values[key] }}%</output>
+        </label>
+      </template>
+    </template>
     <small v-if="drag === 'reject'" class="message warning">{{ t(invalidSource) }}</small>
     <small
       v-else-if="source && notice && (effect || notice !== 'gap')"
       class="message"
       role="status"
-      :class="{ warning: notice !== 'loadingTrack' }"
+      :class="{ warning: !busy }"
     >
       <component
-        :is="notice === 'loadingTrack' ? IconComponents.TIME : IconComponents.WARNING"
+        :is="busy ? IconComponents.TIME : IconComponents.WARNING"
         size="14"
         aria-hidden="true"
       />
       <span>{{ t(notice) }}</span>
-      <button v-if="notice === 'unavailable'" type="button" @click="retry">
+      <button
+        v-if="notice === 'unavailable' || notice === 'smoothingFailed'"
+        type="button"
+        @click="retry"
+      >
         {{ t('retry') }}
       </button>
     </small>
@@ -73,11 +109,13 @@ import { NSelect } from 'naive-ui'
 import MediaItemThumbnail from '@/components/panels/MediaItemThumbnail.vue'
 import { useUnifiedStore } from '@/core/unifiedStore'
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
-import { isMotionSource } from '@/core/tracking/motionFollow'
+import { strengths, type SmoothingSettings } from '@/core/tracking/smoothingConfig'
+import { isMotionSource, sizeReference, type MotionFollow } from '@/core/tracking/motionFollow'
 import { clipSpan } from '@/core/tracking/track'
 import {
   trackIntersectsClip,
   retryFailedTracks,
+  smoothingStatus,
   waitTrackingIndex,
 } from '@/core/tracking/trackCache'
 import { DropTargetType } from '@/core/types/drag'
@@ -109,10 +147,13 @@ const props = defineProps<{
   effect?: CustomEffectTimelineItemData
   paramKey?: string
 }>()
-const emit = defineEmits<{ change: [value: SubjectTrackBinding | undefined] }>()
+const emit = defineEmits<{
+  change: [value: SubjectTrackBinding | undefined]
+  motion: [value: MotionFollow]
+}>()
 const store = useUnifiedStore()
 const t = useTrackingText()
-const source = computed(() => props.source)
+const source = computed(() => (props.clip ? props.clip.motionFollow?.source : props.source))
 const invalidSource = computed(() => (props.effect ? 'effectInvalidSource' : 'invalidSource'))
 const sourceClip = computed(() => {
   const binding = source.value
@@ -179,7 +220,7 @@ watch(
     })
     index.value = undefined
     indexFailed.value = false
-    if (!props.effect || !asset || !track) return
+    if (!asset || !track) return
     try {
       const result = await waitTrackingIndex(asset, track)
       if (!stale) index.value = result
@@ -224,6 +265,10 @@ const notice = computed(() => {
     const at = timelineFrameToSourceFrame(sourceClip.value, frame)
     if (at === undefined || !index.value.boxAt(at)) return 'effectGap'
     if (!media.value.runtime.bunny?.bunnyMedia?.width) return 'loadingTrack'
+    if (values.value.positionSmoothing || values.value.sizeSmoothing) {
+      const status = smoothingStatus(media.value, selected.value)
+      if (status) return status
+    }
     if (index.value.needsReview(at)) return 'review'
     return
   }
@@ -239,10 +284,120 @@ const notice = computed(() => {
     }).takeoverItemIds.has(props.clip.id)
   )
     return 'effectTakeover'
+  if (
+    props.clip.motionFollow?.followSize &&
+    index.value &&
+    sizeReference(
+      props.clip,
+      sourceClip.value,
+      index.value,
+      props.clip.motionFollow.sizeReferenceFrame,
+    ) === undefined
+  )
+    return 'noReference'
   return props.clip.runtime.motion?.status
 })
 
+const busy = computed(() => notice.value === 'loadingTrack' || notice.value === 'smoothing')
 defineExpose({ notice })
+
+const sliders = ['positionSmoothing', 'sizeSmoothing'] as const
+type Slider = (typeof sliders)[number]
+const draft = shallowRef<SmoothingSettings>()
+const values = computed(() => draft.value ?? strengths(props.clip?.motionFollow ?? props.source!))
+function disabled(key: Slider) {
+  return (
+    !selected.value ||
+    (key === 'sizeSmoothing' && !!props.clip && !props.clip.motionFollow?.followSize)
+  )
+}
+
+// Preview overlays never enter project snapshots, history, or an in-progress export.
+let clearOverlay: (() => void) | undefined
+let activeInput: HTMLInputElement | undefined
+let cancelled = false
+function begin(event: Event) {
+  cancelled = false
+  activeInput = event.target as HTMLInputElement
+}
+function preview(key: Slider, event: Event) {
+  const input = event.target as HTMLInputElement
+  if (cancelled) {
+    input.value = String(values.value[key])
+    return
+  }
+  activeInput = input
+  const settings = { ...values.value, [key]: input.valueAsNumber }
+  draft.value = settings
+  const clip = props.clip
+  const effect = props.effect
+  if (clip) {
+    clip.runtime.smoothingPreview = settings
+    clearOverlay = () => {
+      clip.runtime.smoothingPreview = undefined
+    }
+  } else if (effect && props.paramKey) {
+    effect.runtime.smoothingPreview = { key: props.paramKey, settings }
+    clearOverlay = () => {
+      effect.runtime.smoothingPreview = undefined
+    }
+  }
+}
+function clear() {
+  clearOverlay?.()
+  clearOverlay = undefined
+  activeInput = undefined
+  draft.value = undefined
+}
+function cancel() {
+  if (!activeInput) return
+  cancelled = true
+  clear()
+}
+function escape(event: KeyboardEvent) {
+  if (event.key !== 'Escape' || !activeInput) return
+  event.preventDefault()
+  event.stopPropagation()
+  cancel()
+}
+function finish(key: Slider, event: Event) {
+  const input = event.target as HTMLInputElement
+  const next = { ...values.value, [key]: input.valueAsNumber }
+  clear()
+  if (cancelled || disabled(key)) {
+    input.value = String(values.value[key])
+    cancelled = false
+    return
+  }
+  if (values.value[key] === next[key]) return
+  if (props.clip?.motionFollow) emit('motion', { ...props.clip.motionFollow, ...next })
+  else if (source.value) emit('change', { ...source.value, ...next })
+}
+function toggleSize(event: Event) {
+  const follow = props.clip?.motionFollow
+  if (follow)
+    emit('motion', {
+      ...follow,
+      followSize: (event.target as HTMLInputElement).checked,
+      sizeReferenceFrame: undefined,
+    })
+}
+watch([() => props.clip, () => props.effect, source], clear)
+onMounted(() => {
+  window.addEventListener('keydown', escape, true)
+  window.addEventListener('pointerup', endPointer, true)
+  window.addEventListener('blur', cancel)
+})
+function endPointer() {
+  cancelled = false
+  if (!draft.value) activeInput = undefined
+}
+onBeforeUnmount(() => {
+  clear()
+  window.removeEventListener('keydown', escape, true)
+  window.removeEventListener('pointerup', endPointer, true)
+  window.removeEventListener('blur', cancel)
+})
 
 watch(notice, (value) => {
   if (
@@ -259,8 +414,16 @@ async function reveal() {
   section.value?.scrollIntoView({ block: 'nearest' })
 }
 function selectTrack(subjectTrackId: string) {
-  if (source.value && matches.value.has(subjectTrackId))
-    emit('change', { ...source.value, subjectTrackId })
+  if (
+    !source.value ||
+    subjectTrackId === source.value.subjectTrackId ||
+    !matches.value.has(subjectTrackId)
+  )
+    return
+  const next = { ...source.value, subjectTrackId }
+  if (props.clip?.motionFollow)
+    emit('motion', { ...props.clip.motionFollow, source: next, sizeReferenceFrame: undefined })
+  else if (props.source) emit('change', { ...props.source, subjectTrackId })
 }
 function retry() {
   if (media.value) retryFailedTracks(media.value)
@@ -401,6 +564,57 @@ small {
 }
 .field > span {
   flex: 0 0 60px;
+}
+.size-toggle {
+  display: flex;
+  gap: var(--spacing-sm);
+  min-height: 28px;
+  align-items: center;
+}
+.slider {
+  min-height: 28px;
+}
+.slider input {
+  min-width: 0;
+  flex: 1;
+}
+.slider output {
+  min-width: 4ch;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.slider.disabled,
+.size-toggle:has(:disabled) {
+  opacity: 0.52;
+}
+input {
+  margin: 0;
+  accent-color: var(--color-primary);
+}
+input:enabled {
+  cursor: pointer;
+}
+.size-toggle input {
+  appearance: none;
+  width: 15px;
+  height: 15px;
+  border: 1px solid var(--color-border-secondary);
+  border-radius: 4px;
+  background: var(--color-bg-primary);
+}
+.size-toggle input:checked {
+  background: var(--color-primary);
+  border-color: transparent;
+}
+.size-toggle input:checked::after {
+  content: '';
+  display: block;
+  margin: 1px 4px;
+  width: 4px;
+  height: 8px;
+  transform: rotate(45deg);
+  border: solid white;
+  border-width: 0 1.5px 1.5px 0;
 }
 .message {
   gap: 6px;

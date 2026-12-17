@@ -94,7 +94,7 @@ export class CompositeToMainPass implements RenderPass {
       ctx.projectSize?.height ?? ctx.canvasHeight,
     )
     gl.uniform2f(gl.getUniformLocation(this.program, 'u_translation'), uniforms.x, uniforms.y)
-    gl.uniform2f(gl.getUniformLocation(this.program, 'u_scale'), overlay.width, overlay.height)
+    gl.uniform2f(gl.getUniformLocation(this.program, 'u_scale'), uniforms.width, uniforms.height)
     gl.uniform1f(gl.getUniformLocation(this.program, 'u_rotation'), uniforms.rotationRadians)
     gl.uniform1f(gl.getUniformLocation(this.program, 'u_blendIntensity'), uniforms.blendIntensity)
 
