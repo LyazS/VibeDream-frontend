@@ -1,3 +1,4 @@
+import { getSubjectTrackParamKeys } from './config'
 import { isEqual } from 'lodash'
 import type {
   CustomEffectCompileResult,
@@ -92,6 +93,8 @@ export class CustomEffectRegistry {
         item.runtime.effectInstance = undefined
         item.runtime.error = undefined
         item.runtime.slotParamKeys = undefined
+        item.runtime.subjectTrackParamKeys = undefined
+        item.runtime.pinnedSubjectTracks = undefined
         item.timelineStatus = 'loading'
       }
 
@@ -107,8 +110,10 @@ export class CustomEffectRegistry {
         // 但「这条包声明了哪些槽位」仍是事实，拖放校验与面板钉住判断都读这个字段。
         // 写入之后渲染器也不会再为该项等待编译（它只处理尚未写入的项）。
         const slotParamKeys = getCustomEffectSlotParamKeys(effectPackage.config.params)
+        const subjectTrackParamKeys = getSubjectTrackParamKeys(effectPackage.config.params)
         for (const item of items) {
           item.runtime.slotParamKeys = slotParamKeys
+          item.runtime.subjectTrackParamKeys = subjectTrackParamKeys
         }
       } catch (error) {
         updateVersion()
@@ -193,6 +198,7 @@ export class CustomEffectRegistry {
         const packageContent = effectPackage ?? (await this.loadPackage(item.effectDirectoryId))
         // 先写槽位参数名再编译：编译失败时项会进 error（不参与接管），但 key 仍然是这条包的事实。
         item.runtime.slotParamKeys = getCustomEffectSlotParamKeys(packageContent.config.params)
+        item.runtime.subjectTrackParamKeys = getSubjectTrackParamKeys(packageContent.config.params)
         const instance = new CustomEffectInstance(this.gl, packageContent)
         try {
           await instance.ensureCompiled()

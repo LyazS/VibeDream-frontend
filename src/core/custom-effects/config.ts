@@ -4,6 +4,7 @@ import type {
   CustomEffectParamOption,
   CustomEffectParamType,
   CustomEffectParamValue,
+  SubjectTrackBinding,
 } from './types'
 import { isReservedExternalTextureName } from './textureSlots'
 
@@ -14,6 +15,7 @@ const PARAM_TYPES: readonly CustomEffectParamType[] = [
   'enum',
   'text',
   'texture',
+  'subjectTrack',
 ]
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -64,9 +66,10 @@ function normalizeParamDefinition(key: string, value: unknown): CustomEffectPara
   }
   const type = rawType as CustomEffectParamType
 
-  // texture 的 default 可省略（等价于未绑定），其余类型必须有确定默认值。
-  let defaultValue: CustomEffectParamValue
-  if (type === 'texture') {
+  let defaultValue: CustomEffectParamDefinition['default']
+  if (type === 'subjectTrack') {
+    if ('default' in value) throw new Error(`config.json: params.${key} 不能声明轨迹 default`)
+  } else if (type === 'texture') {
     if (value.default !== undefined && typeof value.default !== 'string') {
       throw new Error(`config.json: params.${key}.default 必须是字符串`)
     }
@@ -109,7 +112,8 @@ function normalizeParamDefinition(key: string, value: unknown): CustomEffectPara
     throw new Error(`config.json: params.${key}.default 必须是字符串`)
   }
 
-  const definition: CustomEffectParamDefinition = { type, default: defaultValue }
+  const definition: CustomEffectParamDefinition = { type }
+  if (defaultValue !== undefined) definition.default = defaultValue
 
   if (value.label !== undefined) {
     if (typeof value.label !== 'string') {
@@ -209,6 +213,7 @@ function validateParams(value: unknown): Record<string, CustomEffectParamDefinit
     if (!key.trim()) {
       throw new Error('config.json: params 参数名不能为空')
     }
+    if (key === '__proto__') throw new Error('config.json: 不支持参数名 __proto__')
     params[key] = normalizeParamDefinition(key, param)
   }
   return params
@@ -219,9 +224,23 @@ export function getCustomEffectParamDefaults(
   params: Record<string, CustomEffectParamDefinition> | undefined,
 ): Record<string, CustomEffectParamValue> | undefined {
   if (!params) return undefined
-  const entries = Object.entries(params)
+  const entries = Object.entries(params).filter(([, def]) => def.type !== 'subjectTrack')
   if (entries.length === 0) return undefined
   return Object.fromEntries(entries.map(([key, definition]) => [key, definition.default ?? '']))
+}
+
+export function getSubjectTrackParamKeys(params?: Record<string, CustomEffectParamDefinition>) {
+  return Object.keys(params ?? {}).filter((key) => params?.[key].type === 'subjectTrack')
+}
+
+export function normalizeSubjectTrackBinding(value: unknown): SubjectTrackBinding | undefined {
+  if (!isRecord(value) || Object.keys(value).some((k) => k !== 'clipId' && k !== 'subjectTrackId'))
+    return
+  const { clipId, subjectTrackId } = value
+  if (typeof clipId !== 'string' || !clipId.trim()) return
+  if (!('subjectTrackId' in value)) return { clipId: clipId.trim() }
+  if (typeof subjectTrackId !== 'string' || !subjectTrackId.trim()) return
+  return { clipId: clipId.trim(), subjectTrackId: subjectTrackId.trim() }
 }
 
 /** 按参数定义限制范围并格式化。 */
@@ -251,6 +270,8 @@ export function coerceCustomEffectParamValue(
         : undefined
     case 'text':
       return typeof value === 'string' ? value : undefined
+    case 'subjectTrack':
+      return normalizeSubjectTrackBinding(value)
     case 'texture': {
       // 槽位值只做字符串归一化；「id 必须是存在的 video/image 片段」在时间轴上下文里校验。
       if (typeof value !== 'string') return undefined

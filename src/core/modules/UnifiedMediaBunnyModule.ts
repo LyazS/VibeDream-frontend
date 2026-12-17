@@ -5,6 +5,7 @@
  * 播放时上报时钟对应的时间轴帧和结束事件，暂停时监听播放头并节流采样。
  */
 
+import { effectPreviewFrame } from '@/core/custom-effects/timing'
 import { applyMotionFollowToConfig, orderedMotionBindings } from '@/core/tracking/motionFollow'
 import { releaseIdleTracks } from '@/core/tracking/trackCache'
 import { computed, ref, watch, type Ref } from 'vue'
@@ -62,6 +63,7 @@ export function createUnifiedMediaBunnyModule(
   registry: ModuleRegistry,
   contentEndTimeN: Ref<number>,
   playback: PreviewPlaybackBinding,
+  prepareMedia?: CaptureTimelineFrameOptions['prepareMedia'],
 ) {
   const timelineModule = registry.get<UnifiedTimelineModule>(MODULE_NAMES.TIMELINE)
   const mediaModule = registry.get<UnifiedMediaModule>(MODULE_NAMES.MEDIA_ASSET)
@@ -92,6 +94,7 @@ export function createUnifiedMediaBunnyModule(
     timelineItems: UnifiedTimelineItemData<MediaType>[]
     customEffectItems: CustomEffectTimelineItemData[]
     frame: number
+    tailPreview: boolean
   } | null = null
 
   // ✨ 双缓冲管理器
@@ -140,7 +143,6 @@ export function createUnifiedMediaBunnyModule(
         getMediaItem: (mediaItemId: string) => mediaModule.getMediaItem(mediaItemId),
         trackIndexMap: () => trackModule.trackIndexMap.value,
         getSelectedTimelineItemId: () => selectionModule.selectedClipTimelineItemId.value,
-        isPlaying: () => playback.isPlaying.value,
       })
       timelineModule.setCustomEffectItemRemovedHandler?.((itemId) => {
         mWebGLRenderer?.disposeCustomEffectItem(itemId)
@@ -242,7 +244,9 @@ export function createUnifiedMediaBunnyModule(
       }
 
       const isPlaying = playback.isPlaying.value
-      const currentTimeN = Math.floor(getCurrentPlaybackTimeS() * RENDERER_FPS)
+      const currentTime = getCurrentPlaybackTimeS() * RENDERER_FPS
+      // 暂停定位来自精确帧号，秒数往返转换的浮点误差不能把边界提前一帧。
+      const currentTimeN = isPlaying ? Math.floor(currentTime) : Math.round(currentTime)
 
       // 引擎上报时间轴末尾，由 Playback 更新播放状态并调用音频清理。
       if (isPlaying && currentTimeN >= mTimelineDurationN) {
@@ -251,12 +255,26 @@ export function createUnifiedMediaBunnyModule(
         return
       }
 
+      // 选中效果的尾边界只调整预览采样，播放头、定位与播放时钟仍指向 end。
+      const selectedId = selectionModule.selectedClipTimelineItemId.value
+      const selected =
+        !isPlaying && selectedId
+          ? timelineModule.customEffectItems.value.find((item) => item.id === selectedId)
+          : undefined
+      const previewFrame = effectPreviewFrame(
+        currentTimeN,
+        selected,
+        isPlaying,
+        (id) => trackModule.getTrack(id)?.isVisible === true,
+      )
+
       // 不断更新clip帧数据,如果是播放则需要解码音频
-      scheduleFrameWork(timelineModule.timelineItems.value, currentTimeN, isPlaying)
+      scheduleFrameWork(timelineModule.timelineItems.value, previewFrame, isPlaying)
+      mCurrentBunnyFrameN.value = currentTimeN
       if (isPlaying) playback.onFrame(currentTimeN)
 
       // 渲染到 Canvas，视觉缓存由各时间轴片段 runtime 持有。
-      requestCanvasRender(currentTimeN)
+      requestCanvasRender(previewFrame, previewFrame !== currentTimeN)
 
       renderRunCntN++
       if (renderRunCntN % (10 * RENDERER_FPS) === 0) releaseIdleTracks(mediaModule.mediaItems.value)
@@ -292,7 +310,9 @@ export function createUnifiedMediaBunnyModule(
   function collectPreviewFrames(
     timelineItems: UnifiedTimelineItemData<MediaType>[],
     currentFrameN: number,
-  ): Map<string, VisualFrame> {
+    tailPreview: boolean,
+  ): Map<string, VisualFrame> | undefined {
+    let waiting = false
     const visualFrames = new Map<string, VisualFrame>()
     const selectedTimelineItemId = selectionModule.selectedClipTimelineItemId.value
 
@@ -319,12 +339,18 @@ export function createUnifiedMediaBunnyModule(
         ? Math.max(item.timeRange.timelineStartTime, item.timeRange.timelineEndTime - 1)
         : currentFrameN
       const visualFrame = runtime.peekVisualFrame(sampleFrameN)
-      if (visualFrame) {
-        visualFrames.set(item.id, visualFrame)
-      }
+      // 尾边界等待可见视频解码到指定帧，仍需请求其它片段，避免串行等待。
+      if (
+        tailPreview &&
+        item.mediaType === 'video' &&
+        trackModule.getTrack(item.trackId)?.isVisible &&
+        visualFrame?.frameNumber !== sampleFrameN
+      )
+        waiting = true
+      if (visualFrame) visualFrames.set(item.id, visualFrame)
     }
 
-    return visualFrames
+    return waiting ? undefined : visualFrames
   }
 
   /** 释放已经离开前后台播放窗口的预览解码资源。 */
@@ -439,7 +465,10 @@ export function createUnifiedMediaBunnyModule(
       const selectedTimelineItemId = selectionModule.selectedClipTimelineItemId.value
       for (const item of itemsToProcess) {
         const runtime = item.runtime.clipRuntime
-        if (!runtime) continue
+        if (!runtime) {
+          if (item.mediaType === 'video') applyAnimationToConfig(item, currentTimeN)
+          continue
+        }
 
         const shouldPreviewSelectedBoundaryFrame =
           selectedTimelineItemId === item.id &&
@@ -467,8 +496,6 @@ export function createUnifiedMediaBunnyModule(
           requestClipAudio(item, currentTimeN, itemVolume)
         }
       }
-
-      mCurrentBunnyFrameN.value = currentTimeN
     } finally {
       mUpdatingClip = false
     }
@@ -479,18 +506,21 @@ export function createUnifiedMediaBunnyModule(
     timelineItems: UnifiedTimelineItemData<MediaType>[],
     customEffectItems: CustomEffectTimelineItemData[],
     currentTimeN: number,
+    tailPreview: boolean,
   ): Promise<void> {
     if (!mCanvas || !mWebGLRenderer) return Promise.resolve()
-    const visualFrames = collectPreviewFrames(timelineItems, currentTimeN)
+    const visualFrames = collectPreviewFrames(timelineItems, currentTimeN, tailPreview)
+    if (!visualFrames) return Promise.resolve()
     return mWebGLRenderer.render(timelineItems, currentTimeN, visualFrames, customEffectItems)
   }
 
-  function requestCanvasRender(currentTimeN: number): void {
+  function requestCanvasRender(currentTimeN: number, tailPreview: boolean): void {
     if (!mCanvas || !mWebGLRenderer) return
     mPendingCanvasRender = {
       timelineItems: timelineModule.timelineItems.value,
       customEffectItems: timelineModule.customEffectItems.value,
       frame: currentTimeN,
+      tailPreview,
     }
     if (!mCanvasRenderInFlight) void drainCanvasRender()
   }
@@ -501,7 +531,12 @@ export function createUnifiedMediaBunnyModule(
       while (mPendingCanvasRender) {
         const task = mPendingCanvasRender
         mPendingCanvasRender = null
-        await renderToCanvasWrapper(task.timelineItems, task.customEffectItems, task.frame)
+        await renderToCanvasWrapper(
+          task.timelineItems,
+          task.customEffectItems,
+          task.frame,
+          task.tailPreview,
+        )
       }
     } catch (error) {
       console.error('❌ 预览 WebGL 渲染失败:', error)
@@ -717,7 +752,7 @@ export function createUnifiedMediaBunnyModule(
       frameNumbers: options.frameNumbers,
       signal: options.signal,
       timeoutMs: options.timeoutMs,
-      prepareMedia: options.prepareMedia,
+      prepareMedia: options.prepareMedia ?? prepareMedia,
       tracks: trackModule.tracks.value.map((track) => ({
         id: track.id,
         isVisible: track.isVisible,

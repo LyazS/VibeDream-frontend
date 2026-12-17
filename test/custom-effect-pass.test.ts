@@ -30,12 +30,13 @@ function createContext() {
   }
 }
 
-function createPass(item: ReturnType<typeof createCustomEffectTimelineItem>, registry: { render: unknown }) {
-  return new CustomEffectPass(
-    item,
-    registry as unknown as CustomEffectRegistry,
-    { bindSlots: () => ({ hostTextures: new Map(), states: {} }) },
-  )
+function createPass(
+  item: ReturnType<typeof createCustomEffectTimelineItem>,
+  registry: { render: unknown },
+) {
+  return new CustomEffectPass(item, registry as unknown as CustomEffectRegistry, {
+    bindSlots: () => ({ hostTextures: new Map(), states: {} }),
+  })
 }
 
 describe('CustomEffectPass', () => {
@@ -129,11 +130,9 @@ describe('CustomEffectPass', () => {
         from: { assigned: true, active: true, width: 640, height: 360 },
       },
     }))
-    const pass = new CustomEffectPass(
-      item,
-      { render } as unknown as CustomEffectRegistry,
-      { bindSlots },
-    )
+    const pass = new CustomEffectPass(item, { render } as unknown as CustomEffectRegistry, {
+      bindSlots,
+    })
     const { ctx } = createContext()
     const bindings = [{ paramKey: 'from', sourceItemId: 'clip_a' }] as const
 
@@ -142,5 +141,40 @@ describe('CustomEffectPass', () => {
     expect(bindSlots).toHaveBeenCalledOnce()
     expect(bindSlots.mock.calls[0][0]).toMatchObject({ bindings })
     expect(render.mock.calls[0][1].slots.states.from.width).toBe(640)
+  })
+})
+
+it('passes the last active timeline frame to subject sampling and keeps references out of Lua params', async () => {
+  const item = createCustomEffectTimelineItem({
+    effectDirectoryId: 'dir',
+    trackId: 'effect',
+    startFrame: 19,
+    durationFrames: 1,
+    effectParams: {
+      target: { clipId: 'a' },
+      removed: { clipId: 'old' },
+      slot: 'texture',
+      scale: 1.2,
+    },
+  })
+  item.runtime.subjectTrackParamKeys = ['target']
+  const render = vi.fn()
+  const resolve = vi.fn(() => ({
+    current: { target: { assigned: false, active: false } as const },
+    sampleAt: vi.fn(),
+  }))
+  const pass = new CustomEffectPass(
+    item,
+    { render } as unknown as CustomEffectRegistry,
+    { bindSlots: vi.fn() },
+    resolve,
+  )
+  const { ctx } = createContext()
+  await pass.render(ctx)
+  expect(resolve).toHaveBeenCalledWith(ctx, 19)
+  expect(render.mock.calls[0][1].params).toEqual({ slot: 'texture', scale: 1.2 })
+  expect(render.mock.calls[0][1].subjectTracks.current.target).toEqual({
+    assigned: false,
+    active: false,
   })
 })

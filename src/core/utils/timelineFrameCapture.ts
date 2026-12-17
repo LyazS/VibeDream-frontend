@@ -1,3 +1,4 @@
+import { prepareEffectSubjectTracks } from '@/core/custom-effects/subjectTracks'
 import { cloneDeep } from 'lodash'
 import { abortable } from './abortable'
 import { setupTimelineItemBunny } from '@/core/bunnyUtils/timelineItemSetup'
@@ -22,6 +23,8 @@ import { isCustomEffectItemVisibleAtFrame } from '@/core/custom-effects/timing'
 
 export interface TimelineFrameCaptureOptions {
   videoWidth: number
+  /** 工程坐标尺寸，默认与输出一致。 */
+  projectSize?: { width: number; height: number }
   videoHeight: number
   timelineItems: UnifiedTimelineItemData<MediaType>[]
   customEffectItems?: CustomEffectTimelineItemData[]
@@ -62,6 +65,8 @@ export class TimelineFrameCaptureSession {
   private readonly clipRuntimes = new Map<string, TimelineClipRuntime>()
   private frameRate: number
   private initialized = false
+  private readonly compiled = new Set<string>()
+  private readonly effectSources = new Set<string>()
   /** 已知要渲染的帧；null 表示未知，此时保守预编译全部效果项。 */
   private scopeFrames: number[] | null
   private disposed = false
@@ -132,7 +137,7 @@ export class TimelineFrameCaptureSession {
    */
   private effectItemsToCompile(): CustomEffectTimelineItemData[] {
     const frames = this.scopeFrames
-    if (!frames) return this.customEffectItems
+    if (!frames) return this.customEffectItems.filter((item) => this.isTrackVisible(item.trackId))
     const rendererFrames = frames.map((frame) => this.toRendererFrame(frame))
     return this.customEffectItems.filter(
       (item) =>
@@ -154,31 +159,67 @@ export class TimelineFrameCaptureSession {
 
     try {
       const renderer = this.createCanvas(this.config.videoWidth, this.config.videoHeight)
-      await renderer.compileCustomEffects(
-        this.effectItemsToCompile(),
-        this.signal,
-        this.config.recompilePreviewPackage,
-      )
-      this.check()
-      const motionClips = orderedMotionClips(this.config.timelineItems, (item) =>
-        this.isTrackVisible(item.trackId),
-      )
-      this.clonedTimelineItems = await this.cloneAndRebuildTimelineItems(
-        this.config.timelineItems,
-        this.config.getMediaItem,
-        motionClips,
-      )
-      this.check()
-      this.applyMotion = await abortable(
-        prepareMotionFollow(motionClips, this.config.getMediaItem),
-        this.signal,
-      )
-      this.check()
+      await this.prepareEffects(renderer, this.effectItemsToCompile())
       this.initialized = true
     } catch (error) {
       await this.dispose()
       throw error
     }
+  }
+
+  private async prepareEffects(
+    renderer: WebGLExportRenderer,
+    effects: CustomEffectTimelineItemData[],
+  ) {
+    const uncompiled = effects.filter((item) => !this.compiled.has(item.id))
+    if (!this.initialized || uncompiled.length) {
+      await renderer.compileCustomEffects(
+        uncompiled,
+        this.signal,
+        this.config.recompilePreviewPackage,
+      )
+      this.check()
+      for (const item of uncompiled) this.compiled.add(item.id)
+    }
+    // 未提供帧范围的会话仍预编译所有包，轨迹依赖则等实际命中再校验。
+    const requested = !this.initialized && !this.scopeFrames ? [] : effects
+    const sources = await abortable(
+      prepareEffectSubjectTracks(
+        requested,
+        this.config.timelineItems,
+        this.config.getMediaItem,
+        (media) => this.prepareResource(media),
+        this.signal,
+      ),
+      this.signal,
+    )
+    this.check()
+    for (const id of sources) this.effectSources.add(id)
+    const motionClips = orderedMotionClips(
+      this.config.timelineItems,
+      (item) => this.isTrackVisible(item.trackId) || this.effectSources.has(item.id),
+    )
+    if (!this.initialized) {
+      this.clonedTimelineItems = await this.cloneAndRebuildTimelineItems(
+        this.config.timelineItems,
+        this.config.getMediaItem,
+        motionClips,
+      )
+    }
+    this.check()
+    this.applyMotion = await abortable(
+      prepareMotionFollow(motionClips, this.config.getMediaItem),
+      this.signal,
+    )
+    this.check()
+  }
+
+  private async prepareResource(media: UnifiedMediaItemData) {
+    if (!this.config.prepareMedia) return
+    await abortable(this.config.prepareMedia(media.id), this.signal)
+    this.check()
+    // 只补齐解码资源，保留会话创建时的元数据。
+    media.runtime.bunny = { ...this.mediaSources.get(media.id)?.runtime.bunny }
   }
 
   async captureFrame(
@@ -195,6 +236,16 @@ export class TimelineFrameCaptureSession {
     this.check()
     if (!Number.isInteger(frameNumber) || frameNumber < 0) throw new Error('无效截图帧数')
     await this.initialize()
+    // 复用会话时可能跳到首次预编译范围之外，先校验新命中的效果。
+    const frame = this.toRendererFrame(frameNumber)
+    const pending = this.customEffectItems.filter(
+      (item) =>
+        (!this.compiled.has(item.id) ||
+          (item.runtime.subjectTrackParamKeys?.length && !item.runtime.pinnedSubjectTracks)) &&
+        this.isTrackVisible(item.trackId) &&
+        isCustomEffectItemVisibleAtFrame(item, frame),
+    )
+    if (pending.length) await this.prepareEffects(this.webglRenderer!, pending)
     await this.renderFrame(frameNumber)
     this.check()
     return this.getCanvas()
@@ -228,6 +279,8 @@ export class TimelineFrameCaptureSession {
     const runtimes = [...this.clipRuntimes.values()]
     this.clipRuntimes.clear()
     this.applyMotion = undefined
+    this.customEffectItems = []
+    this.mediaSources.clear()
     this.clonedTimelineItems = []
 
     this.webglRenderer?.dispose()
@@ -246,6 +299,7 @@ export class TimelineFrameCaptureSession {
     this.webglRenderer = new WebGLExportRenderer({
       width,
       height,
+      projectSize: this.config.projectSize,
       getTrack: (trackId: string) => {
         const track = this.tracksById.get(trackId)
         return track
@@ -275,7 +329,8 @@ export class TimelineFrameCaptureSession {
       const clonedItem = originalItem
       this.clonedTimelineItems.push(clonedItem)
       const visible = this.isTrackVisible(clonedItem.trackId)
-      if (clonedItem.mediaType === 'audio' || (!visible && !motionClips.has(clonedItem.id))) continue
+      if (clonedItem.mediaType === 'audio' || (!visible && !motionClips.has(clonedItem.id)))
+        continue
 
       const mediaItem = getMediaItem(clonedItem.mediaItemId)
       if (!mediaItem) {
@@ -286,13 +341,7 @@ export class TimelineFrameCaptureSession {
         clonedItem.mediaType === 'image'
           ? mediaItem.runtime.bunny?.imageClip
           : mediaItem.runtime.bunny?.bunnyMedia
-      if (!hasResource && this.config.prepareMedia) {
-        await abortable(this.config.prepareMedia(mediaItem.id), this.signal)
-        this.check()
-        // 准备完成后只补充解码资源，素材名称、配置等可编辑元数据仍使用初始快照。
-        const source = this.mediaSources.get(clonedItem.mediaItemId)
-        mediaItem.runtime.bunny = { ...source?.runtime.bunny }
-      }
+      if (!hasResource) await this.prepareResource(mediaItem)
 
       if (!visible) continue
       await abortable(setupTimelineItemBunny(clonedItem, mediaItem), this.signal, () => {

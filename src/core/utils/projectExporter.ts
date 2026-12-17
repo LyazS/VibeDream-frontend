@@ -59,6 +59,7 @@ import type {
   CustomEffectTimelineItemData,
   RecompilePreviewPackage,
 } from '@/core/custom-effects/types'
+import { prepareEffectSubjectTracks } from '@/core/custom-effects/subjectTracks'
 import { cloneCustomEffectTimelineItem } from '@/core/custom-effects/timelineItem'
 
 export const VERIFYING_LINKED_MEDIA_STAGE = 'verifying-linked-media'
@@ -87,6 +88,8 @@ export interface ExportProjectOptions {
   videoWidth: number
   /** 视频分辨率高度 */
   videoHeight: number
+  /** 工程坐标尺寸，默认与输出一致。 */
+  projectSize?: { width: number; height: number }
   /** 项目名称 */
   projectName: string
   /** 时间轴项目列表 */
@@ -98,6 +101,8 @@ export interface ExportProjectOptions {
   projectId?: string
   /** 轨道列表 */
   tracks: { id: string; isVisible: boolean; isMuted: boolean }[]
+  /** 仅在缺少跟踪视频解码器时补齐资源。 */
+  prepareMedia?: (id: string) => Promise<unknown>
   /** 获取媒体项目的函数 */
   getMediaItem: (id: string) => UnifiedMediaItemData | undefined
   /** 获取素材资产的函数 */
@@ -166,11 +171,21 @@ export class ExportManager {
   private isExporting: boolean = false
   private shouldCancel: boolean = false
   private readonly linkedSnapshots = new Map<string, UnifiedMediaItemData>()
+  private readonly trackingMedia = new Map<string, UnifiedMediaItemData>()
   private readonly ownedSnapshots = new Set<UnifiedMediaItemData>()
   private exportAbort = new AbortController()
 
   private getExportMedia = (id: string) =>
     this.linkedSnapshots.get(id) ?? this.config.getMediaItem(id)
+
+  // 轨迹描述取导出开始时的快照，解码器使用本次导出的已验证资源。
+  private getTrackingMedia = (id: string) => {
+    const snapshot = this.trackingMedia.get(id)
+    const media = this.getExportMedia(id)
+    if (!snapshot || !media) return
+    snapshot.runtime.bunny = media.runtime.bunny
+    return snapshot
+  }
 
   private async prepareLinkedMedia(): Promise<void> {
     const usedIds = new Set(this.config.timelineItems.map((item) => item.mediaItemId))
@@ -221,7 +236,25 @@ export class ExportManager {
   }
 
   constructor(config: ExportProjectOptions) {
-    this.config = config
+    this.config = {
+      ...config,
+      tracks: config.tracks.map((t) => ({ ...t })),
+      timelineItems: config.timelineItems.map((item) => TimelineItemFactory.clone(item)),
+    }
+    if (config.exportType === 'video') {
+      for (const id of new Set(config.timelineItems.map((clip) => clip.mediaItemId))) {
+        const media = config.getMediaItem(id)
+        if (!media?.metadata?.subjectTracks?.length) continue
+        this.trackingMedia.set(id, {
+          ...media,
+          metadata: {
+            ...media.metadata,
+            subjectTracks: media.metadata.subjectTracks.map((track) => ({ ...track })),
+          },
+          runtime: {},
+        })
+      }
+    }
     this.frameRate = config.frameRate ?? RENDERER_FPS
     console.log(`✅ 导出帧率设置为: ${this.frameRate}fps`)
     this.customEffectItems = (config.customEffectItems ?? []).map(cloneCustomEffectTimelineItem)
@@ -235,6 +268,7 @@ export class ExportManager {
     this.webglRenderer = new WebGLExportRenderer({
       width,
       height,
+      projectSize: this.config.projectSize,
       getTrack: (trackId: string) => {
         const track = this.config.tracks.find((item) => item.id === trackId)
         return track
@@ -255,16 +289,15 @@ export class ExportManager {
   /**
    * 克隆并重建时间轴项目
    */
-  private async cloneAndRebuildTimelineItems(
-    originalItems: UnifiedTimelineItemData<MediaType>[],
+  private async rebuildTimelineItems(
+    snapshotItems: UnifiedTimelineItemData<MediaType>[],
     getMediaItem: (id: string) => UnifiedMediaItemData | undefined,
   ): Promise<UnifiedTimelineItemData<MediaType>[]> {
     const clonedItems = this.clonedTimelineItems
     clonedItems.length = 0
     this.clipRuntimes.clear()
 
-    for (const originalItem of originalItems) {
-      const clonedItem = TimelineItemFactory.clone(originalItem)
+    for (const clonedItem of snapshotItems) {
       const mediaItem = getMediaItem(clonedItem.mediaItemId)
       if (!mediaItem) {
         throw new Error(`找不到媒体项目: ${clonedItem.mediaItemId}`)
@@ -450,6 +483,15 @@ export class ExportManager {
       const exportType = this.config.exportType
       const isAudioOnly = exportType === 'audio'
 
+      const visible = (id: string) =>
+        this.config.tracks.find((t) => t.id === id)?.isVisible === true
+      // 降帧率导出可能整段跳过一个单帧效果。与 renderFrameAndCollectAudio 的 round 保持一致。
+      const effects = this.customEffectItems.filter((item) => {
+        const { timelineStartTime: start, timelineEndTime: end } = item.timeRange
+        const first = Math.max(0, Math.ceil(((start - 0.5) * this.frameRate) / RENDERER_FPS))
+        return visible(item.trackId) && Math.round(first * (RENDERER_FPS / this.frameRate)) < end
+      })
+      let effectSources = new Set<string>()
       await this.prepareLinkedMedia()
 
       // 阶段 1: 初始化
@@ -460,15 +502,28 @@ export class ExportManager {
         this.reportProgress('初始化', 0, '创建 Canvas...')
         const renderer = this.createCanvas(this.config.videoWidth, this.config.videoHeight)
         await renderer.compileCustomEffects(
-          this.customEffectItems,
+          effects,
           this.exportAbort.signal,
           this.config.recompilePreviewPackage,
+        )
+        effectSources = await abortable(
+          prepareEffectSubjectTracks(
+            effects,
+            this.config.timelineItems,
+            this.getTrackingMedia,
+            async (media) => {
+              await this.config.prepareMedia?.(media.id)
+              media.runtime.bunny = this.getExportMedia(media.id)?.runtime.bunny
+            },
+            this.exportAbort.signal,
+          ),
+          this.exportAbort.signal,
         )
       }
 
       // 阶段 2: 克隆项目
       this.reportProgress('准备', 5, '克隆时间轴项目...')
-      this.clonedTimelineItems = await this.cloneAndRebuildTimelineItems(
+      this.clonedTimelineItems = await this.rebuildTimelineItems(
         this.config.timelineItems,
         this.getExportMedia,
       )
@@ -476,10 +531,10 @@ export class ExportManager {
       if (!isAudioOnly) {
         const motionClips = orderedMotionClips(
           this.clonedTimelineItems,
-          (item) => this.config.tracks.find((track) => track.id === item.trackId)?.isVisible !== false,
+          (item) => visible(item.trackId) || effectSources.has(item.id),
         )
         this.applyMotion = await abortable(
-          prepareMotionFollow(motionClips, this.getExportMedia),
+          prepareMotionFollow(motionClips, this.getTrackingMedia),
           this.exportAbort.signal,
         )
       }
@@ -666,6 +721,8 @@ export class ExportManager {
     this.applyMotion = undefined
     this.clonedTimelineItems = []
     await Promise.allSettled([...this.ownedSnapshots].map(disposeVerifiedMedia))
+    this.trackingMedia.clear()
+    for (const item of this.customEffectItems) item.runtime.pinnedSubjectTracks = undefined
     this.ownedSnapshots.clear()
     this.linkedSnapshots.clear()
 

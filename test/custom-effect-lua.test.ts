@@ -817,3 +817,52 @@ end
     }
   })
 })
+
+it('provides native Lua track tables, isolated samples, integer validation and frame-local methods', async () => {
+  const runtime = createRuntime()
+  const source = `local rg = require("render_graph")
+local output = rg.outputTarget()
+local font = rg.font("ui", { family = "Noto Sans SC" })
+local label = output:addTextCell("label", { font = font, text = "t", size = 16 })
+local stale
+function setup() return {} end
+function render(ctx, state)
+  assert(type(ctx.subjectTracks) == 'table')
+  if stale then assert(not pcall(function() stale:sample(0) end)) end
+  local t = ctx.subjectTracks.target
+  if not t then assert(next(ctx.subjectTracks) == nil) return end
+  assert(type(t) == 'table' and t.assigned and t.active and t.u == 0.75)
+  local prev = t:sample(-1)
+  assert(prev.active and prev.u == 0.14)
+  prev.u = 10
+  assert(t:sampleAt(14).u == 0.14 and t:sample(1).u == 0.16)
+  assert(not pcall(function() t:sample(0.5) end))
+  assert(not pcall(function() t:sampleAt(1.25) end))
+  stale = t
+end`
+  try {
+    await runtime.compile(source, { 'main.lua': source })
+    const point = {
+      assigned: true,
+      active: true,
+      u: 0.75,
+      v: 0.4,
+      width: 12,
+      height: 12,
+      rotation: 0,
+    } as const
+    const opts = { timing: timingAt(15), width: 320, height: 180, params: {} }
+    const tracks = {
+      current: { target: point },
+      sampleAt: vi.fn((key: string, frame: number) => {
+        if (!Number.isSafeInteger(frame)) throw Error('invalid frame')
+        return { ...point, u: frame / 100 }
+      }),
+    }
+    await runtime.buildGraph({ ...opts, subjectTracks: tracks })
+    await runtime.buildGraph(opts)
+    expect(tracks.sampleAt).toHaveBeenCalledWith('target', 14)
+  } finally {
+    await runtime.close()
+  }
+})

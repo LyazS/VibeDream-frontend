@@ -14,10 +14,14 @@ export async function readSubjectTrack(
 }
 
 export async function readSubjectTrackIndex(mediaItemId: string, track: SubjectTrack) {
-  const bytes = await readVerifiedBytes(assetPersistenceService.captureContext(), mediaItemId, track)
+  const bytes = await readVerifiedBytes(
+    assetPersistenceService.captureContext(),
+    mediaItemId,
+    track,
+  )
   // Passing a span skips expansion into editable per-frame objects.
-  const { intervals, boxAt } = indexTrackData(bytes, track, track)
-  return { intervals, boxAt }
+  const { intervals, boxAt, needsReview } = indexTrackData(bytes, track, track)
+  return { intervals, boxAt, needsReview }
 }
 
 async function readVerifiedBytes(

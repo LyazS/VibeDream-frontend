@@ -78,3 +78,21 @@ export function isCustomEffectItemVisibleAtFrame(
     currentFrame < item.timeRange.timelineEndTime
   )
 }
+
+/** 仅暂停预览使用。整幅画面按同一工程帧准备，播放头和离屏渲染不受影响。 */
+export function effectPreviewFrame(
+  frame: number,
+  selected: CustomEffectTimelineItemData | undefined,
+  playing: boolean,
+  isVisible: (trackId: string) => boolean,
+) {
+  if (
+    !playing &&
+    selected &&
+    selected.timelineStatus !== 'error' &&
+    frame === selected.timeRange.timelineEndTime &&
+    isVisible(selected.trackId)
+  )
+    return frame - 1
+  return frame
+}

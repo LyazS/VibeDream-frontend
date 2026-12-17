@@ -21,6 +21,8 @@ export interface RenderPassContext {
   frame: number
   fps: number
   canvasWidth: number
+  /** 工程坐标尺寸，默认与输出一致。 */
+  projectSize?: { width: number; height: number }
   canvasHeight: number
   mainTarget: MainRenderTarget
   /** 本轮可用的源纹理 id，按时间轴项 id 索引。 */

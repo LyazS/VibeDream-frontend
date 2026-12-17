@@ -1,5 +1,5 @@
 /** 自定义效果首版 Render Graph 契约。只覆盖 stateless 全屏/网格绘制所需资源。 */
-import type { CustomEffectSlotState, CustomEffectTiming } from '../../types'
+import type { SubjectTrackSample, CustomEffectSlotState, CustomEffectTiming } from '../../types'
 
 import type { SvgDocument } from '../svg/document'
 import type { VectorPlan } from '../vector/compiler'
@@ -338,6 +338,7 @@ export interface CustomEffectFrameContext extends CustomEffectTiming {
   params: Record<string, unknown>
   /** 纹理槽位状态，key 与 external texture 名一致。 */
   slots: Record<string, CustomEffectSlotState>
+  subjectTracks: Record<string, SubjectTrackSample>
 }
 
 export interface HostTextureBinding {

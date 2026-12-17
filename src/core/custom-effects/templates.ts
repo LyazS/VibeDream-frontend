@@ -17,7 +17,7 @@ void main() {
 `
 
 /** 空白模板：只搭一个直通画面的渲染骨架，参数、素材与着色器逻辑都留给后续写入。 */
-const BLANK_MAIN_LUA = `local rg = require("render_graph")
+const FULLSCREEN_MAIN_LUA = `local rg = require("render_graph")
 
 local vertices = rg.vertexBuffer({
   data = {
@@ -44,7 +44,7 @@ rg.program("effect", {
   fragment = "shaders/effect.frag"
 })
 
--- MAIN_INPUT 是宿主注入的上游画面；空白模板原样输出，不做任何处理。
+-- MAIN_INPUT 是宿主注入的上游画面。
 local mainInput = rg.externalTexture("MAIN_INPUT")
 local output = rg.outputTarget()
 
@@ -60,7 +60,41 @@ function setup()
   return {}
 end
 
-function render(ctx, state)
+`
+const SPOTLIGHT_MAIN_LUA =
+  FULLSCREEN_MAIN_LUA +
+  `function render(ctx, state)
+  local t = ctx.subjectTracks.target
+  local u, v, radius = 0, 0, 0
+  if t and t.active then
+    u, v = t.u, t.v
+    radius = 0.5 * math.sqrt(t.width^2 + t.height^2) * (ctx.params.scale or 1.2)
+  end
+  draw:setUniform("u_light", { type = "vec3", value = { u, v, radius } })
+end
+`
+const SPOTLIGHT_FRAGMENT = `#version 300 es
+precision highp float;
+
+in vec2 v_uv;
+uniform sampler2D u_input;
+uniform vec3 u_light;
+out vec4 outColor;
+
+void main() {
+  vec4 base = texture(u_input, v_uv);
+  if (u_light.z <= 0.0) {
+    outColor = base;
+    return;
+  }
+  vec2 delta = (v_uv - u_light.xy) * vec2(textureSize(u_input, 0));
+  float edge = smoothstep(0.8 * u_light.z, u_light.z, length(delta));
+  outColor = vec4(base.rgb * (1.0 - 0.6 * edge), base.a);
+}
+`
+const BLANK_MAIN_LUA =
+  FULLSCREEN_MAIN_LUA +
+  `function render(ctx, state)
   draw:setUniform("u_progress", { type = "float", value = ctx.progress })
 end
 `
@@ -556,7 +590,7 @@ export interface CustomEffectPreset {
 
 export const DEFAULT_CUSTOM_EFFECT_PRESET_ID = 'parameter-demo'
 
-/** 内置预设只保留参数演示、转场和空白模板三种用法，其余效果由用户自建。 */
+/** 内置预设也可作为自建效果包的起点。 */
 export const CUSTOM_EFFECT_PRESETS: readonly CustomEffectPreset[] = [
   {
     id: 'parameter-demo',
@@ -665,6 +699,26 @@ export const CUSTOM_EFFECT_PRESETS: readonly CustomEffectPreset[] = [
         min: 0,
         max: 0.5,
         step: 0.01,
+        precision: 2,
+      },
+    },
+  },
+  {
+    id: 'subject-spotlight',
+    nameKey: 'media.customEffectPresets.subjectSpotlight.name',
+    descriptionKey: 'media.customEffectPresets.subjectSpotlight.description',
+    mainLua: SPOTLIGHT_MAIN_LUA,
+    vertexShader: DEFAULT_CUSTOM_EFFECT_FULLSCREEN_VERTEX,
+    fragmentShader: SPOTLIGHT_FRAGMENT,
+    effectParams: {
+      target: { type: 'subjectTrack', label: '跟踪目标' },
+      scale: {
+        type: 'number',
+        label: '光圈大小',
+        default: 1.2,
+        min: 0.5,
+        max: 3,
+        step: 0.05,
         precision: 2,
       },
     },

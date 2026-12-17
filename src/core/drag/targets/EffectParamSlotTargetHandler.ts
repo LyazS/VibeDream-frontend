@@ -19,6 +19,7 @@ import type { UnifiedTimelineModule } from '@/core/modules/UnifiedTimelineModule
 import { TimelineItemQueries } from '@/core/timelineitem/queries'
 
 export interface EffectSlotDropDeps {
+  getSubjectTrackKeys?: (item: CustomEffectTimelineItemData) => Promise<readonly string[]>
   /** 该效果项 config.json 中声明为 `texture` 的参数名。 */
   getSlotParamKeys: (item: CustomEffectTimelineItemData) => Promise<readonly string[]>
   /** 写入槽位；走 SetCustomEffectParamsCommand 的撤销/重做链路。 */

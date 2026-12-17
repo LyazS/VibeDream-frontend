@@ -48,6 +48,7 @@
 | `boolean` | 必填布尔 | 无 |
 | `enum` | 必填字符串，必须是 `options` 里的值 | `options`：非空数组，元素为字符串或 `{ value, label }` |
 | `text` | 必填字符串 | 无 |
+| `subjectTrack` | 必须省略 | 绑定时间轴视频的已保存主体轨迹，来源继续合成 |
 | `texture` | 只能省略或空字符串 | 槽位参数：宿主把时间轴片段纹理注入同名 external texture |
 
 - `min` / `max` / `step` / `precision` / `unit` 只对 `number` / `angle` 生效，写在其他类型上会报错。
@@ -97,6 +98,11 @@ end
 | `ctx.width` / `ctx.height` | 当前输出尺寸（像素） |
 | `ctx.params` | 参数值表，键名同 `config.params`；`texture` 参数的值是片段 ID 字符串，不要当纹理用 |
 | `ctx.slots` | 槽位状态表，`ctx.slots[参数名] = { assigned, active, width, height }`；`active` 为 false 时采样到 1×1 透明黑 |
+| `ctx.subjectTracks` | 每个 `subjectTrack` 参数有独立记录，绑定 ID 不进入 `ctx.params` |
+
+`local target = ctx.subjectTracks.target` 读取名为 target 的参数。`assigned` 表示引用可解析，只有 `active` 为真才有几何数据。中心 `u,v` 使用主屏左下原点 UV，允许越界。`width,height` 是沿框自身轴的输出像素边长，`rotation` 是画布顺时针角度。缺帧时应显式隐藏图形或重置 uniform。轨迹不会接管视频。
+
+在当前 render 内使用 `target:sample(-1)` 取前一工程帧，`target:sampleAt(ctx.timelineFrame + 1)` 取下一帧。两者都接受整数帧，可越过效果边界，返回同样的状态和几何字段。每次 render 的全部轨迹共用 256 个额外采样点，同一参数同一帧重复查询只计一次。
 
 转场用 `ctx.progress`，固定频率动画用 `ctx.time`。调整左边界会重设局部时间零点。请根据当前帧直接求值，确保跳帧和逆向预览一致。
 

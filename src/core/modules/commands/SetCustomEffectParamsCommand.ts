@@ -1,3 +1,4 @@
+import { cloneDeep } from 'lodash'
 import { historyLabels } from '@/core/modules/historyLabel'
 import {
   CustomEffectCommandBase,
@@ -16,6 +17,8 @@ export class SetCustomEffectParamsCommand extends CustomEffectCommandBase {
     operations: CustomEffectTimelineOperations,
   ) {
     super(operations)
+    this.before = cloneDeep(before)
+    this.after = cloneDeep(after)
   }
 
   async execute(): Promise<void> {

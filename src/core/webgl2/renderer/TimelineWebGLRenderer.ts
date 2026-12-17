@@ -5,6 +5,7 @@ import type {
   CustomEffectTimelineItemData,
 } from '@/core/custom-effects/types'
 import type { VisualFrame } from '@/core/timelineitem/runtime/TimelineClipRuntime'
+import { resolveEffectSubjectTracks } from '@/core/custom-effects/subjectTracks'
 import { CustomEffectRegistry } from '@/core/custom-effects/CustomEffectRegistry'
 import {
   CustomEffectCompilationError,
@@ -31,11 +32,12 @@ import { RENDERER_FPS } from '@/core/mediabunny/constant'
 
 interface TimelineWebGLRendererOptions {
   canvas: HTMLCanvasElement
+  /** 工程坐标尺寸，默认与输出一致。 */
+  projectSize?: { width: number; height: number }
   getTrack: (trackId: string) => { isVisible: boolean } | undefined
   getMediaItem: (mediaItemId: string) => UnifiedMediaItemData | undefined
   trackIndexMap: () => Map<string, number>
   getSelectedTimelineItemId?: () => string | null
-  isPlaying?: () => boolean
 }
 
 type VisualRenderQueueEntry =
@@ -105,6 +107,7 @@ export class TimelineWebGLRenderer {
       textures: this.runtime.textures,
       targets: this.runtime.targets,
       frame: currentFrame,
+      projectSize: this.options.projectSize,
       fps: RENDERER_FPS,
       canvasWidth: this.options.canvas.width,
       canvasHeight: this.options.canvas.height,
@@ -119,8 +122,8 @@ export class TimelineWebGLRenderer {
 
     const visibleItems = getVisibleRenderableItems(timelineItems, {
       currentFrame,
-      canvasWidth: this.options.canvas.width,
-      canvasHeight: this.options.canvas.height,
+      canvasWidth: ctx.projectSize?.width ?? ctx.canvasWidth,
+      canvasHeight: ctx.projectSize?.height ?? ctx.canvasHeight,
       visualFrames,
       getTrack: this.options.getTrack,
       getMediaItem: this.options.getMediaItem,
@@ -129,10 +132,6 @@ export class TimelineWebGLRenderer {
       selectedBoundaryTrackId: selectedBoundaryItem?.trackId ?? null,
     })
 
-    const isSelectedBoundary = (item: CustomEffectTimelineItemData): boolean =>
-      selectedTimelineItemId === item.id &&
-      currentFrame === item.timeRange.timelineEndTime &&
-      !this.options.isPlaying?.()
     const isTrackVisible = (trackId: string): boolean =>
       this.options.getTrack(trackId)?.isVisible === true
     // 只为「本帧活跃」的效果项判断槽位：error / 时间范围外 / 轨道隐藏的效果项既不渲染
@@ -140,7 +139,7 @@ export class TimelineWebGLRenderer {
     const activeEffectItems = customEffectItems.filter((item) =>
       isEffectItemActiveAtFrame(item, currentFrame, {
         isTrackVisible: isTrackVisible(item.trackId),
-        selectedBoundary: isSelectedBoundary(item),
+        selectedBoundary: false,
       }),
     )
     const slotPlanOptions = {
@@ -148,14 +147,16 @@ export class TimelineWebGLRenderer {
       effectItems: activeEffectItems,
       isTrackVisible,
       getTimelineItem: ctx.getTimelineItem,
-      isSelectedBoundary,
       selectedBoundaryItemId: ctx.selectedBoundaryItemId,
     }
     let slotPlan = planEffectSlots({
       ...slotPlanOptions,
       // 首次编译前，先把能匹配到片段的参数值当作候选；编译后再按真正的槽位声明接管。
       getSlotParamKeys: (item) =>
-        item.runtime.slotParamKeys ?? Object.keys(item.effectParams ?? {}),
+        item.runtime.slotParamKeys ??
+        Object.keys(item.effectParams ?? {}).filter(
+          (key) => typeof item.effectParams?.[key] === 'string',
+        ),
     })
 
     // VisualFrame 由片段 runtime 持有。解码器可以在异步等待期间替换并关闭旧样本，
@@ -307,7 +308,14 @@ export class TimelineWebGLRenderer {
   private getEffectPass(item: CustomEffectTimelineItemData): CustomEffectPass {
     const existing = this.effectPasses.get(item.id)
     if (existing) return existing
-    const pass = new CustomEffectPass(item, this.effectRegistry, this.slotBinder)
+    const pass = new CustomEffectPass(item, this.effectRegistry, this.slotBinder, (ctx, frame) =>
+      resolveEffectSubjectTracks(item, frame, ctx.getTimelineItem, this.options.getMediaItem, {
+        canvasWidth: ctx.projectSize?.width ?? ctx.canvasWidth,
+        canvasHeight: ctx.projectSize?.height ?? ctx.canvasHeight,
+        outputWidth: ctx.canvasWidth,
+        outputHeight: ctx.canvasHeight,
+      }),
+    )
     this.effectPasses.set(item.id, pass)
     return pass
   }

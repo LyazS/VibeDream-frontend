@@ -6,6 +6,7 @@ export default defineConfig({
   test: {
     include: [
       'test/custom-effect-config.test.ts',
+      'test/custom-effect-subject-tracks.test.ts',
       'test/custom-effect-graph.test.ts',
       'test/custom-effect-project-format.test.ts',
       'test/custom-effect-history.test.ts',

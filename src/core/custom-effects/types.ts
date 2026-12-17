@@ -26,15 +26,43 @@ export interface CustomEffectConfig {
   params?: Record<string, CustomEffectParamDefinition>
 }
 
-/** config.json 中允许声明的参数值类型。 */
-export type CustomEffectParamValue = string | number | boolean
+export interface SubjectTrackBinding {
+  clipId: string
+  subjectTrackId?: string
+}
+
+export type CustomEffectParamValue = string | number | boolean | SubjectTrackBinding
+
+export type SubjectTrackSample =
+  | { assigned: boolean; active: false }
+  | {
+      assigned: true
+      active: true
+      u: number
+      v: number
+      width: number
+      height: number
+      rotation: number
+    }
+
+export interface EffectSubjectTracks {
+  current: Record<string, SubjectTrackSample>
+  sampleAt: (key: string, frame: number) => SubjectTrackSample
+}
 
 /**
  * 效果参数在属性面板中使用的控件类型。
  *
  * `texture` 是纹理槽位：参数值是时间轴片段 id，宿主动态解析为 external texture。
  */
-export type CustomEffectParamType = 'number' | 'angle' | 'boolean' | 'enum' | 'text' | 'texture'
+export type CustomEffectParamType =
+  | 'number'
+  | 'angle'
+  | 'boolean'
+  | 'enum'
+  | 'text'
+  | 'texture'
+  | 'subjectTrack'
 
 export interface CustomEffectParamOption {
   value: string
@@ -44,8 +72,8 @@ export interface CustomEffectParamOption {
 /** config.json 中的参数定义。 */
 export interface CustomEffectParamDefinition {
   type: CustomEffectParamType
-  /** `texture` 之外的类型必填；`texture` 省略等价于未绑定（空串）。 */
-  default?: CustomEffectParamValue
+  /** subjectTrack 禁止默认值，texture 可省略，其余类型必填。 */
+  default?: string | number | boolean
   label?: string
   description?: string
   /** number / angle 的取值范围。 */
@@ -92,6 +120,9 @@ export interface CustomEffectTimelineItemRuntime {
    * 因此这几处不需要再自己读 `config.json`。
    */
   slotParamKeys?: readonly string[]
+  subjectTrackParamKeys?: readonly string[]
+  /** 仅在离屏快照中持有已校验的轨迹和尺寸。 */
+  pinnedSubjectTracks?: import('./subjectTracks').PinnedSubjectTracks
 }
 
 /** 工程整数帧，左闭右开 [start, end)。 */
@@ -156,6 +187,7 @@ export interface CustomEffectRenderRequest {
   height: number
   timing: CustomEffectTiming
   params: Record<string, unknown>
+  subjectTracks?: EffectSubjectTracks
   slots: CustomEffectSlotBindings
 }
 

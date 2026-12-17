@@ -139,7 +139,7 @@ export function indexTrackData(buffer: ArrayBuffer, expected: TrackStats, visibl
   }
   check(n === count && end === expected.end && reviews === expected.reviewCount)
   // Seek directly into a verified run. Missing samples never borrow a neighbouring box.
-  function boxAt(frame: number): Box | undefined {
+  function sampleIndex(frame: number): number | undefined {
     let lo = 0
     let hi = intervals.length
     while (lo < hi) {
@@ -148,15 +148,28 @@ export function indexTrackData(buffer: ArrayBuffer, expected: TrackStats, visibl
       if (frame < start) hi = mid
       else if (frame >= end) lo = mid + 1
       else {
-        const at = base + (offsets[mid] + frame - start) * SAMPLE
-        return [
-          view.getFloat32(at, true),
-          view.getFloat32(at + 4, true),
-          view.getFloat32(at + 8, true),
-          view.getFloat32(at + 12, true),
-        ]
+        return offsets[mid] + frame - start
       }
     }
   }
-  return { stats, frames, intervals, boxAt }
+  function boxAt(frame: number): Box | undefined {
+    const index = sampleIndex(frame)
+    if (index === undefined) return
+    const at = base + index * SAMPLE
+    return [
+      view.getFloat32(at, true),
+      view.getFloat32(at + 4, true),
+      view.getFloat32(at + 8, true),
+      view.getFloat32(at + 12, true),
+    ]
+  }
+  function needsReview(frame: number) {
+    const index = sampleIndex(frame)
+    return (
+      index !== undefined &&
+      view.getUint8(flags + index) === 0 &&
+      view.getFloat32(base + index * SAMPLE + 16, true) < REVIEW_THRESHOLD
+    )
+  }
+  return { stats, frames, intervals, boxAt, needsReview }
 }

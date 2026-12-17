@@ -1,3 +1,4 @@
+import { isEqual } from 'lodash'
 import type { Ref } from 'vue'
 import { generateCommandId } from '@/core/utils/idGenerator'
 import type {
@@ -58,5 +59,7 @@ export function areCustomEffectParamsEqual(
   const leftKeys = Object.keys(left ?? {})
   const rightKeys = Object.keys(right ?? {})
   if (leftKeys.length !== rightKeys.length) return false
-  return leftKeys.every((key) => Object.is(left?.[key], right?.[key]))
+  return leftKeys.every(
+    (key) => Object.hasOwn(right ?? {}, key) && isEqual(left?.[key], right?.[key]),
+  )
 }

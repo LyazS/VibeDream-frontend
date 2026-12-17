@@ -3,7 +3,11 @@
  * 负责协调源处理器和目标处理器
  */
 
-import { MotionFollowTargetHandler, type SetMotionFollow } from '@/core/drag/targets/MotionFollowTargetHandler'
+import { EffectSubjectTrackTargetHandler } from '@/core/drag/targets/EffectSubjectTrackTargetHandler'
+import {
+  MotionFollowTargetHandler,
+  type SetMotionFollow,
+} from '@/core/drag/targets/MotionFollowTargetHandler'
 import { DragSourceType } from '@/core/types/drag'
 import type {
   DropTargetType,
@@ -228,9 +232,11 @@ export function useUnifiedDrag(
   registerTargetHandler(
     new TimelineTrackTargetHandler(timelineModule, selectionModule, trackModule, customEffects),
   )
-  if (setMotionFollow) registerTargetHandler(new MotionFollowTargetHandler(timelineModule, setMotionFollow))
+  if (setMotionFollow)
+    registerTargetHandler(new MotionFollowTargetHandler(timelineModule, setMotionFollow))
   if (effectSlots) {
     registerTargetHandler(new EffectParamSlotTargetHandler(timelineModule, effectSlots))
+    registerTargetHandler(new EffectSubjectTrackTargetHandler(timelineModule, effectSlots))
   }
 
   console.log(

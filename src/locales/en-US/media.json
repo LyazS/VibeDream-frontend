@@ -130,6 +130,10 @@
         "name": "Parameter Demo",
         "description": "One package demoing number, angle, boolean, enum and text parameters plus packaged image (rg.imageTexture) and LUT (rg.lut) assets."
       },
+      "subjectSpotlight": {
+        "name": "Subject spotlight",
+        "description": "Drop a timeline video and select a saved track. The spotlight follows the subject and clears on gaps."
+      },
       "blank": {
         "name": "Blank Template",
         "description": "Passthrough output for writing a shader from scratch."

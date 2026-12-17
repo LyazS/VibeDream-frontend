@@ -15,6 +15,8 @@ import { abortable } from './abortable'
 
 interface WebGLExportRendererOptions {
   width: number
+  /** 工程坐标尺寸，默认与输出一致。 */
+  projectSize?: { width: number; height: number }
   height: number
   getTrack: (trackId: string) => { isVisible: boolean } | undefined
   getMediaItem: (mediaItemId: string) => UnifiedMediaItemData | undefined
@@ -40,6 +42,7 @@ export class WebGLExportRenderer {
 
     this.renderer = new TimelineWebGLRenderer({
       canvas: this.canvas,
+      projectSize: options.projectSize,
       getTrack: options.getTrack,
       getMediaItem: options.getMediaItem,
       trackIndexMap: options.trackIndexMap,

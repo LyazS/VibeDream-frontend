@@ -322,3 +322,110 @@ export async function sampleEffectTiming(itemId: string) {
     CustomEffectRegistry.prototype.render = render
   }
 }
+
+export async function createSpotlightFixture() {
+  const { importVideo, selectTrackingClip } = await import('./opfsHarness')
+  const { assetPersistenceService } = await import('@/core/asset/persistence')
+  const { writeSubjectTrack } = await import('@/core/tracking/storage')
+  const store = useUnifiedStore()
+  const { mediaId } = await importVideo()
+  await selectTrackingClip(mediaId, 28)
+  const clip = store.getTimelineItem('tracking')!
+  if (clip.mediaType !== 'video') throw Error('Expected video')
+  Object.assign(clip.baseRenderConfig.visual, { x: 0, y: 0, rotation: 0, width: 480, height: 360 })
+  const context = assetPersistenceService.captureContext()
+  const track = await writeSubjectTrack(context, mediaId, {
+    id: 'runner',
+    name: 'Runner',
+    frames: {
+      4: { box: [44, 20, 8, 8], score: 0.1 },
+      6: { box: [12, 20, 8, 8], score: 1 },
+    },
+  })
+  await assetPersistenceService.commitSubjectTrack(
+    store.getMediaItem(mediaId)!,
+    context,
+    undefined,
+    track,
+  )
+  store.seekToFrame(0)
+  const { itemId } = await createSelectedEffectItem('subject-spotlight', 'Spotlight')
+  await store.resizeCustomEffectItem(itemId, { timelineStartTime: 0, timelineEndTime: 3 })
+  return itemId
+}
+
+export async function spotlightPixels(exportMp4: boolean) {
+  const store = useUnifiedStore()
+  const frames = [2, 0, 1, 3]
+  const width = exportMp4 ? 320 : 640
+  const ctx = new OffscreenCanvas(width, (width * 9) / 16).getContext('2d')!
+  const read = () =>
+    [200, 320, 440].map(
+      (x) => ctx.getImageData((x * width) / 640, ctx.canvas.height / 2, 1, 1).data[0] > 180,
+    )
+  const results = []
+  if (!exportMp4) {
+    for (const blob of await store.captureTimelineFrames(frames)) {
+      const image = await createImageBitmap(blob)
+      ctx.drawImage(image, 0, 0)
+      image.close()
+      results.push(read())
+    }
+    return results
+  }
+  const { ExportManager } = await import('@/core/utils/projectExporter')
+  const { Input, MP4, BlobSource, VideoSampleSink } = await import('mediabunny')
+  const manager = new ExportManager({
+    exportType: 'video',
+    videoWidth: width,
+    videoHeight: ctx.canvas.height,
+    projectSize: store.videoResolution,
+    projectName: 'Spotlight',
+    timelineItems: store.timelineItems,
+    customEffectItems: store.customEffectItems,
+    recompilePreviewPackage: store.recompileCustomEffectPackage,
+    tracks: store.tracks,
+    getMediaItem: store.getMediaItem,
+    videoQuality: QUALITY_MEDIUM,
+    audioQuality: QUALITY_MEDIUM,
+  })
+  const bytes = await manager.export()
+  const input = new Input({
+    source: new BlobSource(new Blob([new Uint8Array(bytes)])),
+    formats: [MP4],
+  })
+  try {
+    const sink = new VideoSampleSink((await input.getPrimaryVideoTrack())!)
+    for (const frame of frames) {
+      const sample = await sink.getSample((frame + 0.5) / 30)
+      if (!sample) throw Error('Missing exported frame')
+      sample.draw(ctx, 0, 0)
+      sample.close()
+      results.push(read())
+    }
+    return results
+  } finally {
+    input.dispose()
+  }
+}
+
+// 单帧效果读取区间外的前、后两帧。缺少当前框时沿用下一帧位置。
+export async function spotlightNeighbourPixels(id: string) {
+  const store = useUnifiedStore()
+  const effect = store.getCustomEffectItem(id)!
+  const pkg = await customEffectPackageRepository.readPackage(effect.effectDirectoryId)
+  await saveEffectTextFile(
+    effect.effectDirectoryId,
+    'main.lua',
+    String(pkg.files['main.lua']).replace(
+      'local t = ctx.subjectTracks.target',
+      `local target = ctx.subjectTracks.target
+  assert(ctx.params.target == nil and target.assigned and not target.active)
+  local before = target:sample(-1)
+  local t = target:sampleAt(ctx.timelineFrame + 1)
+  assert(before.active and before.u > 0.5 and t.active and t.u < 0.5)`,
+    ),
+  )
+  await store.resizeCustomEffectItem(id, { timelineStartTime: 1, timelineEndTime: 2 })
+  return spotlightPixels(false)
+}

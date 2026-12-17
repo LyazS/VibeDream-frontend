@@ -1,5 +1,5 @@
 import luaWasmUrl from 'wasmoon/dist/glue.wasm?url'
-import { LuaFactory, LuaLibraries, type LuaEngine } from 'wasmoon'
+import { decorateProxy, LuaFactory, LuaLibraries, type LuaEngine } from 'wasmoon'
 import { parseCubeLutValues } from '@/core/lut-assets/cube'
 import {
   RenderGraphBuilder,
@@ -31,6 +31,7 @@ import type {
 import {
   CUSTOM_EFFECT_MAIN_INPUT,
   type CustomEffectSlotState,
+  type EffectSubjectTracks,
   type CustomEffectTiming,
 } from '../../types'
 import { decodeSvgFont } from '../svg/font'
@@ -105,6 +106,7 @@ export interface CustomEffectFrameOptions {
   params: Record<string, unknown>
   /** 纹理槽位状态，透传给 Lua 的 `ctx.slots`。 */
   slots?: Record<string, CustomEffectSlotState>
+  subjectTracks?: EffectSubjectTracks
 }
 
 /** 编译期文件清单；声明后未列入清单的路径会得到明确错误。 */
@@ -229,6 +231,22 @@ export class LuaRenderRuntime {
       })
 
       await engine.doString(`
+        -- 轨迹按值传入 Lua 表，避免修改缓存或每次调用时把整个 self 传回宿主。
+        function __render_subject_tracks(ctx, state, query)
+          local now = ctx.timelineFrame
+          for key, target in pairs(ctx.subjectTracks) do
+            function target:sampleAt(frame)
+              return query(key, frame)
+            end
+            function target:sample(offset)
+              assert(type(offset) == "number" and math.abs(offset) <= 9007199254740991 and offset % 1 == 0,
+                     "subjectTrack.sample requires an integer offset")
+              return query(key, now + offset)
+            end
+          end
+          return render(ctx, state)
+        end
+
         local moduleCache = {}
         local loadingModules = {}
 
@@ -324,7 +342,8 @@ export class LuaRenderRuntime {
       throw new Error('Lua 运行时尚未编译')
     }
 
-    const render = this.engine.global.get('render')
+    let tracks = options.subjectTracks
+    const render = this.engine.global.get(tracks ? '__render_subject_tracks' : 'render')
     if (typeof render !== 'function') throw new Error('效果包缺少 render(ctx, state)')
 
     const context: CustomEffectFrameContext = {
@@ -333,14 +352,35 @@ export class LuaRenderRuntime {
       height: options.height,
       params: options.params,
       slots: options.slots ?? {},
+      subjectTracks: tracks?.current ?? {},
     }
 
+    // Lua 可把方法存入 state。渲染结束后解除对该帧索引和工程对象的引用。
     try {
-      await render(context, this.state)
+      const asTable = (value: object) => decorateProxy(value, { proxy: false })
+      const subjectTracks = asTable(
+        Object.fromEntries(
+          Object.entries(context.subjectTracks).map(([key, sample]) => [key, asTable(sample)]),
+        ),
+      )
+      if (tracks) {
+        await render(
+          asTable({ ...context, subjectTracks }),
+          this.state,
+          (key: string, frame: number) => {
+            if (!tracks) throw new Error('主体轨迹仅在当前 render 中可用')
+            return asTable(tracks.sampleAt(key, frame))
+          },
+        )
+      } else {
+        await render({ ...context, subjectTracks }, this.state)
+      }
       // 结构已在 setup() 之前封存，每帧只编译当前句柄状态；不需要任何过期/回收窗口。
       return this.builder.compile(OUTPUT_TARGET_ID)
     } catch (error) {
       throw this.normalizeError(error)
+    } finally {
+      tracks = undefined
     }
   }
 

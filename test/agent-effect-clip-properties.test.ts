@@ -4,6 +4,7 @@ import { executeReadItem } from '@/core/agent/tools/readItem'
 import { executeUpdateItem } from '@/core/agent/tools/updateItem'
 import type { ToolResult } from '@/core/agent/tools/types'
 
+vi.mock('@/core/tracking/storage', () => ({ readSubjectTrackIndex: vi.fn() }))
 const hoisted = vi.hoisted(() => ({ store: null as Record<string, unknown> | null }))
 vi.mock('@/core/unifiedStore', () => ({ useUnifiedStore: () => hoisted.store }))
 
@@ -304,6 +305,52 @@ describe('update_item on custom effect clips', () => {
     )
     expect(result.code).toBe('clip_not_found')
   })
+})
+
+it('discovers saved subjects and atomically binds, matches and clears a subjectTrack', async () => {
+  const { effectItem, videoItem, audioItem, setCustomEffectParams } = setupStore()
+  const track = {
+    id: 'runner',
+    name: 'Runner',
+    start: 1,
+    end: 10,
+    reviewCount: 1,
+    dataHash: 'not-exposed',
+  }
+  Object.assign(hoisted.store!, {
+    getMediaItem: () => ({ metadata: { subjectTracks: [track] } }),
+    getCustomEffectParamDefinitions: async () => ({
+      ...DEFINITIONS,
+      target: { type: 'subjectTrack' },
+    }),
+  })
+  const read = async (itemId: string, group: string) =>
+    payload(await executeReadItem({ itemId, propertyGroups: [group] }))
+  expect((await read(videoItem.id, 'timeline')).groups?.timeline.subjectTracks).toEqual([
+    { id: 'runner', name: 'Runner', reviewCount: 1 },
+  ])
+  expect((await read(effectItem.id, 'effect')).groups?.effect.params).toHaveProperty('target', null)
+  const update = async (value: unknown, match: unknown = null) =>
+    payload(
+      await executeUpdateItem({
+        itemId: effectItem.id,
+        match: { 'effect.target': match },
+        apply: { 'effect.target': value },
+      }),
+    )
+  const binding = { clipId: videoItem.id, subjectTrackId: track.id }
+  expect((await update({ ...binding, extra: 0 })).code).toBe('invalid_value_type')
+  expect((await update({ clipId: audioItem.id })).code).toBe('effect_track_source_invalid')
+  expect((await update({ ...binding, subjectTrackId: 'deleted' })).code).toBe(
+    'effect_track_invalid',
+  )
+  expect(setCustomEffectParams).not.toHaveBeenCalled()
+  expect((await update(binding)).changed).toBe(true)
+  Object.assign(effectItem.effectParams, { target: binding })
+  expect((await update(null, { subjectTrackId: track.id, clipId: videoItem.id })).changed).toBe(
+    true,
+  )
+  expect(setCustomEffectParams.mock.calls.at(-1)![1]).not.toHaveProperty('target')
 })
 
 describe('effect property schema', () => {

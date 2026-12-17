@@ -58,16 +58,26 @@
     <div class="properties-section">
       <h3 class="section-title">{{ t('properties.customEffect.params') }}</h3>
       <div v-if="parameterRows.length > 0" class="parameter-list">
-        <CustomEffectParamField
-          v-for="row in parameterRows"
-          :key="row.key"
-          :item-id="item.id"
-          :param-key="row.key"
-          :definition="row.definition"
-          :model-value="row.value"
-          @preview="handleParamPreview(row, $event)"
-          @commit="handleParamCommit(row, $event)"
-        />
+        <template v-for="row in parameterRows" :key="item.id + ':' + row.key">
+          <div v-if="row.definition.type === 'subjectTrack'" class="subject-track">
+            <span :title="row.definition.description">{{ row.definition.label || row.key }}</span>
+            <SubjectTrackField
+              :effect="item"
+              :param-key="row.key"
+              :source="typeof row.value === 'object' ? row.value : undefined"
+              @change="setTrack(row.key, $event)"
+            />
+          </div>
+          <CustomEffectParamField
+            v-else
+            :item-id="item.id"
+            :param-key="row.key"
+            :definition="row.definition"
+            :model-value="row.value"
+            @preview="handleParamPreview(row, $event)"
+            @commit="handleParamCommit(row, $event)"
+          />
+        </template>
       </div>
       <p v-else-if="definitionsLoading" class="params-empty">
         {{ t('properties.customEffect.paramsLoading') }}
@@ -85,8 +95,10 @@ import { useAppI18n } from '@/core/composables/useI18n'
 import { framesToTimecodeCompact } from '@/core/utils/timeUtils'
 import { IconComponents } from '@/constants/iconComponents'
 import CustomEffectParamField from '@/components/properties/CustomEffectParamField.vue'
+import SubjectTrackField from '@/components/tracking/SubjectTrackField.vue'
 import { coerceCustomEffectParamValue } from '@/core/custom-effects/config'
 import type {
+  SubjectTrackBinding,
   CustomEffectParamDefinition,
   CustomEffectParamValue,
   CustomEffectTimelineItemData,
@@ -140,7 +152,7 @@ const statusLabel = computed(() => t(`properties.customEffect.status.${props.ite
 interface CustomEffectParamRow {
   key: string
   definition: CustomEffectParamDefinition
-  value: CustomEffectParamValue
+  value: CustomEffectParamValue | undefined
 }
 
 const loadedDefinitions = ref<Record<string, CustomEffectParamDefinition>>({})
@@ -157,7 +169,7 @@ const parameterRows = computed<CustomEffectParamRow[]>(() =>
     definition,
     value:
       coerceCustomEffectParamValue(definition, props.item.effectParams?.[key]) ??
-      (definition.default ?? ''),
+      (definition.type === 'subjectTrack' ? undefined : (definition.default ?? '')),
   })),
 )
 
@@ -197,6 +209,13 @@ async function loadDefinitions(): Promise<void> {
       definitionsLoading.value = false
     }
   }
+}
+
+async function setTrack(key: string, binding?: SubjectTrackBinding) {
+  const next = { ...props.item.effectParams }
+  if (binding) next[key] = binding
+  else delete next[key]
+  await unifiedStore.setCustomEffectParams(props.item.id, next)
 }
 
 function handleParamPreview(row: CustomEffectParamRow, value: CustomEffectParamValue): void {
@@ -239,6 +258,13 @@ function openEffectDirectory(): void {
 </script>
 
 <style scoped>
+.subject-track {
+  display: grid;
+  gap: var(--spacing-md);
+  min-width: 0;
+  font-size: var(--font-size-base);
+  color: var(--color-text-secondary);
+}
 .custom-effect-properties {
   display: flex;
   flex-direction: column;

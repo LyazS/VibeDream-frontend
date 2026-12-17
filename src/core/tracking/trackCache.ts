@@ -1,6 +1,6 @@
 import { markRaw } from 'vue'
 import type { UnifiedMediaItemData as Media } from '@/core/mediaitem/types'
-import type { SubjectTrack } from './track'
+import { intersects, type Span, type SubjectTrack } from './track'
 import { readSubjectTrackIndex } from './storage'
 
 export interface TrackingCacheEntry {
@@ -50,6 +50,14 @@ export async function waitTrackingIndex(media: Media, track: SubjectTrack) {
   await entry.ready
   if (!entry.index) throw entry.error
   return entry.index
+}
+
+/** 片段可能正好裁进稀疏轨迹的空段。完整覆盖时无需打开轨迹文件。 */
+export async function trackIntersectsClip(media: Media, track: SubjectTrack, range: Span) {
+  if (!intersects(range, track)) return false
+  if (range.start <= track.start && range.end >= track.end) return true
+  const { intervals } = await waitTrackingIndex(media, track)
+  return intervals.some((run) => intersects(range, run))
 }
 
 export function retryFailedTracks(media: Media) {

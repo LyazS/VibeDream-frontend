@@ -88,7 +88,10 @@ import {
   createCustomEffectPresetBinaryAssets,
   getCustomEffectPreset,
 } from '@/core/custom-effects/templates'
-import { getCustomEffectParamDefaults } from '@/core/custom-effects/config'
+import {
+  getCustomEffectParamDefaults,
+  getSubjectTrackParamKeys,
+} from '@/core/custom-effects/config'
 import { getCustomEffectSlotParamKeys } from '@/core/custom-effects/textureSlots'
 import { TimelineItemQueries } from '@/core/timelineitem/queries'
 import {
@@ -230,6 +233,7 @@ export const useUnifiedStore = defineStore('unified', () => {
       onFrame: unifiedPlaybackModule.onPreviewFrame,
       onEnded: unifiedPlaybackModule.onPreviewEnded,
     },
+    ensureMediaReady,
   )
   registry.register(MODULE_NAMES.MEDIABUNNY, unifiedMediaBunnyModule)
 
@@ -472,6 +476,9 @@ export const useUnifiedStore = defineStore('unified', () => {
     },
     {
       getSlotParamKeys: getCustomEffectSlotKeys,
+      getSubjectTrackKeys: async (item) =>
+        item.runtime.subjectTrackParamKeys ??
+        getSubjectTrackParamKeys(await getCustomEffectParamDefinitions(item.effectDirectoryId)),
       setParams: historyOperations.setCustomEffectParamsWithHistory,
     },
     historyOperations.setMotionFollowWithHistory,
@@ -767,7 +774,7 @@ export const useUnifiedStore = defineStore('unified', () => {
     const slotParamKeys = effectItem.runtime.slotParamKeys
     // 尚未编译时无法确认是否声明了槽位，先按钉住处理，避免面板被切走。
     if (!slotParamKeys) return true
-    return slotParamKeys.length > 0
+    return slotParamKeys.length > 0 || !!effectItem.runtime.subjectTrackParamKeys?.length
   }
   return {
     agentReady: unifiedAgentModule.ready,

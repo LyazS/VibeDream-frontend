@@ -572,3 +572,46 @@ test('transition preset renders texture slots and writes the slot value through 
   await expect.poll(() => callHarness(page, 'effectParamValue', [fixture.itemId, 'from'])).toBe('')
   await expect(properties.getByText('Drop a video or image clip')).toHaveCount(2)
 })
+
+test('subject spotlight binds a video without takeover and survives save, capture and scaled export', async ({
+  page,
+}) => {
+  await openWorkspace(page)
+  await callHarness(page, 'createEffectProject')
+  await expect.poll(() => callHarness(page, 'projectReady')).toBe(true)
+  const id = await callHarness<string>(page, 'createSpotlightFixture')
+  const field = page.locator('.custom-effect-properties .subject-track')
+  const drop = field.locator('.dropzone')
+  const binding = () => callHarness(page, 'effectParamValue', [id, 'target'])
+  await drop.scrollIntoViewIfNeeded()
+  await page.locator('[data-timeline-item-id="tracking"]').dragTo(drop)
+  await expect(drop).toContainText('red.webm')
+  expect(await binding()).toEqual({ clipId: 'tracking' })
+  await field.locator('.n-select').click()
+  await page.locator('.n-base-select-option').filter({ hasText: 'Runner' }).click()
+  const bound = { clipId: 'tracking', subjectTrackId: 'runner' }
+  await expect.poll(binding).toEqual(bound)
+  await expect(field).toContainText('Needs review')
+  await field.locator('.remove').click()
+  expect(await binding()).toBeUndefined()
+  await callHarness(page, 'undo')
+  expect(await binding()).toEqual(bound)
+  await callHarness(page, 'saveAndReadEffectRange', [id])
+  await page.reload()
+  await expect.poll(() => callHarness(page, 'projectReady')).toBe(true)
+  expect(await binding()).toEqual(bound)
+  for (const exportMp4 of [false, true]) {
+    expect(await callHarness(page, 'spotlightPixels', [exportMp4])).toEqual([
+      [true, false, false],
+      [false, false, true],
+      [true, true, true],
+      [true, true, true],
+    ])
+  }
+  expect(await callHarness(page, 'spotlightNeighbourPixels', [id])).toEqual([
+    [true, true, true],
+    [true, true, true],
+    [true, false, false],
+    [true, true, true],
+  ])
+})

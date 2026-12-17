@@ -242,6 +242,7 @@ async function handleExportWithSettings(settings: {
         projectName: settings.title,
         timelineItems: unifiedStore.timelineItems,
         customEffectItems: unifiedStore.customEffectItems,
+        prepareMedia: unifiedStore.ensureMediaReady,
         recompilePreviewPackage: unifiedStore.recompileCustomEffectPackage,
         projectId: unifiedStore.projectId,
         tracks: unifiedStore.tracks,

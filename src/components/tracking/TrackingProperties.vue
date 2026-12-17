@@ -71,6 +71,7 @@
 
 <script setup lang="ts">
 import { computed, defineAsyncComponent, ref, shallowRef, watch, onBeforeUnmount } from 'vue'
+import { normalizeSubjectTrackBinding } from '@/core/custom-effects/config'
 import { isEqual } from 'lodash'
 import { IconComponents } from '@/constants/iconComponents'
 import { useUnifiedStore } from '@/core/unifiedStore'
@@ -180,10 +181,19 @@ const followerCount = computed(() => {
       .filter((clip) => clip.mediaType === 'video' && clip.mediaItemId === props.clip.mediaItemId)
       .map((clip) => clip.id),
   )
-  return store.timelineItems.filter((item) => {
-    const source = item.motionFollow?.source
-    return source?.subjectTrackId === trackId && sourceIds.has(source.clipId)
-  }).length
+  const effectCount = store.customEffectItems.filter((item) =>
+    (item.runtime.subjectTrackParamKeys ?? Object.keys(item.effectParams ?? {})).some((key) => {
+      const source = normalizeSubjectTrackBinding(item.effectParams?.[key])
+      return source?.subjectTrackId === trackId && sourceIds.has(source.clipId)
+    }),
+  ).length
+  return (
+    effectCount +
+    store.timelineItems.filter((item) => {
+      const source = item.motionFollow?.source
+      return source?.subjectTrackId === trackId && sourceIds.has(source.clipId)
+    }).length
+  )
 })
 const affected = computed(() => {
   const runs = intervals.value

@@ -1,3 +1,4 @@
+import type { EffectSubjectTracks } from '@/core/custom-effects/types'
 import type { RenderPassContext } from '@/core/webgl2/renderchain/RenderPassContext'
 import type { CustomEffectRegistry } from '@/core/custom-effects/CustomEffectRegistry'
 import type {
@@ -37,6 +38,10 @@ export class CustomEffectPass {
     private readonly item: CustomEffectTimelineItemData,
     private readonly registry: CustomEffectRegistry,
     private readonly slots: CustomEffectSlotResolver,
+    private readonly resolveTracks?: (
+      ctx: RenderPassContext,
+      frame: number,
+    ) => EffectSubjectTracks | undefined,
   ) {
     this.id = `custom-effect:${item.id}`
   }
@@ -61,13 +66,22 @@ export class CustomEffectPass {
         slotBindings.length > 0
           ? this.slots.bindSlots({ bindings: slotBindings, ctx })
           : createEmptySlotBindings()
+      const timing = computeCustomEffectTiming(this.item.timeRange, ctx.frame, ctx.fps)
+      const subjectTracks = this.resolveTracks?.(ctx, timing.timelineFrame)
       await this.registry.render(this.item, {
         inputTexture: input.texture,
         outputFramebuffer: output.framebuffer,
         width: ctx.canvasWidth,
         height: ctx.canvasHeight,
-        timing: computeCustomEffectTiming(this.item.timeRange, ctx.frame, ctx.fps),
-        params,
+        timing,
+        subjectTracks,
+        // 包删除或改名后，旧的绑定对象也不能通过普通参数泄露到 Lua。
+        params: Object.fromEntries(
+          Object.entries(params).filter(
+            ([key, value]) =>
+              typeof value !== 'object' && !this.item.runtime.subjectTrackParamKeys?.includes(key),
+          ),
+        ),
         slots,
       })
       this.lastFailureParams = undefined

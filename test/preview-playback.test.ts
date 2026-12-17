@@ -66,6 +66,11 @@ async function setUp(
   endFrameN: number,
   timelineItems: { id: string }[] = [],
   mediaItems: { id: string }[] = [],
+  effects: {
+    id: string
+    trackId: string
+    timeRange: { timelineStartTime: number; timelineEndTime: number }
+  }[] = [],
 ) {
   const audioContext = {
     currentTime: 0,
@@ -89,15 +94,16 @@ async function setUp(
   registry.register(MODULE_NAMES.TIMELINE, {
     timelineItems: ref(timelineItems),
     getTimelineItem: (id: string) => timelineItems.find((item) => item.id === id),
-    customEffectItems: ref([]),
+    customEffectItems: ref(effects),
   })
   registry.register(MODULE_NAMES.MEDIA_ASSET, {
     mediaItems: ref(mediaItems),
     getMediaItem: (id: string) => mediaItems.find((media) => media.id === id),
   })
   registry.register(MODULE_NAMES.CONFIG, {})
-  registry.register(MODULE_NAMES.TRACK, { getTrack: () => undefined })
-  registry.register(MODULE_NAMES.SELECTION, { selectedClipTimelineItemId: ref(null) })
+  registry.register(MODULE_NAMES.TRACK, { getTrack: () => ({ isVisible: true }) })
+  const selectedClipTimelineItemId = ref<string | null>(null)
+  registry.register(MODULE_NAMES.SELECTION, { selectedClipTimelineItemId })
   const playback = createUnifiedPlaybackModule(registry)
   mediaBunny = createUnifiedMediaBunnyModule(registry, ref(endFrameN), {
     currentFrame: playback.currentFrame,
@@ -107,7 +113,7 @@ async function setUp(
   })
   registry.register(MODULE_NAMES.MEDIABUNNY, mediaBunny)
   await mediaBunny.setCanvas({ width: 1280, height: 720 } as HTMLCanvasElement)
-  return { audioContext, playback }
+  return { audioContext, playback, selectedClipTimelineItemId }
 }
 
 function clipWithDecoder(
@@ -231,7 +237,7 @@ it('renders while tracking is pending and picks up the result on the next paused
   await tickPreview()
   expect(preview.render).toHaveBeenCalledTimes(2)
   expect(target.runtime).toMatchObject({ motion: { status: 'loadingTrack' } })
-  pending.resolve({ intervals: [], boxAt: () => [70, 45, 10, 10] })
+  pending.resolve({ intervals: [], needsReview: () => false, boxAt: () => [70, 45, 10, 10] })
   await nextTick()
   await tickPreview()
   expect(target.runtime).toMatchObject({ motion: { origin: { x: 35, y: 20 } } })
@@ -427,4 +433,31 @@ it('keeps the displayed preview frame while seeking and drops it on stop', async
 
   await playback.stop()
   expect(release).toHaveBeenLastCalledWith({})
+})
+
+it('previews a selected single-frame effect with its whole scene, then returns to the next clip at the unchanged playhead', async () => {
+  const left = vi.fn(async () => ({ video: { close: vi.fn() } }))
+  const right = vi.fn(async () => ({ video: { close: vi.fn() } }))
+  const a = clipWithDecoder(left, 30)
+  const b = { ...clipWithDecoder(right, 60), id: 'next' }
+  b.timeRange.timelineStartTime = 30
+  const effects = [
+    { id: 'last', trackId: 'fx', timeRange: { timelineStartTime: 29, timelineEndTime: 30 } },
+    { id: 'next-effect', trackId: 'fx', timeRange: { timelineStartTime: 30, timelineEndTime: 60 } },
+  ]
+  const { playback, selectedClipTimelineItemId } = await setUp(60, [a, b], [], effects)
+  selectedClipTimelineItemId.value = 'last'
+  playback.seekToFrame(30)
+  await nextTick()
+  await tickPreview()
+  await tickPreview()
+  expect(playback.currentFrame.value).toBe(30)
+  expect(preview.render.mock.lastCall?.[1]).toBe(29)
+  expect(preview.render.mock.lastCall?.[2].get('clip').frameNumber).toBe(29)
+  expect(right).not.toHaveBeenCalled()
+  selectedClipTimelineItemId.value = null
+  await tickPreview()
+  await tickPreview()
+  expect(preview.render.mock.lastCall?.[1]).toBe(30)
+  expect(preview.render.mock.lastCall?.[2].get('next').frameNumber).toBe(30)
 })

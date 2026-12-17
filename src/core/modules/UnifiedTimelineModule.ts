@@ -1,3 +1,4 @@
+import { cloneDeep } from 'lodash'
 import {
   copyCustomEffectTimeRange,
   assertCustomEffectTimeRange,
@@ -171,7 +172,7 @@ export function createUnifiedTimelineModule(registry: ModuleRegistry) {
   ): void {
     const item = getCustomEffectItem(itemId)
     if (!item) return
-    item.effectParams = params ? { ...params } : undefined
+    item.effectParams = cloneDeep(params)
   }
 
   function setCustomEffectItemTimeRange(itemId: string, timeRange: CustomEffectTimeRange): void {

@@ -30,7 +30,7 @@ const load = vi.mocked(readSubjectTrackIndex)
 const center = () => [45, 90, 10, 20] as Box
 
 beforeEach(() => {
-  load.mockReset().mockResolvedValue({ intervals: [], boxAt: center })
+  load.mockReset().mockResolvedValue({ intervals: [], needsReview: () => false, boxAt: center })
 })
 
 function fixture() {
@@ -153,7 +153,7 @@ describe('motion follow', () => {
     const sibling = cloneTimelineItem(item, { id: 'sibling' })
     const clips = [item, sibling, source, parent]
     const boxAt = vi.fn((frame: number) => (frame === 123 ? undefined : center()))
-    load.mockResolvedValue({ intervals: [], boxAt })
+    load.mockResolvedValue({ intervals: [], needsReview: () => false, boxAt })
     await waitTrackingIndex(media, track)
 
     render(120, clips)
@@ -258,7 +258,7 @@ describe('motion follow', () => {
       apply!(120)
       output(getCanvasVisual(item))
     })
-    finishRead({ intervals: [], boxAt: center })
+    finishRead({ intervals: [], needsReview: () => false, boxAt: center })
     await waitTrackingIndex(media, track)
     expect(output).not.toHaveBeenCalled()
     Object.assign(video, { width: 100, height: 200 })
@@ -297,7 +297,7 @@ describe('motion follow', () => {
     const current = media.metadata!.subjectTracks[0]
     render(120)
     await waitTrackingIndex(media, current)
-    finish({ intervals: [], boxAt: () => [0, 0, 10, 10] })
+    finish({ intervals: [], needsReview: () => false, boxAt: () => [0, 0, 10, 10] })
     await old
     render(120)
     expect(getCanvasVisual(item)).toMatchObject({ x: 120, y: 90 })

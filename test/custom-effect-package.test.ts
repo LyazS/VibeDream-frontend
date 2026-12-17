@@ -208,10 +208,11 @@ function getPackageManifest(fixture: ReturnType<typeof createDirectorySource>): 
 }
 
 describe('custom effect package presets', () => {
-  it('ships only the parameter demo, transition and blank presets', () => {
+  it('ships the parameter demo, transition, subject spotlight and blank presets', () => {
     expect(CUSTOM_EFFECT_PRESETS.map((preset) => preset.id)).toEqual([
       'parameter-demo',
       'crossfade-transition',
+      'subject-spotlight',
       'blank',
     ])
     expect(CUSTOM_EFFECT_PRESETS[0].id).toBe(DEFAULT_CUSTOM_EFFECT_PRESET_ID)
@@ -314,6 +315,8 @@ describe('custom effect package presets', () => {
             precision: 2,
           },
         })
+      } else if (presetId === 'subject-spotlight') {
+        expect(config.params?.target).toEqual({ type: 'subjectTrack', label: '跟踪目标' })
       } else {
         expect(config.params).toBeUndefined()
       }

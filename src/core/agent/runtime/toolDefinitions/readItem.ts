@@ -53,6 +53,7 @@ Returns
   }
 }
 - itemId 是时间轴片段 ID（clipId）。视频或音频片段的 groups.timeline.mediaId 是其引用的源媒体文件的内部 ID，缺失时为 null。资产库文件使用路径定位。
+- 视频的 groups.timeline.subjectTracks 提供与片段相交的已保存主体轨迹 id、name 和 reviewCount。
 - 自定义效果片段没有 visual、audio 属性组。它的参数在 groups.effect.params 里，用 update_item 的 effect.<参数名> 路径修改；groups.effect.definitions 给出每个参数的类型与取值约束。
 
 Limitations

@@ -1,3 +1,4 @@
+import { cloneDeep } from 'lodash'
 import { copyCustomEffectTimeRange } from './timing'
 import { generateTimelineItemId } from '@/core/utils/idGenerator'
 import type { CustomEffectTimeRange, CustomEffectTimelineItemData } from './types'
@@ -32,7 +33,7 @@ export function createCustomEffectTimelineItem(input: {
     trackId: input.trackId,
     timelineStatus: 'loading',
     timeRange: createCustomEffectTimeRange(input.startFrame, input.durationFrames),
-    effectParams: input.effectParams,
+    effectParams: cloneDeep(input.effectParams),
     runtime: { isInitialized: false },
   }
 }
@@ -47,7 +48,7 @@ export function cloneCustomEffectTimelineItem(
     trackId: item.trackId,
     timelineStatus: 'loading',
     timeRange: copyCustomEffectTimeRange(item.timeRange, item.id),
-    effectParams: item.effectParams ? { ...item.effectParams } : undefined,
+    effectParams: cloneDeep(item.effectParams),
     runtime: { isInitialized: false },
   }
 }
