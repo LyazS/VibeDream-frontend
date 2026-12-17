@@ -357,6 +357,26 @@ export async function createMotionClips(mediaId: string) {
   return target.id
 }
 
+// 复制已绑定的片段，让副本保留原来源。两层各贡献 ±120 像素。
+export async function duplicateMotionFollower(id: string) {
+  const store = useUnifiedStore()
+  const original = store.getTimelineItem(id)!
+  const root = store.getTimelineItem('tracking')!
+  const tracks = new Set(store.tracks.map((track) => track.id))
+  await store.addTrackWithHistory('video')
+  const track = store.tracks.find((track) => !tracks.has(track.id))!
+  await store.duplicateTimelineItemWithHistory(id, 0, track.id)
+  const copy = store.timelineItems.find((clip) => clip.trackId === track.id)!
+  await store.ensureTimelineItemReady(copy.id)
+  store.setTimelineItemTimeRangeForCmd(copy.id, original.timeRange)
+  if (copy.mediaType !== 'video' || root.mediaType !== 'video') throw Error('Expected videos')
+  for (const clip of [root, copy]) {
+    Object.assign(clip.baseRenderConfig.visual, { x: 0, width: 480, height: 360 })
+  }
+  store.selectTimelineSelection('clip:' + id)
+  return copy.id
+}
+
 export async function motionAction(id: string, action?: string | number) {
   const store = useUnifiedStore()
   const target = store.getTimelineItem(id)!
@@ -373,6 +393,7 @@ export async function motionAction(id: string, action?: string | number) {
     setVisualPositionOverlay(store.getTimelineItem('tracking')!, { x: 100 })
     setVisualBlendIntensityOverlay(target, 0)
   }
+  if (action === 'hide') store.toggleTrackVisibility(target.trackId)
   if (action === 'endPreview') {
     clearVisualPositionOverlay(store.getTimelineItem('tracking')!)
     clearVisualBlendIntensityOverlay(target)

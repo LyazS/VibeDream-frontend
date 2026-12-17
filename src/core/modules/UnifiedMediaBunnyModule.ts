@@ -5,9 +5,9 @@
  * 播放时上报时钟对应的时间轴帧和结束事件，暂停时监听播放头并节流采样。
  */
 
-import { applyMotionFollowToConfig } from '@/core/tracking/motionFollow'
+import { applyMotionFollowToConfig, orderedMotionBindings } from '@/core/tracking/motionFollow'
 import { releaseIdleTracks } from '@/core/tracking/trackCache'
-import { ref, watch, type Ref } from 'vue'
+import { computed, ref, watch, type Ref } from 'vue'
 import { workerTimer } from '@/core/mediabunny/worker-timer'
 import { RENDERER_FPS, AUDIO_DEFAULT_SAMPLE_RATE } from '@/core/mediabunny/constant'
 import { throttle } from 'lodash'
@@ -68,6 +68,9 @@ export function createUnifiedMediaBunnyModule(
   const configModule = registry.get<UnifiedConfigModule>(MODULE_NAMES.CONFIG)
   const trackModule = registry.get<UnifiedTrackModule>(MODULE_NAMES.TRACK)
   const selectionModule = registry.get<UnifiedSelectionModule>(MODULE_NAMES.SELECTION)
+
+  // 只缓存片段依赖顺序，位置、轨迹和缓存状态仍逐帧读取。
+  const motionClips = computed(() => orderedMotionBindings(timelineModule.timelineItems.value))
 
   // ==================== 状态定义 ====================
 
@@ -292,16 +295,8 @@ export function createUnifiedMediaBunnyModule(
     const visualFrames = new Map<string, VisualFrame>()
     const selectedTimelineItemId = selectionModule.selectedClipTimelineItemId.value
 
+    applyMotionFollowToConfig(motionClips.value, currentFrameN, mediaModule.getMediaItem)
     for (const item of timelineItems) {
-      // 此时所有来源片段的当帧动画均已求值，跟踪不依赖时间轴遍历顺序。
-      if (item.motionFollow?.enabled || item.runtime.motion) {
-        applyMotionFollowToConfig(
-          item,
-          currentFrameN,
-          timelineModule.getTimelineItem,
-          mediaModule.getMediaItem,
-        )
-      }
       const runtime = item.runtime.clipRuntime
       if (!runtime?.capabilities.visual) {
         continue

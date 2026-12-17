@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick, ref } from 'vue'
+import { loadProjectTimeline } from '@/core/utils/projectFileOperations'
 import { MODULE_NAMES, type ModuleRegistry } from '@/core/modules/ModuleRegistry'
 import { createUnifiedAutoSaveModule } from '@/core/modules/UnifiedAutoSaveModule'
 import { createUnifiedProjectModule } from '@/core/modules/UnifiedProjectModule'
@@ -120,6 +121,16 @@ describe('project content load', () => {
     vi.clearAllMocks()
     storage.files.clear()
     storage.files.set('projects/p1/timeline.json', JSON.stringify(TIMELINE))
+  })
+
+  it('rejects circular tracking references even when a link is paused or unconfigured', async () => {
+    const timelineItems = ['a', 'b', 'c'].map((id, i) => ({
+      id,
+      itemKind: 'media',
+      motionFollow: { enabled: i !== 1, source: { clipId: ['b', 'c', 'a'][i] } },
+    }))
+    storage.files.set('projects/p1/timeline.json', JSON.stringify({ ...TIMELINE, timelineItems }))
+    await expect(loadProjectTimeline('p1')).rejects.toThrow('循环引用')
   })
 
   it('keeps clip edits pending during an earlier save and after a failed timeline write', async () => {

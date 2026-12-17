@@ -892,3 +892,57 @@ test('subject tracks drive a second clip through drag, gaps, capture and history
   await action('redo')
   await expect(toggle).not.toBeChecked()
 })
+
+test('subject tracks chain through a duplicate, reject loops and render hidden ancestors', async ({
+  page,
+}) => {
+  await openWorkspace(page)
+  await callHarness(page, 'createProject')
+  await expect.poll(() => callHarness(page, 'projectReady')).toBe(true)
+  const { mediaId } = await callHarness<{ mediaId: string }>(page, 'importVideo')
+  const id = await callHarness<string>(page, 'createMotionClips', [mediaId])
+  const action = (clipId: string, op?: string) => callHarness(page, 'motionAction', [clipId, op])
+  const panel = page.locator('.motion-follow')
+  const drop = panel.locator('.dropzone')
+  const drag = async (clipId: string) => {
+    await drop.scrollIntoViewIfNeeded()
+    await page.locator(`[data-timeline-item-id="${clipId}"]`).dragTo(drop)
+  }
+  const bind = async (source: string) => {
+    await drag(source)
+    await expect.poll(() => action(id)).toHaveProperty('binding.source', { clipId: source })
+    await panel.locator('.n-select').click()
+    await page.getByText('Runner', { exact: true }).click()
+  }
+  await panel.getByRole('checkbox').check()
+  await bind('tracking')
+  await expect.poll(() => action(id)).toMatchObject({ x: 240 })
+  const copy = await callHarness<string>(page, 'duplicateMotionFollower', [id])
+  await expect.poll(() => action(copy)).toMatchObject({ x: 120 })
+  await bind(copy)
+  await expect.poll(() => action(id)).toMatchObject({ x: 240 })
+  await action(id, 'undo')
+  await action(id, 'undo')
+  await expect.poll(() => action(id)).toMatchObject({ x: 120 })
+  await action(id, 'redo')
+  await action(id, 'redo')
+  await expect.poll(() => action(id)).toMatchObject({ x: 240 })
+
+  await action('tracking', 'select')
+  await panel.getByRole('checkbox').check()
+  await drag(id)
+  expect(await action('tracking')).toHaveProperty('binding', { enabled: true })
+  await action(copy, 'hide')
+  await callHarness(page, 'saveTrackingProject')
+  await page.reload()
+  await expect.poll(() => callHarness(page, 'projectReady')).toBe(true)
+  await action(id, 'select')
+  await expect.poll(() => action(id)).toMatchObject({ x: 240 })
+  for (const exportMp4 of [false, true]) {
+    expect(await callHarness(page, 'motionPixels', [exportMp4])).toEqual([
+      [true, false, false],
+      [false, true, false],
+      [false, false, true],
+    ])
+  }
+})

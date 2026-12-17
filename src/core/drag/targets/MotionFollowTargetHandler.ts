@@ -1,5 +1,5 @@
 import type { UnifiedTimelineModule } from '@/core/modules/UnifiedTimelineModule'
-import type { MotionFollow } from '@/core/tracking/motionFollow'
+import { wouldCreateMotionCycle, type MotionFollow } from '@/core/tracking/motionFollow'
 import {
   DragSourceType,
   DropTargetType,
@@ -14,7 +14,7 @@ export class MotionFollowTargetHandler implements DropTargetHandler {
   readonly targetType = DropTargetType.MOTION_FOLLOW
 
   constructor(
-    private readonly timeline: Pick<UnifiedTimelineModule, 'getTimelineItem' | 'timelineItems'>,
+    private readonly timeline: Pick<UnifiedTimelineModule, 'getTimelineItem'>,
     private readonly commit: SetMotionFollow,
   ) {}
 
@@ -32,19 +32,11 @@ export class MotionFollowTargetHandler implements DropTargetHandler {
       item.mediaType === 'audio' ||
       item.timelineStatus !== 'ready' ||
       !source ||
-      source.id === item.id ||
       source.mediaType !== 'video' ||
       source.timelineStatus !== 'ready'
     )
       return
-    // A disabled binding can be resumed, so it also reserves its dependency.
-    if (
-      source.motionFollow?.source ||
-      this.timeline.timelineItems.value.some(
-        (clip) => clip.motionFollow?.source?.clipId === item.id,
-      )
-    )
-      return
+    if (wouldCreateMotionCycle(item.id, source.id, this.timeline.getTimelineItem)) return
     return { source, item }
   }
 

@@ -8,7 +8,7 @@
       "trajectory": "Track",
       "chooseTrack": "Select a track",
       "noTracks": "Add a track in the source clip’s Tracking tab first.",
-      "invalidSource": "Drop another ready video clip. Chained tracking is unavailable.",
+      "invalidSource": "Drop another ready video clip. Tracking cannot form a loop.",
       "missingSource": "Source clip missing. It may have been split or deleted. Drop a new source clip.",
       "missingTrack": "Track missing or deleted. Choose another track or turn off tracking.",
       "gapShort": "No sample · (0, 0)",

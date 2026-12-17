@@ -10,7 +10,7 @@ import type {
   TimelineClipRuntime,
   VisualFrame,
 } from '@/core/timelineitem/runtime/TimelineClipRuntime'
-import { prepareMotionFollow } from '@/core/tracking/motionFollow'
+import { orderedMotionClips, prepareMotionFollow } from '@/core/tracking/motionFollow'
 import { applyAnimationToConfig } from '@/core/utils/animationInterpolation'
 import { WebGLExportRenderer } from '@/core/utils/WebGLExportRenderer'
 import type {
@@ -160,15 +160,17 @@ export class TimelineFrameCaptureSession {
         this.config.recompilePreviewPackage,
       )
       this.check()
+      const motionClips = orderedMotionClips(this.config.timelineItems, (item) =>
+        this.isTrackVisible(item.trackId),
+      )
       this.clonedTimelineItems = await this.cloneAndRebuildTimelineItems(
         this.config.timelineItems,
         this.config.getMediaItem,
+        motionClips,
       )
       this.check()
       this.applyMotion = await abortable(
-        prepareMotionFollow(this.clonedTimelineItems, this.config.getMediaItem, (item) =>
-          this.isTrackVisible(item.trackId),
-        ),
+        prepareMotionFollow(motionClips, this.config.getMediaItem),
         this.signal,
       )
       this.check()
@@ -262,25 +264,18 @@ export class TimelineFrameCaptureSession {
   private async cloneAndRebuildTimelineItems(
     originalItems: UnifiedTimelineItemData<MediaType>[],
     getMediaItem: (id: string) => UnifiedMediaItemData | undefined,
+    motionClips: ReadonlyMap<string, UnifiedTimelineItemData>,
   ): Promise<UnifiedTimelineItemData<MediaType>[]> {
     this.clonedTimelineItems = []
     this.clipRuntimes.clear()
 
     // A hidden clip can still provide upright dimensions to a visible follower.
-    const sourceClipIds = new Set(
-      originalItems.flatMap((item) => {
-        const binding = item.motionFollow
-        return binding?.enabled && binding.source?.subjectTrackId && this.isTrackVisible(item.trackId)
-          ? [binding.source.clipId]
-          : []
-      }),
-    )
     for (const originalItem of originalItems) {
       this.check()
       const clonedItem = originalItem
       this.clonedTimelineItems.push(clonedItem)
       const visible = this.isTrackVisible(clonedItem.trackId)
-      if (clonedItem.mediaType === 'audio' || (!visible && !sourceClipIds.has(clonedItem.id))) continue
+      if (clonedItem.mediaType === 'audio' || (!visible && !motionClips.has(clonedItem.id))) continue
 
       const mediaItem = getMediaItem(clonedItem.mediaItemId)
       if (!mediaItem) {

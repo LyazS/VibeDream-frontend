@@ -1,4 +1,4 @@
-import { validMotionFollow } from '@/core/tracking/motionFollow'
+import { orderedMotionBindings, validMotionFollow } from '@/core/tracking/motionFollow'
 import { fileSystemService } from '@/core/managers/filesystem/fileSystemService'
 import {
   SUPPORTED_PROJECT_FORMAT_VERSIONS,
@@ -106,6 +106,8 @@ export async function loadProjectTimeline(
         throw new Error('项目内容格式不兼容：无效的片段跟踪轨迹引用')
       }
     }
+
+    orderedMotionBindings(projectTimeline.timelineItems)
 
     console.log(`✅ [Project Content Load] 项目内容加载成功:`, {
       轨道数量: projectTimeline.tracks.length,

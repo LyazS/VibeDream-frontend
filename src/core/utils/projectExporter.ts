@@ -36,7 +36,7 @@ import type {
 import { TimelineItemQueries } from '@/core/timelineitem/queries'
 import { AudioSegmentRenderer } from '@/core/mediabunny/audio-segment-renderer'
 import { RENDERER_FPS, AUDIO_DEFAULT_SAMPLE_RATE } from '@/core/mediabunny/constant'
-import { prepareMotionFollow } from '@/core/tracking/motionFollow'
+import { orderedMotionClips, prepareMotionFollow } from '@/core/tracking/motionFollow'
 import { abortable } from './abortable'
 import { applyAnimationToConfig } from '@/core/utils/animationInterpolation'
 import { calculateExportTotalFrames } from '@/core/utils/exportDuration'
@@ -474,13 +474,12 @@ export class ExportManager {
       )
 
       if (!isAudioOnly) {
+        const motionClips = orderedMotionClips(
+          this.clonedTimelineItems,
+          (item) => this.config.tracks.find((track) => track.id === item.trackId)?.isVisible !== false,
+        )
         this.applyMotion = await abortable(
-          prepareMotionFollow(
-            this.clonedTimelineItems,
-            this.getExportMedia,
-            (item) =>
-              this.config.tracks.find((track) => track.id === item.trackId)?.isVisible !== false,
-          ),
+          prepareMotionFollow(motionClips, this.getExportMedia),
           this.exportAbort.signal,
         )
       }

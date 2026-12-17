@@ -1,7 +1,7 @@
 import type { UnifiedMediaItemData } from '@/core/mediaitem/types'
 import type { UnifiedTimelineItemData as Clip } from '@/core/timelineitem/model/timelineItem'
 import type { VisualProps } from '@/core/timelineitem/model/render'
-import { getResolvedRenderConfig } from '@/core/timelineitem/queries/render'
+import { getCanvasVisual } from '@/core/timelineitem/queries/render'
 import { degreesToRadians } from '@/core/utils/rotationTransform'
 import { timelineFrameToSourceFrame } from '@/core/utils/timelineMarkerUtils'
 import type { Box } from './track'
@@ -52,11 +52,67 @@ export function projectTrackCenter(box: Box, width: number, height: number, visu
 type GetMedia = (id: string) => UnifiedMediaItemData | undefined
 type GetClip = (id: string) => Clip | undefined
 
-function resolveSource(item: Clip, getClip: GetClip, getMedia: GetMedia) {
+// 暂停和未选轨迹的引用都可能恢复，建立绑定时也要检查。
+export function wouldCreateMotionCycle(targetId: string, sourceId: string, getClip: GetClip) {
+  const seen = new Set([targetId])
+  let id: string | undefined = sourceId
+  while (id) {
+    if (seen.has(id)) return true
+    seen.add(id)
+    id = getClip(id)?.motionFollow?.source?.clipId
+  }
+  return false
+}
+
+function activeSourceId(item: Clip) {
+  const follow = item.motionFollow
+  return follow?.enabled && follow.source?.subjectTrackId ? follow.source.clipId : undefined
+}
+
+/** 预览和工程校验保留所有绑定。暂停、重启只影响当帧取样。 */
+export function orderedMotionBindings(items: Clip[]) {
+  return orderedMotionClips(
+    items,
+    () => true,
+    (item) => item.motionFollow?.source?.clipId,
+  )
+}
+
+/** 从需要渲染的片段沿来源向上查找，反向加入，保证每个来源先于使用它的所有片段。 */
+export function orderedMotionClips(
+  items: Clip[],
+  include: (item: Clip) => boolean,
+  sourceId = activeSourceId,
+) {
+  const ordered = new Map<string, Clip>()
+  let clips: Map<string, Clip> | undefined
+  const path: Clip[] = []
+  const visiting = new Set<string>()
+  for (const item of items) {
+    if (!sourceId(item) || !include(item) || ordered.has(item.id)) continue
+    clips ??= new Map(items.map((clip) => [clip.id, clip]))
+    let current: Clip | undefined = item
+    while (current && !ordered.has(current.id)) {
+      if (visiting.has(current.id)) throw new Error('跟踪来源存在循环引用：' + current.id)
+      visiting.add(current.id)
+      path.push(current)
+      const id = sourceId(current)
+      current = id ? clips.get(id) : undefined
+    }
+    while (path.length) {
+      const clip = path.pop()!
+      ordered.set(clip.id, clip)
+    }
+    visiting.clear()
+  }
+  return ordered
+}
+
+function resolveSource(item: Clip, clips: ReadonlyMap<string, Clip>, getMedia: GetMedia) {
   const follow = item.motionFollow
   const ref = follow?.source
   if (!follow?.enabled || !ref?.subjectTrackId) return
-  const source = getClip(ref.clipId)
+  const source = clips.get(ref.clipId)
   if (!isMotionSource(source, ref) || source === item) return 'missingSource'
   const media = getMedia(source.mediaItemId)
   if (!media) return 'missingSource'
@@ -76,7 +132,7 @@ function reset(item: Clip, status?: MotionStatus) {
 }
 
 function applyBox(item: Clip, source: Clip<'video'>, width: number, height: number, box: Box) {
-  const center = projectTrackCenter(box, width, height, getResolvedRenderConfig(source).visual)
+  const center = projectTrackCenter(box, width, height, getCanvasVisual(source))
   item.runtime.motion ??= {}
   const motion = item.runtime.motion
   if (motion.origin?.x !== center.x || motion.origin.y !== center.y) motion.origin = center
@@ -87,15 +143,25 @@ function inRange(item: Clip, frame: number) {
   return frame >= item.timeRange.timelineStartTime && frame < item.timeRange.timelineEndTime
 }
 
-/** Resolve the current clip ID and track revision only when preview needs this frame. */
+/** 每帧按依赖顺序取样，暂停或离开时间范围的片段先清掉旧原点。 */
 export function applyMotionFollowToConfig(
-  item: Clip,
+  clips: ReadonlyMap<string, Clip>,
   frame: number,
-  getClip: GetClip,
   getMedia: GetMedia,
 ) {
-  if (!inRange(item, frame)) return reset(item)
-  const resolved = resolveSource(item, getClip, getMedia)
+  for (const item of clips.values()) {
+    if (activeSourceId(item) && inRange(item, frame)) applyPreviewBox(item, frame, clips, getMedia)
+    else if (item.runtime.motion) reset(item)
+  }
+}
+
+function applyPreviewBox(
+  item: Clip,
+  frame: number,
+  clips: ReadonlyMap<string, Clip>,
+  getMedia: GetMedia,
+) {
+  const resolved = resolveSource(item, clips, getMedia)
   if (!resolved || typeof resolved === 'string') return reset(item, resolved)
   const { source, media, track } = resolved
   const index = timelineFrameToSourceFrame(source, frame)
@@ -108,20 +174,12 @@ export function applyMotionFollowToConfig(
 }
 
 /** Capture and export pin the verified lookup once. Preview eviction and live edits cannot change it. */
-export async function prepareMotionFollow(
-  items: Clip[],
-  getMedia: GetMedia,
-  include: (item: Clip) => boolean,
-) {
-  const followers = items.filter(
-    (item) =>
-      item.motionFollow?.enabled && item.motionFollow.source?.subjectTrackId && include(item),
-  )
-  if (!followers.length) return
-  const clips = new Map(items.map((item) => [item.id, item]))
+export async function prepareMotionFollow(clips: ReadonlyMap<string, Clip>, getMedia: GetMedia) {
+  if (!clips.size) return
+  const followers = [...clips.values()].filter(activeSourceId)
   const readers = await Promise.all(
     followers.map(async (item) => {
-      const resolved = resolveSource(item, (id) => clips.get(id), getMedia)
+      const resolved = resolveSource(item, clips, getMedia)
       if (resolved === 'missingSource')
         throw new Error('找不到跟踪来源，请为片段重新指定来源或关闭跟踪 ' + item.id)
       if (!resolved || resolved === 'missingTrack')

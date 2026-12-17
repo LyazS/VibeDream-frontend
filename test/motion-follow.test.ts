@@ -5,8 +5,11 @@ import { getCanvasVisual, getResolvedRenderConfig } from '@/core/timelineitem/qu
 import type { UnifiedTimelineItemData as Clip } from '@/core/timelineitem/model/timelineItem'
 import {
   applyMotionFollowToConfig,
+  orderedMotionBindings,
+  orderedMotionClips,
   prepareMotionFollow,
   validMotionFollow,
+  wouldCreateMotionCycle,
 } from '@/core/tracking/motionFollow'
 import {
   peekTrackingBox,
@@ -59,11 +62,8 @@ function fixture() {
   } as UnifiedMediaItemData
   const track = media.metadata!.subjectTracks![0]
   const render = (frame: number, clips: Clip[] = [item, source]) =>
-    applyMotionFollowToConfig(
-      item,
-      frame,
-      (id) => clips.find((clip) => clip.id === id),
-      (id) => (id === media.id ? media : undefined),
+    applyMotionFollowToConfig(orderedMotionBindings(clips), frame, (id) =>
+      id === media.id ? media : undefined,
     )
   return { item, source, media, track, render }
 }
@@ -81,9 +81,8 @@ describe('motion follow', () => {
     expect(index.frames).toEqual({})
     load.mockResolvedValue(index)
     const apply = await prepareMotionFollow(
-      [item, { ...item, id: 'copy', runtime: {} }, source],
+      orderedMotionClips([item, { ...item, id: 'copy', runtime: {} }, source], () => true),
       () => media,
-      () => true,
     )
     expect(load).toHaveBeenCalledOnce()
     for (const frame of [120, 121, 122, 180, 121, 120]) {
@@ -128,9 +127,8 @@ describe('motion follow', () => {
       targetCopy.runtime.renderConfig = structuredClone(item.runtime.renderConfig)
       sourceCopy.runtime.renderConfig = structuredClone(source.runtime.renderConfig)
       const exact = await prepareMotionFollow(
-        [targetCopy, sourceCopy],
+        orderedMotionClips([targetCopy, sourceCopy], () => true),
         () => media,
-        () => true,
       )
       media.runtime.trackingCache!.clear()
       track.dataHash = 'changed'
@@ -144,6 +142,74 @@ describe('motion follow', () => {
     }
   })
 
+  it('projects from the current canvas position at every level, once per shared source', async () => {
+    const { item, source, media, track, render } = fixture()
+    const parent = cloneTimelineItem(source, { id: 'parent' })
+    parent.baseRenderConfig.visual.x = 300
+    parent.baseRenderConfig.visual.y = 200
+    parent.timeRange.clipStartTime += 1
+    parent.timeRange.clipEndTime += 1
+    source.motionFollow = { enabled: true, source: { clipId: parent.id, subjectTrackId: track.id } }
+    const sibling = cloneTimelineItem(item, { id: 'sibling' })
+    const clips = [item, sibling, source, parent]
+    const boxAt = vi.fn((frame: number) => (frame === 123 ? undefined : center()))
+    load.mockResolvedValue({ intervals: [], boxAt })
+    await waitTrackingIndex(media, track)
+
+    render(120, clips)
+    expect(boxAt.mock.calls).toEqual([[121], [120], [120]])
+    expect(getCanvasVisual(source)).toMatchObject({ x: 400, y: 250 })
+    expect(getCanvasVisual(item)).toMatchObject({ x: 420, y: 290, rotation: 15 })
+    expect(getCanvasVisual(sibling)).toEqual(getCanvasVisual(item))
+
+    // 上游缺帧时，中间片段仍有自己的位置和有效轨迹。
+    render(121, [...clips].reverse())
+    expect(source.runtime.motion?.status).toBe('gap')
+    expect(getCanvasVisual(item)).toMatchObject({ x: 120, y: 90 })
+    render(120, clips)
+    expect(getCanvasVisual(item)).toMatchObject({ x: 420, y: 290 })
+    source.motionFollow.enabled = false
+    render(120, clips)
+    expect(getCanvasVisual(item)).toMatchObject({ x: 120, y: 90 })
+    source.motionFollow.enabled = true
+
+    const exact = await prepareMotionFollow(
+      orderedMotionClips(clips, (clip) => clip === item),
+      () => media,
+    )
+    exact!(120)
+    expect(getCanvasVisual(item)).toMatchObject({ x: 420, y: 290 })
+    exact!(121)
+    expect(getCanvasVisual(item)).toMatchObject({ x: 120, y: 90 })
+    expect(load).toHaveBeenCalledOnce()
+  })
+
+  it('requires hidden upstream tracks for exact output and rejects cycles even through paused links', async () => {
+    const { item, source, media } = fixture()
+    const parent = cloneTimelineItem(source, { id: 'parent' })
+    source.motionFollow = {
+      enabled: true,
+      source: { clipId: parent.id, subjectTrackId: 'deleted' },
+    }
+    const clips = [item, source, parent]
+    const getClip = (id: string) => clips.find((clip) => clip.id === id)
+    const exact = async () =>
+      prepareMotionFollow(
+        orderedMotionClips(clips, (clip) => clip === item),
+        () => media,
+      )
+    await expect(exact()).rejects.toThrow('跟踪轨迹不存在')
+    source.motionFollow.enabled = false
+    expect(wouldCreateMotionCycle(parent.id, item.id, getClip)).toBe(true)
+    expect(wouldCreateMotionCycle(source.id, source.id, getClip)).toBe(true)
+    expect(wouldCreateMotionCycle(item.id, source.id, getClip)).toBe(false)
+    expect(wouldCreateMotionCycle('another', source.id, getClip)).toBe(false)
+    await expect(exact()).resolves.toBeTypeOf('function')
+    source.motionFollow.enabled = true
+    parent.motionFollow = { enabled: true, source: { clipId: source.id, subjectTrackId: 'runner' } }
+    await expect(exact()).rejects.toThrow('循环引用')
+  })
+
   it('loads only on demand and shares a single pending read across followers, seeks and exact reads', async () => {
     const { item, media, source, track, render } = fixture()
     render(119)
@@ -154,12 +220,7 @@ describe('motion follow', () => {
     expect(item.runtime.motion?.status).toBe('loadingTrack')
     expect(item.runtime.motion?.origin).toBeUndefined()
     const copy = { ...item, id: 'copy', runtime: { isInitialized: true } }
-    applyMotionFollowToConfig(
-      copy,
-      121,
-      () => source,
-      () => media,
-    )
+    applyMotionFollowToConfig(orderedMotionBindings([copy, source]), 121, () => media)
     render(122)
     await waitTrackingIndex(media, track)
     expect(load).toHaveBeenCalledOnce()
@@ -191,9 +252,8 @@ describe('motion follow', () => {
     Object.assign(video, { width: 0, height: 0, ready })
     const output = vi.fn()
     const pending = prepareMotionFollow(
-      [item, source],
+      orderedMotionClips([item, source], (clip) => clip === item),
       () => media,
-      (clip) => clip === item,
     ).then((apply) => {
       apply!(120)
       output(getCanvasVisual(item))
@@ -214,9 +274,8 @@ describe('motion follow', () => {
     render(120)
     await expect(
       prepareMotionFollow(
-        [item, source],
+        orderedMotionClips([item, source], () => true),
         () => media,
-        () => true,
       ),
     ).rejects.toThrow('无法读取跟踪轨迹')
     render(120)
@@ -295,9 +354,8 @@ describe('motion follow', () => {
     }
     await expect(
       prepareMotionFollow(
-        split,
+        orderedMotionClips(split, () => true),
         () => media,
-        () => true,
       ),
     ).rejects.toThrow('找不到跟踪来源')
   })
@@ -314,12 +372,15 @@ describe('motion follow', () => {
       metadata: { ...media.metadata, subjectTracks: [] },
     }
     const getMedia = (id: string) => (id === replacement.id ? replacement : media)
-    applyMotionFollowToConfig(item, 120, () => source, getMedia)
+    applyMotionFollowToConfig(orderedMotionBindings([item, source]), 120, getMedia)
     expect(item.runtime.motion?.status).toBe('missingTrack')
     expect(item.runtime.motion?.origin).toBeUndefined()
-    await expect(prepareMotionFollow([item, source], getMedia, () => true)).rejects.toThrow(
-      '跟踪轨迹不存在',
-    )
+    await expect(
+      prepareMotionFollow(
+        orderedMotionClips([item, source], () => true),
+        getMedia,
+      ),
+    ).rejects.toThrow('跟踪轨迹不存在')
   })
 
   it('validates persisted IDs without requiring that the referenced source still exists', () => {
