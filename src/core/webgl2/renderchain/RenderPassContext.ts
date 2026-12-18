@@ -1,4 +1,5 @@
 import type { MediaType } from '@/core/mediaitem/types'
+import type { SubjectMaskBinding } from '@/core/segmentation/binding'
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
 import type { MainRenderTarget } from '@/core/webgl2/types'
 import { WebGL2Runtime } from '@/core/webgl2/runtime/WebGL2Runtime'
@@ -25,6 +26,7 @@ export interface RenderPassContext {
   projectSize?: { width: number; height: number }
   canvasHeight: number
   mainTarget: MainRenderTarget
+  maskBindings?: ReadonlyMap<string, SubjectMaskBinding>
   /** 本轮可用的源纹理 id，按时间轴项 id 索引。 */
   sourceTextureIds: ReadonlyMap<string, string>
   /** 当前帧的媒体片段查询，用于槽位解析。 */

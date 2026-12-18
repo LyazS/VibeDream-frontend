@@ -825,6 +825,7 @@ export const useUnifiedStore = defineStore('unified', () => {
     setAIMarksModeWithHistory: historyOperations.setAIMarksModeWithHistory,
     clearAIMarksWithHistory: historyOperations.clearAIMarksWithHistory,
     setTimelineAnchorSourceWithHistory: historyOperations.setTimelineAnchorSourceWithHistory,
+    setSubjectMaskWithHistory: historyOperations.setSubjectMaskWithHistory,
     setMotionFollowWithHistory: historyOperations.setMotionFollowWithHistory,
     setMusicStructureOverlayVisibleWithHistory:
       historyOperations.setMusicStructureOverlayVisibleWithHistory,

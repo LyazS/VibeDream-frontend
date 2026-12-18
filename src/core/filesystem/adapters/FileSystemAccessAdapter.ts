@@ -1,3 +1,4 @@
+import type { StreamProducer } from '../interfaces/IFileSystemAdapter'
 import { withStorageLock } from '@/core/storage/withStorageLock'
 import type { IFileSystemAdapter, PermissionCheckResult, FileSystemEntry } from '../interfaces'
 import type { WorkspaceInfo } from '../core/types'
@@ -173,10 +174,20 @@ export class FileSystemAccessAdapter implements IFileSystemAdapter {
   }
 
   async writeFile(path: string, content: string | Blob): Promise<void> {
+    return this.write(path, content)
+  }
+
+  writeStream(path: string, produce: StreamProducer): Promise<void> {
+    return this.write(path, produce)
+  }
+
+  private async write(path: string, content: string | Blob | StreamProducer): Promise<void> {
     const fileHandle = await this.getFileHandle(path, { create: true })
     const writable = await fileHandle.createWritable()
     try {
-      await writable.write(content)
+      if (typeof content === 'function') {
+        await content((position, data) => writable.write({ type: 'write', position, data }))
+      } else await writable.write(content)
       await writable.close()
     } catch (error) {
       await writable.abort().catch(() => {})

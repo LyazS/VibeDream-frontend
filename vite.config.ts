@@ -1,8 +1,9 @@
 import { fileURLToPath, URL } from 'node:url'
 import { existsSync } from 'node:fs'
-import { rm } from 'node:fs/promises'
+import { readFile, rm } from 'node:fs/promises'
 
-import { defineConfig } from 'vite'
+import { defineConfig, type Plugin } from 'vite'
+import { wasmManifest } from './src/generated/model-manifest'
 import vue from '@vitejs/plugin-vue'
 import vueDevTools from 'vite-plugin-vue-devtools'
 import removeConsole from 'vite-plugin-remove-console'
@@ -24,6 +25,25 @@ function getNodeModulePackageName(id: string): string | null {
 
 function isPackage(packageName: string, names: readonly string[]): boolean {
   return names.some((name) => packageName === name || packageName.startsWith(`${name}/`))
+}
+
+// 开发服务器默认会改写 .mjs 并追加 sourcemap，破坏运行库的内容摘要。
+// 只透传清单指定的外置模块，保持本地和发布资源逐字节一致。
+function serveLocalOrtModule(): Plugin {
+  const path = '/.model-assets/' + wasmManifest.ortMjs.path
+  return {
+    name: 'serve-local-ort-module',
+    apply: 'serve',
+    configureServer(server) {
+      server.middlewares.use((request, response, next) => {
+        if (request.url !== path) return next()
+        readFile(new URL('.' + path, import.meta.url)).then((bytes) => {
+          response.setHeader('Content-Type', 'text/javascript')
+          response.end(bytes)
+        }, next)
+      })
+    },
+  }
 }
 
 function excludeR2HostedModelChunks() {
@@ -54,6 +74,7 @@ export default defineConfig({
     vue(),
     vueDevTools(),
     removeConsole(), // 移除所有console打印
+    serveLocalOrtModule(),
     excludeR2HostedModelChunks(),
   ],
   resolve: {

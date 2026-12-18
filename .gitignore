@@ -44,3 +44,4 @@ src/core/utils/music-analysis/wasm/target/
 /playwright-report/
 
 model-sources/tracking/*.onnx
+model-sources/segmentation/*.onnx

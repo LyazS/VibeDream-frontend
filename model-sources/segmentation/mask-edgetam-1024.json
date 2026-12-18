@@ -1,0 +1,23 @@
+{
+  "model": "edgetam",
+  "checkpoint": "edgetam.pt",
+  "sha256": "ed2d4850b8792c239689b043c47046ec239b6e808a3d9b6ae676c803fd8780df",
+  "files": {
+    "encoder.onnx": {
+      "bytes": 19752880,
+      "sha256": "f783945301e3d42e16f575e92d20f622a00a10efc8db703b2c313d568e1fe60f"
+    },
+    "decoder.onnx": {
+      "bytes": 21954179,
+      "sha256": "1298c93e4abf11d63f7364ac646c2cb617ecb07f99a6363663f3bf97c99fa4d3"
+    },
+    "memory.onnx": {
+      "bytes": 6626590,
+      "sha256": "99b95e6e25005e8f5e3f04f9b3fdb5795a8f3f1a7e2e1b7c89d6c629225641df"
+    },
+    "attention.onnx": {
+      "bytes": 21743411,
+      "sha256": "ce107b6762b4392245c73764e3eac223a7ecdf8da39df02aa599789e57435df0"
+    }
+  }
+}

@@ -1,3 +1,4 @@
+import type { MaskPlane } from '@/core/segmentation/frames'
 import type { VideoSample, WrappedAudioBuffer } from 'mediabunny'
 import type { MediaType } from '@/core/mediaitem/types'
 import type { UnifiedTimeRange } from '@/core/types/timeRange'
@@ -45,6 +46,7 @@ export interface ReleasePreviewResourcesOptions {
 
 /** 单次渲染使用的视觉帧快照。 */
 export interface VisualFrame {
+  readonly maskPlane?: MaskPlane
   /** 创建这份视觉帧时对应的片段时间范围。 */
   readonly timeRange: Readonly<UnifiedTimeRange>
   /** 这份帧在时间轴上的展示帧号。 */

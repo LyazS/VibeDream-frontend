@@ -198,6 +198,18 @@ async function fetchChunkedModelBytes(
   return mergeChunkArrays(chunkBuffers)
 }
 
+export async function verifyOnnxBytes(
+  config: { modelId: string; sha256?: string },
+  bytes: ArrayBuffer,
+) {
+  if (config.sha256) {
+    const digest = await crypto.subtle.digest('SHA-256', bytes)
+    const hex = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('')
+    if (hex !== config.sha256) throw Error(config.modelId + ' 模型校验失败')
+  }
+  return bytes
+}
+
 async function loadModelBytesWithoutPersistentCache(
   config: OnnxModelConfig,
   options?: OnnxModelLoadOptions,
@@ -206,7 +218,7 @@ async function loadModelBytesWithoutPersistentCache(
     throw new Error(`${config.modelId} 未配置模型分片，前端不会回退到单文件下载`)
   }
 
-  return fetchChunkedModelBytes(config, options)
+  return verifyOnnxBytes(config, await fetchChunkedModelBytes(config, options))
 }
 
 export async function loadCachedOnnxModelBytes(
@@ -231,7 +243,11 @@ export async function loadCachedOnnxModelBytes(
         stage: 'loading-from-cache',
         loadedBytes: 0,
       })
-      return cachedResponse.arrayBuffer()
+      try {
+        return await verifyOnnxBytes(config, await cachedResponse.arrayBuffer())
+      } catch {
+        await cache.delete(cacheKey)
+      }
     }
   } catch {
     return loadModelBytesWithoutPersistentCache(config, options)

@@ -3,6 +3,7 @@
  * 基于"核心数据与行为分离"的响应式重构方案
  */
 
+import type { SubjectMask } from '@/core/segmentation/mask'
 import type { TrackingCacheEntry } from '@/core/tracking/trackCache'
 import type { SubjectTrack } from '@/core/tracking/track'
 import { reactive } from 'vue'
@@ -84,6 +85,8 @@ export interface UnifiedMediaItemMetadata {
    * 逐帧跟踪框、置信度和主体确认标记保存在工程的 tracking/<mediaItemId>-<dataHash>.bin 中。
    */
   subjectTracks?: SubjectTrack[]
+  /** 工程素材共享的主体蒙版，像素存放在独立 WebM 文件中。 */
+  subjectMasks?: SubjectMask[]
   /** 素材 AI 索引结果 */
   indexing?: UnifiedMediaIndexMetadata
   /** 本地 All-In-One 音乐结构分析结果 */

@@ -9,6 +9,7 @@
  * - 通过联合类型和类型守卫处理运行时类型检查
  */
 
+import type { SubjectMaskBinding } from '@/core/segmentation/binding'
 import type { MotionFollow, MotionStatus } from '@/core/tracking/motionFollow'
 import type { SmoothingSettings } from '@/core/tracking/smoothingConfig'
 import type { Raw } from 'vue'
@@ -82,6 +83,7 @@ export type AudioPropPatch = Partial<AudioProps>
  */
 export interface UnifiedTimelineItemRuntime<T extends MediaType = MediaType> {
   /** 与时间轴项目生命周期一致的媒体读取运行时。 */
+  maskError?: string
   clipRuntime?: Raw<TimelineClipRuntime>
   /** 动画插值后的临时配置（运行时数据，不持久化） */
   renderConfig?: TimelineBaseRenderConfig<T>
@@ -193,6 +195,7 @@ export interface UnifiedTimelineItemData<T extends MediaType = MediaType> {
   anchorSource?: TimelineAnchorSource
   /** 是否在当前音频片段的波形上绘制音乐结构色带。 */
   musicStructureOverlay?: MusicStructureOverlay
+  subjectMask?: SubjectMaskBinding
   motionFollow?: MotionFollow
   // ==================== 配置（类型安全） ====================
   baseRenderConfig: TimelineBaseRenderConfig<T>

@@ -237,12 +237,12 @@ describe('media file identity persistence', () => {
     const contentPath = `projects/project/assets/${item.id}.png`
     const metaPath = `projects/project/assets/${item.id}.meta`
     const oldBytes = new TextEncoder().encode('old bytes')
-    const oldMeta = '{"old":true}'
     const previousUpdatedAt = '2026-01-01T00:00:00.000Z'
     memory.files.set(contentPath, new Blob([oldBytes], { type: 'image/png' }))
-    memory.files.set(metaPath, oldMeta)
     item.content = { ...item.content, byteLength: oldBytes.byteLength }
     item.updatedAt = previousUpdatedAt
+    const oldMeta = JSON.stringify(createMediaFamilyDefinition().serializeMeta(item))
+    memory.files.set(metaPath, oldMeta)
 
     assetPersistenceService.configureLibrary({
       getAsset: (id) => (id === item.id ? item : undefined),
@@ -284,8 +284,8 @@ describe('media file identity persistence', () => {
     const contentPath = `projects/project/assets/${item.id}.png`
     const metaPath = `projects/project/assets/${item.id}.meta`
     memory.files.set(contentPath, new Blob(['old bytes'], { type: 'image/png' }))
-    memory.files.set(metaPath, '{"old":true}')
     item.content = { ...item.content, byteLength: 9 }
+    memory.files.set(metaPath, JSON.stringify(createMediaFamilyDefinition().serializeMeta(item)))
 
     assetPersistenceService.configureLibrary({
       getAsset: (id) => (id === item.id ? item : undefined),

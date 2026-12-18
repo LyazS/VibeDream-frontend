@@ -421,6 +421,7 @@ export function createUnifiedAutoSaveModule(
           aiMarks: item.aiMarks,
           anchorSource: item.anchorSource,
           musicStructureOverlay: item.musicStructureOverlay,
+          subjectMask: item.subjectMask,
           motionFollow: item.motionFollow,
           baseRenderConfig: item.baseRenderConfig, // ✅ 监听
           animation: item.animation, // ✅ 监听

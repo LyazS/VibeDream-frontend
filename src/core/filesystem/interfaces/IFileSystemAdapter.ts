@@ -75,6 +75,9 @@ export interface IFileSystemAdapter {
    */
   writeFile(path: string, content: string | Blob): Promise<void>
 
+  /** 适配器负责关闭或中止流。 */
+  writeStream?(path: string, produce: StreamProducer): Promise<void>
+
   /**
    * 删除文件
    */
@@ -131,3 +134,7 @@ export interface IFileSystemAdapter {
    */
   moveFile(source: string, dest: string): Promise<void>
 }
+
+export type StreamProducer = (
+  write: (position: number, data: Uint8Array<ArrayBuffer>) => Promise<void>,
+) => Promise<void>

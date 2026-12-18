@@ -1,3 +1,4 @@
+import { validateSubjectMasks } from '@/core/segmentation/mask'
 import type {
   AssetContent,
   AssetContentContext,
@@ -40,6 +41,7 @@ interface MediaAssetMetadata extends Record<string, unknown> {
   indexing?: UnifiedMediaItemMetadata['indexing']
   musicAnalysis?: UnifiedMediaItemMetadata['musicAnalysis']
   subjectTracks?: UnifiedMediaItemMetadata['subjectTracks']
+  subjectMasks?: UnifiedMediaItemMetadata['subjectMasks']
 }
 
 const MEDIA_TYPES = ['video', 'image', 'audio', 'unknown']
@@ -107,6 +109,14 @@ function parseMediaMetadata(value: unknown): MediaAssetMetadata {
     throw new Error('媒体 mediaStatus 无效')
   }
 
+  let masks: UnifiedMediaItemMetadata['subjectMasks']
+  try {
+    validateSubjectMasks(value.subjectMasks, mediaType)
+    masks = value.subjectMasks
+  } catch {
+    // 未知扩展不影响素材恢复。普通保存保留磁盘原值，禁止覆盖或回收。
+    console.warn('[AssetMedia] 主体蒙版格式无法识别')
+  }
   const { tracks } = splitStoredTracks(value.subjectTracks)
   if (value.subjectTracks && mediaType !== 'video') throw new Error('主体轨迹仅适用于视频素材')
   const duration = readMediaDuration(value.duration)
@@ -129,12 +139,14 @@ function parseMediaMetadata(value: unknown): MediaAssetMetadata {
     'indexing',
     'musicAnalysis',
     'subjectTracks',
+    'subjectMasks',
   ]) {
     delete extras[key]
   }
 
   return {
     ...extras,
+    ...(masks?.length ? { subjectMasks: masks } : {}),
     ...(tracks.length ? { subjectTracks: tracks } : {}),
     mediaType: mediaType as MediaTypeOrUnknown,
     source,
@@ -219,6 +231,7 @@ export function createMediaFamilyDefinition(
         mediaStatus: metadata?.mediaStatus ?? 'pending',
         metadata: metadata
           ? {
+              ...(metadata.subjectMasks ? { subjectMasks: metadata.subjectMasks } : {}),
               ...(metadata.subjectTracks ? { subjectTracks: metadata.subjectTracks } : {}),
               ...(metadata.indexing ? { indexing: metadata.indexing } : {}),
               ...(metadata.musicAnalysis ? { musicAnalysis: metadata.musicAnalysis } : {}),
@@ -241,8 +254,12 @@ export function createMediaFamilyDefinition(
         duration: metadata.duration,
         mediaStatus: metadata.mediaStatus ?? 'pending',
         metadata:
-          metadata.indexing || metadata.musicAnalysis || metadata.subjectTracks
+          metadata.indexing ||
+          metadata.musicAnalysis ||
+          metadata.subjectTracks ||
+          metadata.subjectMasks
             ? {
+                ...(metadata.subjectMasks ? { subjectMasks: metadata.subjectMasks } : {}),
                 ...(metadata.subjectTracks ? { subjectTracks: metadata.subjectTracks } : {}),
                 ...(metadata.indexing ? { indexing: metadata.indexing } : {}),
                 ...(metadata.musicAnalysis ? { musicAnalysis: metadata.musicAnalysis } : {}),
@@ -257,6 +274,7 @@ export function createMediaFamilyDefinition(
 
     serializeMeta(asset) {
       validateSubjectTracks(asset.metadata?.subjectTracks)
+      validateSubjectMasks(asset.metadata?.subjectMasks, asset.mediaType)
       const terminalStatuses: MediaStatus[] = ['error', 'cancelled', 'missing']
       const metadata: MediaAssetMetadata = {
         mediaType: asset.mediaType,

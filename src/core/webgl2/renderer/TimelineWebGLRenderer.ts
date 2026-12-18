@@ -1,5 +1,6 @@
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
 import type { MediaType, UnifiedMediaItemData } from '@/core/mediaitem/types'
+import type { SubjectMaskBinding } from '@/core/segmentation/binding'
 import type {
   CustomEffectCompileResult,
   CustomEffectTimelineItemData,
@@ -101,7 +102,9 @@ export class TimelineWebGLRenderer {
       : null
     const trackIndexMap = this.options.trackIndexMap()
     const sourceTextureIds = new Map<string, string>()
+    const maskBindings = new Map<string, SubjectMaskBinding>()
     const ctx: RenderPassContext = {
+      maskBindings,
       gl: this.runtime.gl,
       runtime: this.runtime,
       textures: this.runtime.textures,
@@ -165,6 +168,11 @@ export class TimelineWebGLRenderer {
       if (sourceTextureIds.has(item.id)) return
       const textureId = this.sourceUploader.ensureTextureForItem(item, visualFrames)
       if (textureId) sourceTextureIds.set(item.id, textureId)
+      const plane = visualFrames.get(item.id)?.maskPlane
+      if (textureId && plane && item.subjectMask?.enabled) {
+        this.runtime.textures.uploadMask('mask:' + item.id, plane)
+        maskBindings.set(item.id, { ...item.subjectMask })
+      }
     }
     for (const item of visibleItems) uploadSource(item)
     for (const itemId of slotPlan.takeoverItemIds) {

@@ -1,7 +1,5 @@
-import {
-  AUDIO_ANOMALY_THRESHOLD,
-  RENDERER_FPS,
-} from '@/core/mediabunny/constant'
+import { sampleTime } from '@/core/segmentation/frames'
+import { AUDIO_ANOMALY_THRESHOLD, RENDERER_FPS } from '@/core/mediabunny/constant'
 import type { BunnyMedia } from '@/core/mediabunny/bunny-media'
 import type { VideoSample, WrappedAudioBuffer } from 'mediabunny'
 import type { UnifiedTimeRange } from '@/core/types/timeRange'
@@ -41,7 +39,11 @@ export class MediaBunnyExactReader {
   private disposed = false
   private disposePromise: Promise<void> | null = null
 
-  constructor(bunnyMedia: BunnyMedia, timeRange: Readonly<UnifiedTimeRange>) {
+  constructor(
+    bunnyMedia: BunnyMedia,
+    timeRange: Readonly<UnifiedTimeRange>,
+    private readonly mask = false,
+  ) {
     this.bunnyMedia = bunnyMedia
     this.timeRange = cloneTimeRange(timeRange)
   }
@@ -56,7 +58,7 @@ export class MediaBunnyExactReader {
     if (this.disposed || !this.videoGetSample) return null
 
     const clipFrame = this.getClipFrameForTimelineFrame(BigInt(timelineFrame))
-    const sample = await this.videoGetSample(clipFrame / RENDERER_FPS)
+    const sample = await this.videoGetSample(sampleTime(clipFrame, this.mask))
     if (signal?.aborted || this.disposed) {
       sample?.close()
       throwIfAborted(signal)
@@ -153,8 +155,7 @@ export class MediaBunnyExactReader {
 
     const clipDuration = this.timeRange.clipEndTime - this.timeRange.clipStartTime
     return (
-      (Number(timeN - BigInt(this.timeRange.timelineStartTime)) / timelineDuration) *
-        clipDuration +
+      (Number(timeN - BigInt(this.timeRange.timelineStartTime)) / timelineDuration) * clipDuration +
       this.timeRange.clipStartTime
     )
   }

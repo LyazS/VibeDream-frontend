@@ -27,7 +27,7 @@ export function resolveAssetUrl(path: string): string {
   if (
     import.meta.env.DEV &&
     import.meta.env.LOCAL_TRACKING_MODELS &&
-    /^(models\/(tgtrack-|sam2\.)|wasm\/onnxruntime\/)/.test(relativePath)
+    /^(models\/(mask-|tgtrack-|sam2\.)|wasm\/onnxruntime\/)/.test(relativePath)
   ) {
     return new URL('.model-assets/' + relativePath, getAppBaseUrl()).toString()
   }

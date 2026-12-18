@@ -1,3 +1,4 @@
+import { validateSubjectMasks } from '@/core/segmentation/mask'
 import { fileSystemService as fs } from '@/core/managers/filesystem/fileSystemService'
 import { assetPersistenceService } from '@/core/asset/persistence'
 import { resolveAssetMeta } from '@/core/asset/meta'
@@ -6,10 +7,13 @@ import { hasUnsupportedTrackVersion } from './binary'
 import { splitStoredTracks } from './track'
 
 // Run before project hydration. A clip-free asset still owns all its binaries.
-async function reclaimTracks(projectId: string, workspaceKey: string) {
+async function reclaimMediaAnalysis(projectId: string, workspaceKey: string) {
   const directory = fs.paths.getTrackingDirPath(projectId)
+  const maskDirectory = fs.paths.getSegmentationDirPath(projectId)
+  const hasTracks = await fs.directoryExists(directory)
+  const hasMasks = await fs.directoryExists(maskDirectory)
   if (
-    !(await fs.directoryExists(directory)) ||
+    (!hasTracks && !hasMasks) ||
     !(await fs.directoryExists(fs.paths.getAssetsDirPath(projectId)))
   )
     return
@@ -30,6 +34,13 @@ async function reclaimTracks(projectId: string, workspaceKey: string) {
   const livePaths = new Set<string>()
   for (const meta of scan.metaFiles) {
     if (resolveAssetMeta(meta, assetRegistry).kind !== 'supported') return
+    const masks = meta.metadata?.subjectMasks
+    if (masks !== undefined) {
+      if (meta.family !== 'media') return
+      validateSubjectMasks(masks, meta.metadata?.mediaType)
+      for (const mask of masks)
+        livePaths.add(fs.paths.getSubjectMaskPath(projectId, meta.id, mask.dataHash))
+    }
     const tracks = meta.metadata?.subjectTracks
     if (tracks === undefined) continue
     if (meta.family !== 'media' || meta.metadata?.mediaType !== 'video') return
@@ -48,6 +59,15 @@ async function reclaimTracks(projectId: string, workspaceKey: string) {
       livePaths.add(fs.paths.getTrackingDataPath(projectId, meta.id, track.dataHash))
     }
   }
+  if (hasMasks) {
+    for (const entry of await fs.listDirectory(maskDirectory)) {
+      if (fs.workspaceKey !== workspaceKey) return
+      if (entry.kind !== 'file' || !fs.paths.isSubjectMaskFileName(entry.name)) continue
+      const path = fs.paths.join(maskDirectory, entry.name)
+      if (!livePaths.has(path)) await fs.deleteFile(path, { workspaceKey })
+    }
+  }
+  if (!hasTracks) return
   for (const entry of await fs.listDirectory(directory)) {
     if (fs.workspaceKey !== workspaceKey) return
     if (entry.kind !== 'file' || !fs.paths.isTrackingDataFileName(entry.name)) continue
@@ -66,10 +86,11 @@ export async function openTrackingSession(projectId: string) {
   const key = 'lightcut:tracking:' + JSON.stringify([workspaceKey, projectId])
   try {
     await locks.request(key, { mode: 'exclusive', ifAvailable: true }, async (lock) => {
-      if (lock && fs.workspaceKey === workspaceKey) await reclaimTracks(projectId, workspaceKey)
+      if (lock && fs.workspaceKey === workspaceKey)
+        await reclaimMediaAnalysis(projectId, workspaceKey)
     })
   } catch (error) {
-    console.warn('跳过主体轨迹文件清理', error)
+    console.warn('跳过主体轨迹和蒙版文件清理', error)
   }
   let release!: () => void
   const closed = new Promise<void>((resolve) => {

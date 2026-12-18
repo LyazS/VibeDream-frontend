@@ -30,6 +30,15 @@ const MODEL_CHUNK_SIZE = 4 * 1024 * 1024
 const ORT_WASM_FILE_NAME = 'ort-wasm-simd-threaded.asyncify.wasm'
 const ORT_WASM_MODULE_FILE_NAME = 'ort-wasm-simd-threaded.asyncify.mjs'
 const REQUIRED_MODEL_IDS = [
+  'mask-rvm-mobilenetv3',
+  'mask-rvm-resnet50',
+  ...['edgetam', 'sam2.1-bplus'].flatMap((model) =>
+    [512, 1024].flatMap((size) =>
+      ['encoder', 'decoder', 'memory', 'attention'].map(
+        (graph) => `mask-${model}-${size}-${graph}`,
+      ),
+    ),
+  ),
   'beat_this_small0',
   'transnetv2',
   'tgtrack-s224',
@@ -236,7 +245,7 @@ const available = (await collectOnnxFiles(modelSourcesDir)).map(toModelId)
 const missing = REQUIRED_MODEL_IDS.filter((id) => !available.includes(id))
 if (missing.length) {
   throw new Error(
-    `缺少运行时模型: ${missing.join(', ')}。跟踪模型见 model-sources/tracking/README.md`,
+    `缺少运行时模型: ${missing.join(', ')}。见 model-sources/tracking/README.md 和 model-sources/segmentation/README.md`,
   )
 }
 await fs.rm(assetsDir, { recursive: true, force: true })

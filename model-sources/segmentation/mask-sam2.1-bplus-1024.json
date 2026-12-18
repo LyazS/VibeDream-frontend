@@ -1,0 +1,23 @@
+{
+  "model": "sam2.1-bplus",
+  "checkpoint": "sam2.1_hiera_base_plus.pt",
+  "sha256": "a2345aede8715ab1d5d31b4a509fb160c5a4af1970f199d9054ccfb746c004c5",
+  "files": {
+    "encoder.onnx": {
+      "bytes": 306681996,
+      "sha256": "c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61"
+    },
+    "decoder.onnx": {
+      "bytes": 21954137,
+      "sha256": "36bdf5872e42ec35f56fc3211914e8b62f227b6fea35661dad62448223bbefc7"
+    },
+    "memory.onnx": {
+      "bytes": 5573929,
+      "sha256": "ae5effba3dffceee59447913f6044133982deea59f7f37378daf3ff231457c94"
+    },
+    "attention.onnx": {
+      "bytes": 43013899,
+      "sha256": "01b70951b4bef9f2ab931e771f2cd81f7f7761389c2ad24f27f2c817cb67d8db"
+    }
+  }
+}

@@ -93,6 +93,7 @@ import type { TrackStats } from '@/core/tracking/binary'
 import { readSubjectTrack, writeSubjectTrack } from '@/core/tracking/storage'
 import type { TrackingEditor } from './useTrackingDraft'
 import HoverButton from '@/components/base/HoverButton.vue'
+import { useDeleteConfirmation } from './useDeleteConfirmation'
 import { useTrackingText } from './text'
 const TrackingModal = defineAsyncComponent(() => import('./TrackingModal.vue'))
 const props = defineProps<{ clip: UnifiedTimelineItemData }>()
@@ -210,26 +211,7 @@ const affected = computed(() => {
 watch([range, tracks, media], () => {
   deleting.value = undefined
 })
-watch(deleting, (pending, _, onCleanup) => {
-  if (!pending) return
-  // Capture outside clicks even when a panel stops propagation. Wait for click
-  // so shrinking the label doesn't move the next button under the pointer.
-  const outside = (event: MouseEvent) => {
-    if (!event.composedPath().includes(pending.button)) deleting.value = undefined
-  }
-  const escape = (event: KeyboardEvent) => {
-    if (event.key === 'Escape') {
-      event.stopPropagation()
-      deleting.value = undefined
-    }
-  }
-  document.addEventListener('click', outside, true)
-  document.addEventListener('keydown', escape, true)
-  onCleanup(() => {
-    document.removeEventListener('click', outside, true)
-    document.removeEventListener('keydown', escape, true)
-  })
-})
+useDeleteConfirmation(deleting)
 const editor = shallowRef<TrackingEditor>()
 
 async function open(original?: SubjectTrack, restart = false) {
@@ -350,122 +332,4 @@ async function deleteTrack(track: SubjectTrack, event: MouseEvent) {
   }
 }
 </script>
-<style scoped>
-.row {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-sm);
-}
-.grow {
-  flex: 1;
-  min-width: 0;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  overflow: hidden;
-}
-.entry {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: var(--spacing-sm) var(--spacing-md);
-  align-items: center;
-  margin-bottom: var(--spacing-md);
-  -webkit-font-smoothing: antialiased;
-}
-.entry > .warn {
-  grid-column: 1 / -1;
-  text-wrap: pretty;
-}
-.track-card,
-.delete {
-  min-height: 40px;
-  border: none;
-  padding: 0;
-  background: transparent;
-  font-family: inherit;
-  cursor: pointer;
-}
-.track-card {
-  text-align: start;
-  font-size: var(--font-size-base);
-  color: var(--color-text-primary);
-  border-radius: var(--border-radius-xlarge);
-}
-.surface {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--spacing-xs);
-  padding: var(--spacing-md);
-  border-radius: inherit;
-  background: var(--color-bg-tertiary);
-  box-shadow: 0 0 0 1px rgb(255 255 255 / 6%);
-}
-.track-name {
-  font-weight: 500;
-}
-.secondary,
-.warn {
-  color: var(--color-text-secondary);
-  font-size: var(--font-size-sm);
-  font-variant-numeric: tabular-nums;
-}
-.warn {
-  color: var(--color-warning);
-}
-.delete {
-  min-width: 40px;
-  font-size: var(--font-size-sm);
-  color: color-mix(in srgb, var(--color-accent-error) 64%, white);
-  border-radius: 999px;
-}
-.delete span {
-  display: block;
-  padding: var(--spacing-sm) var(--spacing-md);
-  border-radius: inherit;
-  background-color: color-mix(in srgb, var(--color-accent-error) 10%, transparent);
-}
-.surface,
-.delete span {
-  transition:
-    transform 150ms ease-out,
-    background-color 150ms ease-out,
-    box-shadow 150ms ease-out;
-}
-.track-card:focus-visible,
-.delete:focus-visible {
-  outline: 2px solid currentColor;
-  outline-offset: 2px;
-}
-.track-card:disabled,
-.delete:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-@media (hover: hover) {
-  .track-card:enabled:hover .surface {
-    transform: var(--lift, translateY(-2px));
-    background-color: var(--color-bg-hover);
-    box-shadow:
-      0 0 0 1px rgb(255 255 255 / 13%),
-      0 4px 8px rgb(0 0 0 / 22%);
-  }
-  .delete:enabled:hover span {
-    background-color: var(--color-error-alpha);
-  }
-}
-.entry .delete[data-confirming] span {
-  color: var(--color-text-primary);
-  background-color: var(--color-accent-error-hover);
-}
-.track-card:enabled:active .surface,
-.delete:enabled:active span {
-  transform: var(--press, scale(0.96));
-}
-@media (prefers-reduced-motion: reduce) {
-  .entry .surface,
-  .entry .delete span {
-    transition: none;
-    --lift: none;
-    --press: none;
-  }
-}
-</style>
+<style scoped src="./analysisList.css"></style>

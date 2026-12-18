@@ -74,6 +74,116 @@ describe.each(['OPFS', 'FileSystemAccess'])('tracking files on %s', (mode) => {
     })
   }
 
+  const mask = {
+    id: 'first',
+    name: 'First',
+    type: 'portrait' as const,
+    startFrame: 0,
+    endFrame: 1,
+    dataHash: '1'.repeat(64),
+  }
+
+  it.each(['video', 'image'])(
+    'merges %s mask edits with concurrent saves and rejects stale changes',
+    async (mediaType) => {
+      await workspace()
+      const service = new AssetPersistenceService()
+      await service.initialize('p1')
+      const context = service.captureContext()
+      const path = 'projects/p1/assets/m.meta'
+      await fs.createDirectory('projects/p1/assets')
+      const data = JSON.parse(meta(undefined))
+      data.metadata.mediaType = mediaType
+      if (mediaType === 'image') {
+        data.format = 'media.png'
+        data.content.extension = '.png'
+      }
+      await fs.writeFile(path, JSON.stringify(data))
+      const family = createMediaFamilyDefinition()
+      const asset = family.hydrateAsset(data)
+      const stale = family.hydrateAsset(data)
+      const disk = async () => JSON.parse(await fs.readFile(path))
+      const renamed = { ...mask, name: 'Renamed' }
+      const track =
+        mediaType === 'video' ? await writeSubjectTrack(context, 'm', draft, times) : undefined
+      await Promise.all([
+        service.commitSubjectMask(asset, context, undefined, mask),
+        track && service.commitSubjectTrack(stale, context, undefined, track),
+      ])
+      expect(await service.saveMeta(stale)).toBe(true)
+      expect(family.hydrateAsset(await disk()).metadata?.subjectMasks).toEqual([mask])
+      await expect(service.commitSubjectMask(stale, context, undefined, mask)).rejects.toThrow(
+        '冲突',
+      )
+      vi.spyOn(fs, 'writeFile').mockRejectedValueOnce(Error('disk full'))
+      await expect(service.commitSubjectMask(asset, context, mask, renamed)).rejects.toThrow(
+        'disk full',
+      )
+      expect(asset.metadata?.subjectMasks).toEqual([mask])
+      const other = { ...mask, id: 'other' }
+      await Promise.all([
+        service.commitSubjectMask(stale, context, undefined, other),
+        service.commitSubjectMask(asset, context, mask, renamed),
+      ])
+      expect((await disk()).metadata.subjectMasks).toEqual([renamed, other])
+      expect(family.serializeMeta(asset).metadata?.subjectMasks).toEqual([renamed, other])
+      await service.commitSubjectMask(asset, context, renamed, undefined)
+      expect((await disk()).metadata.subjectMasks).toEqual([other])
+      if (track) expect((await disk()).metadata.subjectTracks).toEqual([track])
+      if (mediaType === 'image')
+        await expect(
+          service.commitSubjectMask(asset, context, other, { ...other, endFrame: 2 }),
+        ).rejects.toThrow()
+      await service.initialize('p2')
+      await expect(service.commitSubjectMask(asset, context, other, undefined)).rejects.toThrow(
+        '切换',
+      )
+    },
+  )
+
+  it('reclaims only recognized unreferenced masks and drafts after a complete scan', async () => {
+    await workspace()
+    const data = JSON.parse(meta(undefined))
+    const path = 'projects/p1/assets/m.meta'
+    await fs.createDirectory('projects/p1/assets')
+    const dir = fs.paths.getSegmentationDirPath('p1')
+    await fs.createDirectory(dir)
+    const live = fs.paths.getSubjectMaskPath('p1', 'm', mask.dataHash)
+    const stale = fs.paths.getSubjectMaskPath('p1', 'other', mask.dataHash)
+    const draft = fs.paths.newMaskDraftPath('p1')
+    const foreign = dir + '/other.webm'
+    for (const file of [live, stale, draft, foreign]) await fs.writeFile(file, 'test')
+    for (const masks of [[{ ...mask, version: 2 }], [mask]]) {
+      data.metadata.subjectMasks = masks
+      await fs.writeFile(path, JSON.stringify(data))
+      const close = await openTrackingSession('p1')
+      await close?.()
+      expect(await fs.fileExists(stale)).toBe(masks[0] !== mask)
+      expect(await fs.fileExists(draft)).toBe(masks[0] !== mask)
+      expect(await fs.fileExists(live)).toBe(true)
+      expect(await fs.fileExists(foreign)).toBe(true)
+    }
+  })
+
+  it('aborts a queued stream if the workspace changes before close', async () => {
+    const context = await workspace()
+    const path = 'projects/p1/temp'
+    await fs.writeFile(path, 'original')
+    await expect(
+      fs.writeStream(
+        path,
+        async (write) => {
+          await write(0, new Uint8Array([1]))
+          context.assertActive.mockImplementation(() => {
+            throw Error('切换')
+          })
+        },
+        context,
+      ),
+    ).rejects.toThrow('切换')
+    expect(await fs.readFile(path)).toBe('original')
+  })
+
   it('serializes track commits with metadata updates, rejects conflicts and publishes only after success', async () => {
     await workspace()
     const service = new AssetPersistenceService()

@@ -61,7 +61,7 @@ describe('ItemPassBuilder pass splitting', () => {
     expect(built.outputTextureId).toBe('item:clip_a:rotated')
   })
 
-  it('keeps build() behavior identical to rotate + item-local', () => {
+  it('applies subject masking between rotation and local rasterization', () => {
     const item = videoItem()
     const options = {
       prefix: `item:${item.id}`,
@@ -74,7 +74,11 @@ describe('ItemPassBuilder pass splitting', () => {
     const rotate = builder.buildRotatePass(options)
     const local = builder.buildItemLocalPass(options, rotate.outputTextureId)
 
-    expect(full.passes.map((pass) => pass.id)).toEqual([rotate.pass.id, local.pass.id])
+    expect(full.passes.map((pass) => pass.id)).toEqual([
+      rotate.pass.id,
+      rotate.mask.id,
+      local.pass.id,
+    ])
     expect(full.outputTextureId).toBe(local.outputTextureId)
     expect(full.outputTextureId).toBe('item:clip_a:item-local')
   })

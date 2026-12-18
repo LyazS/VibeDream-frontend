@@ -109,18 +109,15 @@
 
             <TrackingProperties
               v-else-if="activePropertyTab === 'tracking'"
-              :key="selectedTimelineItem.id"
+              :key="`tracking:${selectedTimelineItem.id}`"
               :clip="selectedTimelineItem"
             />
 
-            <!-- 预留标签占位 -->
-            <div v-else class="tab-placeholder-state">
-              <component :is="IconComponents.CHECKBOX_BLANK" size="32px" />
-              <p>{{ t('properties.tabs.placeholderTitle', { tab: t(activeTabLabelKey) }) }}</p>
-              <p class="hint">
-                {{ t('properties.tabs.placeholderDescription', { tab: t(activeTabLabelKey) }) }}
-              </p>
-            </div>
+            <MaskProperties
+              v-else-if="activePropertyTab === 'segmentation'"
+              :key="`segmentation:${selectedTimelineItem.id}`"
+              :clip="selectedTimelineItem"
+            />
           </div>
         </n-scrollbar>
       </template>
@@ -155,7 +152,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, watch } from 'vue'
+import { computed, watch, defineAsyncComponent } from 'vue'
 import { useUnifiedStore } from '@/core/unifiedStore'
 import { useAppI18n } from '@/core/composables/useI18n'
 import { getTextFileTypeLabelKey } from '@/core/text-assets/textFileDefinitions'
@@ -186,22 +183,30 @@ import {
   isUnsupportedAsset,
 } from '@/core/asset/types'
 
+const MaskProperties = defineAsyncComponent(
+  () => import('@/components/segmentation/MaskProperties.vue'),
+)
 const unifiedStore = useUnifiedStore()
 const { t } = useAppI18n()
 
-const basePropertyTabs = [
-  { key: 'basic', labelKey: 'properties.tabs.basic' },
-  { key: 'animation', labelKey: 'properties.tabs.animation' },
-] as const
-
 const propertyTabs = computed(() => {
+  const tabs: { key: PropertyTabKey; labelKey: string }[] = [
+    { key: 'basic', labelKey: 'properties.tabs.basic' },
+  ]
   const item = selectedTimelineItem.value
-  return item?.mediaType === 'video' &&
-    item.timelineStatus === 'ready' &&
-    !unifiedStore.selectedLibraryAssetId &&
-    !unifiedStore.isLibraryAssetMultiSelectMode
-    ? [...basePropertyTabs, { key: 'tracking', labelKey: 'properties.tracking.tab' }] as const
-    : basePropertyTabs
+  if (
+    !item ||
+    item.timelineStatus !== 'ready' ||
+    item.timelinePlaceholder ||
+    unifiedStore.selectedLibraryAssetId ||
+    unifiedStore.isLibraryAssetMultiSelectMode
+  )
+    return tabs
+  if (item.mediaType === 'video')
+    tabs.push({ key: 'tracking', labelKey: 'properties.tracking.tab' })
+  if (item.mediaType === 'video' || item.mediaType === 'image')
+    tabs.push({ key: 'segmentation', labelKey: 'properties.segmentation.tab' })
+  return tabs
 })
 
 const activePropertyTab = computed<PropertyTabKey>({
@@ -275,13 +280,6 @@ const selectedInvalidAsset = computed(() => {
 
 // 当前播放帧数
 const currentFrame = computed(() => unifiedStore.currentFrame)
-
-const activeTabLabelKey = computed(() => {
-  return (
-    propertyTabs.value.find((tab) => tab.key === activePropertyTab.value)?.labelKey ??
-    'properties.tabs.basic'
-  )
-})
 
 // 多选状态信息
 const multiSelectInfo = computed(() => {
@@ -551,8 +549,7 @@ watch(
 }
 
 .empty-state,
-.media-multi-select-state,
-.tab-placeholder-state {
+.media-multi-select-state {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -565,22 +562,19 @@ watch(
 }
 
 .empty-state svg,
-.media-multi-select-state svg,
-.tab-placeholder-state svg {
+.media-multi-select-state svg {
   margin-bottom: var(--spacing-md);
 }
 
 .empty-state p,
-.media-multi-select-state p,
-.tab-placeholder-state p {
+.media-multi-select-state p {
   margin: var(--spacing-xs) 0;
   font-size: var(--font-size-base);
   text-wrap: balance;
 }
 
 .empty-state .hint,
-.media-multi-select-state .hint,
-.tab-placeholder-state .hint {
+.media-multi-select-state .hint {
   font-size: var(--font-size-sm);
   color: var(--color-text-hint);
   text-wrap: pretty;

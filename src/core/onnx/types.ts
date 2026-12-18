@@ -40,8 +40,11 @@ export interface OnnxTensorMetadataExpectation {
 export interface OnnxModelConfig {
   modelId: string
   version: string
+  sha256?: string
   chunks?: readonly OnnxModelChunk[]
   executionProviders: readonly OnnxExecutionProvider[]
+  preferredOutputLocation?: ort.InferenceSession.SessionOptions['preferredOutputLocation']
+  preferredLayout?: 'NCHW' | 'NHWC'
   graphOptimizationLevel?: ort.InferenceSession.SessionOptions['graphOptimizationLevel']
   wasmGraphOptimizationLevel?: ort.InferenceSession.SessionOptions['graphOptimizationLevel']
   allowExtraInputs?: boolean

@@ -452,6 +452,1350 @@ export const modelManifest = {
       }
     ]
   },
+  "mask-edgetam-1024-attention": {
+    "version": "sha256-ce107b6762b4392245c73764e3eac223a7ecdf8da39df02aa599789e57435df0",
+    "size": 21743411,
+    "chunkSize": 4194304,
+    "sha256": "ce107b6762b4392245c73764e3eac223a7ecdf8da39df02aa599789e57435df0",
+    "chunks": [
+      {
+        "path": "models/mask-edgetam-1024-attention/sha256-ce107b6762b4392245c73764e3eac223a7ecdf8da39df02aa599789e57435df0/part-1.bin",
+        "size": 4194304,
+        "sha256": "1828aa90720f92b4f5126d99e04a2a7dc824554518febd6fece773fe8fe1cd8c"
+      },
+      {
+        "path": "models/mask-edgetam-1024-attention/sha256-ce107b6762b4392245c73764e3eac223a7ecdf8da39df02aa599789e57435df0/part-2.bin",
+        "size": 4194304,
+        "sha256": "30e51a5e5073ced99e0ac0438b81eca7d089c1111fb890159c3a024f2e2ba96d"
+      },
+      {
+        "path": "models/mask-edgetam-1024-attention/sha256-ce107b6762b4392245c73764e3eac223a7ecdf8da39df02aa599789e57435df0/part-3.bin",
+        "size": 4194304,
+        "sha256": "5f2a7699f229458c5112fea6fc1a3da7574124c2d9046ada933ad50190d03780"
+      },
+      {
+        "path": "models/mask-edgetam-1024-attention/sha256-ce107b6762b4392245c73764e3eac223a7ecdf8da39df02aa599789e57435df0/part-4.bin",
+        "size": 4194304,
+        "sha256": "a84f8e420d81351a169c84f0e3aabddf2704e92529c575c51a305b1aefd157c5"
+      },
+      {
+        "path": "models/mask-edgetam-1024-attention/sha256-ce107b6762b4392245c73764e3eac223a7ecdf8da39df02aa599789e57435df0/part-5.bin",
+        "size": 4194304,
+        "sha256": "ce62ce839dde66079258af1b995d9b579f08c6b21e2e4c5983e862c495f6dad6"
+      },
+      {
+        "path": "models/mask-edgetam-1024-attention/sha256-ce107b6762b4392245c73764e3eac223a7ecdf8da39df02aa599789e57435df0/part-6.bin",
+        "size": 771891,
+        "sha256": "3390d6b7d0203d52add289324ed206a2e2142693a02f5cbdf8715078924103a3"
+      }
+    ]
+  },
+  "mask-edgetam-1024-decoder": {
+    "version": "sha256-1298c93e4abf11d63f7364ac646c2cb617ecb07f99a6363663f3bf97c99fa4d3",
+    "size": 21954179,
+    "chunkSize": 4194304,
+    "sha256": "1298c93e4abf11d63f7364ac646c2cb617ecb07f99a6363663f3bf97c99fa4d3",
+    "chunks": [
+      {
+        "path": "models/mask-edgetam-1024-decoder/sha256-1298c93e4abf11d63f7364ac646c2cb617ecb07f99a6363663f3bf97c99fa4d3/part-1.bin",
+        "size": 4194304,
+        "sha256": "d7fe6d972ac46404257cfa53980410af93ff1194b2385009bd4bfbcdfe2dfabc"
+      },
+      {
+        "path": "models/mask-edgetam-1024-decoder/sha256-1298c93e4abf11d63f7364ac646c2cb617ecb07f99a6363663f3bf97c99fa4d3/part-2.bin",
+        "size": 4194304,
+        "sha256": "34c2b628d9c57b8aadb420ed61ea397621d1a4c113969db0874647c236233111"
+      },
+      {
+        "path": "models/mask-edgetam-1024-decoder/sha256-1298c93e4abf11d63f7364ac646c2cb617ecb07f99a6363663f3bf97c99fa4d3/part-3.bin",
+        "size": 4194304,
+        "sha256": "3d58c4fa96009b14ba8c04b7455f3853f80cb66cc349577259d4ac4e16c20d0d"
+      },
+      {
+        "path": "models/mask-edgetam-1024-decoder/sha256-1298c93e4abf11d63f7364ac646c2cb617ecb07f99a6363663f3bf97c99fa4d3/part-4.bin",
+        "size": 4194304,
+        "sha256": "721b0f21622310d49f40a2861bea304dc51f1c570b6b185aec160bde2d034c40"
+      },
+      {
+        "path": "models/mask-edgetam-1024-decoder/sha256-1298c93e4abf11d63f7364ac646c2cb617ecb07f99a6363663f3bf97c99fa4d3/part-5.bin",
+        "size": 4194304,
+        "sha256": "8c0a94542fcc6b08eede92415f1da6c458c2da1298f6b13e1cdc3be0e29874b0"
+      },
+      {
+        "path": "models/mask-edgetam-1024-decoder/sha256-1298c93e4abf11d63f7364ac646c2cb617ecb07f99a6363663f3bf97c99fa4d3/part-6.bin",
+        "size": 982659,
+        "sha256": "02fe97bd0b710fdab8b5a27a2785bf1d5aec511fa7d51e4336a860d8e2720888"
+      }
+    ]
+  },
+  "mask-edgetam-1024-encoder": {
+    "version": "sha256-f783945301e3d42e16f575e92d20f622a00a10efc8db703b2c313d568e1fe60f",
+    "size": 19752880,
+    "chunkSize": 4194304,
+    "sha256": "f783945301e3d42e16f575e92d20f622a00a10efc8db703b2c313d568e1fe60f",
+    "chunks": [
+      {
+        "path": "models/mask-edgetam-1024-encoder/sha256-f783945301e3d42e16f575e92d20f622a00a10efc8db703b2c313d568e1fe60f/part-1.bin",
+        "size": 4194304,
+        "sha256": "ee48fbcde765129af5ba45ae8648e88994432dd132a8b1281868f8bce67b46c2"
+      },
+      {
+        "path": "models/mask-edgetam-1024-encoder/sha256-f783945301e3d42e16f575e92d20f622a00a10efc8db703b2c313d568e1fe60f/part-2.bin",
+        "size": 4194304,
+        "sha256": "1a6109e04a763e7ffbe137ef9df6fbed6aac1e9898651bf37b141aa4dcad1224"
+      },
+      {
+        "path": "models/mask-edgetam-1024-encoder/sha256-f783945301e3d42e16f575e92d20f622a00a10efc8db703b2c313d568e1fe60f/part-3.bin",
+        "size": 4194304,
+        "sha256": "106887d2cf544261528bccec1b8be0b10cfe23b1d6105e100f202c0ffb9a082b"
+      },
+      {
+        "path": "models/mask-edgetam-1024-encoder/sha256-f783945301e3d42e16f575e92d20f622a00a10efc8db703b2c313d568e1fe60f/part-4.bin",
+        "size": 4194304,
+        "sha256": "2225b8c4cf91f3ef4fd7a15c81c4f7f155b2706f35490163f11a144054c58a50"
+      },
+      {
+        "path": "models/mask-edgetam-1024-encoder/sha256-f783945301e3d42e16f575e92d20f622a00a10efc8db703b2c313d568e1fe60f/part-5.bin",
+        "size": 2975664,
+        "sha256": "dee4f54eed8d316d3d95f35995d7abaacf74095812c50d9bc727767059673fd5"
+      }
+    ]
+  },
+  "mask-edgetam-1024-memory": {
+    "version": "sha256-99b95e6e25005e8f5e3f04f9b3fdb5795a8f3f1a7e2e1b7c89d6c629225641df",
+    "size": 6626590,
+    "chunkSize": 4194304,
+    "sha256": "99b95e6e25005e8f5e3f04f9b3fdb5795a8f3f1a7e2e1b7c89d6c629225641df",
+    "chunks": [
+      {
+        "path": "models/mask-edgetam-1024-memory/sha256-99b95e6e25005e8f5e3f04f9b3fdb5795a8f3f1a7e2e1b7c89d6c629225641df/part-1.bin",
+        "size": 4194304,
+        "sha256": "02e76a5ba4234e1993e7b4f25df1cb588fdd1c1ab9fb3e47780540187b6b047c"
+      },
+      {
+        "path": "models/mask-edgetam-1024-memory/sha256-99b95e6e25005e8f5e3f04f9b3fdb5795a8f3f1a7e2e1b7c89d6c629225641df/part-2.bin",
+        "size": 2432286,
+        "sha256": "65ab1d3b9065e99735f601f3adfa26e33a50d4ebb1ffafe32393bb8d7a46e60e"
+      }
+    ]
+  },
+  "mask-edgetam-512-attention": {
+    "version": "sha256-d675673b9252306fa587ecedb4db8b212fd6587a1cfba2b53c655289713c8db5",
+    "size": 15349790,
+    "chunkSize": 4194304,
+    "sha256": "d675673b9252306fa587ecedb4db8b212fd6587a1cfba2b53c655289713c8db5",
+    "chunks": [
+      {
+        "path": "models/mask-edgetam-512-attention/sha256-d675673b9252306fa587ecedb4db8b212fd6587a1cfba2b53c655289713c8db5/part-1.bin",
+        "size": 4194304,
+        "sha256": "bea3541c731baa86e210bce29da6237072ba8606da34510a2ac2c83ed6e24059"
+      },
+      {
+        "path": "models/mask-edgetam-512-attention/sha256-d675673b9252306fa587ecedb4db8b212fd6587a1cfba2b53c655289713c8db5/part-2.bin",
+        "size": 4194304,
+        "sha256": "4b9fbcd8af1b755129f78aa0212368cffefe429ba34f9bdf4bb02416da16a039"
+      },
+      {
+        "path": "models/mask-edgetam-512-attention/sha256-d675673b9252306fa587ecedb4db8b212fd6587a1cfba2b53c655289713c8db5/part-3.bin",
+        "size": 4194304,
+        "sha256": "56b338452f314e17e97800086a46e3dfe80a8675375d2618d5945aca0ad15870"
+      },
+      {
+        "path": "models/mask-edgetam-512-attention/sha256-d675673b9252306fa587ecedb4db8b212fd6587a1cfba2b53c655289713c8db5/part-4.bin",
+        "size": 2766878,
+        "sha256": "fc5f4f09eb6a640b50b61cf93476500747f925fb9bd3bcedd5781f18625392e0"
+      }
+    ]
+  },
+  "mask-edgetam-512-decoder": {
+    "version": "sha256-8261b61dadc8064a03930a8d2fd1bf543d432e3a8a98a1d1b84d4a23473c70de",
+    "size": 18808447,
+    "chunkSize": 4194304,
+    "sha256": "8261b61dadc8064a03930a8d2fd1bf543d432e3a8a98a1d1b84d4a23473c70de",
+    "chunks": [
+      {
+        "path": "models/mask-edgetam-512-decoder/sha256-8261b61dadc8064a03930a8d2fd1bf543d432e3a8a98a1d1b84d4a23473c70de/part-1.bin",
+        "size": 4194304,
+        "sha256": "b86bee2da38f51e0930d6942ec1b29fa2671c2042b42c3a8568a3164b1e816c9"
+      },
+      {
+        "path": "models/mask-edgetam-512-decoder/sha256-8261b61dadc8064a03930a8d2fd1bf543d432e3a8a98a1d1b84d4a23473c70de/part-2.bin",
+        "size": 4194304,
+        "sha256": "bdbfd6704b0e1b3124f36782359ab544e676a5143332d07dbad7a4670d2341ff"
+      },
+      {
+        "path": "models/mask-edgetam-512-decoder/sha256-8261b61dadc8064a03930a8d2fd1bf543d432e3a8a98a1d1b84d4a23473c70de/part-3.bin",
+        "size": 4194304,
+        "sha256": "37a221a1282d61f55b5d6f0d04335d071bac9be6dc0aa6675eda776afb8510ef"
+      },
+      {
+        "path": "models/mask-edgetam-512-decoder/sha256-8261b61dadc8064a03930a8d2fd1bf543d432e3a8a98a1d1b84d4a23473c70de/part-4.bin",
+        "size": 4194304,
+        "sha256": "1ee04fceadcb97ddecbff232db9d6a5bea3307eb88ed663c4542900bb2be5519"
+      },
+      {
+        "path": "models/mask-edgetam-512-decoder/sha256-8261b61dadc8064a03930a8d2fd1bf543d432e3a8a98a1d1b84d4a23473c70de/part-5.bin",
+        "size": 2031231,
+        "sha256": "dcaa588034dc7c562cb43525c3960718f46d165c3ce3a5e1d352f27738b9e62a"
+      }
+    ]
+  },
+  "mask-edgetam-512-encoder": {
+    "version": "sha256-18c721fbabd3aa6e7291961d2b1ae80f7e9d62e499ef410d70083e8e376365a8",
+    "size": 19752878,
+    "chunkSize": 4194304,
+    "sha256": "18c721fbabd3aa6e7291961d2b1ae80f7e9d62e499ef410d70083e8e376365a8",
+    "chunks": [
+      {
+        "path": "models/mask-edgetam-512-encoder/sha256-18c721fbabd3aa6e7291961d2b1ae80f7e9d62e499ef410d70083e8e376365a8/part-1.bin",
+        "size": 4194304,
+        "sha256": "e84a6a059ec6657b0294fa4efb7b3a9518694a3504557abc6a1d25f50346be40"
+      },
+      {
+        "path": "models/mask-edgetam-512-encoder/sha256-18c721fbabd3aa6e7291961d2b1ae80f7e9d62e499ef410d70083e8e376365a8/part-2.bin",
+        "size": 4194304,
+        "sha256": "1a6109e04a763e7ffbe137ef9df6fbed6aac1e9898651bf37b141aa4dcad1224"
+      },
+      {
+        "path": "models/mask-edgetam-512-encoder/sha256-18c721fbabd3aa6e7291961d2b1ae80f7e9d62e499ef410d70083e8e376365a8/part-3.bin",
+        "size": 4194304,
+        "sha256": "106887d2cf544261528bccec1b8be0b10cfe23b1d6105e100f202c0ffb9a082b"
+      },
+      {
+        "path": "models/mask-edgetam-512-encoder/sha256-18c721fbabd3aa6e7291961d2b1ae80f7e9d62e499ef410d70083e8e376365a8/part-4.bin",
+        "size": 4194304,
+        "sha256": "2225b8c4cf91f3ef4fd7a15c81c4f7f155b2706f35490163f11a144054c58a50"
+      },
+      {
+        "path": "models/mask-edgetam-512-encoder/sha256-18c721fbabd3aa6e7291961d2b1ae80f7e9d62e499ef410d70083e8e376365a8/part-5.bin",
+        "size": 2975662,
+        "sha256": "ef2e0a961d46768f9dcf89320a957dba3944580cf0d1edf71fdeb4b48b223a7c"
+      }
+    ]
+  },
+  "mask-edgetam-512-memory": {
+    "version": "sha256-ef9ef938bab60601815918faf07d68b6851af9fc330957516ea1262b55439712",
+    "size": 6626334,
+    "chunkSize": 4194304,
+    "sha256": "ef9ef938bab60601815918faf07d68b6851af9fc330957516ea1262b55439712",
+    "chunks": [
+      {
+        "path": "models/mask-edgetam-512-memory/sha256-ef9ef938bab60601815918faf07d68b6851af9fc330957516ea1262b55439712/part-1.bin",
+        "size": 4194304,
+        "sha256": "0024533ab79e0275917b35e856ed18a8b1dda92c67debaee444da1f386454582"
+      },
+      {
+        "path": "models/mask-edgetam-512-memory/sha256-ef9ef938bab60601815918faf07d68b6851af9fc330957516ea1262b55439712/part-2.bin",
+        "size": 2432030,
+        "sha256": "66e269e77d0b9421e798ec79dbe656e3e4cbe20535ec2e93d01c0c4da618a040"
+      }
+    ]
+  },
+  "mask-rvm-mobilenetv3": {
+    "version": "sha256-88d4531297118f595bf2fd60f6f566aec2e559393802d1f436c380f0cbbd2828",
+    "size": 14975696,
+    "chunkSize": 4194304,
+    "sha256": "88d4531297118f595bf2fd60f6f566aec2e559393802d1f436c380f0cbbd2828",
+    "chunks": [
+      {
+        "path": "models/mask-rvm-mobilenetv3/sha256-88d4531297118f595bf2fd60f6f566aec2e559393802d1f436c380f0cbbd2828/part-1.bin",
+        "size": 4194304,
+        "sha256": "85961f6c21bbce4b44811db7e68ffd46abe6f63f7e28c4865fc19e724d1d6727"
+      },
+      {
+        "path": "models/mask-rvm-mobilenetv3/sha256-88d4531297118f595bf2fd60f6f566aec2e559393802d1f436c380f0cbbd2828/part-2.bin",
+        "size": 4194304,
+        "sha256": "365efb81ef20092eedf24873a3379ab2fff8d56a00fc74051e51c1582cf9fc76"
+      },
+      {
+        "path": "models/mask-rvm-mobilenetv3/sha256-88d4531297118f595bf2fd60f6f566aec2e559393802d1f436c380f0cbbd2828/part-3.bin",
+        "size": 4194304,
+        "sha256": "6f7e2a0fe37bafa58b5c09d29b4dacb911e50ca00b559aaab143f2857a142894"
+      },
+      {
+        "path": "models/mask-rvm-mobilenetv3/sha256-88d4531297118f595bf2fd60f6f566aec2e559393802d1f436c380f0cbbd2828/part-4.bin",
+        "size": 2392784,
+        "sha256": "664783b2add8491a41f263d40e9d25b8e5b16bc7ab831e474ead7964b2145094"
+      }
+    ]
+  },
+  "mask-rvm-resnet50": {
+    "version": "sha256-25db300fcb6ee27f941a1b52c97856e8d1f13c7f35817f81a612f89af0e8a85c",
+    "size": 107479165,
+    "chunkSize": 4194304,
+    "sha256": "25db300fcb6ee27f941a1b52c97856e8d1f13c7f35817f81a612f89af0e8a85c",
+    "chunks": [
+      {
+        "path": "models/mask-rvm-resnet50/sha256-25db300fcb6ee27f941a1b52c97856e8d1f13c7f35817f81a612f89af0e8a85c/part-01.bin",
+        "size": 4194304,
+        "sha256": "089715a64613d2a708ccfa7791736ebfd9fc3c7811941cbeaf0217a914ac0e15"
+      },
+      {
+        "path": "models/mask-rvm-resnet50/sha256-25db300fcb6ee27f941a1b52c97856e8d1f13c7f35817f81a612f89af0e8a85c/part-02.bin",
+        "size": 4194304,
+        "sha256": "1a50c4af692ed3faca3e5a210030f730812ffedea7f88c62bd431a92cd16a2b6"
+      },
+      {
+        "path": "models/mask-rvm-resnet50/sha256-25db300fcb6ee27f941a1b52c97856e8d1f13c7f35817f81a612f89af0e8a85c/part-03.bin",
+        "size": 4194304,
+        "sha256": "ecd0efb6c522ead315435880c1e32de821ff29af1cf2ab8f8eac71f5bb580699"
+      },
+      {
+        "path": "models/mask-rvm-resnet50/sha256-25db300fcb6ee27f941a1b52c97856e8d1f13c7f35817f81a612f89af0e8a85c/part-04.bin",
+        "size": 4194304,
+        "sha256": "14b064da5da0f3e16ab0bd54f3deee3af6c33a188e02feed6e07dcbc25bc4129"
+      },
+      {
+        "path": "models/mask-rvm-resnet50/sha256-25db300fcb6ee27f941a1b52c97856e8d1f13c7f35817f81a612f89af0e8a85c/part-05.bin",
+        "size": 4194304,
+        "sha256": "4409d32e68a1f4d9444a3cac882014c8b75945cbbff62f5c50e66f4c9cc4995a"
+      },
+      {
+        "path": "models/mask-rvm-resnet50/sha256-25db300fcb6ee27f941a1b52c97856e8d1f13c7f35817f81a612f89af0e8a85c/part-06.bin",
+        "size": 4194304,
+        "sha256": "d1ca2ed0e489955dbb8c724f97f6ff955f7ca6d50d9aca0fbb1e95e2dadeed9e"
+      },
+      {
+        "path": "models/mask-rvm-resnet50/sha256-25db300fcb6ee27f941a1b52c97856e8d1f13c7f35817f81a612f89af0e8a85c/part-07.bin",
+        "size": 4194304,
+        "sha256": "fb457fb19a52fcef85521502d0d97bd7edd20ad8843a779f87e6dc939832bac0"
+      },
+      {
+        "path": "models/mask-rvm-resnet50/sha256-25db300fcb6ee27f941a1b52c97856e8d1f13c7f35817f81a612f89af0e8a85c/part-08.bin",
+        "size": 4194304,
+        "sha256": "70c319ce50fd185c13f6c37d4250c73ed89263abd8fe6f9fbb8cf4c7f052a792"
+      },
+      {
+        "path": "models/mask-rvm-resnet50/sha256-25db300fcb6ee27f941a1b52c97856e8d1f13c7f35817f81a612f89af0e8a85c/part-09.bin",
+        "size": 4194304,
+        "sha256": "8fd2587e56c26cbee9581c7ed90446902c4fb19993f1478f687e09ee4e708f23"
+      },
+      {
+        "path": "models/mask-rvm-resnet50/sha256-25db300fcb6ee27f941a1b52c97856e8d1f13c7f35817f81a612f89af0e8a85c/part-10.bin",
+        "size": 4194304,
+        "sha256": "012e1c927e6552cec40924332f275a859a12af45667c43d1610b188248c27f68"
+      },
+      {
+        "path": "models/mask-rvm-resnet50/sha256-25db300fcb6ee27f941a1b52c97856e8d1f13c7f35817f81a612f89af0e8a85c/part-11.bin",
+        "size": 4194304,
+        "sha256": "033fc35de64369d62dffe05630d1f258195442e4063f1812fa0ad5a41b9172e1"
+      },
+      {
+        "path": "models/mask-rvm-resnet50/sha256-25db300fcb6ee27f941a1b52c97856e8d1f13c7f35817f81a612f89af0e8a85c/part-12.bin",
+        "size": 4194304,
+        "sha256": "cda002a0ce766d49abf1e0857c6e3d715a623613b4b9f20b482a23615e99a758"
+      },
+      {
+        "path": "models/mask-rvm-resnet50/sha256-25db300fcb6ee27f941a1b52c97856e8d1f13c7f35817f81a612f89af0e8a85c/part-13.bin",
+        "size": 4194304,
+        "sha256": "32d589407cc29b905e35b03017e2938ceed80066cc454a22b993b91a756fd241"
+      },
+      {
+        "path": "models/mask-rvm-resnet50/sha256-25db300fcb6ee27f941a1b52c97856e8d1f13c7f35817f81a612f89af0e8a85c/part-14.bin",
+        "size": 4194304,
+        "sha256": "058602c79429213247158c051aa1afee3c88d33de0bbaf3e731b239f287ec112"
+      },
+      {
+        "path": "models/mask-rvm-resnet50/sha256-25db300fcb6ee27f941a1b52c97856e8d1f13c7f35817f81a612f89af0e8a85c/part-15.bin",
+        "size": 4194304,
+        "sha256": "b1aa15298ae1c82669f4e6759ffe7a5d53d35243dcae5f32ce0a7802ae3e87ae"
+      },
+      {
+        "path": "models/mask-rvm-resnet50/sha256-25db300fcb6ee27f941a1b52c97856e8d1f13c7f35817f81a612f89af0e8a85c/part-16.bin",
+        "size": 4194304,
+        "sha256": "a9cd8394524d0abd0a1529c41902c277e39e00990e593327f10eac8de636dab2"
+      },
+      {
+        "path": "models/mask-rvm-resnet50/sha256-25db300fcb6ee27f941a1b52c97856e8d1f13c7f35817f81a612f89af0e8a85c/part-17.bin",
+        "size": 4194304,
+        "sha256": "8d4d88e5810f7760cee918beba33db34ba18bc97b83c5cb76225f087399a359c"
+      },
+      {
+        "path": "models/mask-rvm-resnet50/sha256-25db300fcb6ee27f941a1b52c97856e8d1f13c7f35817f81a612f89af0e8a85c/part-18.bin",
+        "size": 4194304,
+        "sha256": "c6bc731d3306aead10bf959ee551b45657649522b5477a9e0fd159ced2f25da6"
+      },
+      {
+        "path": "models/mask-rvm-resnet50/sha256-25db300fcb6ee27f941a1b52c97856e8d1f13c7f35817f81a612f89af0e8a85c/part-19.bin",
+        "size": 4194304,
+        "sha256": "f8dafc7a3f3bfb975017a3324e53375e295ed23c892ea6e016507e87cb2dbd50"
+      },
+      {
+        "path": "models/mask-rvm-resnet50/sha256-25db300fcb6ee27f941a1b52c97856e8d1f13c7f35817f81a612f89af0e8a85c/part-20.bin",
+        "size": 4194304,
+        "sha256": "8aa580242bd7909774813082d971284ffb162aa006fdfae5c7fb3dd2b5e12e6b"
+      },
+      {
+        "path": "models/mask-rvm-resnet50/sha256-25db300fcb6ee27f941a1b52c97856e8d1f13c7f35817f81a612f89af0e8a85c/part-21.bin",
+        "size": 4194304,
+        "sha256": "4bad0513e2c083e0ecf88d0a451c7ae2fc4c74075e36a2fb82feda47c28a48a4"
+      },
+      {
+        "path": "models/mask-rvm-resnet50/sha256-25db300fcb6ee27f941a1b52c97856e8d1f13c7f35817f81a612f89af0e8a85c/part-22.bin",
+        "size": 4194304,
+        "sha256": "ba9fbdad733faa1b6aff20767318ea7e5aab4521f77df0f333b9fe188949af1e"
+      },
+      {
+        "path": "models/mask-rvm-resnet50/sha256-25db300fcb6ee27f941a1b52c97856e8d1f13c7f35817f81a612f89af0e8a85c/part-23.bin",
+        "size": 4194304,
+        "sha256": "cdc73ade569079cb856d93792de40a80434c699d9954e67e08b5589b75f0874f"
+      },
+      {
+        "path": "models/mask-rvm-resnet50/sha256-25db300fcb6ee27f941a1b52c97856e8d1f13c7f35817f81a612f89af0e8a85c/part-24.bin",
+        "size": 4194304,
+        "sha256": "fde2afd647074f32241e1e8e5a49ba660ce45d99db090545eff0f98e8b9d1a87"
+      },
+      {
+        "path": "models/mask-rvm-resnet50/sha256-25db300fcb6ee27f941a1b52c97856e8d1f13c7f35817f81a612f89af0e8a85c/part-25.bin",
+        "size": 4194304,
+        "sha256": "7ed644bcc2217655cb632fe02671b9ba1d1005d4471c1d04fe3fcb96c2409f3e"
+      },
+      {
+        "path": "models/mask-rvm-resnet50/sha256-25db300fcb6ee27f941a1b52c97856e8d1f13c7f35817f81a612f89af0e8a85c/part-26.bin",
+        "size": 2621565,
+        "sha256": "28e43ac2c09b6fc47a0a8ae7de0d57b4594deccc2b9436e9dcd33eaa89a6d8fb"
+      }
+    ]
+  },
+  "mask-sam2.1-bplus-1024-attention": {
+    "version": "sha256-01b70951b4bef9f2ab931e771f2cd81f7f7761389c2ad24f27f2c817cb67d8db",
+    "size": 43013899,
+    "chunkSize": 4194304,
+    "sha256": "01b70951b4bef9f2ab931e771f2cd81f7f7761389c2ad24f27f2c817cb67d8db",
+    "chunks": [
+      {
+        "path": "models/mask-sam2.1-bplus-1024-attention/sha256-01b70951b4bef9f2ab931e771f2cd81f7f7761389c2ad24f27f2c817cb67d8db/part-01.bin",
+        "size": 4194304,
+        "sha256": "020e3aa6bbc9012f0a343668ea097cf5b62e031493a61135599d4dae19c3daa8"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-attention/sha256-01b70951b4bef9f2ab931e771f2cd81f7f7761389c2ad24f27f2c817cb67d8db/part-02.bin",
+        "size": 4194304,
+        "sha256": "69b1884882e5f20644fc6bdff15333b4f21caee3efb189ad8753bd86fef0d09c"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-attention/sha256-01b70951b4bef9f2ab931e771f2cd81f7f7761389c2ad24f27f2c817cb67d8db/part-03.bin",
+        "size": 4194304,
+        "sha256": "058364ca1a4d64e1affd26475dfe7c917b40951070a117160b4cee879b8e0a5c"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-attention/sha256-01b70951b4bef9f2ab931e771f2cd81f7f7761389c2ad24f27f2c817cb67d8db/part-04.bin",
+        "size": 4194304,
+        "sha256": "0bc351c66ad8b47624c7312241fad530531fef40dfc7980edbd406632786acca"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-attention/sha256-01b70951b4bef9f2ab931e771f2cd81f7f7761389c2ad24f27f2c817cb67d8db/part-05.bin",
+        "size": 4194304,
+        "sha256": "abac7a299f55d2273dbc8d9383766ab785ead6c7b07b95cf462c73cf93bd2fc4"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-attention/sha256-01b70951b4bef9f2ab931e771f2cd81f7f7761389c2ad24f27f2c817cb67d8db/part-06.bin",
+        "size": 4194304,
+        "sha256": "ed3653352639924d07c6b20a77f00664ec954796e2d0327b580aaf3c4b8da372"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-attention/sha256-01b70951b4bef9f2ab931e771f2cd81f7f7761389c2ad24f27f2c817cb67d8db/part-07.bin",
+        "size": 4194304,
+        "sha256": "7bd98c4807f0f836c3ed3713fd576f91fa6a243b9e6c81b17e6514d37d284254"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-attention/sha256-01b70951b4bef9f2ab931e771f2cd81f7f7761389c2ad24f27f2c817cb67d8db/part-08.bin",
+        "size": 4194304,
+        "sha256": "b28f7d6ba714c127d1fd87bad031e77f24b51ed18e1719c0d2cb4bb96b4f2f35"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-attention/sha256-01b70951b4bef9f2ab931e771f2cd81f7f7761389c2ad24f27f2c817cb67d8db/part-09.bin",
+        "size": 4194304,
+        "sha256": "b1d49c2db61cfba096383b58561460c2cb73c6607f0d5c71b54831294ff5b03c"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-attention/sha256-01b70951b4bef9f2ab931e771f2cd81f7f7761389c2ad24f27f2c817cb67d8db/part-10.bin",
+        "size": 4194304,
+        "sha256": "17ba280ad7e5092d9710234428b5d3e491209b9f25ea0e56be171e3e8328b44b"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-attention/sha256-01b70951b4bef9f2ab931e771f2cd81f7f7761389c2ad24f27f2c817cb67d8db/part-11.bin",
+        "size": 1070859,
+        "sha256": "e8a4f417287aa760464df6e088abc30e6d322a52ced449fc4098d0d3ef74ddeb"
+      }
+    ]
+  },
+  "mask-sam2.1-bplus-1024-decoder": {
+    "version": "sha256-36bdf5872e42ec35f56fc3211914e8b62f227b6fea35661dad62448223bbefc7",
+    "size": 21954137,
+    "chunkSize": 4194304,
+    "sha256": "36bdf5872e42ec35f56fc3211914e8b62f227b6fea35661dad62448223bbefc7",
+    "chunks": [
+      {
+        "path": "models/mask-sam2.1-bplus-1024-decoder/sha256-36bdf5872e42ec35f56fc3211914e8b62f227b6fea35661dad62448223bbefc7/part-1.bin",
+        "size": 4194304,
+        "sha256": "bb6dd1f9f878694164af354b9adb2d68439a449ccb8d5ed058be4c89ea8ab6ce"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-decoder/sha256-36bdf5872e42ec35f56fc3211914e8b62f227b6fea35661dad62448223bbefc7/part-2.bin",
+        "size": 4194304,
+        "sha256": "3c05446ee3f9a1bcb08d3865617a57d0f99e7b519c701181028b59a6f10b1f14"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-decoder/sha256-36bdf5872e42ec35f56fc3211914e8b62f227b6fea35661dad62448223bbefc7/part-3.bin",
+        "size": 4194304,
+        "sha256": "e09aa5b66f1101c8118efe15c1e85e07700196ae5f3358fb683740c242ed91c4"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-decoder/sha256-36bdf5872e42ec35f56fc3211914e8b62f227b6fea35661dad62448223bbefc7/part-4.bin",
+        "size": 4194304,
+        "sha256": "827c0221df663a87d5ac153d2fc204c07f66580985d388d33128353015bcfa94"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-decoder/sha256-36bdf5872e42ec35f56fc3211914e8b62f227b6fea35661dad62448223bbefc7/part-5.bin",
+        "size": 4194304,
+        "sha256": "46c95ba9f2c9db7a3d89825848f48035c77457d40ddadfc172a356019bb9760e"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-decoder/sha256-36bdf5872e42ec35f56fc3211914e8b62f227b6fea35661dad62448223bbefc7/part-6.bin",
+        "size": 982617,
+        "sha256": "2c9932a384e9950c441908fe1016b8c750e93af86abb7d2d2db8fa90d392282e"
+      }
+    ]
+  },
+  "mask-sam2.1-bplus-1024-encoder": {
+    "version": "sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61",
+    "size": 306681996,
+    "chunkSize": 4194304,
+    "sha256": "c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61",
+    "chunks": [
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-01.bin",
+        "size": 4194304,
+        "sha256": "8514d67c7a22e4f768a08be28477e1b97a579251b4adb95d9e3b40c2c1c1dcbc"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-02.bin",
+        "size": 4194304,
+        "sha256": "0d41d465916d47d85592a9dc4075b191be2a8a3554a47590a5ff0f6bab5a5305"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-03.bin",
+        "size": 4194304,
+        "sha256": "9ddf3b669eb4e7baaa7107ee5d02bffa1e65d82b021f40489bb401edbbb6a392"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-04.bin",
+        "size": 4194304,
+        "sha256": "f21673c980168e9157571c1da400b37fcd3afa87084766b36656ce84b1a65c59"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-05.bin",
+        "size": 4194304,
+        "sha256": "dc596f48c0d7dbdbf53d24e8da5b1bfd446b84be1968d30dc0da17e2a345eda3"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-06.bin",
+        "size": 4194304,
+        "sha256": "ebaeaa5724f22166b3fbe37f42eca31dab22532f762cf884333eb232f58a2f1b"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-07.bin",
+        "size": 4194304,
+        "sha256": "0a50f47a249461e9b30d913b2e467547e294f73525fd9198364b41cc654803fc"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-08.bin",
+        "size": 4194304,
+        "sha256": "e1db905baa9461dbfc17544f54b6cee15c073fb3bb3494bb28918d34918e8e61"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-09.bin",
+        "size": 4194304,
+        "sha256": "4d59195647df69d6660e06cf560b94424b87ba972a28786e2b72d3f5e1a7cfe9"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-10.bin",
+        "size": 4194304,
+        "sha256": "271144e6f3160afc1eeaec5fdcbf5974f6dc9e227855c6e4a74c7840cc0faa7f"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-11.bin",
+        "size": 4194304,
+        "sha256": "381b624974947ac098c47e8ccaaf6fbc2133d81a48fb3815a0fdd5eaa611f662"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-12.bin",
+        "size": 4194304,
+        "sha256": "d54f2fa933fa621018c0d72a3afa9eb8ecffe7c01bbe2b9af4e5f0335c40b213"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-13.bin",
+        "size": 4194304,
+        "sha256": "443bae2dc147205356af4b8096e7510daa159d279153242b8effcbfb38235bfc"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-14.bin",
+        "size": 4194304,
+        "sha256": "0f1b594d277f953f68e4b1d29403b812839387edd8b98d69564ed554135cd9f5"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-15.bin",
+        "size": 4194304,
+        "sha256": "75d16480df025ee884f7747e3886c0eca3675ac14209c1a4885f607760a1837c"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-16.bin",
+        "size": 4194304,
+        "sha256": "0dbb640adfd47d7b627e30bf55f5d002e385604d084667a14dc6da6fda07ea56"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-17.bin",
+        "size": 4194304,
+        "sha256": "68e50c153ada27f6c10aabf2aacc5331f4eefbff17811d0e66973b26fd0a06a1"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-18.bin",
+        "size": 4194304,
+        "sha256": "f4852b067a42a0903766a30cc3e2045911a292aed270d9272d91df5b3cd5bc42"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-19.bin",
+        "size": 4194304,
+        "sha256": "9c73183e7606c528681426202259bf6a184dbb597f91513cb927223f7694d1e5"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-20.bin",
+        "size": 4194304,
+        "sha256": "35be9339c27fe34be5dc5ba452f24673e97cb17e58b399acbdc6e4740fa36b07"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-21.bin",
+        "size": 4194304,
+        "sha256": "da97a82d8a6c13680c58d5c3c696d0b7d06862f6e6c767f33f2599c27d0f95fd"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-22.bin",
+        "size": 4194304,
+        "sha256": "cf79e8e642dd34b80127c113a9444029b55cece393bc1d7990f1a0db506345ae"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-23.bin",
+        "size": 4194304,
+        "sha256": "89c514071287f08ba38ea47625676237f094826fac1a62446b3fc1b360cb5f71"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-24.bin",
+        "size": 4194304,
+        "sha256": "8cc9bca500756f8025bf86fb45e37c77a30e2aa25d68a54e897db90160763f75"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-25.bin",
+        "size": 4194304,
+        "sha256": "d71c6f00740cc2c3bb253bfe1fc88ca31192b65fe60e2db3ef399db428b4f7d1"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-26.bin",
+        "size": 4194304,
+        "sha256": "6da32534574e1d9a6ff4862ed45b1fd958c9ee4c3f36a8a72086a2b8c901fa87"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-27.bin",
+        "size": 4194304,
+        "sha256": "23d07a88140f4f6056878ed8b74101b31d9016b5db014b9e88d4c16acba4cc65"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-28.bin",
+        "size": 4194304,
+        "sha256": "a8193620e2b135b2ae6a6ac3b798449685b0eb0184c08b58c24c2b8e91de136d"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-29.bin",
+        "size": 4194304,
+        "sha256": "38ebae792583121503e16379a163f86106720abbdd351b448aadca1ddd6c64dc"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-30.bin",
+        "size": 4194304,
+        "sha256": "584aee8242f46f6c5ce9ff7b8f60de1086a93154aa8e4c41bbb2075b509af90e"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-31.bin",
+        "size": 4194304,
+        "sha256": "94d6d297c17957bb3095e5c7b7c65a3cbb4f63d4c227559883135961adfde9ed"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-32.bin",
+        "size": 4194304,
+        "sha256": "f30e4fd737da8333e1fc17087f59a65a401a5a65a82d23c0cd2462a27999de70"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-33.bin",
+        "size": 4194304,
+        "sha256": "a9b76374966307f082d7cdd0832ead2f6d8af9a31519e22a985752f0c7818466"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-34.bin",
+        "size": 4194304,
+        "sha256": "16886aaaee25f837f1dced05205f2be289e993835f62ef1db4ece8d48545ff4f"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-35.bin",
+        "size": 4194304,
+        "sha256": "8a038703bd18a74440ba5026754df70360b7c374b59b2b6f536ba632e6eba9a5"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-36.bin",
+        "size": 4194304,
+        "sha256": "a71744dcd886e91a38a821c4ce6e6f3f60f5960ab050aa3c66429dc0a7c13655"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-37.bin",
+        "size": 4194304,
+        "sha256": "27d658eb77a131aa9b0954ed6f1ebf0597c5097cd9d089cd85e8edb7007f94b4"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-38.bin",
+        "size": 4194304,
+        "sha256": "c91a47fb3aab96cb19819788295c25e2a9b06b8d945d0bbe4e5cd5c86a363730"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-39.bin",
+        "size": 4194304,
+        "sha256": "a1a99b688025c6572298e3827aa3a77150286379ef8e60faed30546b28f920b7"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-40.bin",
+        "size": 4194304,
+        "sha256": "d27ea3e2a810787446be8a00d5539438f05f805571187fd2289bc7bf79ca5fa4"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-41.bin",
+        "size": 4194304,
+        "sha256": "37896dd56a17a878bc6a60485cd8f39ccdd48f26f6c8dc0738dadfdfb436dae0"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-42.bin",
+        "size": 4194304,
+        "sha256": "1ec1fce1dc19e6833ab7ad5614b15058b8a1aa9728d00047be831bcd48f484bb"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-43.bin",
+        "size": 4194304,
+        "sha256": "b8960a95177f0e70f1608a4b425bf45e3ef2dee6d83b9bfe5347f1f8620558db"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-44.bin",
+        "size": 4194304,
+        "sha256": "1c105df15fbf4b8800e4119416b30fb1b1a8d5815c652e66212bde7494de86f5"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-45.bin",
+        "size": 4194304,
+        "sha256": "7a15a774791912c70fb9a26f5de65e24da3f60657cc8edb05d24f9577a6147e2"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-46.bin",
+        "size": 4194304,
+        "sha256": "27e4428cb8baac9023716e82c6c9373babf1e827984e3f7a9b9fbaedfa113cd8"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-47.bin",
+        "size": 4194304,
+        "sha256": "d39ecccc513921a922944741a708995e995c0256cf86bdcdfc2f099fa7de7bf9"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-48.bin",
+        "size": 4194304,
+        "sha256": "9a0e0a72d8f2e8606423864c696cf620dfeb4bb387c7e1087434f399c893cc08"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-49.bin",
+        "size": 4194304,
+        "sha256": "a1572e37d799ea9b37db6cd61d14df3cb3784cd8cb85d523c9393bae63ab0985"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-50.bin",
+        "size": 4194304,
+        "sha256": "7c4fa43e4ecf736d4965b79915e88831ce7b2455c6df3d6cb12f530b09539f18"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-51.bin",
+        "size": 4194304,
+        "sha256": "ab86a1bd6a3467e8578e1148a86c3f7341a6a734508d885fbe5fbc8768d0e209"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-52.bin",
+        "size": 4194304,
+        "sha256": "ec5d70d95e47f0bd2555c8036ece2024a2f26965d2e049d7ec83345e5f753796"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-53.bin",
+        "size": 4194304,
+        "sha256": "f5fe643f7b6d1fc692ab76451fd9a8bdfa0a781e4d9674e50d4b5b0a89d87ca3"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-54.bin",
+        "size": 4194304,
+        "sha256": "bd6c1d8773ca6e5ef36ca264861eeecb22861a56c529298bd8f574140ce037f1"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-55.bin",
+        "size": 4194304,
+        "sha256": "c6d7e1b31b3974dba28085c35b5d18a5284ddb753df6880243bf0d3b194d48ec"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-56.bin",
+        "size": 4194304,
+        "sha256": "7e9578b5a11545b55851a18db6f41f11162794b12da170cf440a40adc316b655"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-57.bin",
+        "size": 4194304,
+        "sha256": "f12ee252b7fbfa94196e2964cda594812900d696656f1d700e3fbff36b85712c"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-58.bin",
+        "size": 4194304,
+        "sha256": "f6c0be4760113239cade1160986d1968bc3e5b1b1707dd71add97cf68bf53e5c"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-59.bin",
+        "size": 4194304,
+        "sha256": "c68261f9770bf626a373fbcd0885c50691f909d6fc36bb5def278b202c182013"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-60.bin",
+        "size": 4194304,
+        "sha256": "68731f2523d52f860ea28749db052bccf2aea1f173e222d080f5598cf2692d88"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-61.bin",
+        "size": 4194304,
+        "sha256": "e029191e9232524e3b3fbe1811926d26bbe84ae3c6853ea7830b600f1a954f16"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-62.bin",
+        "size": 4194304,
+        "sha256": "179a0cb4f0978c5aff0d62afe1b6966548d2b4c208315697f4e3e7e54628ffb1"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-63.bin",
+        "size": 4194304,
+        "sha256": "d5ad605e9c549d9ff6197a6cd45765873f1d1889bc3df0be71a80a7609ce3b72"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-64.bin",
+        "size": 4194304,
+        "sha256": "4c0835f850c96ec256315094fb1b6e0611bdbb642d0b4cd2358f67c70a3d641d"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-65.bin",
+        "size": 4194304,
+        "sha256": "85a7488b290724dfd137dcee510113e925513045f044f85cc6fe1a5abfb51850"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-66.bin",
+        "size": 4194304,
+        "sha256": "92845d8558071fe773639640b7fd851bd90bafd2d295d1338d06603879d9a5f9"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-67.bin",
+        "size": 4194304,
+        "sha256": "81cf81a1d9dc565b4ce081c75c14799836570299127a5902d3224205ac14b704"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-68.bin",
+        "size": 4194304,
+        "sha256": "5a6650a50d189b408eb4e444151033d59ccd33e00cdc38740258d83ffab2010b"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-69.bin",
+        "size": 4194304,
+        "sha256": "4bffe6eb4879509e99fd5b9cf3af6bb28cafc9d04dcefe87e3c870be3e93c3ca"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-70.bin",
+        "size": 4194304,
+        "sha256": "625339174b3d3f88b963727460161f06542fc4767b36063961be22f178245526"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-71.bin",
+        "size": 4194304,
+        "sha256": "f1e24d8327fb54fd1e53888b99cb94cddcdc3c2da7d1af90bd31e9a7cbcad2c8"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-72.bin",
+        "size": 4194304,
+        "sha256": "f65ed0df6015ae36ee15b1d85b721f49965af78d2a0e41884b011c24437d915e"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-73.bin",
+        "size": 4194304,
+        "sha256": "8e7632d44aad304417d9c45d8de6daff1615bffe0be31471d64e0c273632b3b0"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-encoder/sha256-c2fffa05deafa351eab4d61a5cae3d9b17dbdd3e9a3c24f72933a2d8d93e0a61/part-74.bin",
+        "size": 497804,
+        "sha256": "bdf39265b90886410818401aa33701f35390d9f2cd009169d7b991ea41d571a5"
+      }
+    ]
+  },
+  "mask-sam2.1-bplus-1024-memory": {
+    "version": "sha256-ae5effba3dffceee59447913f6044133982deea59f7f37378daf3ff231457c94",
+    "size": 5573929,
+    "chunkSize": 4194304,
+    "sha256": "ae5effba3dffceee59447913f6044133982deea59f7f37378daf3ff231457c94",
+    "chunks": [
+      {
+        "path": "models/mask-sam2.1-bplus-1024-memory/sha256-ae5effba3dffceee59447913f6044133982deea59f7f37378daf3ff231457c94/part-1.bin",
+        "size": 4194304,
+        "sha256": "cf7cbba75d33d74e0d1d473cf284c021c7acc15c9b91c419f7429cd0e76cc4ee"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-1024-memory/sha256-ae5effba3dffceee59447913f6044133982deea59f7f37378daf3ff231457c94/part-2.bin",
+        "size": 1379625,
+        "sha256": "e519cf1202e89e612a3e9f19847030096348271608d7cbfc98e82ebb46367e07"
+      }
+    ]
+  },
+  "mask-sam2.1-bplus-512-attention": {
+    "version": "sha256-c156f69cf289775cb4ab0db35389f217e43a74a4041af000faecb3769f3b0cde",
+    "size": 28653851,
+    "chunkSize": 4194304,
+    "sha256": "c156f69cf289775cb4ab0db35389f217e43a74a4041af000faecb3769f3b0cde",
+    "chunks": [
+      {
+        "path": "models/mask-sam2.1-bplus-512-attention/sha256-c156f69cf289775cb4ab0db35389f217e43a74a4041af000faecb3769f3b0cde/part-1.bin",
+        "size": 4194304,
+        "sha256": "9c2301cd1672bd0b24f86c4947e9f392273609c8ebfc864a837fb110c6ada676"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-attention/sha256-c156f69cf289775cb4ab0db35389f217e43a74a4041af000faecb3769f3b0cde/part-2.bin",
+        "size": 4194304,
+        "sha256": "95aba2cdfb5beddfe3b7eaa9a1b9f594c86cf26c52a8ca9b66782872a0a54855"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-attention/sha256-c156f69cf289775cb4ab0db35389f217e43a74a4041af000faecb3769f3b0cde/part-3.bin",
+        "size": 4194304,
+        "sha256": "8e9ebb56acab5430f337929f871ade2f8ca77cdf1035f13c7a49e468c7942c5d"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-attention/sha256-c156f69cf289775cb4ab0db35389f217e43a74a4041af000faecb3769f3b0cde/part-4.bin",
+        "size": 4194304,
+        "sha256": "e96eb74c72dd18647e6fbd3c200a369dd5ac9ae468676f492213788fc147a24f"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-attention/sha256-c156f69cf289775cb4ab0db35389f217e43a74a4041af000faecb3769f3b0cde/part-5.bin",
+        "size": 4194304,
+        "sha256": "c3b4f86d7fe5ac8fa11f84acc8b0757308b19ac84b01e9612159aedc8ae4255b"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-attention/sha256-c156f69cf289775cb4ab0db35389f217e43a74a4041af000faecb3769f3b0cde/part-6.bin",
+        "size": 4194304,
+        "sha256": "8c1a0c8697ed132cba91be56d3cd66cd805bb8c6fb629eff0e154037f020faf2"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-attention/sha256-c156f69cf289775cb4ab0db35389f217e43a74a4041af000faecb3769f3b0cde/part-7.bin",
+        "size": 3488027,
+        "sha256": "02738e583512003f93db6a44aaaaa7d9551c880508099e39c397535ef05b3f47"
+      }
+    ]
+  },
+  "mask-sam2.1-bplus-512-decoder": {
+    "version": "sha256-b64df00e1cbeb889eacb4034555acd11880069e0bd8dda918aea4e3bcbbe8759",
+    "size": 18808405,
+    "chunkSize": 4194304,
+    "sha256": "b64df00e1cbeb889eacb4034555acd11880069e0bd8dda918aea4e3bcbbe8759",
+    "chunks": [
+      {
+        "path": "models/mask-sam2.1-bplus-512-decoder/sha256-b64df00e1cbeb889eacb4034555acd11880069e0bd8dda918aea4e3bcbbe8759/part-1.bin",
+        "size": 4194304,
+        "sha256": "55b986953888385aacab5ac837f6d093fbf575d3af9b928f670100632cbf847b"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-decoder/sha256-b64df00e1cbeb889eacb4034555acd11880069e0bd8dda918aea4e3bcbbe8759/part-2.bin",
+        "size": 4194304,
+        "sha256": "abedfe4d18fcb92d876afc0eabbc1586249225c82469e828bf4c1f44de2b1344"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-decoder/sha256-b64df00e1cbeb889eacb4034555acd11880069e0bd8dda918aea4e3bcbbe8759/part-3.bin",
+        "size": 4194304,
+        "sha256": "ecb1ea0bd13eadaa0da5548cae3be6403b0d6af7b691f30264ef0c1a88872220"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-decoder/sha256-b64df00e1cbeb889eacb4034555acd11880069e0bd8dda918aea4e3bcbbe8759/part-4.bin",
+        "size": 4194304,
+        "sha256": "244a92c7e24059a5a354906e52a468436fde95b6d96064e88e0a90133684d049"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-decoder/sha256-b64df00e1cbeb889eacb4034555acd11880069e0bd8dda918aea4e3bcbbe8759/part-5.bin",
+        "size": 2031189,
+        "sha256": "6f513936149ebef598e8513d39ff3e99350e83457bf8b1b779936f5ca89b0843"
+      }
+    ]
+  },
+  "mask-sam2.1-bplus-512-encoder": {
+    "version": "sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf",
+    "size": 284590878,
+    "chunkSize": 4194304,
+    "sha256": "888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf",
+    "chunks": [
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-01.bin",
+        "size": 4194304,
+        "sha256": "b67d70817a4d5b8f44ee05ebe13ad14fee03720adf29a1d1a06dffce0833076e"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-02.bin",
+        "size": 4194304,
+        "sha256": "e73edaf19a3ae0625e3f28258a5bbacaeb96ed186dfb7f581209308d432ad76c"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-03.bin",
+        "size": 4194304,
+        "sha256": "5078311e34abbf7da998bd46fbf3937896eb34fe0cc1f0579cf495f7670bb479"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-04.bin",
+        "size": 4194304,
+        "sha256": "be91bcee986f26fb14c18a6e986506b19a4c513c4a6cd6a6a5d6cdbb14a3623c"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-05.bin",
+        "size": 4194304,
+        "sha256": "34e20b43a640a1b883a5dadab814ba061934653fcc2add19b77d91a1a20e2169"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-06.bin",
+        "size": 4194304,
+        "sha256": "1db2b71b9cb89e9ac3ae00d2469ed82189988d490a11e8dfc1a4caef00105041"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-07.bin",
+        "size": 4194304,
+        "sha256": "f24d9daa5d20bf6f5768e25518fa85378f465693b01b9c89227eb9f6311eb4db"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-08.bin",
+        "size": 4194304,
+        "sha256": "050cf18b664d380767b2bc697203dba646e61235087f60bef9b2fd3d6fbc8d71"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-09.bin",
+        "size": 4194304,
+        "sha256": "e88bc02ef141042af72954aadc46001198462f583ade0e59f907438d3ad3c783"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-10.bin",
+        "size": 4194304,
+        "sha256": "a993bfbca193d654a16cb2609a2dbf9ecae445e9365a03079a8668b80794fcbd"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-11.bin",
+        "size": 4194304,
+        "sha256": "3969d12e96d0d718b1574f949ff24ba7c79e754dbf499fdf0213a08d4fd79f52"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-12.bin",
+        "size": 4194304,
+        "sha256": "1d9045ea47785ec76bf10e7cb5d21242fddf0152af9cc792950b96c4e6405283"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-13.bin",
+        "size": 4194304,
+        "sha256": "121fa1561003af71db7ebe10ec61de7988b2511fbd2bdeaf9853ff89efc044ba"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-14.bin",
+        "size": 4194304,
+        "sha256": "4a0896fa02a2d582588c4233ec3706647e0cfa40377b768f9838f4ea2afde2c8"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-15.bin",
+        "size": 4194304,
+        "sha256": "cea56a0052a93bb6cdc726e664b3d131f9b7bb13d9db9faad96c777363906a54"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-16.bin",
+        "size": 4194304,
+        "sha256": "429cb710cbb0d527e72f3679fa0d92c075b9aed685d86539db56b826a31e903d"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-17.bin",
+        "size": 4194304,
+        "sha256": "1bdc15bd8b6e780ab5e0a06c2f3295e1ffa6981a906e26ef61b946c7797c9ab3"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-18.bin",
+        "size": 4194304,
+        "sha256": "21970b68469a0950e67b569db06df167792852d958e003b37ef3d1f34d2f69c2"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-19.bin",
+        "size": 4194304,
+        "sha256": "577f6168367dda681e078ff9b8a3b77d0150108b1011f27a2b579a0baebbcf03"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-20.bin",
+        "size": 4194304,
+        "sha256": "22fd9ed344d8ec41209a2f857bb330d84061702783dbd6da0e8e32c0bdbea29e"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-21.bin",
+        "size": 4194304,
+        "sha256": "66044282d6e21b0022fd31ee2b188c7e6680450343c2d589f781d87d57952189"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-22.bin",
+        "size": 4194304,
+        "sha256": "b2f83af5e91578455b49586533a88edeea0b571a98903659e9e9c41fe6a14b63"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-23.bin",
+        "size": 4194304,
+        "sha256": "141cc69c0f951ef8fd2ae4dcda1254aba9f7e286f41646c580474fd5cdc3157a"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-24.bin",
+        "size": 4194304,
+        "sha256": "8d9bcf93feb4ab5a76538e092ca22974e9582e41533f7e82b03ed28af0eebd3d"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-25.bin",
+        "size": 4194304,
+        "sha256": "e03472eb53402bcb33183c4c08aa19b1a06f52116e8120a5ef80d5bfd39a3f41"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-26.bin",
+        "size": 4194304,
+        "sha256": "475f7c4ce89ce546eea0711b3d732b79ed3dcf7e88827bfc21407c419225a7b7"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-27.bin",
+        "size": 4194304,
+        "sha256": "f7f19ca14e4e19b166795458dd55cdd58ab32cac52b50a1769ddfc103737b68b"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-28.bin",
+        "size": 4194304,
+        "sha256": "0072e34ab417a901091801206790525c223c40d272307afa3fdfcaa472529864"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-29.bin",
+        "size": 4194304,
+        "sha256": "558b4fd37b71c17aec9e7590d08972e842cb2746021a0c0d04218631f9eea73b"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-30.bin",
+        "size": 4194304,
+        "sha256": "15c6ada2ed4ed8250b6ba11b75cc18edad509faaec53ceadcbba7b6a8455e7ff"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-31.bin",
+        "size": 4194304,
+        "sha256": "3d390e5060b349170e1ab903c7e193213631414edf4af5b170e3edc9510b733f"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-32.bin",
+        "size": 4194304,
+        "sha256": "eba21e2e32a72b89cf5b3296a64e75c9a7dee28e1719dd7961cd7fef6b2efc99"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-33.bin",
+        "size": 4194304,
+        "sha256": "208379a7e2a22eb48c5cd58c39f5de4eee9a5ae1d8fa6b562bd8c183b732ff2a"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-34.bin",
+        "size": 4194304,
+        "sha256": "ad7e6012d69205cccf4fd573b8662e93c8bb3921f37760d2939024d37ec3d1cc"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-35.bin",
+        "size": 4194304,
+        "sha256": "a053db87acb697c6d7381a9444b85dd6ebffa48d336a30cf87ac92501ec93e84"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-36.bin",
+        "size": 4194304,
+        "sha256": "8af0509891ff0972e91e1e41a7eda21d54a7113e24154af87b5c49fb0df02b08"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-37.bin",
+        "size": 4194304,
+        "sha256": "11f5e5ff6e16036e1ae58b375147a83b21973482f53fcff85e797ae9074cc7f1"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-38.bin",
+        "size": 4194304,
+        "sha256": "919672c6b16591c1e06f7b115b5041e30a06caf89cbb71778d1a1a73986c7e19"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-39.bin",
+        "size": 4194304,
+        "sha256": "95b69f0fabfa4c5f4ecaf78d0bd4612e5261ad4e9a1583fd1686aeebe290c1cc"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-40.bin",
+        "size": 4194304,
+        "sha256": "98a8705f2ef03ccddeccf9c0018f56add0876187eea6ac0c755d63b69340b407"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-41.bin",
+        "size": 4194304,
+        "sha256": "dbb6b794ad2d42bea37e5ce3d9b7b1a1b01e26d5d09405fe625f1540d7162b41"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-42.bin",
+        "size": 4194304,
+        "sha256": "3bdd9dcb7639cb552d3644f6425129eaee25bb3dbf1571a761d9c9cbbac4c926"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-43.bin",
+        "size": 4194304,
+        "sha256": "d030533640228acc34e9a1bd8668cb84fc61498dea782afe0348b85900e2327f"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-44.bin",
+        "size": 4194304,
+        "sha256": "1af66bc02b6dd342603f4c08626bb9eace210c559dce42a522a3aae5d2ad5208"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-45.bin",
+        "size": 4194304,
+        "sha256": "9a262f74df4bd83f0af822cb6223d28a96225d52aaad8f1ace570ef0ab9f26a0"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-46.bin",
+        "size": 4194304,
+        "sha256": "9d0f669c996fb5e37ce25e2ff6cbdfa3503fd3b5392d6ba9305d48190bbffb36"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-47.bin",
+        "size": 4194304,
+        "sha256": "66e66df25040819c5f0b3439b0fcd5b4ef620d0237836026c972394bace84ac1"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-48.bin",
+        "size": 4194304,
+        "sha256": "f63170803df6313a4d514489a9c714d0aa29925115cbbbdb6b4faf05870961f9"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-49.bin",
+        "size": 4194304,
+        "sha256": "c33da73ce15cb56979c434aa4cd55730a1b96c9e0c65a5bb8624a5cf57450972"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-50.bin",
+        "size": 4194304,
+        "sha256": "b099c496aa6c1137a2c64f29102009245d27e3d68106881fab0eb2c206991569"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-51.bin",
+        "size": 4194304,
+        "sha256": "d55dd46efbf7ec985a41b66a7f5aef98780edb7bce92aef94b8523823459f220"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-52.bin",
+        "size": 4194304,
+        "sha256": "33488686813b027b78d1e3e9927198587d2b8fa26076734b1d24ee9be9d5f03f"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-53.bin",
+        "size": 4194304,
+        "sha256": "8176e8c1037ed6099401017ec816861a45f6e1c01dd03258cdf39d6ac23f9a63"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-54.bin",
+        "size": 4194304,
+        "sha256": "61604437cf7744439ac9c01c26b4c427855e21c391fd12c59c607755b8fb08e3"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-55.bin",
+        "size": 4194304,
+        "sha256": "ee4d1664d8a67fec82c09763bac8ca2e2c79e10ede385dcb198282bd16b16d9d"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-56.bin",
+        "size": 4194304,
+        "sha256": "683a4d636c39ea428378387eb4074e4752bcb84b3d6d8ae52d43079e256d10f0"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-57.bin",
+        "size": 4194304,
+        "sha256": "17da53621fd10e347afd19758ba0a68b3a6c819ed1f47b51a4abe18364b7437c"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-58.bin",
+        "size": 4194304,
+        "sha256": "b88f6f5e9ecfac798c75dd12f56403cff29cf79a2675b81f5777093878410f7b"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-59.bin",
+        "size": 4194304,
+        "sha256": "432ac684ce791293c185723497755c7183c1c9ba8c49aba20f0dbcbec7762df7"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-60.bin",
+        "size": 4194304,
+        "sha256": "f005296db35f0010d0ceaae73e0444eaafcb808616a7cad4f718ac7a32846c65"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-61.bin",
+        "size": 4194304,
+        "sha256": "0ebf4c7796bab935eb228c4a25c91602658f1f525d8cb9e8a1b7c7fceefea28d"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-62.bin",
+        "size": 4194304,
+        "sha256": "abef285ff89ef8c505d30f3869d82d171fd32db39b3060258f85e9f17a431d73"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-63.bin",
+        "size": 4194304,
+        "sha256": "8d52d769f03b8c5d9de97182931c8048a49ba033a8e8420a9bc424e9c948dc8e"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-64.bin",
+        "size": 4194304,
+        "sha256": "8d45687815f4ce1debbb83fe97472005cbbdf7e21829b9610fd620e0f218c676"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-65.bin",
+        "size": 4194304,
+        "sha256": "3b258ba63d0bd6d97ee0f7c954b95df3100cc31796a04d2924a7b78d83166dda"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-66.bin",
+        "size": 4194304,
+        "sha256": "3b0006a4ea7024181293bd8c3a9026ae08c3772ee6f769f6ce45760c2b5adf65"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-67.bin",
+        "size": 4194304,
+        "sha256": "f8a90222b2a2a864a59d35dd03f25168efa61e69900922aa5ec1683b002b3021"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-encoder/sha256-888f22ad18e81b3a31cd756c8f2e2a69311c75021bc0e7f010030b6b45b9fcbf/part-68.bin",
+        "size": 3572510,
+        "sha256": "7fae6b970b225687289f579e6a16a709e1ba98d96cbac2280ca02e3f15016431"
+      }
+    ]
+  },
+  "mask-sam2.1-bplus-512-memory": {
+    "version": "sha256-3baa386f53ad31624132b8c31c7cada7772c342695a7102f274f9b1e1768b35d",
+    "size": 5573929,
+    "chunkSize": 4194304,
+    "sha256": "3baa386f53ad31624132b8c31c7cada7772c342695a7102f274f9b1e1768b35d",
+    "chunks": [
+      {
+        "path": "models/mask-sam2.1-bplus-512-memory/sha256-3baa386f53ad31624132b8c31c7cada7772c342695a7102f274f9b1e1768b35d/part-1.bin",
+        "size": 4194304,
+        "sha256": "94b8f4adee7a017cedae70d3bc37e258b263419c385447a514fdc3fe22fc3188"
+      },
+      {
+        "path": "models/mask-sam2.1-bplus-512-memory/sha256-3baa386f53ad31624132b8c31c7cada7772c342695a7102f274f9b1e1768b35d/part-2.bin",
+        "size": 1379625,
+        "sha256": "9bd020f565435da1a1f40fb259d64000d485126938b6bec763a728bed6249f8e"
+      }
+    ]
+  },
   "sam2.1-hiera-tiny-decoder": {
     "version": "sha256-4d491571efaac4caab47cd9e7f10a7605f8dba25ec7a56f13102d492c36fc4d6",
     "size": 20675499,

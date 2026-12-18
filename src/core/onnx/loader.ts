@@ -1,7 +1,7 @@
 import * as ort from 'onnxruntime-web/webgpu'
 import { ENABLE_ORT_CDN_FALLBACK, resolveAssetUrl } from '@/config/runtimeConfig'
 import { wasmManifest } from '@/generated/model-manifest'
-import { loadCachedOnnxModelBytes } from './modelCache'
+import { loadCachedOnnxModelBytes, verifyOnnxBytes } from './modelCache'
 import type {
   OnnxDimensionExpectation,
   OnnxExecutionProvider,
@@ -115,7 +115,7 @@ async function waitForRunner(
   return runner
 }
 
-async function fetchWasmBinary(url: string): Promise<ArrayBuffer> {
+async function fetchWasmAsset(url: string, key: 'ort' | 'ortMjs'): Promise<ArrayBuffer> {
   const controller = new AbortController()
   const timeoutId = globalThis.setTimeout(() => controller.abort(), WASM_FETCH_TIMEOUT_MS)
 
@@ -125,25 +125,10 @@ async function fetchWasmBinary(url: string): Promise<ArrayBuffer> {
       throw new Error(`WASM 下载失败: ${response.status}`)
     }
 
-    return response.arrayBuffer()
-  } finally {
-    globalThis.clearTimeout(timeoutId)
-  }
-}
-
-async function checkWasmModule(url: string): Promise<void> {
-  const controller = new AbortController()
-  const timeoutId = globalThis.setTimeout(() => controller.abort(), WASM_FETCH_TIMEOUT_MS)
-
-  try {
-    const response = await fetch(url, {
-      method: 'HEAD',
-      cache: 'no-store',
-      signal: controller.signal,
-    })
-    if (!response.ok) {
-      throw new Error(`WASM 模块下载失败: ${response.status}`)
-    }
+    return await verifyOnnxBytes(
+      { modelId: key, sha256: wasmManifest[key].sha256 },
+      await response.arrayBuffer(),
+    )
   } finally {
     globalThis.clearTimeout(timeoutId)
   }
@@ -158,9 +143,9 @@ async function fetchFirstAvailableWasmAsset(
     try {
       // Both files must come from the same source. ONNX Runtime imports the
       // module separately, so a successful binary download alone is not enough.
-      await checkWasmModule(candidate.mjsUrl)
+      await fetchWasmAsset(candidate.mjsUrl, 'ortMjs')
       return {
-        wasmBinary: await fetchWasmBinary(candidate.wasmUrl),
+        wasmBinary: await fetchWasmAsset(candidate.wasmUrl, 'ort'),
         mjsUrl: candidate.mjsUrl,
       }
     } catch (error) {
@@ -338,8 +323,15 @@ async function createOnnxModelRunner(
 
   try {
     session = await ort.InferenceSession.create(modelBytes, {
-      graphOptimizationLevel: executionProvider === 'wasm' ? wasmOptimization : graphOptimizationLevel,
-      executionProviders,
+      graphOptimizationLevel:
+        executionProvider === 'wasm' ? wasmOptimization : graphOptimizationLevel,
+      ...(executionProvider === 'webgpu' && config.preferredOutputLocation
+        ? { preferredOutputLocation: config.preferredOutputLocation }
+        : {}),
+      executionProviders:
+        config.preferredLayout && executionProvider === 'webgpu'
+          ? [{ name: 'webgpu', preferredLayout: config.preferredLayout }]
+          : executionProviders,
     })
   } catch (error) {
     if (executionProvider !== 'webgpu' || !config.executionProviders.includes('wasm')) {

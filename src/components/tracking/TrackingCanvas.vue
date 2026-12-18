@@ -2,16 +2,17 @@
   <div
     ref="viewport"
     class="viewport"
-    :class="{ selecting: mode, 'is-confirmed': confirmed }"
+    :class="{ selecting: mode, comparing: mode === 'compare', 'is-confirmed': confirmed }"
     @wheel.stop.prevent="wheel"
     @pointerdown="down"
     @pointermove="move"
     @pointerup="up"
     @pointercancel="cancelDrag"
     @lostpointercapture="cancelDrag"
+    @contextmenu="contextMenu"
     @auxclick.prevent
   >
-    <div class="picture" :style="picture">
+    <div class="picture" :class="{ transparent }" :style="picture">
       <canvas ref="canvas" :width="source.width" :height="source.height" />
       <canvas
         v-show="mask && !dragBox"
@@ -20,7 +21,17 @@
         :width="source.width"
         :height="source.height"
       />
+      <div v-if="divider !== undefined" class="divider" :style="{ left: divider * 100 + '%' }" />
       <svg :viewBox="'0 0 ' + source.width + ' ' + source.height">
+        <rect
+          v-for="(rect, i) in boxes"
+          :key="'box' + i"
+          :x="rect[0]"
+          :y="rect[1]"
+          :width="rect[2]"
+          :height="rect[3]"
+          vector-effect="non-scaling-stroke"
+        />
         <path :d="path" vector-effect="non-scaling-stroke" />
         <rect
           v-if="box && !box.every((v, i) => v === candidate?.[i])"
@@ -63,6 +74,7 @@
           vector-effect="non-scaling-stroke"
         />
       </svg>
+      <slot v-if="!dragBox" name="pointActions" />
     </div>
     <span class="caption">{{ t('upright') }} · {{ Math.round(view.zoom * 100) }}%</span>
     <PreviewResetButton
@@ -83,7 +95,11 @@ import { useTrackingText } from './text'
 
 const props = defineProps<{
   source: TrackSource
-  mode: 'box' | 'point' | null
+  mode: 'box' | 'point' | 'exclude' | 'compare' | null
+  rightClickExclude?: boolean
+  transparent?: boolean
+  divider?: number
+  boxes?: Box[]
   points: Sam2PromptPoint[]
   mask?: ImageData
   box?: Box
@@ -93,7 +109,8 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{
   ready: [canvas: HTMLCanvasElement]
-  select: [box: Box]
+  select: [box: Box, adjusting: boolean]
+  divide: [fraction: number]
   prompt: [point: Sam2PromptPoint]
 }>()
 const t = useTrackingText()
@@ -188,7 +205,16 @@ function cancelDrag() {
   dragBox.value = undefined
 }
 watch(() => props.mode, cancelDrag)
+function contextMenu(event: MouseEvent) {
+  if (props.rightClickExclude) event.preventDefault()
+}
 function down(event: PointerEvent) {
+  if (!drag && event.button === 2 && props.rightClickExclude && props.mode) {
+    const { x, y } = pixel(event)
+    if (x >= 0 && y >= 0 && x < props.source.width && y < props.source.height)
+      emit('prompt', { x, y, label: 0 })
+    return
+  }
   if (drag || (event.button !== 1 && (event.button !== 0 || !props.mode))) return
   event.preventDefault()
   const { x, y } = pixel(event)
@@ -206,10 +232,11 @@ function down(event: PointerEvent) {
     y,
     clientX: event.clientX,
     clientY: event.clientY,
-    kind: event.button === 1 ? 'pan' : (handle ?? 'draw'),
+    kind: event.button === 1 ? 'pan' : props.mode === 'compare' ? 'compare' : (handle ?? 'draw'),
     box: props.candidate,
     moved: false,
   }
+  if (drag.kind === 'compare') move(event)
 }
 function move(event: PointerEvent) {
   if (!drag || drag.id !== event.pointerId) return
@@ -221,6 +248,11 @@ function move(event: PointerEvent) {
     return
   }
   if (!props.mode) return
+  if (drag.kind === 'compare') {
+    emit('divide', clamp(pixel(event).x / props.source.width, 0, 1))
+    return
+  }
+  if (props.mode === 'exclude') return
   if (!drag.moved && Math.hypot(event.clientX - drag.clientX, event.clientY - drag.clientY) < 3)
     return
   drag.moved = true
@@ -255,13 +287,17 @@ function up(event: PointerEvent) {
   if (!drag || drag.id !== event.pointerId) return
   move(event)
   if (dragBox.value && props.mode) {
-    emit('select', dragBox.value)
+    emit('select', dragBox.value, drag.kind !== 'draw')
   } else if (
     !drag.moved &&
     (drag.kind === 'draw' || drag.kind === 'move') &&
-    props.mode === 'point'
+    (props.mode === 'point' || props.mode === 'exclude')
   ) {
-    emit('prompt', { x: drag.x, y: drag.y, label: event.altKey || event.shiftKey ? 0 : 1 })
+    emit('prompt', {
+      x: drag.x,
+      y: drag.y,
+      label: props.mode === 'exclude' || event.altKey || event.shiftKey ? 0 : 1,
+    })
   }
   cancelDrag()
 }
@@ -282,6 +318,36 @@ function up(event: PointerEvent) {
 }
 .selecting {
   cursor: crosshair;
+}
+.comparing {
+  cursor: ew-resize;
+}
+.transparent {
+  background: repeating-conic-gradient(#303135 0 25%, #242528 0 50%) 0 0 / 18px 18px;
+}
+.divider {
+  position: absolute;
+  inset-block: 0;
+  width: 2px;
+  transform: translateX(-50%);
+  pointer-events: none;
+  background: white;
+  box-shadow: 0 0 3px #0008;
+}
+.divider::after {
+  content: '‹  ›';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  color: #222;
+  background: white;
+  font-size: 18px;
 }
 .picture {
   position: absolute;
@@ -323,11 +389,14 @@ path {
 }
 .handle,
 circle {
-  fill: var(--box-color);
   stroke: var(--color-text-primary);
   stroke-width: 1;
 }
+.handle {
+  fill: var(--box-color);
+}
 circle {
+  fill: var(--keep-point-color, var(--box-color));
   pointer-events: none;
 }
 .negative {

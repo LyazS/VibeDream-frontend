@@ -1,3 +1,4 @@
+import type { StreamProducer } from '../interfaces/IFileSystemAdapter'
 import type { FileSystemEntry, IFileSystemAdapter, PermissionCheckResult } from '../interfaces'
 import type { WorkspaceInfo } from '../core/types'
 import { ErrorCode } from '../errors/ErrorCodes'
@@ -68,6 +69,10 @@ export class OPFSAdapter implements IFileSystemAdapter {
 
   writeFile(path: string, content: string | Blob): Promise<void> {
     return this.mutate(path, () => this.write(path, content))
+  }
+
+  writeStream(path: string, produce: StreamProducer): Promise<void> {
+    return this.mutate(path, () => this.write(path, produce))
   }
 
   deleteFile(path: string): Promise<void> {
@@ -269,12 +274,15 @@ export class OPFSAdapter implements IFileSystemAdapter {
     }
   }
 
-  private async write(path: string, content: string | Blob): Promise<void> {
+  private async write(path: string, content: string | Blob | StreamProducer): Promise<void> {
     const handle = await this.getFileHandle(path, true)
     let writable: FileSystemWritableFileStream | undefined
     try {
       writable = await handle.createWritable()
-      await writable.write(content)
+      if (typeof content === 'function') {
+        const stream = writable
+        await content((position, data) => stream.write({ type: 'write', position, data }))
+      } else await writable.write(content)
       await writable.close()
     } catch (error) {
       try {

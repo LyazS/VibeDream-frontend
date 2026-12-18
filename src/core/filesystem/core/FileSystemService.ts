@@ -1,3 +1,4 @@
+import type { StreamProducer } from '../interfaces/IFileSystemAdapter'
 import { withStorageLock } from '@/core/storage/withStorageLock'
 import type { IFileSystemAdapter, PermissionCheckResult, FileSystemEntry } from '../interfaces'
 import type { WorkspaceInfo } from './types'
@@ -142,6 +143,25 @@ export class FileSystemService {
     } catch (error) {
       throw this.wrapError(error, `写入文件失败: ${path}`, path)
     }
+  }
+
+  /** 整个定位写入占用一次工程队列。回调内不得嵌套同一工程的文件操作。 */
+  async writeStream(path: string, produce: StreamProducer, options: ProjectWriteOptions) {
+    await this.mutateProjectPath(
+      path,
+      async (assertWritable) => {
+        if (!this.adapter.writeStream) throw new Error('当前文件系统不支持流式写入')
+        await this.adapter.writeStream(path, async (write) => {
+          assertWritable()
+          await produce((position, data) => {
+            assertWritable()
+            return write(position, data)
+          })
+          assertWritable()
+        })
+      },
+      options,
+    )
   }
 
   /** Publish the new source before queued writes can run. */

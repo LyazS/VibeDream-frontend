@@ -1,0 +1,13 @@
+EdgeTAM and SAM 2.1 Hiera Base Plus
+Copyright (c) Meta Platforms, Inc. and affiliates.
+Distributed under Apache License 2.0. See LICENSE.
+
+Sources:
+https://github.com/facebookresearch/EdgeTAM/tree/7711e012a30a2402c4eaab637bdb00a521302c91
+https://huggingface.co/facebook/EdgeTAM/blob/main/edgetam.pt
+https://huggingface.co/facebook/sam2.1-hiera-base-plus/blob/main/sam2.1_hiera_base_plus.pt
+
+Modifications for browser inference: split checkpoints into four FP32 ONNX
+graphs, fixed image grid, chunked attention, real-valued rotary embeddings,
+dynamic point prompts and a two-frame memory bank. See scripts/export.py.
+Per-model manifest.json files list checkpoint and exported SHA-256 digests.

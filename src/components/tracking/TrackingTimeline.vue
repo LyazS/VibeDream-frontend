@@ -1,6 +1,6 @@
 <template>
   <div class="transport">
-    <span class="timecode">{{ time(times[index]) }}</span>
+    <span class="timecode">{{ formatTime(coordinate(index)) }}</span>
     <div class="controls">
       <HoverButton
         :title="t('prevFrame')"
@@ -31,7 +31,7 @@
   >
     <div class="ruler">
       <span v-for="tick in ticks" :key="tick" :style="{ left: percent(tick) }">{{
-        time(tick)
+        formatTime(tick)
       }}</span>
     </div>
     <div
@@ -67,7 +67,7 @@
           <span />
         </button>
       </div>
-      <i v-if="processed" class="processed" :style="position(processed)" />
+      <i v-for="(span, i) in liveSpans" :key="i" class="processed" :style="position(span)" />
     </div>
     <div class="head" :style="{ left: center(index) }" />
   </div>
@@ -76,37 +76,50 @@
 import { computed, ref } from 'vue'
 import HoverButton from '@/components/base/HoverButton.vue'
 import { IconComponents } from '@/constants/iconComponents'
-import { timecode as time, frameAt } from '@/core/tracking/time'
+import { timecode, frameAt } from '@/core/tracking/time'
+import { framesToTimecodeCompact } from '@/core/utils/timeUtils'
 import { clamp } from '@/core/preview/transformOverlay'
 import type { Span, summarize } from '@/core/tracking/track'
 import { useTrackingText } from './text'
 const props = defineProps<{
-  times: Float64Array
+  /** 跟踪沿用素材 PTS，抠像按固定帧率定位，避免为整份素材分配时间戳表。 */
+  times?: Float64Array
   clip: Span
   bounds: Span
   index: number
   playing: boolean
   locked: boolean
-  summary: ReturnType<typeof summarize>
-  processed?: Span
+  summary: Pick<ReturnType<typeof summarize>, 'runs' | 'anchors' | 'temporary'>
+  processed?: Span | Span[]
 }>()
 const emit = defineEmits<{
   seek: [index: number, dragging?: boolean]
   play: []
 }>()
 const t = useTrackingText()
-const start = computed(() => props.times[props.clip.start])
-const duration = computed(() => props.times[props.clip.end] - start.value)
+const liveSpans = computed(() => {
+  const spans = props.processed
+  return !spans ? [] : Array.isArray(spans) ? spans : [spans]
+})
+// 跟踪用素材时间戳（微秒），蒙版直接用原素材的整数帧号，刻度与拖动共用同一坐标系。
+const coordinate = (i: number) => (props.times ? props.times[i] : i)
+const formatTime = (value: number) =>
+  props.times ? timecode(value) : framesToTimecodeCompact(value)
+const start = computed(() => coordinate(props.clip.start))
+const duration = computed(() => coordinate(props.clip.end) - start.value)
 const strip = ref<HTMLDivElement>()
 const ticks = computed(() => {
   const length = Math.min(8, props.clip.end - props.clip.start)
-  return Array.from({ length }, (_, i) => start.value + (duration.value * i) / length)
+  return Array.from({ length }, (_, i) => {
+    const offset = (duration.value * i) / length
+    return start.value + (props.times ? offset : Math.floor(offset))
+  })
 })
-const percent = (us: number) => (100 * (us - start.value)) / duration.value + '%'
-const center = (i: number) => percent((props.times[i] + props.times[i + 1]) / 2)
+const percent = (value: number) => (100 * (value - start.value)) / duration.value + '%'
+const center = (i: number) => percent((coordinate(i) + coordinate(i + 1)) / 2)
 const position = (span: Span) => ({
-  left: percent(props.times[span.start]),
-  width: (100 * (props.times[span.end] - props.times[span.start])) / duration.value + '%',
+  left: percent(coordinate(span.start)),
+  width: (100 * (coordinate(span.end) - coordinate(span.start))) / duration.value + '%',
 })
 
 let drag: { id: number; index?: number } | undefined
@@ -125,15 +138,14 @@ function finish(event: PointerEvent) {
 function move(event: PointerEvent) {
   if (drag?.id !== event.pointerId || props.locked) return
   const bounds = strip.value!.getBoundingClientRect()
-  const index = frameAt(
-    props.times,
-    start.value +
-      clamp(
-        Math.floor(((event.clientX - bounds.left) * duration.value) / bounds.width),
-        0,
-        duration.value - 1,
-      ),
-  )
+  const fraction = clamp((event.clientX - bounds.left) / bounds.width, 0, 1)
+  const { start: first, end } = props.clip
+  const index = props.times
+    ? frameAt(
+        props.times,
+        start.value + Math.min(duration.value - 1, Math.floor(fraction * duration.value)),
+      )
+    : Math.min(end - 1, first + Math.floor(fraction * (end - first)))
   if (drag.index === index) return
   drag.index = index
   emit('seek', index, true)

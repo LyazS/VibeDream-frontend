@@ -1,0 +1,59 @@
+.toggle,
+.live {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-md);
+}
+.toggle {
+  position: relative;
+  min-height: 40px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.toggle input {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.check {
+  display: grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  border-radius: 4px;
+  background: var(--color-bg-primary);
+  box-shadow: inset 0 0 0 1px var(--color-border-secondary);
+  transition:
+    background-color 150ms,
+    box-shadow 150ms,
+    scale 150ms;
+}
+.toggle:hover .check {
+  box-shadow: inset 0 0 0 1px var(--color-border-hover);
+}
+.toggle input:checked + .check {
+  background: var(--color-primary);
+  box-shadow: none;
+  color: white;
+}
+.check svg {
+  opacity: 0;
+  scale: 0.25;
+  filter: blur(4px);
+  transition:
+    opacity 150ms,
+    scale 150ms,
+    filter 150ms;
+}
+.toggle input:checked + .check svg {
+  opacity: 1;
+  scale: 1;
+  filter: blur(0);
+}
+.toggle input:focus-visible + .check {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}

@@ -1,3 +1,4 @@
+import { normalizeBinding } from '@/core/segmentation/binding'
 import { normalizeSubjectTrackBinding } from '@/core/custom-effects/config'
 import { validateCustomEffectRanges } from '@/core/custom-effects/timing'
 import { orderedMotionBindings, validMotionFollow } from '@/core/tracking/motionFollow'
@@ -237,6 +238,10 @@ export async function saveProject(
 function validateTimeline(timeline: UnifiedProjectTimeline) {
   validateCustomEffectRanges(timeline.customEffectItems)
   for (const item of timeline.timelineItems) {
+    if (item.subjectMask !== undefined) {
+      if (item.mediaType !== 'video' && item.mediaType !== 'image') throw Error('此片段不支持蒙版')
+      item.subjectMask = normalizeBinding(item.subjectMask)
+    }
     if (!validMotionFollow(item.motionFollow, item.id)) {
       throw new Error('项目内容格式不兼容：无效的片段跟踪轨迹引用 ' + item.id)
     }

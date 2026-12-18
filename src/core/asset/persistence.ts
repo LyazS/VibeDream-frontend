@@ -1,3 +1,4 @@
+import { validateSubjectMasks, type SubjectMask } from '@/core/segmentation/mask'
 import { isEqual } from 'lodash'
 import { withStorageLock } from '@/core/storage/withStorageLock'
 import { extractSourceData } from '@/core/datasource/core/DataSourceTypes'
@@ -380,7 +381,7 @@ export class AssetPersistenceService {
   ): Promise<{ revision: string | null }> {
     const context = this.captureContext()
     const scope = { projectId: context.projectId, workspaceKey: context.workspaceKey }
-    return withProjectLibraryLock(scope, async () => {
+    const save = async () => {
       assertContextActive(context)
       this.assertAssetActive(asset as UnifiedLibraryAssetData)
       if (this.library?.getAsset(asset.id) !== asset) {
@@ -413,7 +414,7 @@ export class AssetPersistenceService {
 
       let saved: boolean
       try {
-        saved = await this.saveMeta(asset as UnifiedLibraryAssetData, context)
+        saved = await this.writeMeta(asset as UnifiedLibraryAssetData, context)
       } catch (error) {
         await this.rollbackFailedContentSave(asset, rollbackState, context)
         throw error
@@ -426,7 +427,11 @@ export class AssetPersistenceService {
       return {
         revision: content.kind === 'text' ? await computeTextRevision(content.value) : null,
       }
-    })
+    }
+    // 回滚也会写回旧 Meta。与蒙版、轨迹提交共用素材锁，覆盖快照到回滚的整个周期。
+    return withProjectLibraryLock(scope, () =>
+      asset.family === 'media' ? this.withMediaLock(context, asset.id, save) : save(),
+    )
   }
 
   /**
@@ -635,26 +640,47 @@ export class AssetPersistenceService {
     previous: SubjectTrack | undefined,
     next: SubjectTrack | undefined,
   ): Promise<void> {
+    return this.commitMediaAnalysis(asset, context, 'subjectTracks', previous, next)
+  }
+
+  async commitSubjectMask(
+    asset: UnifiedMediaItemData,
+    context: AssetPersistenceContext,
+    previous: SubjectMask | undefined,
+    next: SubjectMask | undefined,
+  ): Promise<void> {
+    return this.commitMediaAnalysis(asset, context, 'subjectMasks', previous, next)
+  }
+
+  private async commitMediaAnalysis(
+    asset: UnifiedMediaItemData,
+    context: AssetPersistenceContext,
+    ...[key, previous, next]:
+      | ['subjectTracks', SubjectTrack | undefined, SubjectTrack | undefined]
+      | ['subjectMasks', SubjectMask | undefined, SubjectMask | undefined]
+  ) {
+    const label = key === 'subjectTracks' ? '轨迹' : '蒙版'
     const id = previous?.id ?? next?.id
-    if (!id || (next && id !== next.id)) {
-      throw new Error('轨迹 ID 无效')
-    }
+    if (!id || (next && id !== next.id)) throw new Error(label + ' ID 无效')
+    const source = asset.source
+    const mediaType = asset.mediaType
     const assertActive = () => {
       context.assertActive()
       this.assertAssetActive(asset)
       if (
-        asset.mediaType !== 'video' ||
+        asset.source !== source ||
+        asset.mediaType !== mediaType ||
+        (mediaType !== 'video' && !(key === 'subjectMasks' && mediaType === 'image')) ||
         (this.library && toRaw(this.library.getAsset(asset.id)) !== toRaw(asset))
-      ) {
+      )
         throw new Error('素材已变化')
-      }
       if (
         !isEqual(
-          asset.metadata?.subjectTracks?.find((track) => track.id === id),
+          asset.metadata?.[key]?.find((item) => item.id === id),
           previous,
         )
       ) {
-        throw new Error('轨迹已变化，请重新打开')
+        throw new Error(label + '已变化，请重新打开')
       }
     }
 
@@ -666,19 +692,33 @@ export class AssetPersistenceService {
       if (
         meta.id !== asset.id ||
         meta.family !== 'media' ||
-        metadata?.mediaType !== 'video' ||
-        !isEqual(metadata.source, extractSourceData(asset.source))
+        metadata?.mediaType !== mediaType ||
+        !isEqual(metadata.source, extractSourceData(source))
       )
         throw new Error('素材记录已变化')
 
-      const { tracks, unsupported } = splitStoredTracks(metadata.subjectTracks)
-      const index = tracks.findIndex((track) => track.id === id)
-      if (!isEqual(tracks[index], previous)) throw new Error('轨迹版本冲突，请重新打开')
-      if (next) tracks[index < 0 ? tracks.length : index] = next
-      else tracks.splice(index, 1)
-      validateSubjectTracks(tracks)
-      if (tracks.length || unsupported.length) metadata.subjectTracks = [...tracks, ...unsupported]
-      else delete metadata.subjectTracks
+      function merge<T extends SubjectTrack | SubjectMask>(items: T[], replacement: T | undefined) {
+        const index = items.findIndex((item) => item.id === id)
+        if (!isEqual(items[index], previous)) throw new Error(label + '版本冲突，请重新打开')
+        if (replacement) items[index < 0 ? items.length : index] = replacement
+        else items.splice(index, 1)
+        return items
+      }
+      let updated
+      if (key === 'subjectMasks') {
+        validateSubjectMasks(metadata.subjectMasks, mediaType)
+        const masks = merge([...(metadata.subjectMasks ?? [])], next)
+        validateSubjectMasks(masks, mediaType)
+        updated = { subjectMasks: masks }
+        metadata.subjectMasks = masks
+      } else {
+        const { tracks, unsupported } = splitStoredTracks(metadata.subjectTracks)
+        merge(tracks, next)
+        validateSubjectTracks(tracks)
+        updated = { subjectTracks: tracks }
+        metadata.subjectTracks = [...tracks, ...unsupported]
+      }
+      if (Array.isArray(metadata[key]) && !metadata[key].length) delete metadata[key]
       meta.updatedAt = new Date().toISOString()
       await this.storage.writeMeta(context.projectId, meta, {
         workspaceKey: context.workspaceKey,
@@ -686,8 +726,8 @@ export class AssetPersistenceService {
       })
       assertActive()
       asset.updatedAt = meta.updatedAt
-      if (tracks.length) asset.metadata = { ...asset.metadata, subjectTracks: tracks }
-      else if (asset.metadata) delete asset.metadata.subjectTracks
+      if (updated[key]?.length) asset.metadata = { ...asset.metadata, ...updated }
+      else if (asset.metadata) delete asset.metadata[key]
     })
   }
 
@@ -697,7 +737,7 @@ export class AssetPersistenceService {
     linkedCommit?: LinkedMetaCommit,
   ): Promise<boolean> {
     const source = isMediaAsset(asset) ? asset.source : undefined
-    if (!isMediaAsset(asset) || asset.mediaType !== 'video')
+    if (!isMediaAsset(asset) || (asset.mediaType !== 'video' && asset.mediaType !== 'image'))
       return this.writeMeta(asset, context, linkedCommit)
     return this.withMediaLock(context, asset.id, async () => {
       if (asset.source !== source) return false
@@ -735,11 +775,10 @@ export class AssetPersistenceService {
           }
         : this.registry.getFamily(asset.family)?.serializeMeta(serializedAsset as never)
       if (!meta) throw new Error(`资产 Family 未注册: ${asset.family}`)
-      // A different tab may have changed the track list since this asset loaded.
-      // Only commitSubjectTrack may change the references of an existing video.
+      // 普通元数据写入不能用当前标签页的旧快照覆盖其他标签页的分析结果。
       if (
         isMediaAsset(asset) &&
-        asset.mediaType === 'video' &&
+        (asset.mediaType === 'video' || asset.mediaType === 'image') &&
         meta.metadata &&
         !(linkedCommit && 'initial' in linkedCommit) &&
         (await this.storage.metaExists(context.projectId, asset.id))
@@ -756,6 +795,9 @@ export class AssetPersistenceService {
         splitStoredTracks(tracks)
         if (tracks) meta.metadata.subjectTracks = tracks
         else delete meta.metadata.subjectTracks
+        if (current.metadata?.subjectMasks !== undefined)
+          meta.metadata.subjectMasks = current.metadata.subjectMasks
+        else delete meta.metadata.subjectMasks
       }
       await this.storage.writeMetaContent(
         context.projectId,

@@ -1,3 +1,5 @@
+import { UpdateSubjectMaskCommand } from '@/core/modules/commands/UpdateSubjectMaskCommand'
+import { normalizeBinding, type SubjectMaskBinding } from '@/core/segmentation/binding'
 import { isEqual } from 'lodash'
 import type { MotionFollow } from '@/core/tracking/motionFollow'
 import { UpdateMotionFollowCommand } from '@/core/modules/commands/UpdateMotionFollowCommand'
@@ -577,6 +579,20 @@ export function useHistoryOperations(
     return true
   }
 
+  async function setSubjectMaskWithHistory(id: string, value?: SubjectMaskBinding) {
+    const item = getEditableTimelineItemOrWarn(id, '修改主体蒙版')
+    const next = value && normalizeBinding(value)
+    if (
+      !item ||
+      (item.mediaType !== 'video' && item.mediaType !== 'image') ||
+      isEqual(next, item.subjectMask)
+    )
+      return
+    await unifiedHistoryModule.executeCommand(
+      new UpdateSubjectMaskCommand(id, item.subjectMask, next, unifiedTimelineModule),
+    )
+  }
+
   async function setMotionFollowWithHistory(id: string, next: MotionFollow) {
     const item = getEditableTimelineItemOrWarn(id, '修改跟踪轨迹')
     if (!item || !TimelineItemQueries.hasVisualProperties(item) || isEqual(next, item.motionFollow)) return
@@ -1022,6 +1038,7 @@ export function useHistoryOperations(
     setAIMarksModeWithHistory,
     clearAIMarksWithHistory,
     setTimelineAnchorSourceWithHistory,
+    setSubjectMaskWithHistory,
     setMotionFollowWithHistory,
     setMusicStructureOverlayVisibleWithHistory,
     duplicateTimelineItemWithHistory,

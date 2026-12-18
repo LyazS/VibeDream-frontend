@@ -172,6 +172,10 @@ export class ExportManager {
   private isExporting: boolean = false
   private shouldCancel: boolean = false
   private readonly linkedSnapshots = new Map<string, UnifiedMediaItemData>()
+  private readonly maskSnapshots = new Map<
+    string,
+    import('@/core/segmentation/mask').SubjectMask[]
+  >()
   private readonly trackingMedia = new Map<string, UnifiedMediaItemData>()
   private readonly ownedSnapshots = new Set<UnifiedMediaItemData>()
   private exportAbort = new AbortController()
@@ -245,6 +249,10 @@ export class ExportManager {
     if (config.exportType === 'video') {
       for (const id of new Set(config.timelineItems.map((clip) => clip.mediaItemId))) {
         const media = config.getMediaItem(id)
+        this.maskSnapshots.set(
+          id,
+          media?.metadata?.subjectMasks?.map((mask) => ({ ...mask })) ?? [],
+        )
         if (!media?.metadata?.subjectTracks?.length) continue
         this.trackingMedia.set(id, {
           ...media,
@@ -304,9 +312,10 @@ export class ExportManager {
         throw new Error(`找不到媒体项目: ${clonedItem.mediaItemId}`)
       }
 
-      await setupTimelineItemBunny(clonedItem, mediaItem).catch((error) =>
-        this.throwMediaReadError(clonedItem, error),
-      )
+      await setupTimelineItemBunny(clonedItem, {
+        ...mediaItem,
+        metadata: { ...mediaItem.metadata, subjectMasks: this.maskSnapshots.get(mediaItem.id) },
+      }).catch((error) => this.throwMediaReadError(clonedItem, error))
 
       const runtime = clonedItem.runtime.clipRuntime
       if (runtime) {
@@ -722,6 +731,7 @@ export class ExportManager {
     this.applyMotion = undefined
     this.clonedTimelineItems = []
     await Promise.allSettled([...this.ownedSnapshots].map(disposeVerifiedMedia))
+    this.maskSnapshots.clear()
     this.trackingMedia.clear()
     for (const item of this.customEffectItems) item.runtime.pinnedSubjectTracks = undefined
     this.ownedSnapshots.clear()

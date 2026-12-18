@@ -1,0 +1,55 @@
+import type { VideoSample } from 'mediabunny'
+import { RENDERER_FPS } from '@/core/mediabunny/constant'
+
+export interface MaskPlane {
+  width: number
+  height: number
+  alpha: Uint8Array
+}
+
+/** WebM 以毫秒记录时间，向上舍入时按帧起点查询会取到上一帧。 */
+export function sampleTime(frame: number, mask: boolean) {
+  return (frame + (mask ? 0.5 : 0)) / RENDERER_FPS
+}
+
+export function assertMaskSample(
+  sample: VideoSample | null,
+  index: number,
+): asserts sample is VideoSample {
+  if (!sample || Math.round(sample.timestamp * RENDERER_FPS) !== index) {
+    throw new Error(`蒙版第 ${index} 帧缺失或时间戳错误`)
+  }
+}
+
+export async function readMaskPlane(frame: VideoFrame): Promise<MaskPlane> {
+  if (frame.format !== 'I420' && frame.format !== 'NV12') throw new Error('不支持的蒙版像素格式')
+  if (frame.colorSpace.fullRange !== false) throw new Error('蒙版色彩范围错误')
+  const rect = frame.visibleRect
+  if (!rect || rect.width !== frame.displayWidth || rect.height !== frame.displayHeight) {
+    throw new Error('蒙版显示区域错误')
+  }
+  const { width, height } = rect
+  const bytes = new Uint8Array(frame.allocationSize({ rect }))
+  const [y] = await frame.copyTo(bytes, { rect })
+  if (!y || y.stride < width || y.offset + (height - 1) * y.stride + width > bytes.length) {
+    throw new Error('蒙版 Y 平面布局错误')
+  }
+  // 原地压紧，切掉行尾对齐字节，不做 YUV 色阶转换。
+  if (y.offset || y.stride !== width) {
+    for (let row = 0; row < height; row++) {
+      const start = y.offset + row * y.stride
+      bytes.copyWithin(row * width, start, start + width)
+    }
+  }
+  return { width, height, alpha: bytes.subarray(0, width * height) }
+}
+
+export async function decodeMaskSample(sample: VideoSample | null, index: number) {
+  assertMaskSample(sample, index)
+  const frame = sample.toVideoFrame()
+  try {
+    return await readMaskPlane(frame)
+  } finally {
+    frame.close()
+  }
+}

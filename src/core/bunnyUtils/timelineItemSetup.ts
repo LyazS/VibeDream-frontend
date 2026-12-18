@@ -1,3 +1,4 @@
+import { MaskedClipRuntime } from '@/core/segmentation/runtime'
 import { markRaw } from 'vue'
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
 import type { UnifiedMediaItemData } from '@/core/mediaitem/types'
@@ -50,6 +51,11 @@ export async function setupTimelineItemBunny(
 
       default:
         throw new Error(`不支持的媒体类型: ${timelineItem.mediaType}`)
+    }
+    if (mediaItem && timelineItem.runtime.clipRuntime?.capabilities.visual) {
+      timelineItem.runtime.clipRuntime = markRaw(
+        new MaskedClipRuntime(timelineItem.runtime.clipRuntime, timelineItem, mediaItem),
+      )
     }
   } catch (error) {
     console.error('❌ [timelineItemSetup] 创建时间轴片段运行时失败:', error)
