@@ -13,6 +13,7 @@ import { viewTimelineDefinition } from './viewTimeline'
 import { viewZoomDefinition } from './viewZoom'
 import { markPointDefinition } from './markPoint'
 import { moveClipDefinition } from './moveClip'
+import { detectScenesDefinition } from './detectScenes'
 import { splitClipDefinition } from './splitClip'
 import { trimClipDefinition } from './trimClip'
 import { resizeEffectDefinition } from './resizeEffect'
@@ -85,6 +86,7 @@ export const agentTools: ModelTool[] = [
   viewZoomDefinition,
   markPointDefinition,
   moveClipDefinition,
+  detectScenesDefinition,
   splitClipDefinition,
   trimClipDefinition,
   resizeEffectDefinition,

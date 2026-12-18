@@ -5,6 +5,7 @@
  */
 
 import { generateCommandId, generateTimelineItemId } from '@/core/utils/idGenerator'
+import { resolveClipCut, type ClipCut } from '@/core/utils/clipCut'
 import { framesToTimecode } from '@/core/utils/timeUtils'
 import type { SimpleCommand } from '@/core/modules/commands/types'
 
@@ -50,13 +51,14 @@ export class SplitTimelineItemCommand implements SimpleCommand {
   public readonly id: string
   public readonly historyLabel: ReturnType<typeof historyLabels.splitTimelineItem>
   private originalTimelineItemData: UnifiedTimelineItemData<MediaType> // 保存原始项目的重建数据
-  private splitItemIds: string[] // 分割后所有项目的ID（n个分割点产生n+1个片段）
+  readonly splitItemIds: readonly string[]
+  private readonly cuts: ClipCut[]
   private _isDisposed = false
 
   constructor(
     private originalTimelineItemId: string,
     originalTimelineItem: UnifiedTimelineItemData<MediaType>, // 要分割的原始时间轴项目
-    private splitTimeFrames: number[], // 分割时间点数组（帧数），按时间顺序排列
+    splitPoints: number[] | ClipCut[], // 手动切分传时间轴帧，Agent 可提供已校验的双侧切点
     private timelineModule: {
       addTimelineItem: (item: UnifiedTimelineItemData<MediaType>) => Promise<void>
       removeTimelineItem: (id: string) => void
@@ -75,15 +77,22 @@ export class SplitTimelineItemCommand implements SimpleCommand {
 
     // 保存原始项目的完整重建元数据
     this.originalTimelineItemData = TimelineItemFactory.clone(originalTimelineItem)
+    this.cuts = splitPoints
+      .map((point) =>
+        typeof point === 'number'
+          ? resolveClipCut(originalTimelineItem.timeRange, point, 'timeline')
+          : { ...point },
+      )
+      .sort((a, b) => a.timelineFrame - b.timelineFrame)
     // 生成分割后项目的ID（n个分割点产生n+1个片段）
-    const fragmentCount = splitTimeFrames.length + 1
+    const fragmentCount = this.cuts.length + 1
     this.splitItemIds = Array.from({ length: fragmentCount }, () => generateTimelineItemId())
 
     console.log('💾 保存分割项目的重建数据:', {
       originalId: this.originalTimelineItemData.id,
       mediaItemId: this.originalTimelineItemData.mediaItemId,
       mediaType: this.originalTimelineItemData.mediaType,
-      splitTimeFrames: this.splitTimeFrames,
+      cuts: this.cuts,
       timeRange: this.originalTimelineItemData.timeRange,
       splitItemIds: this.splitItemIds,
       fragmentCount,
@@ -107,16 +116,10 @@ export class SplitTimelineItemCommand implements SimpleCommand {
     const clipEndTimeFrames = originalTimeRange.clipEndTime || 0
     const clipDurationFrames = clipEndTimeFrames - clipStartTimeFrames
 
-    // 确保分割点按时间顺序排列
-    const sortedSplitPoints = [...this.splitTimeFrames].sort((a, b) => a - b)
-
     // 构建所有分割点（包括起点和终点）
+    const sortedSplitPoints = this.cuts.map((cut) => cut.timelineFrame)
     const allSplitPoints = [timelineStartTimeFrames, ...sortedSplitPoints, timelineEndTimeFrames]
-    // 相邻片段共用同一组素材切点，变速片段也只取整一次。
-    const sourceCuts = sortedSplitPoints.map((frame) => {
-      const ratio = (frame - timelineStartTimeFrames) / timelineDurationFrames
-      return clipStartTimeFrames + Math.round(clipDurationFrames * ratio)
-    })
+    const sourceCuts = this.cuts.map((cut) => cut.sourceFrame)
     const sourceBounds = [clipStartTimeFrames, ...sourceCuts, clipEndTimeFrames]
     console.log('🔄 分割点信息:', {
       originalTimeRange,
@@ -247,7 +250,7 @@ export class SplitTimelineItemCommand implements SimpleCommand {
 
     console.log('🔄 重建分割项目完成:', {
       fragmentCount: splitItems.length,
-      splitTimeFrames: this.splitTimeFrames,
+      cuts: this.cuts,
       splitItemIds: this.splitItemIds,
     })
 
@@ -317,7 +320,7 @@ export class SplitTimelineItemCommand implements SimpleCommand {
       }
 
       const mediaItem = this.mediaModule.getMediaItem(this.originalTimelineItemData.mediaItemId)
-      const splitPointsDesc = this.splitTimeFrames.map((t) => framesToTimecode(t)).join(', ')
+      const splitPointsDesc = this.cuts.map((cut) => framesToTimecode(cut.timelineFrame)).join(', ')
       console.log(
         `🔪 已分割时间轴项目: ${mediaItem?.name || '未知素材'} 在 ${splitPointsDesc}，产生 ${splitItems.length} 个片段`,
       )

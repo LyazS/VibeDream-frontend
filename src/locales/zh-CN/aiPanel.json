@@ -149,6 +149,7 @@
       "read_tracks": "读取多个轨道",
       "remove_track": "删除轨道",
       "search_media": "检索素材",
+      "detect_scenes": "智能分镜检测",
       "split_clip": "分割片段",
       "trim_clip": "裁剪片段",
       "update_item": "修改时间轴项目",

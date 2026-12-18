@@ -340,7 +340,7 @@ function detectPeaksWithProminence(diffs: number[], config: PeakDetectionConfig 
  *
  * @param itemData 时间轴项目数据（包含 timeRange 和 clipRuntime）
  * @param config 可选配置
- * @returns 分割点帧索引数组（相对于timeRange.timelineStart）
+ * @returns 分割点在时间轴上的绝对帧索引数组
  *
  * @example
  * ```typescript

@@ -101,9 +101,9 @@ describe('tool runtime', () => {
     expect(mocks.execute).not.toHaveBeenCalled()
   })
 
-  it('exposes all 36 path-first definitions including complete nested move arguments', () => {
-    expect(agentTools).toHaveLength(36)
-    expect(new Set(agentTools.map((tool) => tool.name)).size).toBe(36)
+  it('exposes all 37 path-first definitions including complete nested move arguments', () => {
+    expect(agentTools).toHaveLength(37)
+    expect(new Set(agentTools.map((tool) => tool.name)).size).toBe(37)
     const move = agentTools.find((tool) => tool.name === 'move_clip')!
     expect(move.parameters).toMatchObject({
       properties: {
@@ -131,6 +131,7 @@ describe('tool runtime', () => {
         'compile_effect',
         'insert_asset',
         'import_asset',
+        'detect_scenes',
       ]),
     )
     expect(agentTools.some((tool) => tool.name === 'insert_clip')).toBe(false)

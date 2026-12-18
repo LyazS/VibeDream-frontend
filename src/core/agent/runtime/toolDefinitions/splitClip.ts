@@ -2,71 +2,40 @@ import type { ModelTool } from '../../transport/AgentClient'
 
 export const splitClipDefinition: ModelTool = {
   name: 'split_clip',
-  description: `What It Does
--------------
-在一个已有时间轴片段内部按一个或多个时间点切分。
+  description: `把一个时间轴媒体片段按一个或多个切点分割。先用 read_item 的 timeline 组确认片段和时间范围。裁掉首尾用 trim_clip。
 
-Use When
----------
-- 需要把某个 clip 切开、分割或在指定时间点剪一刀
-- 已通过 read_item 的 timeline group 确认 clipId 和片段时间范围
+按切点的来源选择 timeBase，一次调用只用一种坐标，工具负责裁剪偏移和变速换算。
+- source：音视频原文件的绝对时间。直接使用 view_media 的素材时间或 detect_scenes 返回的 splitTimes，须严格位于 clipStart 与 clipEnd 之间。
+- timeline：工程时间轴绝对时间。用于播放头、view_timeline、卡点或跨轨对齐，须严格位于 start 与 end 之间。图片仅支持 timeline。
+两者都从各自的零点计算，不能传相对片段起点的偏移量。自定义效果不支持切分。
 
-Do NOT Use When
----------------
-- 需要裁掉片段开头或结尾时，应使用 trim_clip
-- 分割点不在片段内部，或等于开始/结束边界
+例如原素材 10–30 秒以 2 倍速放在时间轴 15–25 秒，要在原素材第 18 秒切开：
+{"clipId":"clip_123","timeBase":"source","splitTimes":["00:00:18+00"]}
+等价的时间轴调用为 {"clipId":"clip_123","timeBase":"timeline","splitTimes":["00:00:19+00"]}，二选一。
 
-Examples
---------
-在时间轴绝对时间 00:00:10+00 和 00:00:20+00 处切分一个 clip：
-{
-  "clipId": "clip_123",
-  "splitTimes": ["00:00:10+00", "00:00:20+00"]
-}
-
-Returns
---------
-{
-  "tool": "split_clip",                   // 工具名
-  "originalClipId": "<clipId>",           // 被切分的原始片段 ID
-  "splitTimes": ["<timecode>"],           // 实际执行的切分时间点
-  "newClips": [
-    {
-      "clipId": "<clipId>",               // 新片段 ID
-      "start": "<timecode>",              // 新片段在时间轴上的开始时间
-      "end": "<timecode>"                 // 新片段在时间轴上的结束时间
-    }
-  ],
-  "summary": "<summary>"                  // 结果摘要
-}
-
-{
-  "tool": "split_clip",                   // 工具名
-  "error": "<errorMessage>"               // 错误说明
-}
-
-Limitations
------------
-splitTimes 会去重并按时间升序处理。仅支持媒体片段，分割点必须位于片段内部。自定义效果无法切分，可用 resize_effect 调整区间。`,
+相同切点会去重并排序。输入帧保持精确，另一侧按最近整帧换算。越界或换算后与边界、其他切点重合时整次拒绝。
+返回 {originalClipId, timeBase, splitTimes, newClips}。splitTimes 沿用输入坐标。newClips 按时间轴顺序列出新 clipId、时间轴 start/end，音视频另含源文件 clipStart/clipEnd。后续编辑使用新 ID。`,
   parameters: {
     type: 'object',
     properties: {
       clipId: {
         type: 'string',
-        description:
-          '要切分的时间轴片段 ID。如果还没有 clipId，应先通过 read_tracks/read_item 定位。必须使用 read_tracks/read_item 返回的 clipId。',
+        minLength: 1,
+        description: '通过 read_tracks 或 read_item 确认的时间轴媒体片段 ID。',
+      },
+      timeBase: {
+        type: 'string',
+        enum: ['source', 'timeline'],
+        description: 'source 为原素材绝对时间，timeline 为工程时间轴绝对时间。',
       },
       splitTimes: {
         type: 'array',
-        description:
-          '分割时间点数组，格式 HH:MM:SS+FF，表示时间轴上的绝对时间。不是相对这个 clip 起点的偏移时间。每个时间点都必须位于该 clip 的时间轴范围内部，不能等于片段开始或结束边界。',
-        items: {
-          type: 'string',
-          description: '一个时间轴绝对分割点，格式 HH:MM:SS+FF。',
-        },
+        description: '按 timeBase 指定的坐标传入片段内部切点，格式 HH:MM:SS+FF（30 fps）。',
+        items: { type: 'string', pattern: '^\\d{2}:[0-5]\\d:[0-5]\\d\\+[0-2]\\d$' },
         minItems: 1,
       },
     },
-    required: ['clipId', 'splitTimes'],
+    required: ['clipId', 'timeBase', 'splitTimes'],
+    additionalProperties: false,
   },
 }

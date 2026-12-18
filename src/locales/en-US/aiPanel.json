@@ -149,6 +149,7 @@
       "read_tracks": "Read Tracks",
       "remove_track": "Remove Track",
       "search_media": "Search Media",
+      "detect_scenes": "Detect Scene Changes",
       "split_clip": "Split Clip",
       "trim_clip": "Trim Clip",
       "update_item": "Update Item",

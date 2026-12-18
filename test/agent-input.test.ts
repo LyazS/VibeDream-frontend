@@ -7,6 +7,7 @@ import InteractionCard from '../src/components/agent/InteractionCard.vue'
 import AgentMessageDisplay from '../src/components/agent/AgentMessage.vue'
 import AgentInput from '../src/components/agent/AgentInput.vue'
 import ToolCallDisplay from '../src/components/agent/ToolCallDisplay.vue'
+import { startSceneDetectionProgress } from '@/core/agent/tools/sceneDetectionProgress'
 import AgentImagePreview from '../src/components/agent/AgentImage.vue'
 import type { AgentDraft, AgentImage, AgentMessage } from '../src/core/agent/types'
 import en from '../src/locales/en-US/common.json'
@@ -725,6 +726,46 @@ it('does not add a preview region to a text-only paired tool result', async () =
   await nextTick()
   expect(findOptional((node) => node.props.class === 'tool-result-images', root)).toBeUndefined()
   expect(mocks.store.getAgentImage).not.toHaveBeenCalled()
+})
+
+it('shows live scene detection progress on the collapsed tool and clears it on stop', async () => {
+  i18n.global.locale.value = 'zh-CN'
+  app.unmount()
+  app = renderer.createApp(ToolCallDisplay, {
+    item: {
+      type: 'tool_call',
+      tool_call_id: 'scenes',
+      tool_name: 'detect_scenes',
+      args: { clipId: 'clip' },
+      status: 'running',
+    },
+  })
+  app.mount(root)
+  const bar = () => findOptional((node) => node.props.role === 'progressbar', root)
+  const controller = new AbortController()
+  const other = startSceneDetectionProgress('other', controller.signal)
+  await nextTick()
+  expect(bar()).toBeUndefined()
+
+  const { callbacks } = startSceneDetectionProgress('scenes', controller.signal)
+  for (const [stage, current, label] of [
+    ['loading-model', 0, '加载模型'],
+    ['analyzing-frames', 62, '分析画面'],
+    ['finalizing-boundaries', 98, '整理切点'],
+  ] as const) {
+    callbacks.onModelProgress({ stage, current, total: 100 })
+    await nextTick()
+    expect(bar()?.props['aria-valuenow']).toBe(current)
+    expect(
+      findOptional((node) => node.value.includes(label) || node.value.includes('%'), root),
+    ).toBeUndefined()
+    expect(bar()?.children[0]?.props.style).toEqual({ width: `${current}%` })
+  }
+  controller.abort()
+  callbacks.onFallback()
+  await nextTick()
+  expect(bar()).toBeUndefined()
+  other.dispose()
 })
 
 it.each(['read_media', 'search_indexing', 'search_media'])(

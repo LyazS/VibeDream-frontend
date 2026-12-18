@@ -26,7 +26,12 @@
     </div>
 
     <div v-if="hasProgressState" class="tool-progress">
-      <div class="tool-progress-track">
+      <div
+        class="tool-progress-track"
+        role="progressbar"
+        :aria-label="displayName"
+        :aria-valuenow="progressPercent"
+      >
         <div
           class="tool-progress-fill"
           :class="{ 'tool-progress-fill--active': isProgressActive }"
@@ -65,6 +70,7 @@ import type { ToolCallView } from '@/core/agent/types'
 import IndexingRuntimeCard from './IndexingRuntimeCard.vue'
 import { useReadMediaExecutionState } from '@/core/agent/tools/readMedia'
 import { useSearchMediaExecutionState } from '@/core/agent/tools/searchMedia'
+import { getSceneDetectionProgress } from '@/core/agent/tools/sceneDetectionProgress'
 import { cancelToolExecution } from '@/core/agent/tools/cancellation'
 
 const props = defineProps<{
@@ -87,8 +93,13 @@ const searchMediaExecutionState = useSearchMediaExecutionState(props.item.tool_c
 const progressState = computed(
   () => readMediaExecutionState.value ?? searchMediaExecutionState.value,
 )
-const hasProgressState = computed(() => !!progressState.value)
-const isProgressActive = computed(() => progressState.value?.active ?? false)
+const sceneProgress = computed(() =>
+  props.item.tool_name === 'detect_scenes' && props.item.status === 'running'
+    ? getSceneDetectionProgress(props.item.tool_call_id)
+    : undefined,
+)
+const hasProgressState = computed(() => !!sceneProgress.value || !!progressState.value)
+const isProgressActive = computed(() => !!sceneProgress.value || !!progressState.value?.active)
 
 const canCancelToolExecution = computed(() => {
   if (
@@ -110,6 +121,8 @@ const canCancelToolExecution = computed(() => {
   return false
 })
 const progressPercent = computed(() => {
+  if (sceneProgress.value) return sceneProgress.value.percent
+
   const readState = readMediaExecutionState.value
   if (readState) {
     if (readState.totalCount <= 0) return 0

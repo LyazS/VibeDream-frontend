@@ -17,6 +17,8 @@
 
 `timeline` 提供轨道、起止和时长，视频和音频片段还返回对应源文件的时间区间。时间范围和轨道由 `move_clip`、`trim_clip`、`split_clip` 等时间轴工具修改。
 
+`split_clip` 的 `timeBase` 必填。`source` 使用原文件绝对时间（`clipStart` 至 `clipEnd` 之间），可直接使用 `detect_scenes` 的 `splitTimes`。`timeline` 使用工程绝对时间（`start` 至 `end` 之间）。两种坐标都排除首尾，图片仅支持 `timeline`。
+
 ## 静态属性
 
 `update_item` 的 `match` 和 `apply` 使用相同的点分叶子路径。从 `read_item` 的 `groups` 中提取当前值填入 `match`，把目标值填入 `apply`。例如 `groups.visual.position.x` 对应 `visual.position.x`。

@@ -8,6 +8,7 @@ import { DEFAULT_BLEND_MODE } from '@/core/timelineitem/model/blendMode'
 import type { MediaType, UnifiedMediaItemData } from '@/core/mediaitem/types'
 import type { UnifiedTrackType } from '@/core/track/TrackTypes'
 import type { UnifiedTimeRange } from '@/core/types/timeRange'
+import type { ClipCut } from '@/core/utils/clipCut'
 import { useUnifiedStore } from '@/core/unifiedStore'
 import { framesToTimecode } from '@/core/utils/timeUtils'
 import { isTimeRangeOverlapping } from '@/core/utils/timeOverlapUtils'
@@ -245,12 +246,12 @@ export function createTimelineCommandHelpers() {
     },
     createSplitTimelineItemCommand(
       item: UnifiedTimelineItemData,
-      splitTimeFrames: number[],
-    ): TimelineCommand {
+      cuts: ClipCut[],
+    ): SplitTimelineItemCommand {
       return new SplitTimelineItemCommand(
         item.id,
         item,
-        splitTimeFrames,
+        cuts,
         {
           addTimelineItem: store.addTimelineItem.bind(store),
           removeTimelineItem: store.removeTimelineItem.bind(store),

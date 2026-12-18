@@ -173,6 +173,125 @@ describe('executeInsertAsset source range matrix', () => {
   )
 })
 
+describe('split_clip time bases', () => {
+  const tc = framesToTimecode
+  function setupSplit(mediaCase: MediaCase = VIDEO, range = timeRange(450, 750, 300, 900)) {
+    const editor = setupEditor(mediaCase)
+    editor.media.duration = 1000
+    const clip = {
+      id: 'target',
+      itemKind: 'media',
+      trackId: editor.track.id,
+      mediaItemId: editor.media.id,
+      mediaType: mediaCase.mediaType,
+      timeRange: range,
+      baseRenderConfig: {},
+      runtime: { isInitialized: false },
+    }
+    editor.fixture.addTimelineItem(clip)
+    return { ...editor, clipId: clip.id }
+  }
+
+  it.each([
+    ['source', 540, 570, 540],
+    ['timeline', 570, 570, 540],
+    ['timeline', 540, 540, 480],
+    ['source', 541, 571, 541],
+  ] as const)(
+    'maps %s frame %i on a trimmed 2x clip',
+    async (timeBase, input, timeline, source) => {
+      const { fixture, clipId, executeBatch, track, media } = setupSplit()
+      fixture.addTimelineItem({
+        id: 'decoy',
+        trackId: track.id,
+        mediaItemId: media.id,
+        timeRange: timeRange(450, timeline, 300, source),
+      })
+      const result = await executeSplitClip({ clipId, timeBase, splitTimes: [tc(input)] })
+      expect(result.success, result.output).toBe(true)
+      expect(executeBatch).toHaveBeenCalledOnce()
+      expect(fixture.getTimelineItem(clipId)).toBeUndefined()
+      const [, left, right] = fixture.timelineItems
+      expect(left.timeRange).toEqual(timeRange(450, timeline, 300, source))
+      expect(right.timeRange).toEqual(timeRange(timeline, 750, source, 900))
+      expect(JSON.parse(result.output)).toMatchObject({
+        timeBase,
+        splitTimes: [tc(input)],
+        newClips: [
+          {
+            clipId: left.id,
+            start: tc(450),
+            end: tc(timeline),
+            clipStart: tc(300),
+            clipEnd: tc(source),
+          },
+          {
+            clipId: right.id,
+            start: tc(timeline),
+            end: tc(750),
+            clipStart: tc(source),
+            clipEnd: tc(900),
+          },
+        ],
+      })
+    },
+  )
+
+  it('sorts and deduplicates source cuts for slow audio in one batch', async () => {
+    const { fixture, clipId, executeBatch } = setupSplit(AUDIO, timeRange(90, 210, 30, 90))
+    const result = await executeSplitClip({
+      clipId,
+      timeBase: 'source',
+      splitTimes: [tc(75), tc(45), tc(75)],
+    })
+    expect(result.success, result.output).toBe(true)
+    expect(JSON.parse(result.output).splitTimes).toEqual([tc(45), tc(75)])
+    expect(fixture.timelineItems.map((item) => item.timeRange)).toEqual([
+      timeRange(90, 120, 30, 45),
+      timeRange(120, 180, 45, 75),
+      timeRange(180, 210, 75, 90),
+    ])
+    expect(executeBatch).toHaveBeenCalledOnce()
+  })
+
+  it('accepts only timeline cuts on images and omits source fields', async () => {
+    const { clipId, executeBatch } = setupSplit(IMAGE, timeRange(90, 210, 0, 0))
+    const args = { clipId, splitTimes: [tc(150)] }
+    expectError(
+      await executeSplitClip({ ...args, timeBase: 'source' }),
+      'split_clip',
+      'unsupported_clip_type',
+    )
+    expect(executeBatch).not.toHaveBeenCalled()
+    const result = await executeSplitClip({ ...args, timeBase: 'timeline' })
+    expect(result.success, result.output).toBe(true)
+    expect(JSON.parse(result.output).newClips[0]).toEqual({
+      clipId: expect.any(String),
+      start: tc(90),
+      end: tc(150),
+    })
+  })
+
+  it('rejects missing coordinates, boundaries and rounded collisions before any edits', async () => {
+    const { fixture, clipId, executeBatch } = setupSplit()
+    const before = cloneDeep(fixture.timelineItems)
+    expectError(
+      await executeSplitClip({ clipId, splitTimes: [tc(540)] }),
+      'split_clip',
+      'invalid_arguments',
+    )
+    for (const frames of [[300], [540, 900], [299], [901], [899], [541, 542]]) {
+      expectError(
+        await executeSplitClip({ clipId, timeBase: 'source', splitTimes: frames.map(tc) }),
+        'split_clip',
+        'invalid_split_time',
+      )
+    }
+    expect(fixture.timelineItems).toEqual(before)
+    expect(executeBatch).not.toHaveBeenCalled()
+  })
+})
+
 describe('Agent timeline tools with custom effect clips', () => {
   async function setupEffectClips() {
     const { fixture, media, track } = setupEditor(VIDEO)
@@ -352,7 +471,7 @@ describe('Agent timeline tools with custom effect clips', () => {
       'unsupported_clip_type',
     )
     expectError(
-      await executeSplitClip({ clipId, splitTimes: [framesToTimecode(75)] }),
+      await executeSplitClip({ clipId, timeBase: 'timeline', splitTimes: [framesToTimecode(75)] }),
       'split_clip',
       'unsupported_clip_type',
     )

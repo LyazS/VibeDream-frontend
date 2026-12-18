@@ -20,6 +20,7 @@ import { readItemTool } from './readItem'
 import { updateItemTool } from './updateItem'
 import { removeItemTool } from './removeItem'
 import { removeTrackTool } from './removeTrack'
+import { detectScenesTool } from './detectScenes'
 import { splitClipTool } from './splitClip'
 import { trimClipTool } from './trimClip'
 import { resizeEffectTool } from './resizeEffect'
@@ -100,6 +101,7 @@ registerTool(readItemTool)
 registerTool(updateItemTool)
 registerTool(removeItemTool)
 registerTool(removeTrackTool)
+registerTool(detectScenesTool)
 registerTool(splitClipTool)
 registerTool(trimClipTool)
 registerTool(resizeEffectTool)

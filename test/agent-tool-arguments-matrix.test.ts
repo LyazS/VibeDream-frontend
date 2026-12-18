@@ -81,7 +81,8 @@ const fixtures: Record<string, Fixture> = {
     optional: { trackId: { from: trackId, to: 'track_2' } },
   },
   resize_effect: { required: { clipId, end } },
-  split_clip: { required: { clipId, splitTimes: [end] } },
+  detect_scenes: { required: { clipId } },
+  split_clip: { required: { clipId, timeBase: 'source', splitTimes: [end] } },
   trim_clip: { required: { clipId, side: 'end', newValue: end } },
   remove_item: { required: { itemIds: [clipId] } },
   read_item: {
@@ -186,6 +187,20 @@ const arrayBounds = [
 ] as const
 
 describe('argument boundaries and nested alternatives', () => {
+  it('requires an explicit split time base and valid 30 fps cut points', () => {
+    for (const timeBase of ['source', 'timeline', 'relative']) {
+      check(
+        'split_clip',
+        { clipId, timeBase, splitTimes: [end] },
+        timeBase !== 'relative',
+        timeBase,
+      )
+    }
+    for (const splitTimes of [[], ['00:00:00+30'], [end, 'bad']]) {
+      check('split_clip', { clipId, timeBase: 'source', splitTimes }, false, 'invalid splitTimes')
+    }
+  })
+
   it.each(numberBounds)('%s validates %s at both numeric boundaries', (name, field, min, max) => {
     for (const value of [min - 1, min, min + 0.5, max, max + 1]) {
       check(

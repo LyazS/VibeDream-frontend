@@ -11,8 +11,7 @@ import {
 } from '@/constants/iconComponents'
 import type { UnifiedTrackType, UnifiedTrackData } from '@/core/track/TrackTypes'
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
-import { detectSceneAdv } from '@/core/utils/scene-detector-adv'
-import { detectSceneTransNetV2 } from '@/core/utils/scene-detector-transnetv2'
+import { detectSceneCuts } from '@/core/utils/sceneDetection'
 import type { TransNetV2ProgressEvent } from '@/core/utils/transnetv2/types'
 import { canRevealTimelineSource } from '@/core/timelineitem/TimelineSourceReveal'
 
@@ -592,44 +591,14 @@ export function useTimelineContextMenu(
         updateDetectionProgress(event.current, event.total, message)
       }
 
-      let boundaries: bigint[]
-
-      try {
-        const mediaItem = unifiedStore.getMediaItem(timelineItem.mediaItemId)
-        const oriFile = mediaItem?.runtime?.bunny?.bunnyMedia?.getOriFile()
-        if (!oriFile) {
-          throw new Error('无法获取原始文件')
-        }
-
-        boundaries = await detectSceneTransNetV2(timelineItem, oriFile, {
-          threshold: 0.5,
-          minShotFrames: 15,
-          signal: abortController.signal,
-          onProgress: updateTransNetV2Progress,
-        })
-      } catch (error) {
-        if (error instanceof Error && error.name === 'AbortError') {
-          throw error
-        }
-
-        console.warn('⚠️ TransNetV2 智能分镜不可用，回退到快速检测:', error)
-        loading.update({
-          progress: 0,
-          details: t('timeline.sceneDetection.modelFallback'),
-        })
-
-        boundaries = await detectSceneAdv(timelineItem, {
-          peakDetection: {
-            minProminence: 0.03,
-            minHeight: 0.08,
-            minDistance: 15,
-          },
-          maxSize: 600,
-          signal: abortController.signal,
-          onProgress: updateDetectionProgress,
-          enableChart: false,
-        })
-      }
+      const mediaItem = unifiedStore.getMediaItem(timelineItem.mediaItemId)
+      const boundaries = await detectSceneCuts(timelineItem, mediaItem, {
+        signal: abortController.signal,
+        onModelProgress: updateTransNetV2Progress,
+        onFallback: () =>
+          loading.update({ progress: 0, details: t('timeline.sceneDetection.modelFallback') }),
+        onFallbackProgress: updateDetectionProgress,
+      })
 
       // 检查是否被取消
       if (abortController.signal.aborted) {
@@ -647,8 +616,7 @@ export function useTimelineContextMenu(
           details: t('timeline.sceneDetection.splitting', { count: boundaries.length }),
         })
 
-        const splitPoints = boundaries.map((frame) => Number(frame))
-        await unifiedStore.splitTimelineItemAtTimeWithHistory(clipId, splitPoints)
+        await unifiedStore.splitTimelineItemAtTimeWithHistory(clipId, boundaries)
 
         loading.close()
         unifiedStore.messageSuccess(

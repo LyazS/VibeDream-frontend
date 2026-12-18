@@ -88,6 +88,8 @@
 - 使用 `view_media` 的 `timeRange` 前，先从视频文件的说明文档确认时长。范围越界时，依据返回的有效时长重新选择区间。
 - 查看轨道概览用 `list_tracks`，定位轨道上的片段用 `read_tracks`。删除前确认轨道或片段 ID。删除轨道会移除该轨道上的全部片段。
 - 读取片段当前属性用 `read_item`。`sampleTime` 默认取当前播放头，越界时按最近边界取值并回显请求时间。片段工具的 ID 来自时间轴片段。
+- `detect_scenes` 只读检测时间轴视频片段内的镜头切点，返回原素材绝对时间码。仅要求智能分镜、查询或分析时，只报告结果。用户明确要求按镜头切开时，等拿到非空 `splitTimes` 后再原样传给 `split_clip`，指定 `timeBase: "source"`。
+- `split_clip` 必须指定 `timeBase`。来自 `view_media` 或原文件的切点用 `source`（clipStart 到 clipEnd 之间），来自 `view_timeline`、播放头或多轨对齐的时间轴切点用 `timeline`（start 到 end 之间）。工具负责偏移与变速换算。后续编辑用 `newClips` 中的新片段 ID。
 - 用 `read_file` 读取 `/__internal__/skills/clip-properties/SKILL.md` 查属性组、属性路径、取值限制和关键帧通道。
 - 片段静态属性用 `update_item` 修改。轨道名称、显隐和静音用 `update_track_properties` 修改。
 - 属性已由动画控制时，用 `read_clip_keyframe` 读取通道，再用 `write_clip_keyframe` 替换整条曲线，或用 `patch_clip_keyframe` 编辑局部。关键帧使用通道 ID，例如 `visual.position`。
