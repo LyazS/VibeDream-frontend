@@ -1,4 +1,3 @@
-import { times, spanUs, us } from './helpers/tracking'
 import { smoothTrack } from '@/core/tracking/smoothing'
 import { runSmoothing } from '@/core/tracking/smoothingClient'
 import {
@@ -43,14 +42,12 @@ const center = () => [45, 90, 10, 20] as Box
 
 const stubIndex = (boxAt: (frame: number) => Box | undefined = center) => ({
   intervals: [],
-  hasLongRun: false,
-  read: vi.fn(),
   needsReview: () => false,
   sampleIndex: () => undefined,
   copySamples: () => {
     throw Error('Unexpected smoothing of an empty index')
   },
-  sampleAt: boxAt,
+  boxAt,
 })
 
 beforeEach(() => {
@@ -87,7 +84,7 @@ function fixture() {
     id: 'movie',
     runtime: { bunny: { bunnyMedia: { width: 100, height: 200, clockwiseRotation: 90 } } },
     metadata: {
-      subjectTracks: [{ id: 'runner', name: 'Runner', dataHash: 'v1', ...spanUs(120, 125) }],
+      subjectTracks: [{ id: 'runner', name: 'Runner', dataHash: 'v1', start: 120, end: 125 }],
     },
   } as UnifiedMediaItemData
   const track = media.metadata!.subjectTracks![0]
@@ -102,16 +99,13 @@ describe('motion follow', () => {
   it('samples exact sparse source frames at 2x in either seek direction and keeps transforms local', async () => {
     const { item, source, media } = fixture()
     const sample: TrackFrame = { box: [70, 90, 10, 20], score: 0.1 }
-    const { blob, stats } = encodeTrack(
-      {
-        120: sample,
-        121: sample,
-        124: { ...sample, box: [45, 40, 10, 20] },
-      },
-      times,
-    )
-    const index = indexTrackData(await blob.arrayBuffer(), stats)
-    expect(index).not.toHaveProperty('frames')
+    const { blob, stats } = encodeTrack({
+      120: sample,
+      121: sample,
+      124: { ...sample, box: [45, 40, 10, 20] },
+    })
+    const index = indexTrackData(await blob.arrayBuffer(), stats, stats)
+    expect(index.frames).toEqual({})
     load.mockResolvedValue(index)
     const apply = await prepareMotionFollow(
       orderedMotionClips([item, { ...item, id: 'copy', runtime: {} }, source], () => true),
@@ -191,12 +185,12 @@ describe('motion follow', () => {
     }
     const sibling = cloneTimelineItem(item, { id: 'sibling' })
     const clips = [item, sibling, source, parent]
-    const boxAt = vi.fn((frame: number) => (frame === us(123) ? undefined : center()))
+    const boxAt = vi.fn((frame: number) => (frame === 123 ? undefined : center()))
     load.mockResolvedValue(stubIndex(boxAt))
     await waitTrackingIndex(media, track)
 
     render(120, clips)
-    expect(boxAt.mock.calls).toEqual([[us(121)], [us(120)], [us(120)]])
+    expect(boxAt.mock.calls).toEqual([[121], [120], [120]])
     expect(getCanvasVisual(source)).toMatchObject({ x: 400, y: 250 })
     expect(getCanvasVisual(item)).toMatchObject({ x: 420, y: 290, rotation: 15 })
     expect(getCanvasVisual(sibling)).toEqual(getCanvasVisual(item))
@@ -363,19 +357,19 @@ describe('motion follow', () => {
     const other = { ...track, dataHash: 'other' }
     load.mockRejectedValueOnce(new Error('io'))
     await expect(waitTrackingIndex(media, track)).rejects.toThrow()
-    expect(peekTrackingBox(media, track, us(120))).toBe('unavailable')
+    expect(peekTrackingBox(media, track, 120)).toBe('unavailable')
     expect(load).toHaveBeenCalledOnce()
     await waitTrackingIndex(media, other)
     retryFailedTracks(media)
-    expect(peekTrackingBox(media, other, us(120))).toEqual(center())
-    expect(peekTrackingBox(media, track, us(120))).toBe('loadingTrack')
+    expect(peekTrackingBox(media, other, 120)).toEqual(center())
+    expect(peekTrackingBox(media, track, 120)).toBe('loadingTrack')
     await waitTrackingIndex(media, track)
     expect(load).toHaveBeenCalledTimes(3)
     const cache = media.runtime.trackingCache!
     cache.get(track.dataHash)!.lastUsed -= 61_000
     releaseIdleTracks([media])
     expect([...cache.keys()]).toEqual(['other'])
-    expect(peekTrackingBox(media, track, us(120))).toBe('loadingTrack')
+    expect(peekTrackingBox(media, track, 120)).toBe('loadingTrack')
     await waitTrackingIndex(media, track)
     expect(load).toHaveBeenCalledTimes(4)
   })
@@ -438,7 +432,7 @@ describe('motion follow', () => {
     for (const bad of [
       { sizeSmoothing: undefined },
       { positionSmoothing: 101 },
-      { sizeReferenceUs: -1 },
+      { sizeReferenceFrame: -1 },
       { followSize: undefined },
     ]) {
       expect(validMotionFollow({ ...item.motionFollow!, ...bad }, item.id)).toBe(false)
@@ -465,8 +459,8 @@ describe('size following and smoothing snapshots', () => {
       const w = i === 124 ? 30 : 20
       frames[i] = { box: [50 - w / 2 + (i === 124 ? 8 : 0), 100 - w / 2, w, w], score: 1 }
     }
-    const { blob, stats } = encodeTrack(frames, times)
-    const index = indexTrackData(await blob.arrayBuffer(), stats)
+    const { blob, stats } = encodeTrack(frames)
+    const index = indexTrackData(await blob.arrayBuffer(), stats, stats)
     load.mockResolvedValue(index)
     Object.assign(f.track, stats)
     await waitTrackingIndex(f.media, f.track)
@@ -480,26 +474,23 @@ describe('size following and smoothing snapshots', () => {
       positionSmoothing: 0,
       sizeSmoothing: 0,
       followSize: true,
-      sizeReferenceUs: 999,
+      sizeReferenceFrame: 999,
     })
-    expect(sizeReference(item, source, index, undefined, 122)).toBe(us(124))
-    expect(sizeReference(item, source, index, undefined, 119)).toBe(us(120))
-    const sparse = encodeTrack(
-      {
-        121: { box: center(), score: 1 },
-        126: { box: center(), score: 1 },
-      },
-      times,
-    )
+    expect(sizeReference(item, source, index, undefined, 122)).toBe(124)
+    expect(sizeReference(item, source, index, undefined, 119)).toBe(120)
+    const sparse = encodeTrack({
+      121: { box: center(), score: 1 },
+      126: { box: center(), score: 1 },
+    })
     expect(
       sizeReference(item, source, indexTrackData(await sparse.blob.arrayBuffer(), sparse.stats)),
-    ).toBe(us(126))
+    ).toBe(126)
     refreshSizeReferences(clips, () => media)
-    expect(follow.sizeReferenceUs).toBe(us(120))
+    expect(follow.sizeReferenceFrame).toBe(120)
     const split = cloneTimelineItem(item, {
       timeRange: { ...item.timeRange, timelineStartTime: 122 },
     })
-    expect(sizeReference(split, source, index, split.motionFollow!.sizeReferenceUs)).toBe(us(120))
+    expect(sizeReference(split, source, index, split.motionFollow!.sizeReferenceFrame)).toBe(120)
     split.motionFollow!.sizeSmoothing = 55
     expect(follow.sizeSmoothing).toBe(0)
     const apply = await prepareMotionFollow(clips, () => media)
@@ -545,18 +536,18 @@ describe('size following and smoothing snapshots', () => {
     apply!(122)
     const full = getCanvasVisual(item)
     expect(full.y).not.toBeCloseTo(raw.y)
-    expect((await half).sampleAt(us(124))![0]).toBeCloseTo(35 + (8 + (90 - full.y) / 8) / 2, 4)
+    expect((await half).boxAt(124)![0]).toBeCloseTo(35 + (8 + (90 - full.y) / 8) / 2, 4)
     Object.assign(follow, {
       positionSmoothing: 100,
       followSize: true,
-      sizeReferenceUs: us(120),
+      sizeReferenceFrame: 120,
       sizeSmoothing: 100,
     })
     render(122)
     expect(getCanvasVisual(item).y).toBeCloseTo(full.y, 5)
     expect(getCanvasVisual(item).width).toBeLessThan(180)
     expect(runSmoothing).toHaveBeenCalledOnce()
-    expect(index.sampleAt(us(124))).toEqual([43, 85, 30, 30])
+    expect(index.boxAt(124)).toEqual([43, 85, 30, 30])
   })
 
   it('keeps stale worker results out of the new hash and requires retry before exact output', async () => {
@@ -601,33 +592,4 @@ describe('size following and smoothing snapshots', () => {
       ),
     ).toEqual({ width: 130, height: 60, x: 30, y: 40 })
   })
-})
-
-it('projects consecutive 60 fps samples at half speed identically in preview and export', async () => {
-  const { item, source, media, track, render } = fixture()
-  source.timeRange = {
-    timelineStartTime: 120,
-    timelineEndTime: 180,
-    clipStartTime: 60,
-    clipEndTime: 90,
-  }
-  const pts = Float64Array.from({ length: 124 }, (_, i) => Math.round((i * 1e6) / 60))
-  const { blob, stats } = encodeTrack(
-    {
-      120: { box: [45, 90, 10, 20], score: 1 },
-      121: { box: [46, 90, 10, 20], score: 1 },
-      122: { box: [47, 90, 10, 20], score: 1 },
-    },
-    pts,
-  )
-  Object.assign(track, stats)
-  item.motionFollow!.positionSmoothing = 0
-  load.mockResolvedValue(indexTrackData(await blob.arrayBuffer(), stats))
-  const apply = await prepareMotionFollow(orderedMotionBindings([item, source]), () => media)
-  for (const i of [0, 1, 2]) {
-    render(120 + i)
-    expect(getCanvasVisual(item).y).toBeCloseTo(90 - 8 * i)
-    apply!(120 + i)
-    expect(getCanvasVisual(item).y).toBeCloseTo(90 - 8 * i)
-  }
 })

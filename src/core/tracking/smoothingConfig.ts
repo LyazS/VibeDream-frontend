@@ -1,5 +1,5 @@
 // Change the version with the solver or any of its tuning constants.
-export const SMOOTHING_VERSION = 2
+export const SMOOTHING_VERSION = 1
 export const tuning = {
   minPixels: 0.5,
   relativePosition: 0.01,

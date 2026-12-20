@@ -13,39 +13,25 @@ function scaleAt(scales: Float64Array, i: number, start: number, end: number) {
   return (window[window.length >> 1] + window[(window.length - 1) >> 1]) / 2
 }
 
-// Keep the original tuning units (one 30 fps interval) while integrating
-// over the actual elapsed time, including unequal gaps around a sample.
-function dt(times: Float64Array, i: number) {
-  return ((times[i] - times[i - 1]) * 30) / 1e6
-}
-
-function between(times: Float64Array, i: number, step: number, a: number, b: number) {
-  return a + ((b - a) * (times[i] - times[i - step])) / (times[i + step] - times[i - step])
-}
-
-function isolated(times: Float64Array, x: Float64Array, y: Float64Array, i: number, sigma: number) {
-  const speed = (v: Float64Array, k: number) => (v[k] - v[k - 1]) / dt(times, k)
+function isolated(x: Float64Array, y: Float64Array, i: number, sigma: number) {
   function velocityDiff(v: Float64Array) {
-    return speed(v, i - 1) - speed(v, i + 2)
+    return v[i - 1] - v[i - 2] - (v[i + 2] - v[i + 1])
   }
   function predictionDiff(v: Float64Array) {
-    return (
-      v[i - 1] + speed(v, i - 1) * dt(times, i) - (v[i + 1] - speed(v, i + 2) * dt(times, i + 1))
-    )
+    return 2 * v[i - 1] - v[i - 2] - (2 * v[i + 1] - v[i + 2])
   }
-  const deviation = (v: Float64Array) => v[i] - between(times, i, 1, v[i - 1], v[i + 1])
   const limit = cfg.agreement * sigma
   return (
     Math.hypot(velocityDiff(x), velocityDiff(y)) <= limit &&
     Math.hypot(predictionDiff(x), predictionDiff(y)) <= limit &&
-    Math.hypot(deviation(x), deviation(y)) > cfg.outlier * sigma
+    Math.hypot(x[i] - (x[i - 1] + x[i + 1]) / 2, y[i] - (y[i - 1] + y[i + 1]) / 2) >
+      cfg.outlier * sigma
   )
 }
 
 // One channel at a time. Each row holds [value, velocity, P00, P01, P11] twice,
 // first the prediction, then the Joseph update. The next prediction is reused verbatim by RTS.
 function solve(
-  times: Float64Array,
   z: Float64Array,
   start: number,
   end: number,
@@ -64,11 +50,10 @@ function solve(
   for (let i = start; i < end; i++) {
     const k = (i - start) * 10
     if (i !== start) {
-      const t = dt(times, i)
-      x += v * t
-      a += 2 * t * b + t * t * c + (q[i] * t * t * t) / 3
-      b += t * c + (q[i] * t * t) / 2
-      c += q[i] * t
+      x += v
+      a += 2 * b + c + q[i] / 3
+      b += c + q[i] / 2
+      c += q[i]
       work[k] = x
       work[k + 1] = v
       work[k + 2] = a
@@ -108,9 +93,8 @@ function solve(
       a = work[k - 3]
       b = work[k - 2]
       c = work[k - 1]
-      const t = dt(times, i + 1)
-      x = work[k - 5] + (a + t * b) * d0 + b * d1
-      v = work[k - 4] + (b + t * c) * d0 + c * d1
+      x = work[k - 5] + (a + b) * d0 + b * d1
+      v = work[k - 4] + (b + c) * d0 + c * d1
     }
     const at = 4 * i + channel
     output[at] = x
@@ -120,7 +104,7 @@ function solve(
 }
 
 /** Dense offsets only. A NaN first channel means to use all four original components exactly. */
-export function smoothTrack({ times, samples, confirmed, ends }: Samples) {
+export function smoothTrack({ samples, confirmed, ends }: Samples) {
   const n = confirmed.length
   const view = new DataView(samples)
   const array = () => new Float64Array(n)
@@ -150,7 +134,7 @@ export function smoothTrack({ times, samples, confirmed, ends }: Samples) {
   const trusted = (i: number) => confirmed[i] || score[i] >= cfg.confidence
   function adjusted(channel: number, i: number) {
     const v = z[channel]
-    return skip[i] & (channel < 2 ? 1 : 2) ? between(times, i, 1, v[i - 1], v[i + 1]) : v[i]
+    return skip[i] & (channel < 2 ? 1 : 2) ? (v[i - 1] + v[i + 1]) / 2 : v[i]
   }
 
   function filter(start: number, end: number, group: number) {
@@ -159,8 +143,7 @@ export function smoothTrack({ times, samples, confirmed, ends }: Samples) {
     for (let i = start; i < end; i++) {
       const noise = sigma(i, group)
       const deviation = (axis: number, step: number) =>
-        adjusted(axis, i) -
-        between(times, i, step, adjusted(axis, i - step), adjusted(axis, i + step))
+        adjusted(axis, i) - (adjusted(axis, i - step) + adjusted(axis, i + step)) / 2
       const residual = (step: number) =>
         Math.hypot(deviation(channel, step), deviation(channel + 1, step)) / noise
       const turn =
@@ -179,7 +162,6 @@ export function smoothTrack({ times, samples, confirmed, ends }: Samples) {
     for (const axis of [channel, channel + 1]) {
       if (
         !solve(
-          times,
           z[axis],
           start,
           end,
@@ -221,15 +203,15 @@ export function smoothTrack({ times, samples, confirmed, ends }: Samples) {
         !trusted(i + 2)
       )
         continue
-      if (isolated(times, z[0], z[1], i, sigma(i, 0))) skip[i] |= 1
-      if (isolated(times, z[2], z[3], i, sigma(i, 1))) skip[i] |= 2
+      if (isolated(z[0], z[1], i, sigma(i, 0))) skip[i] |= 1
+      if (isolated(z[2], z[3], i, sigma(i, 1))) skip[i] |= 2
     }
     // First mark all cuts without changing any outlier decision. Each cancellation
     // affects just two edges, so even a cascade of new cuts remains linear.
     const queue: number[] = []
     function checkEdge(i: number) {
       if (cut[i]) return
-      const delta = (axis: number) => (adjusted(axis, i) - adjusted(axis, i - 1)) / dt(times, i)
+      const delta = (axis: number) => adjusted(axis, i) - adjusted(axis, i - 1)
       if (
         Math.hypot(delta(0), delta(1)) > cfg.jump * Math.min(d[i - 1], d[i]) ||
         Math.max(Math.abs(delta(2)), Math.abs(delta(3))) > cfg.logJump

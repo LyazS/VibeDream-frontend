@@ -2,16 +2,15 @@ import { assetPersistenceService, type AssetPersistenceContext } from '@/core/as
 import { fileSystemService as fs } from '@/core/managers/filesystem/fileSystemService'
 import { hashBlob, hashBytes } from '@/core/utils/hashBlob'
 import { checkTrackSize, encodeTrack, indexTrackData, readTrackData } from './binary'
-import type { TimeSpan } from './time'
-import type { SubjectTrack, TrackDraft } from './track'
+import type { Span, SubjectTrack, TrackDraft } from './track'
 
 export async function readSubjectTrack(
   context: AssetPersistenceContext,
   mediaItemId: string,
   track: SubjectTrack,
-  target: TimeSpan | Float64Array,
+  visible?: Span,
 ) {
-  return readTrackData(await readVerifiedBytes(context, mediaItemId, track), track, target)
+  return readTrackData(await readVerifiedBytes(context, mediaItemId, track), track, visible)
 }
 
 export async function readSubjectTrackIndex(mediaItemId: string, track: SubjectTrack) {
@@ -20,7 +19,13 @@ export async function readSubjectTrackIndex(mediaItemId: string, track: SubjectT
     mediaItemId,
     track,
   )
-  return indexTrackData(bytes, track)
+  // Passing a span skips expansion into editable per-frame objects.
+  const { intervals, boxAt, needsReview, sampleIndex, copySamples } = indexTrackData(
+    bytes,
+    track,
+    track,
+  )
+  return { intervals, boxAt, needsReview, sampleIndex, copySamples }
 }
 
 async function readVerifiedBytes(
@@ -45,10 +50,9 @@ export async function writeSubjectTrack(
   context: AssetPersistenceContext,
   mediaItemId: string,
   { id, name, frames }: TrackDraft,
-  times: Float64Array,
 ): Promise<SubjectTrack> {
   context.assertActive()
-  const { blob, stats } = encodeTrack(frames, times)
+  const { blob, stats } = encodeTrack(frames)
   const dataHash = await hashBlob(blob)
   const path = fs.paths.getTrackingDataPath(context.projectId, mediaItemId, dataHash)
   await fs.createDirectory(fs.paths.getTrackingDirPath(context.projectId), context)

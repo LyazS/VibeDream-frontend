@@ -154,7 +154,7 @@ describe('project content load', () => {
     const motionFollow = {
       enabled: true,
       followSize: true,
-      sizeReferenceUs: 0,
+      sizeReferenceFrame: 0,
       source,
       ...settings,
     }

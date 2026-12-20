@@ -812,7 +812,7 @@ it('versions animation and effect parameters, ignoring package file edits, playh
       positionSmoothing: 60,
       sizeSmoothing: 70,
       followSize: true,
-      sizeReferenceUs: 0,
+      sizeReferenceFrame: 0,
     },
   }
   const effect = {
@@ -855,7 +855,7 @@ it('versions animation and effect parameters, ignoring package file edits, playh
     () => clip.animation.groups[0]!.keyframes[0]!.value++,
     () => clip.motionFollow.positionSmoothing++,
     () => clip.motionFollow.sizeSmoothing++,
-    () => clip.motionFollow.sizeReferenceUs++,
+    () => clip.motionFollow.sizeReferenceFrame++,
     () => {
       clip.motionFollow.followSize = false
     },

@@ -4,7 +4,6 @@ import type { Box, Span, TrackFrame, TrackSource } from './track'
 
 export interface TrackingInput {
   file: File
-  times: Float64Array
   source: TrackSource
   clip: Span
 }

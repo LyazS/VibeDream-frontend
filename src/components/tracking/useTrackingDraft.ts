@@ -1,6 +1,7 @@
 import { computed, onBeforeUnmount, ref, shallowRef } from 'vue'
-import type { BunnyMedia } from '@/core/mediabunny/bunny-media'
+import type { TimelineClipRuntime } from '@/core/timelineitem/runtime/TimelineClipRuntime'
 import {
+  clipSpan,
   editRange,
   trackExtent,
   summarize,
@@ -24,35 +25,25 @@ export interface TrackingEditor {
   track: TrackDraft
   source: TrackSource
   restart: boolean
-  video: BunnyMedia
-  times: Float64Array
-  bounds: Span
+  runtime: TimelineClipRuntime
   file: File
   initial: number
   save: (draft: TrackDraft) => Promise<boolean>
 }
 
-export function useTrackingDraft({
-  track,
-  source,
-  video,
-  times,
-  bounds,
-  file,
-  initial,
-}: TrackingEditor) {
+export function useTrackingDraft({ track, source, runtime, file, initial }: TrackingEditor) {
   const t = useTrackingText()
+  const bounds = clipSpan(runtime.timeRange)
   const extent = trackExtent(track.frames, bounds)
   const before = ref(false)
   const after = ref(false)
   const clip = computed(() => editRange(bounds, extent, before.value, after.value))
   // Both independent decoders can access the union. Reads and each worker job
   // are bounded by the current selection, without recreating the model session.
-  const playback = usePlayback(video, times, source, initial, clip)
+  const playback = usePlayback(runtime, source, initial, extent, clip)
   const { index, shown, read, pause, playing, display } = playback
   const client = new TrackingClient({
     file,
-    times,
     source,
     clip: { start: extent.start, end: extent.end },
   })

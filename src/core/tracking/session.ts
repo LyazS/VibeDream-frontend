@@ -3,8 +3,7 @@ import { fileSystemService as fs } from '@/core/managers/filesystem/fileSystemSe
 import { assetPersistenceService } from '@/core/asset/persistence'
 import { resolveAssetMeta } from '@/core/asset/meta'
 import { assetRegistry } from '@/core/asset/registryInstance'
-import { hasUnsupportedTrackVersion } from './binary'
-import { splitStoredTracks } from './track'
+import { validateSubjectTracks } from './track'
 
 // Run before project hydration. A clip-free asset still owns all its binaries.
 async function reclaimMediaAnalysis(projectId: string, workspaceKey: string) {
@@ -44,18 +43,8 @@ async function reclaimMediaAnalysis(projectId: string, workspaceKey: string) {
     const tracks = meta.metadata?.subjectTracks
     if (tracks === undefined) continue
     if (meta.family !== 'media' || meta.metadata?.mediaType !== 'video') return
-    const stored = splitStoredTracks(tracks)
-    for (const legacy of stored.unsupported) {
-      if (
-        !legacy ||
-        typeof legacy !== 'object' ||
-        !('dataHash' in legacy) ||
-        typeof legacy.dataHash !== 'string'
-      )
-        return
-      livePaths.add(fs.paths.getTrackingDataPath(projectId, meta.id, legacy.dataHash))
-    }
-    for (const track of stored.tracks) {
+    validateSubjectTracks(tracks)
+    for (const track of tracks) {
       livePaths.add(fs.paths.getTrackingDataPath(projectId, meta.id, track.dataHash))
     }
   }
@@ -72,9 +61,7 @@ async function reclaimMediaAnalysis(projectId: string, workspaceKey: string) {
     if (fs.workspaceKey !== workspaceKey) return
     if (entry.kind !== 'file' || !fs.paths.isTrackingDataFileName(entry.name)) continue
     const path = fs.paths.join(directory, entry.name)
-    if (livePaths.has(path) || (await hasUnsupportedTrackVersion(await fs.readFileAsBlob(path))))
-      continue
-    await fs.deleteFile(path, { workspaceKey })
+    if (!livePaths.has(path)) await fs.deleteFile(path, { workspaceKey })
   }
 }
 

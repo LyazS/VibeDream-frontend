@@ -1,5 +1,3 @@
-import { sourceSpan, clipTime } from '@/core/tracking/time'
-import { sourceTimes } from '@/core/tracking/reader'
 // 仅由测试开发服务器加载，应用入口不会导入或注册这些方法。
 import { fileSystemService } from '@/core/managers/filesystem/fileSystemService'
 import { unifiedProjectManager } from '@/core/managers/project/UnifiedProjectManager'
@@ -161,14 +159,7 @@ export async function selectTrackingClip(
     (asset.metadata?.subjectTracks ?? []).map(async (track) => ({
       id: track.id,
       name: track.name,
-      frames: (
-        await readSubjectTrack(
-          context,
-          asset.id,
-          track,
-          await sourceTimes(asset.runtime.bunny!.bunnyMedia!),
-        )
-      ).frames,
+      frames: (await readSubjectTrack(context, asset.id, track)).frames,
     })),
   )
   return { tracks, animation: item.animation }
@@ -181,16 +172,11 @@ export async function copyAndTrimTrack() {
   for (let i = 4; i < 10; i++) frames[i] = { box: [8, 8, 16, 16], score: i === 4 ? 0.2 : 1 }
   const media = store.getMediaItem(original.mediaItemId)!
   const context = assetPersistenceService.captureContext()
-  const track = await writeSubjectTrack(
-    context,
-    media.id,
-    {
-      id: 'original',
-      name: 'Subject',
-      frames,
-    },
-    await sourceTimes(media.runtime.bunny!.bunnyMedia!),
-  )
+  const track = await writeSubjectTrack(context, media.id, {
+    id: 'original',
+    name: 'Subject',
+    frames,
+  })
   await assetPersistenceService.commitSubjectTrack(media, context, undefined, track)
   await store.duplicateTimelineItemWithHistory(original.id)
   const copy = store.timelineItems.find((item) => item.id !== original.id)!
@@ -239,14 +225,12 @@ export async function trackingFragments(action?: number[] | 'undo' | 'redo') {
       const start = timeRange.clipStartTime,
         end = timeRange.clipEndTime
       const asset = store.getMediaItem(mediaItemId)!
-      const pts = await sourceTimes(asset.runtime.bunny!.bunnyMedia!)
-      const span = sourceSpan(pts, clipTime(timeRange))
       const tracks = await Promise.all(
         (asset.metadata?.subjectTracks ?? []).map(async (track) => ({
           id: track.id,
-          frames: Object.keys((await readSubjectTrack(context, asset.id, track, pts)).frames)
+          frames: Object.keys((await readSubjectTrack(context, asset.id, track)).frames)
             .map(Number)
-            .filter((i) => i >= span.start && i < span.end),
+            .filter((i) => i >= start && i < end),
         })),
       )
       return { id, start, end, tracks: tracks.filter((t) => t.frames.length) }
@@ -322,23 +306,13 @@ export async function middleTrack() {
   const context = assetPersistenceService.captureContext()
   const frames: Frames = {}
   for (let i = 0; i < 20; i++) frames[i] = { box: [4, 4, 12, 12], score: 0.9 }
-  const track = await writeSubjectTrack(
-    context,
-    media.id,
-    { id: 'middle', name: 'Middle', frames },
-    await sourceTimes(media.runtime.bunny!.bunnyMedia!),
-  )
+  const track = await writeSubjectTrack(context, media.id, { id: 'middle', name: 'Middle', frames })
   await assetPersistenceService.commitSubjectTrack(media, context, undefined, track)
-  const gap = await writeSubjectTrack(
-    context,
-    media.id,
-    {
-      id: 'gap',
-      name: 'Track 3',
-      frames: { 1: frames[1], 18: frames[18] },
-    },
-    await sourceTimes(media.runtime.bunny!.bunnyMedia!),
-  )
+  const gap = await writeSubjectTrack(context, media.id, {
+    id: 'gap',
+    name: 'Track 3',
+    frames: { 1: frames[1], 18: frames[18] },
+  })
   await assetPersistenceService.commitSubjectTrack(media, context, undefined, gap)
   await store.duplicateTimelineItemWithHistory(clip.id)
   await store.undo()
@@ -352,19 +326,14 @@ export async function createMotionClips(mediaId: string) {
   const source = store.getTimelineItem('tracking')!
   const asset = store.getMediaItem(mediaId)!
   const context = assetPersistenceService.captureContext()
-  const track = await writeSubjectTrack(
-    context,
-    mediaId,
-    {
-      id: 'runner',
-      name: 'Runner',
-      frames: {
-        4: { box: [44, 20, 8, 8], score: 1 },
-        6: { box: [10, 18, 12, 12], score: 1 },
-      },
+  const track = await writeSubjectTrack(context, mediaId, {
+    id: 'runner',
+    name: 'Runner',
+    frames: {
+      4: { box: [44, 20, 8, 8], score: 1 },
+      6: { box: [10, 18, 12, 12], score: 1 },
     },
-    await sourceTimes(asset.runtime.bunny!.bunnyMedia!),
-  )
+  })
   await assetPersistenceService.commitSubjectTrack(asset, context, undefined, track)
   const ids = new Set(store.tracks.map((track) => track.id))
   await store.addTrackWithHistory('video')

@@ -1,6 +1,6 @@
 <template>
   <div class="transport">
-    <span class="timecode">{{ formatTime(coordinate(index)) }}</span>
+    <span class="timecode">{{ formatTime(index) }}</span>
     <div class="controls">
       <HoverButton
         :title="t('prevFrame')"
@@ -76,14 +76,12 @@
 import { computed, ref } from 'vue'
 import HoverButton from '@/components/base/HoverButton.vue'
 import { IconComponents } from '@/constants/iconComponents'
-import { timecode, frameAt } from '@/core/tracking/time'
-import { framesToTimecodeCompact } from '@/core/utils/timeUtils'
+import { framesToTimecodeCompact as formatTime } from '@/core/utils/timeUtils'
 import { clamp } from '@/core/preview/transformOverlay'
 import type { Span, summarize } from '@/core/tracking/track'
 import { useTrackingText } from './text'
 const props = defineProps<{
-  /** 跟踪沿用素材 PTS，抠像按固定帧率定位，避免为整份素材分配时间戳表。 */
-  times?: Float64Array
+  fixedTickStep?: boolean
   clip: Span
   bounds: Span
   index: number
@@ -101,25 +99,27 @@ const liveSpans = computed(() => {
   const spans = props.processed
   return !spans ? [] : Array.isArray(spans) ? spans : [spans]
 })
-// 跟踪用素材时间戳（微秒），蒙版直接用原素材的整数帧号，刻度与拖动共用同一坐标系。
-const coordinate = (i: number) => (props.times ? props.times[i] : i)
-const formatTime = (value: number) =>
-  props.times ? timecode(value) : framesToTimecodeCompact(value)
-const start = computed(() => coordinate(props.clip.start))
-const duration = computed(() => coordinate(props.clip.end) - start.value)
+const duration = computed(() => props.clip.end - props.clip.start)
 const strip = ref<HTMLDivElement>()
 const ticks = computed(() => {
-  const length = Math.min(8, props.clip.end - props.clip.start)
-  return Array.from({ length }, (_, i) => {
-    const offset = (duration.value * i) / length
-    return start.value + (props.times ? offset : Math.floor(offset))
-  })
+  if (props.fixedTickStep) {
+    const step = Math.max(1, Math.ceil(duration.value / 8))
+    return Array.from(
+      { length: Math.ceil(duration.value / step) },
+      (_, i) => props.clip.start + i * step,
+    )
+  }
+  const length = Math.min(8, duration.value)
+  return Array.from(
+    { length },
+    (_, i) => props.clip.start + Math.floor((duration.value * i) / length),
+  )
 })
-const percent = (value: number) => (100 * (value - start.value)) / duration.value + '%'
-const center = (i: number) => percent((coordinate(i) + coordinate(i + 1)) / 2)
+const percent = (index: number) => (100 * (index - props.clip.start)) / duration.value + '%'
+const center = (i: number) => percent(i + 0.5)
 const position = (span: Span) => ({
-  left: percent(coordinate(span.start)),
-  width: (100 * (coordinate(span.end) - coordinate(span.start))) / duration.value + '%',
+  left: percent(span.start),
+  width: (100 * (span.end - span.start)) / duration.value + '%',
 })
 
 let drag: { id: number; index?: number } | undefined
@@ -138,14 +138,13 @@ function finish(event: PointerEvent) {
 function move(event: PointerEvent) {
   if (drag?.id !== event.pointerId || props.locked) return
   const bounds = strip.value!.getBoundingClientRect()
-  const fraction = clamp((event.clientX - bounds.left) / bounds.width, 0, 1)
-  const { start: first, end } = props.clip
-  const index = props.times
-    ? frameAt(
-        props.times,
-        start.value + Math.min(duration.value - 1, Math.floor(fraction * duration.value)),
-      )
-    : Math.min(end - 1, first + Math.floor(fraction * (end - first)))
+  const index =
+    props.clip.start +
+    clamp(
+      Math.floor(((event.clientX - bounds.left) * duration.value) / bounds.width),
+      0,
+      duration.value - 1,
+    )
   if (drag.index === index) return
   drag.index = index
   emit('seek', index, true)

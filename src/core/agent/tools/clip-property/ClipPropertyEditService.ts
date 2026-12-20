@@ -2,7 +2,7 @@ import { useUnifiedStore } from '@/core/unifiedStore'
 import { TimelineItemQueries } from '@/core/timelineitem/queries'
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
 import { isEqual } from 'lodash'
-import { clipTime } from '@/core/tracking/time'
+import { clipSpan } from '@/core/tracking/track'
 import {
   coerceCustomEffectParamValue,
   normalizeSubjectTrackBinding,
@@ -115,13 +115,11 @@ export class ClipPropertyEditService {
     if (groups.timeline && item.mediaType === 'video') {
       const media = useUnifiedStore().getMediaItem?.(item.mediaItemId)
       if (media?.metadata?.subjectTracks?.length) {
-        const { visibleTrackStats } = await import('@/core/tracking/trackCache')
+        const { trackIntersectsClip } = await import('@/core/tracking/trackCache')
         const candidates = []
-        const range = clipTime(item.timeRange)
         for (const track of media.metadata.subjectTracks) {
-          const stats = await visibleTrackStats(media, track, range)
-          if (stats) {
-            candidates.push({ id: track.id, name: track.name, reviewCount: stats.reviewCount })
+          if (await trackIntersectsClip(media, track, clipSpan(item.timeRange))) {
+            candidates.push({ id: track.id, name: track.name, reviewCount: track.reviewCount })
           }
         }
         groups.timeline.subjectTracks = candidates
@@ -994,7 +992,7 @@ async function validateEffectParamValue(params: {
         if (!media || !track)
           throw toolError('effect_track_invalid', `${label} 的主体轨迹不存在`, { path })
         const { trackIntersectsClip } = await import('@/core/tracking/trackCache')
-        if (!(await trackIntersectsClip(media, track, clipTime(source.timeRange))))
+        if (!(await trackIntersectsClip(media, track, clipSpan(source.timeRange))))
           throw toolError('effect_track_invalid', `${label} 的轨迹在片段内无记录`, { path })
       }
       return binding

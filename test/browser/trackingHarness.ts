@@ -1,7 +1,8 @@
 import { TrackingClient } from '@/core/tracking/client'
 import { createPixelReader } from '@/core/tracking/pixels'
 import { BunnyMedia } from '@/core/mediabunny/bunny-media'
-import { sourceTimes, readFrames, drawUpright } from '@/core/tracking/reader'
+import { MediaBunnyTimelineClipRuntime } from '@/core/timelineitem/runtime/MediaBunnyTimelineClipRuntime'
+import { drawUpright, readFrames } from '@/core/tracking/reader'
 import type { TrackSource } from '@/core/tracking/track'
 
 // Compare against full upright pixels, including odd crop origins and both padded edges.
@@ -50,10 +51,7 @@ export async function checkTrackingWorker() {
   const blob = await (await fetch('/test/browser/fixtures/red.webm')).blob()
   const file = new File([blob], 'red.webm', { type: 'video/webm' })
   const source = { width: 64, height: 48, rotation: 0 }
-  const media = new BunnyMedia(file)
-  const times = await sourceTimes(media)
-  await media.dispose()
-  const client = new TrackingClient({ file, times, source, clip: { start: 4, end: 24 } })
+  const client = new TrackingClient({ file, source, clip: { start: 4, end: 24 } })
   const frames: number[] = []
   const previews: VideoFrame[] = []
   try {
@@ -119,57 +117,33 @@ export function simulateTrackingUntilStop() {
   }
 }
 
-// H.264 fixtures use B frames in the constant-rate clips. The other two
-// contain the same three frames, shifted by 250 ms in the second file.
-export async function checkSourceClock(name: string) {
-  const { runTracking } = await import('@/core/tracking/run')
-  const { encodeTrack, indexTrackData } = await import('@/core/tracking/binary')
+export async function checkTrackingClock(name: string, start: number) {
   const blob = await (await fetch('/test/browser/fixtures/track-' + name + '.mp4')).blob()
   const media = new BunnyMedia(new File([blob], name + '.mp4', { type: 'video/mp4' }))
   try {
-    const times = await sourceTimes(media)
-    const end = times.length - 1
+    await media.ready
+    const end = Number(media.durationN)
+    const source = { width: media.width, height: media.height, rotation: media.clockwiseRotation }
+    const runtime = new MediaBunnyTimelineClipRuntime('video', media, {
+      timelineStartTime: start,
+      timelineEndTime: end,
+      clipStartTime: start,
+      clipEndTime: end,
+    })
     const signal = new AbortController().signal
-    const counts = []
-    const geometry = (pts: number): import('@/core/tracking/track').Box => {
-      const ms = (pts - times[0]) / 1000
-      return [ms <= 40 ? ms : 40 + 2 * (ms - 40), 0, 10, 10]
+    const samples: number[] = []
+    try {
+      for await (const { index, image } of readFrames(runtime, source, start, end - 1, signal)) {
+        if (index !== start + samples.length) throw Error('Skipped tracking frame ' + index)
+        samples.push(image.timestamp)
+      }
+      for await (const { index, image } of readFrames(runtime, source, end - 1, start, signal)) {
+        if (image.timestamp !== samples[index - start]) throw Error('Wrong reverse frame ' + index)
+      }
+      return samples
+    } finally {
+      await runtime.dispose()
     }
-    for (const pivot of [0, end - 1]) {
-      const order: number[] = []
-      const frames: import('@/core/tracking/track').Frames = {}
-      await runTracking<VideoFrame>({
-        signal,
-        pivot,
-        span: { start: 0, end },
-        seed: { box: geometry(times[pivot]), score: 1, confirmed: true },
-        read: (first, last) => readFrames(media, times, first, last, signal),
-        onFrame: () => {},
-        createTracker: async () => ({
-          initialize: () => {},
-          track: async (image) => ({ box: geometry(image.timestamp), score: 1 }),
-        }),
-        progress(index, image, frame) {
-          if (Math.abs(image.timestamp - times[index]) > 1)
-            throw Error('Wrong display frame ' + index)
-          if (index !== (pivot ? end - order.length - 1 : order.length))
-            throw Error('Skipped frame ' + index)
-          order.push(index)
-          frames[index] = frame
-        },
-      })
-      const { blob, stats } = encodeTrack(frames, times)
-      const index = indexTrackData(await blob.arrayBuffer(), stats)
-      if (Object.keys(index.read(times).frames).length !== end) throw Error('Lost source frame')
-      if (end === 3 && index.sampleAt(times[0] + 70000)?.[0] !== 100)
-        throw Error('Incorrect VFR interpolation')
-      counts.push(stats.count)
-    }
-    const mid = Math.floor(end / 2)
-    for await (const { image } of readFrames(media, times, mid, mid, signal)) {
-      if (Math.abs(image.timestamp - times[mid]) > 1) throw Error('Wrong seek')
-    }
-    return { counts, times: end === 3 ? [...times] : [times[0], times[end]] }
   } finally {
     await media.dispose()
   }

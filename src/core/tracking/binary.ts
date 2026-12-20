@@ -1,32 +1,23 @@
-import { frameAt, intersects, type TimeSpan } from './time'
+import { RENDERER_FPS } from '@/core/mediabunny/constant'
 import { REVIEW_THRESHOLD, type Box, type Frames, type Span, type SubjectTrack } from './track'
 
-// LCTR v2, little-endian. Runs (count, exclusive endUs), then separate
-// planes for exact integer Float64 PTS, Float32 boxes/scores and Uint8 flags.
+// LCTR v1, little-endian. The separate flag plane keeps every Float32 aligned.
 const MAGIC = 0x5254434c
-const VERSION = 2
+const VERSION = 1
 const HEADER = 16
-const RUN = 12
+const RUN = 8
 const SAMPLE = 20
 const MAX_FRAME = 0xffffffff
 
-export type TrackStats = Pick<SubjectTrack, 'startUs' | 'endUs' | 'count' | 'reviewCount'>
+export type TrackStats = Pick<SubjectTrack, 'start' | 'end' | 'count' | 'reviewCount'>
 
 function check(valid: boolean): asserts valid {
   if (!valid) throw new Error('Invalid subject tracking data')
 }
 
-// Project cleanup must leave unsupported LCTR files alone, including
-// older revisions which no longer have a descriptor in the media metadata.
-export async function hasUnsupportedTrackVersion(blob: Blob) {
-  if (blob.size < 6) return false
-  const header = new DataView(await blob.slice(0, 6).arrayBuffer())
-  return header.getUint32(0, true) === MAGIC && header.getUint16(4, true) !== VERSION
-}
-
 // Reject impossible sizes before loading an entire file into memory.
 export function checkTrackSize(size: number, count: number) {
-  const runBytes = size - HEADER - count * (SAMPLE + 9)
+  const runBytes = size - HEADER - count * (SAMPLE + 1)
   check(runBytes >= RUN && runBytes <= RUN * count && runBytes % RUN === 0)
 }
 
@@ -42,44 +33,36 @@ function validSample(x: number, y: number, w: number, h: number, score: number) 
   )
 }
 
-export function encodeTrack(frames: Frames, times: Float64Array) {
+export function encodeTrack(frames: Frames) {
   const keys = Object.keys(frames)
   check(keys.length > 0 && keys.length <= MAX_FRAME)
   const runs: Span[] = []
   // JS enumerates nonnegative integer property keys in ascending order.
   for (const key of keys) {
     const i = Number(key)
-    check(Number.isInteger(i) && i >= 0 && i < times.length - 1 && String(i) === key)
+    check(Number.isInteger(i) && i >= 0 && i < MAX_FRAME && String(i) === key)
     const prev = runs.at(-1)
     if (prev?.end === i) prev.end++
     else runs.push({ start: i, end: i + 1 })
   }
 
   const count = keys.length
-  const pts = HEADER + runs.length * RUN
-  const base = pts + 8 * count
+  const base = HEADER + runs.length * RUN
   const flags = base + count * SAMPLE
   const buffer = new ArrayBuffer(flags + count)
   const view = new DataView(buffer)
   view.setUint32(0, MAGIC, true)
   view.setUint16(4, VERSION, true)
+  view.setUint16(6, RENDERER_FPS, true)
   view.setUint32(8, runs.length, true)
   view.setUint32(12, count, true)
   runs.forEach(({ start, end }, i) => {
-    check(!i || times[start] > times[runs[i - 1].end])
-    view.setUint32(HEADER + RUN * i, end - start, true)
-    view.setFloat64(HEADER + RUN * i + 4, times[end], true)
+    view.setUint32(HEADER + RUN * i, start, true)
+    view.setUint32(HEADER + RUN * i + 4, end - start, true)
   })
   let reviewCount = 0
   keys.forEach((key, i) => {
-    const index = Number(key)
-    check(
-      Number.isSafeInteger(times[index]) &&
-        Number.isSafeInteger(times[index + 1]) &&
-        times[index] < times[index + 1],
-    )
-    view.setFloat64(pts + i * 8, times[index], true)
-    const { box, score, confirmed } = frames[index]
+    const { box, score, confirmed } = frames[Number(key)]
     const offset = base + i * SAMPLE
     check(confirmed === undefined || typeof confirmed === 'boolean')
     const confidence = Math.fround(score)
@@ -97,36 +80,82 @@ export function encodeTrack(frames: Frames, times: Float64Array) {
     view.setUint8(flags + i, confirmed ? 1 : 0)
     if (!confirmed && confidence < REVIEW_THRESHOLD) reviewCount++
   })
-  const stats: TrackStats = {
-    startUs: times[runs[0].start],
-    endUs: times[runs.at(-1)!.end],
-    count,
-    reviewCount,
-  }
+  const stats: TrackStats = { start: runs[0].start, end: runs.at(-1)!.end, count, reviewCount }
   return { blob: new Blob([buffer], { type: 'application/octet-stream' }), stats }
 }
 
-export function indexTrackData(buffer: ArrayBuffer, expected: TrackStats) {
+/** Only allocate frame objects when opening a draft.
+ * For a trimmed list row compute the visible summary directly from the binary. */
+export function readTrackData(buffer: ArrayBuffer, expected: TrackStats, visible?: Span) {
+  const { stats, frames, intervals } = indexTrackData(buffer, expected, visible)
+  return { stats, frames, intervals }
+}
+
+export function indexTrackData(buffer: ArrayBuffer, expected: TrackStats, visible?: Span) {
   const view = new DataView(buffer)
   check(buffer.byteLength >= HEADER && view.getUint32(0, true) === MAGIC)
-  check(view.getUint16(4, true) === VERSION && view.getUint16(6, true) === 0)
+  check(view.getUint16(4, true) === VERSION && view.getUint16(6, true) === RENDERER_FPS)
   const runs = view.getUint32(8, true)
   const count = view.getUint32(12, true)
-  const pts = HEADER + runs * RUN
-  const base = pts + 8 * count
+  const base = HEADER + runs * RUN
   const flags = base + count * SAMPLE
   check(
     runs > 0 && runs <= count && count === expected.count && flags + count === buffer.byteLength,
   )
-  const times = new Float64Array(count)
-  const intervals: TimeSpan[] = []
-  const ends = new Uint32Array(runs)
-  let reviews = 0
+  const frames: Frames = {}
+  const first = visible?.start ?? expected.start
+  const stats: TrackStats = { start: first, end: first, count: 0, reviewCount: 0 }
   let n = 0
-  let hasLongRun = false
-
-  function box(i: number): Box {
-    const at = base + i * SAMPLE
+  let end = 0
+  const offsets: number[] = []
+  const intervals: Span[] = []
+  let reviews = 0
+  for (let r = 0; r < runs; r++) {
+    const start = view.getUint32(HEADER + r * RUN, true)
+    const length = view.getUint32(HEADER + r * RUN + 4, true)
+    check(r === 0 ? start === expected.start : start > end)
+    end = start + length
+    check(length > 0 && end <= MAX_FRAME && n + length <= count)
+    offsets.push(n)
+    intervals.push({ start, end })
+    for (let i = start; i < end; i++, n++) {
+      const offset = base + n * SAMPLE
+      const x = view.getFloat32(offset, true)
+      const y = view.getFloat32(offset + 4, true)
+      const w = view.getFloat32(offset + 8, true)
+      const h = view.getFloat32(offset + 12, true)
+      const score = view.getFloat32(offset + 16, true)
+      const flag = view.getUint8(flags + n)
+      check(flag <= 1 && validSample(x, y, w, h, score))
+      const review = flag === 0 && score < REVIEW_THRESHOLD
+      if (review) reviews++
+      if (visible && (i < visible.start || i >= visible.end)) continue
+      if (!stats.count) stats.start = i
+      stats.end = i + 1
+      stats.count++
+      if (review) stats.reviewCount++
+      if (!visible) frames[i] = { box: [x, y, w, h], score, confirmed: flag === 1 }
+    }
+  }
+  check(n === count && end === expected.end && reviews === expected.reviewCount)
+  // Seek directly into a verified run. Missing samples never borrow a neighbouring box.
+  function sampleIndex(frame: number): number | undefined {
+    let lo = 0
+    let hi = intervals.length
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1
+      const { start, end } = intervals[mid]
+      if (frame < start) hi = mid
+      else if (frame >= end) lo = mid + 1
+      else {
+        return offsets[mid] + frame - start
+      }
+    }
+  }
+  function boxAt(frame: number): Box | undefined {
+    const index = sampleIndex(frame)
+    if (index === undefined) return
+    const at = base + index * SAMPLE
     return [
       view.getFloat32(at, true),
       view.getFloat32(at + 4, true),
@@ -134,106 +163,21 @@ export function indexTrackData(buffer: ArrayBuffer, expected: TrackStats) {
       view.getFloat32(at + 12, true),
     ]
   }
-  const score = (i: number) => view.getFloat32(base + i * SAMPLE + 16, true)
-  const confirmed = (i: number) => view.getUint8(flags + i) === 1
-  const review = (i: number) => !confirmed(i) && score(i) < REVIEW_THRESHOLD
-  for (let r = 0; r < runs; r++) {
-    const length = view.getUint32(HEADER + r * RUN, true)
-    const endUs = view.getFloat64(HEADER + r * RUN + 4, true)
-    check(length > 0 && n + length <= count && Number.isSafeInteger(endUs))
-    hasLongRun ||= length >= 3
-    const startUs = view.getFloat64(pts + n * 8, true)
-    check(r === 0 ? startUs === expected.startUs : startUs > intervals[r - 1].endUs)
-    intervals.push({ startUs, endUs })
-    ends[r] = n + length
-    for (; n < ends[r]; n++) {
-      const t = view.getFloat64(pts + n * 8, true)
-      times[n] = t
-      check(Number.isSafeInteger(t) && (!n || t > times[n - 1]) && t < endUs)
-      check(view.getUint8(flags + n) <= 1 && validSample(...box(n), score(n)))
-      if (review(n)) reviews++
-    }
+  function needsReview(frame: number) {
+    const index = sampleIndex(frame)
+    return (
+      index !== undefined &&
+      view.getUint8(flags + index) === 0 &&
+      view.getFloat32(base + index * SAMPLE + 16, true) < REVIEW_THRESHOLD
+    )
   }
-  check(
-    n === count && intervals[runs - 1].endUs === expected.endUs && reviews === expected.reviewCount,
-  )
-
-  function sampleIndex(us: number) {
-    if (!Number.isSafeInteger(us)) return
-    let lo = 0,
-      hi = runs
-    while (lo < hi) {
-      const mid = Math.floor((lo + hi) / 2)
-      const { startUs, endUs } = intervals[mid]
-      if (us < startUs) hi = mid
-      else if (us >= endUs) lo = mid + 1
-      else return { i: frameAt(times, us, mid ? ends[mid - 1] : 0, ends[mid]), end: ends[mid] }
-    }
-  }
-
-  function sampleAt(us: number, adjust?: (raw: Box, i: number) => Box): Box | undefined {
-    const match = sampleIndex(us)
-    if (!match) return
-    const { i, end } = match
-    const a = adjust ? adjust(box(i), i) : box(i)
-    if (us === times[i] || i + 1 === end) return a
-    const b = adjust ? adjust(box(i + 1), i + 1) : box(i + 1)
-    const t = (us - times[i]) / (times[i + 1] - times[i])
-    return a.map((v, k) => v + (b[k] - v) * t) as Box
-  }
-
-  function needsReview(us: number) {
-    const match = sampleIndex(us)
-    return !!match && review(match.i)
-  }
-
+  // Transfer only copies. The verified DataView remains usable for editing and raw preview.
   function copySamples() {
     return {
-      times: times.slice(),
       samples: buffer.slice(base, flags),
       confirmed: new Uint8Array(buffer.slice(flags)),
-      ends: ends.slice(),
+      ends: Uint32Array.from(offsets, (_, i) => offsets[i + 1] ?? count),
     }
   }
-
-  function read(target: TimeSpan | Float64Array) {
-    const frames: Frames = {}
-    const edit = target instanceof Float64Array
-    const first = edit ? expected.startUs : target.startUs
-    const stats: TrackStats = { startUs: first, endUs: first, count: 0, reviewCount: 0 }
-    let i = 0
-    for (let r = 0; r < runs; r++) {
-      const run = intervals[r]
-      if (!edit && !intersects(target, run)) {
-        i = ends[r]
-        continue
-      }
-      let index = edit ? frameAt(target, run.startUs) : 0
-      if (!edit && target.startUs > run.startUs) i = frameAt(times, target.startUs, i, ends[r])
-      for (; i < ends[r]; i++, index++) {
-        const startUs = times[i]
-        const endUs = i + 1 === ends[r] ? run.endUs : times[i + 1]
-        if (edit) {
-          check(target[index] === startUs && target[index + 1] === endUs)
-          frames[index] = { box: box(i), score: score(i), confirmed: confirmed(i) }
-        } else if (startUs >= target.endUs) break
-        if (!stats.count) stats.startUs = edit ? startUs : Math.max(target.startUs, startUs)
-        stats.endUs = edit ? endUs : Math.min(target.endUs, endUs)
-        stats.count++
-        if (review(i)) stats.reviewCount++
-      }
-      i = ends[r]
-    }
-    return { stats, frames, intervals }
-  }
-
-  return { intervals, hasLongRun, sampleAt, needsReview, sampleIndex, copySamples, read }
-}
-
-export function readTrackData(
-  buffer: ArrayBuffer,
-  expected: TrackStats,
-  target: TimeSpan | Float64Array,
-) {
-  return indexTrackData(buffer, expected).read(target)
+  return { stats, frames, intervals, boxAt, needsReview, sampleIndex, copySamples }
 }

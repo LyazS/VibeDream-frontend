@@ -1,4 +1,4 @@
-import type { TimeSpan } from './time'
+import type { UnifiedTimeRange } from '@/core/types/timeRange'
 
 /** x, y, width, height in upright source pixels. */
 export type Box = [number, number, number, number]
@@ -7,7 +7,7 @@ export interface TrackFrame {
   score: number
   confirmed?: boolean
 }
-// Sparse map keyed by source frame indices in presentation order.
+// Sparse map keyed by absolute, upright source-frame positions at RENDERER_FPS.
 // Trimming changes only the visible span. Untracked frames have no entry.
 export type Frames = Record<number, TrackFrame>
 
@@ -30,10 +30,10 @@ interface TrackIdentity {
 
 /**
  * 素材 .meta 中一条已保存的主体轨迹摘要，统计范围为整条轨迹。
- * [startUs, endUs) 从首条记录覆盖到末条记录，中间可以有未跟踪的帧。
+ * [start, end) 从首条记录覆盖到末条记录，中间可以有未跟踪的帧。
  */
-export interface SubjectTrack extends TrackIdentity, TimeSpan {
-  /** 实际有跟踪记录的帧数，包含主体确认帧。 */
+export interface SubjectTrack extends TrackIdentity, Span {
+  /** 实际有跟踪记录的帧数，包含主体确认帧，可能小于 end - start。 */
   count: number
   /** 未经用户确认且置信度低于 REVIEW_THRESHOLD 的帧数，按帧统计。 */
   reviewCount: number
@@ -67,13 +67,13 @@ export function validateSubjectTracks(
       !track.name.trim() ||
       typeof track.dataHash !== 'string' ||
       !/^[a-f0-9]{64}$/.test(track.dataHash) ||
-      !Number.isSafeInteger(track.startUs) ||
-      !Number.isSafeInteger(track.endUs) ||
-      track.endUs <= track.startUs ||
+      !Number.isInteger(track.start) ||
+      track.start < 0 ||
+      !Number.isInteger(track.end) ||
+      track.end > 0xffffffff ||
       !Number.isInteger(track.count) ||
       track.count < 1 ||
-      track.count > 0xffffffff ||
-      track.count > track.endUs - track.startUs ||
+      track.count > track.end - track.start ||
       !Number.isInteger(track.reviewCount) ||
       track.reviewCount < 0 ||
       track.reviewCount > track.count
@@ -82,22 +82,6 @@ export function validateSubjectTracks(
     }
     ids.add(track.id)
   }
-}
-
-// Keep unsupported descriptors opaque on disk. They are never exposed as
-// editable tracks or used to resolve existing effect/follow bindings.
-export function splitStoredTracks(value: unknown) {
-  if (value === undefined) return { tracks: [] as SubjectTrack[], unsupported: [] as unknown[] }
-  if (!Array.isArray(value)) throw new Error('无效的主体轨迹列表')
-  const tracks: unknown[] = []
-  const unsupported: unknown[] = []
-  for (const row of value) {
-    if (row && typeof row === 'object' && !('startUs' in row) && 'start' in row && 'end' in row)
-      unsupported.push(row)
-    else tracks.push(row)
-  }
-  validateSubjectTracks(tracks)
-  return { tracks, unsupported }
 }
 
 // A review hint only. Even a high-confidence box can be corrected.
@@ -109,13 +93,21 @@ export function frameStatus(frame?: TrackFrame) {
   return frame.score < REVIEW_THRESHOLD ? 'review' : 'done'
 }
 
-/** 原素材上的左闭右开帧区间，按显示顺序从第 0 帧计数。 */
+/** 原素材上的左闭右开帧区间，按 RENDERER_FPS 从素材开头的第 0 帧计数。 */
 export interface Span {
   /** 起始帧索引，包含该帧。 */
   start: number
   /** 结束帧索引，不包含该帧。区间内最后一帧为 end - 1。 */
   end: number
 }
+export function clipSpan(range: UnifiedTimeRange): Span {
+  return { start: range.clipStartTime, end: range.clipEndTime }
+}
+
+export function intersects(a: Span, b: Span) {
+  return a.start < b.end && b.start < a.end
+}
+
 export function trackExtent(frames: Frames, clip: Span) {
   const extent = { ...clip, before: 0, after: 0 }
   for (const key of Object.keys(frames)) {

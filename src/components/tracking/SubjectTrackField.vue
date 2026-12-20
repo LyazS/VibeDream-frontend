@@ -111,7 +111,7 @@ import { useUnifiedStore } from '@/core/unifiedStore'
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
 import { strengths, type SmoothingSettings } from '@/core/tracking/smoothingConfig'
 import { isMotionSource, sizeReference, type MotionFollow } from '@/core/tracking/motionFollow'
-import { clipTime, timelineToSourceUs } from '@/core/tracking/time'
+import { clipSpan } from '@/core/tracking/track'
 import {
   trackIntersectsClip,
   retryFailedTracks,
@@ -125,6 +125,7 @@ import { useTrackingText } from './text'
 
 import type { CustomEffectTimelineItemData, SubjectTrackBinding } from '@/core/custom-effects/types'
 import { effectPreviewFrame } from '@/core/custom-effects/timing'
+import { timelineFrameToSourceFrame } from '@/core/utils/timelineMarkerUtils'
 
 const section = ref<HTMLElement>()
 const selectTheme = {
@@ -172,7 +173,7 @@ const tracks = computed(() => media.value?.metadata?.subjectTracks ?? [])
 const selected = computed(() =>
   tracks.value.find((track) => track.id === source.value?.subjectTrackId),
 )
-const span = computed(() => sourceClip.value && clipTime(sourceClip.value.timeRange))
+const span = computed(() => sourceClip.value && clipSpan(sourceClip.value.timeRange))
 const matches = ref(new Set<string>())
 const failed = ref(new Set<string>())
 const reading = ref(false)
@@ -207,7 +208,7 @@ watch(
   { immediate: true },
 )
 
-// 面板只在选中轨迹变化时等待一次索引，播放时直接按素材时间查询。
+// 面板只在选中轨迹变化时等待一次索引，播放时直接按素材帧查询。
 const index = shallowRef<Awaited<ReturnType<typeof waitTrackingIndex>>>()
 const indexFailed = ref(false)
 watch(
@@ -261,8 +262,8 @@ const notice = computed(() => {
       store.isPlaying,
       (id) => store.getTrack(id)?.isVisible === true,
     )
-    const at = timelineToSourceUs(sourceClip.value, frame)
-    if (at === undefined || !index.value.sampleAt(at)) return 'effectGap'
+    const at = timelineFrameToSourceFrame(sourceClip.value, frame)
+    if (at === undefined || !index.value.boxAt(at)) return 'effectGap'
     if (!media.value.runtime.bunny?.bunnyMedia?.width) return 'loadingTrack'
     if (values.value.positionSmoothing || values.value.sizeSmoothing) {
       const status = smoothingStatus(media.value, selected.value)
@@ -290,7 +291,7 @@ const notice = computed(() => {
       props.clip,
       sourceClip.value,
       index.value,
-      props.clip.motionFollow.sizeReferenceUs,
+      props.clip.motionFollow.sizeReferenceFrame,
     ) === undefined
   )
     return 'noReference'
@@ -378,7 +379,7 @@ function toggleSize(event: Event) {
     emit('motion', {
       ...follow,
       followSize: (event.target as HTMLInputElement).checked,
-      sizeReferenceUs: undefined,
+      sizeReferenceFrame: undefined,
     })
 }
 watch([() => props.clip, () => props.effect, source], clear)
@@ -421,7 +422,7 @@ function selectTrack(subjectTrackId: string) {
     return
   const next = { ...source.value, subjectTrackId }
   if (props.clip?.motionFollow)
-    emit('motion', { ...props.clip.motionFollow, source: next, sizeReferenceUs: undefined })
+    emit('motion', { ...props.clip.motionFollow, source: next, sizeReferenceFrame: undefined })
   else if (props.source) emit('change', { ...props.source, subjectTrackId })
 }
 function retry() {

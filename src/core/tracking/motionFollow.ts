@@ -3,14 +3,14 @@ import type { UnifiedTimelineItemData as Clip } from '@/core/timelineitem/model/
 import type { VisualProps } from '@/core/timelineitem/model/render'
 import { getCanvasVisual } from '@/core/timelineitem/queries/render'
 import { degreesToRadians } from '@/core/utils/rotationTransform'
-import { timelineToSourceUs } from '@/core/tracking/time'
+import { timelineFrameToSourceFrame } from '@/core/utils/timelineMarkerUtils'
 import type { Box } from './track'
 import { peekTrackingIndex, peekTrackSample, waitTrackSampler, type TrackIndex } from './trackCache'
 import { strengths, validStrength, type SmoothingSettings } from './smoothingConfig'
 
 export interface MotionFollow extends SmoothingSettings {
   followSize: boolean
-  sizeReferenceUs?: number
+  sizeReferenceFrame?: number
   enabled: boolean
   source?: {
     clipId: string
@@ -38,8 +38,8 @@ export function validMotionFollow(
   if (typeof value.enabled !== 'boolean') return false
   if (!validStrength(value.positionSmoothing) || !validStrength(value.sizeSmoothing)) return false
   if (typeof value.followSize !== 'boolean') return false
-  const ref = value.sizeReferenceUs
-  if (ref !== undefined && (!Number.isSafeInteger(ref) || ref < 0)) return false
+  const ref = value.sizeReferenceFrame
+  if (ref !== undefined && (!Number.isInteger(ref) || ref < 0 || ref >= 0xffffffff)) return false
   const source = value.source
   if (source === undefined) return true
   return (
@@ -158,7 +158,7 @@ export function motionStrengths(follow: MotionFollow, preview?: SmoothingSetting
   return result
 }
 
-/** Preserve a saved source timestamp even after trimming or splitting. When selecting a
+/** Preserve a saved source frame even after trimming or splitting. When selecting a
  * new reference, consider only frames actually reachable at the source playback rate. */
 export function sizeReference(
   item: Clip,
@@ -169,7 +169,7 @@ export function sizeReference(
 ) {
   if (saved !== undefined && index.sampleIndex(saved) !== undefined) return saved
   if (preferred !== undefined && inRange(item, preferred)) {
-    const frame = timelineToSourceUs(source, preferred)
+    const frame = timelineFrameToSourceFrame(source, preferred)
     if (frame !== undefined && index.sampleIndex(frame) !== undefined) return frame
   }
   const start = Math.max(source.timeRange.timelineStartTime, item.timeRange.timelineStartTime)
@@ -180,14 +180,14 @@ export function sizeReference(
     let hi = end
     while (lo < hi) {
       const mid = Math.floor((lo + hi) / 2)
-      const at = timelineToSourceUs(source, mid)
+      const at = timelineFrameToSourceFrame(source, mid)
       if (at === undefined) return
-      if (at < run.startUs) lo = mid + 1
+      if (at < run.start) lo = mid + 1
       else hi = mid
     }
     if (lo === end) return
-    const at = timelineToSourceUs(source, lo)
-    if (at !== undefined && at < run.endUs) return at
+    const at = timelineFrameToSourceFrame(source, lo)
+    if (at !== undefined && at < run.end) return at
   }
 }
 
@@ -202,8 +202,8 @@ export function refreshSizeReferences(clips: ReadonlyMap<string, Clip>, getMedia
     const { source, media, track } = resolved
     const index = peekTrackingIndex(media, track)
     if (!index) continue
-    const ref = sizeReference(item, source, index, follow.sizeReferenceUs)
-    if (ref !== follow.sizeReferenceUs) follow.sizeReferenceUs = ref
+    const ref = sizeReference(item, source, index, follow.sizeReferenceFrame)
+    if (ref !== follow.sizeReferenceFrame) follow.sizeReferenceFrame = ref
   }
 }
 
@@ -255,22 +255,22 @@ function applyPreviewBox(
   const resolved = resolveSource(item, clips, getMedia)
   if (!resolved || typeof resolved === 'string') return reset(item, resolved)
   const { source, media, track } = resolved
-  const sourceUs = timelineToSourceUs(source, frame)
-  if (sourceUs === undefined) return reset(item, 'gap')
+  const index = timelineFrameToSourceFrame(source, frame)
+  if (index === undefined) return reset(item, 'gap')
   const video = media.runtime.bunny?.bunnyMedia
   if (!video?.width || !video.height) return reset(item, 'loadingTrack')
   const follow = item.motionFollow!
   const sample = peekTrackSample(
     media,
     track,
-    sourceUs,
+    index,
     motionStrengths(follow, item.runtime.smoothingPreview),
   )
   if (typeof sample === 'string') return reset(item, sample)
   let reference: Box | undefined
   if (follow.followSize) {
-    const ref = sizeReference(item, source, sample.index, follow.sizeReferenceUs)
-    if (ref !== undefined) reference = sample.sampleAt(ref)
+    const ref = sizeReference(item, source, sample.index, follow.sizeReferenceFrame)
+    if (ref !== undefined) reference = sample.boxAt(ref)
   }
   applyBox(
     item,
@@ -299,20 +299,20 @@ export async function prepareMotionFollow(clips: ReadonlyMap<string, Clip>, getM
       // 隐藏的来源没有可见帧解码任务，也必须等到其旋正尺寸可用。
       if (!video) throw new Error('找不到跟踪来源视频 ' + source.id)
       const follow = { ...item.motionFollow! }
-      const [{ sampleAt, index }] = await Promise.all([
+      const [{ boxAt, index }] = await Promise.all([
         waitTrackSampler(media, track, motionStrengths(follow)),
         video.ready,
       ])
       const ref = follow.followSize
-        ? sizeReference(item, source, index, follow.sizeReferenceUs)
+        ? sizeReference(item, source, index, follow.sizeReferenceFrame)
         : undefined
-      const reference = ref === undefined ? undefined : sampleAt(ref)
+      const reference = ref === undefined ? undefined : boxAt(ref)
       const { width, height } = video
       if (!width || !height) throw new Error('跟踪来源尺寸无效 ' + source.id)
       return (frame: number) => {
         if (!inRange(item, frame)) return reset(item)
-        const sourceUs = timelineToSourceUs(source, frame)
-        const box = sourceUs === undefined ? undefined : sampleAt(sourceUs)
+        const index = timelineFrameToSourceFrame(source, frame)
+        const box = index === undefined ? undefined : boxAt(index)
         if (!box) return reset(item, 'gap')
         applyBox(item, source, width, height, box, followScale(box, reference))
       }

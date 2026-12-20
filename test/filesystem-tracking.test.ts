@@ -1,4 +1,3 @@
-import { times } from './helpers/tracking'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { FileSystemAccessAdapter } from '@/core/filesystem/adapters/FileSystemAccessAdapter'
 import { OPFSAdapter } from '@/core/filesystem/adapters/OPFSAdapter'
@@ -104,8 +103,7 @@ describe.each(['OPFS', 'FileSystemAccess'])('tracking files on %s', (mode) => {
       const stale = family.hydrateAsset(data)
       const disk = async () => JSON.parse(await fs.readFile(path))
       const renamed = { ...mask, name: 'Renamed' }
-      const track =
-        mediaType === 'video' ? await writeSubjectTrack(context, 'm', draft, times) : undefined
+      const track = mediaType === 'video' ? await writeSubjectTrack(context, 'm', draft) : undefined
       await Promise.all([
         service.commitSubjectMask(asset, context, undefined, mask),
         track && service.commitSubjectTrack(stale, context, undefined, track),
@@ -189,7 +187,7 @@ describe.each(['OPFS', 'FileSystemAccess'])('tracking files on %s', (mode) => {
     const service = new AssetPersistenceService()
     await service.initialize('p1')
     const context = service.captureContext()
-    const track = await writeSubjectTrack(context, 'm', draft, times)
+    const track = await writeSubjectTrack(context, 'm', draft)
     const family = createMediaFamilyDefinition()
     const asset = family.hydrateAsset(JSON.parse(meta([track])))
     expect(family.serializeMeta(asset).metadata?.subjectTracks).toEqual([track])
@@ -223,11 +221,11 @@ describe.each(['OPFS', 'FileSystemAccess'])('tracking files on %s', (mode) => {
     expect(Object.keys(latest.metadata.subjectTracks[0]).sort()).toEqual([
       'count',
       'dataHash',
-      'endUs',
+      'end',
       'id',
       'name',
       'reviewCount',
-      'startUs',
+      'start',
     ])
     expect(latest.name).toBe('Renamed video')
     expect(latest.metadata.subjectTracks).toEqual([{ ...track, name: 'winner' }, sibling])
@@ -249,9 +247,9 @@ describe.each(['OPFS', 'FileSystemAccess'])('tracking files on %s', (mode) => {
 
   it('shares binaries within a media item and reclaims identical data independently across items', async () => {
     const context = await workspace()
-    const track = await writeSubjectTrack(context, 'm', draft, times)
+    const track = await writeSubjectTrack(context, 'm', draft)
     const path = fs.paths.getTrackingDataPath('p1', 'm', track.dataHash)
-    expect((await fs.readFileAsBlob(path)).size).toBe(57)
+    expect((await fs.readFileAsBlob(path)).size).toBe(45)
     const extra = fs.paths.getTrackingDataPath('p1', 'm', 'c'.repeat(64))
     const userFile = 'projects/p1/tracking/notes.bin'
     await fs.writeFile(extra, 'unused')
@@ -260,13 +258,13 @@ describe.each(['OPFS', 'FileSystemAccess'])('tracking files on %s', (mode) => {
     await fs.writeFile('projects/p1/assets/m.meta', meta([track, { ...track, id: 'b' }]))
     const reads = vi.spyOn(fs, 'readFileAsBlob')
     const release = await openTrackingSession('p1')
-    expect(reads.mock.calls.map(([path]) => path)).toEqual([extra])
+    expect(reads).not.toHaveBeenCalled()
     expect(await fs.fileExists(extra)).toBe(false)
     expect(await fs.fileExists(userFile)).toBe(true)
-    expect((await readSubjectTrack(context, 'm', track, times)).frames).toEqual(draft.frames)
+    expect((await readSubjectTrack(context, 'm', track)).frames).toEqual(draft.frames)
     await release!()
     const otherId = 'media_other-1'
-    const other = await writeSubjectTrack(context, otherId, draft, times)
+    const other = await writeSubjectTrack(context, otherId, draft)
     expect(other.dataHash).toBe(track.dataHash)
     const otherPath = `projects/p1/tracking/${otherId}-${track.dataHash}.bin`
     expect(await fs.fileExists(otherPath)).toBe(true)
@@ -275,7 +273,7 @@ describe.each(['OPFS', 'FileSystemAccess'])('tracking files on %s', (mode) => {
     await fs.deleteFile('projects/p1/assets/m.meta')
     const second = await openTrackingSession('p1')
     expect(await fs.fileExists(path)).toBe(false)
-    expect((await readSubjectTrack(context, otherId, other, times)).frames).toEqual(draft.frames)
+    expect((await readSubjectTrack(context, otherId, other)).frames).toEqual(draft.frames)
     await second?.()
     await fs.deleteFile(otherMeta)
     const last = await openTrackingSession('p1')
@@ -285,46 +283,9 @@ describe.each(['OPFS', 'FileSystemAccess'])('tracking files on %s', (mode) => {
     expect(await fs.directoryExists('projects/p1/tracking')).toBe(false)
   })
 
-  it('isolates legacy descriptors while preserving their files and allowing new tracks', async () => {
-    await workspace()
-    const service = new AssetPersistenceService()
-    await service.initialize('p1')
-    const context = service.captureContext()
-    const current = await writeSubjectTrack(context, 'm', draft, times)
-    const legacy = {
-      id: 'old',
-      name: 'Old',
-      start: 0,
-      end: 1,
-      count: 1,
-      reviewCount: 0,
-      dataHash: 'a'.repeat(64),
-    }
-    const path = fs.paths.getTrackingDataPath('p1', 'm', legacy.dataHash)
-    const raw = meta([legacy, current])
-    await fs.createDirectory('projects/p1/assets')
-    await fs.writeFile('projects/p1/assets/m.meta', raw)
-    await fs.writeFile(path, 'legacy')
-    const orphan = fs.paths.getTrackingDataPath('p1', 'm', 'b'.repeat(64))
-    await fs.writeFile(orphan, new Blob(['LCTR', new Uint8Array([1, 0, 30, 0])]))
-    const asset = createMediaFamilyDefinition().hydrateAsset(JSON.parse(raw))
-    expect(asset.mediaType).toBe('video')
-    expect(asset.metadata?.subjectTracks).toEqual([current])
-    const next = { ...current, id: 'new' }
-    await service.commitSubjectTrack(asset, context, undefined, next)
-    await service.saveMeta(asset)
-    const disk = JSON.parse(await fs.readFile('projects/p1/assets/m.meta'))
-    expect(disk.metadata.subjectTracks).toContainEqual(legacy)
-    expect(asset.metadata?.subjectTracks).toEqual([current, next])
-    const close = await openTrackingSession('p1')
-    await close?.()
-    expect(await fs.fileExists(orphan)).toBe(true)
-    expect(await fs.fileExists(path)).toBe(true)
-  })
-
   it('leaves binaries intact if the asset scan is incomplete, malformed or cannot be locked', async () => {
     const context = await workspace()
-    const track = await writeSubjectTrack(context, 'm', draft, times)
+    const track = await writeSubjectTrack(context, 'm', draft)
     const path = fs.paths.getTrackingDataPath('p1', 'm', track.dataHash)
     const reopen = async () => {
       const release = await openTrackingSession('p1')

@@ -3,7 +3,7 @@ import { isEqual } from 'lodash'
 import { withStorageLock } from '@/core/storage/withStorageLock'
 import { extractSourceData } from '@/core/datasource/core/DataSourceTypes'
 import type { UnifiedMediaItemData } from '@/core/mediaitem/types'
-import { splitStoredTracks, validateSubjectTracks, type SubjectTrack } from '@/core/tracking/track'
+import { validateSubjectTracks, type SubjectTrack } from '@/core/tracking/track'
 import { toRaw } from 'vue'
 import {
   withProjectLibraryLock,
@@ -712,11 +712,11 @@ export class AssetPersistenceService {
         updated = { subjectMasks: masks }
         metadata.subjectMasks = masks
       } else {
-        const { tracks, unsupported } = splitStoredTracks(metadata.subjectTracks)
-        merge(tracks, next)
+        validateSubjectTracks(metadata.subjectTracks)
+        const tracks = merge([...(metadata.subjectTracks ?? [])], next)
         validateSubjectTracks(tracks)
         updated = { subjectTracks: tracks }
-        metadata.subjectTracks = [...tracks, ...unsupported]
+        metadata.subjectTracks = tracks
       }
       if (Array.isArray(metadata[key]) && !metadata[key].length) delete metadata[key]
       meta.updatedAt = new Date().toISOString()
@@ -792,7 +792,7 @@ export class AssetPersistenceService {
           throw new Error('素材来源已变化')
         }
         const tracks = current.metadata?.subjectTracks
-        splitStoredTracks(tracks)
+        validateSubjectTracks(tracks)
         if (tracks) meta.metadata.subjectTracks = tracks
         else delete meta.metadata.subjectTracks
         if (current.metadata?.subjectMasks !== undefined)

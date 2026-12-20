@@ -52,7 +52,7 @@ export class MotionFollowTargetHandler implements DropTargetHandler {
       await this.commit(item.id, {
         ...item.motionFollow,
         enabled: true,
-        sizeReferenceUs: undefined,
+        sizeReferenceFrame: undefined,
         source: { clipId: source.id },
       })
     }

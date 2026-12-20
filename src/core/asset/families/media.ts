@@ -8,7 +8,7 @@ import type {
   AssetImportInput,
 } from '@/core/asset/types'
 import { assetStorageService, type AssetStorageService } from '@/core/asset/storage'
-import { splitStoredTracks, validateSubjectTracks } from '@/core/tracking/track'
+import { validateSubjectTracks } from '@/core/tracking/track'
 import { toPackageFileContent } from '@/core/asset/content'
 import { createAssetMetaFile } from '@/core/asset/meta'
 import {
@@ -117,7 +117,7 @@ function parseMediaMetadata(value: unknown): MediaAssetMetadata {
     // 未知扩展不影响素材恢复。普通保存保留磁盘原值，禁止覆盖或回收。
     console.warn('[AssetMedia] 主体蒙版格式无法识别')
   }
-  const { tracks } = splitStoredTracks(value.subjectTracks)
+  validateSubjectTracks(value.subjectTracks)
   if (value.subjectTracks && mediaType !== 'video') throw new Error('主体轨迹仅适用于视频素材')
   const duration = readMediaDuration(value.duration)
   const indexing = readOptionalObject<NonNullable<UnifiedMediaItemMetadata['indexing']>>(
@@ -138,7 +138,6 @@ function parseMediaMetadata(value: unknown): MediaAssetMetadata {
     'duration',
     'indexing',
     'musicAnalysis',
-    'subjectTracks',
     'subjectMasks',
   ]) {
     delete extras[key]
@@ -147,7 +146,6 @@ function parseMediaMetadata(value: unknown): MediaAssetMetadata {
   return {
     ...extras,
     ...(masks?.length ? { subjectMasks: masks } : {}),
-    ...(tracks.length ? { subjectTracks: tracks } : {}),
     mediaType: mediaType as MediaTypeOrUnknown,
     source,
     ...(mediaStatus === undefined

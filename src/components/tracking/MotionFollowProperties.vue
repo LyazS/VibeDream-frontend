@@ -21,7 +21,7 @@
         v-if="follow?.enabled"
         :clip="clip"
         @change="
-          commit({ ...follow, enabled: true, source: undefined, sizeReferenceUs: undefined })
+          commit({ ...follow, enabled: true, source: undefined, sizeReferenceFrame: undefined })
         "
         @motion="commit"
       />
@@ -56,14 +56,12 @@ async function commit(next: MotionFollow) {
     source &&
     media &&
     track &&
-    (!before?.followSize ||
-      before.source?.clipId !== source.id ||
-      before.source?.subjectTrackId !== track.id)
+    (!before?.followSize || before.source?.subjectTrackId !== track.id)
   ) {
     const preferred = store.currentFrame
     const index = await waitTrackingIndex(media, track).catch(() => undefined)
     if (clip !== props.clip || clip.motionFollow !== before) return
-    if (index) next.sizeReferenceUs = sizeReference(clip, source, index, undefined, preferred)
+    if (index) next.sizeReferenceFrame = sizeReference(clip, source, index, undefined, preferred)
   }
   return store.setMotionFollowWithHistory(clip.id, next)
 }
