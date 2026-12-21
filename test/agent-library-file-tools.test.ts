@@ -12,6 +12,7 @@ import { createLibraryFixture, type LibraryFixture } from './helpers/library-fix
 const hoisted = vi.hoisted(() => ({ store: null as unknown }))
 vi.mock('@/core/unifiedStore', () => ({ useUnifiedStore: () => hoisted.store }))
 
+vi.mock('@/core/managers/filesystem/fileSystemService', () => ({ fileSystemService: {} }))
 let fixture: LibraryFixture
 
 function context(): ToolExecutionContext {
@@ -142,7 +143,7 @@ it('returns only the asset envelope for view=meta', async () => {
   })
 })
 
-it('creates, overwrites with revision, and refuses silent overwrite', async () => {
+it('creates, overwrites without revision, and rejects the removed argument', async () => {
   fixture.addDirectory('notes')
   const created = await executeWriteFile({ path: '/notes/新.md', content: '# 新文件\n' }, context())
   expect(created.success).toBe(true)
@@ -153,17 +154,7 @@ it('creates, overwrites with revision, and refuses silent overwrite', async () =
   })
   const revision = payload(created).revision as string
 
-  const withoutRevision = await executeWriteFile(
-    { path: '/notes/新.md', content: '# 改' },
-    context(),
-  )
-  expect(withoutRevision.success).toBe(false)
-  expect(payload(withoutRevision).code).toBe('revision_required')
-
-  const updated = await executeWriteFile(
-    { path: '/notes/新.md', content: '# 改\n', expectedRevision: revision },
-    context(),
-  )
+  const updated = await executeWriteFile({ path: '/notes/新.md', content: '# 改\n' }, context())
   expect(updated.success).toBe(true)
   expect(payload(updated)).toMatchObject({ action: 'updated', lineCount: 1 })
   expect(payload(updated).revision).not.toBe(revision)
@@ -174,8 +165,7 @@ it('creates, overwrites with revision, and refuses silent overwrite', async () =
   )
   expect(conflict.success).toBe(false)
   expect(payload(conflict)).toMatchObject({
-    code: 'content_conflict',
-    details: { totalLines: 1 },
+    code: 'invalid_arguments',
   })
   expect(fixture.textContents.get(fixture.getAllAssets()[0]!.id)).toBe('# 改\n')
 })
@@ -202,12 +192,10 @@ it('rejects writes to media, unsupported extensions and oversized content', asyn
 it('applies line-anchored edits, guards expect, keeps CRLF and reports no_change', async () => {
   const notes = fixture.addDirectory('notes')
   const asset = fixture.addTextAsset('分镜.md', notes.id, 'a\r\nb\r\nc\r\n')
-  const read = payload(await executeReadFile({ path: '/notes/分镜.md' }, context()))
 
   const edited = await executeEditFile(
     {
       path: '/notes/分镜.md',
-      expectedRevision: read.revision,
       edits: [
         { op: 'replace', startLine: 2, endLine: 2, text: 'B', expect: 'b' },
         { op: 'append', text: 'd' },
@@ -225,11 +213,9 @@ it('applies line-anchored edits, guards expect, keeps CRLF and reports no_change
   expect(payload(edited).diff).toContain('+B')
   expect(fixture.textContents.get(asset.id)).toBe('a\r\nB\r\nc\r\nd\r\n')
 
-  const nextRead = payload(await executeReadFile({ path: '/notes/分镜.md' }, context()))
   const mismatch = await executeEditFile(
     {
       path: '/notes/分镜.md',
-      expectedRevision: nextRead.revision,
       edits: [{ op: 'replace', startLine: 1, endLine: 1, text: 'A', expect: 'b' }],
     },
     context(),
@@ -240,7 +226,6 @@ it('applies line-anchored edits, guards expect, keeps CRLF and reports no_change
   const overlap = await executeEditFile(
     {
       path: '/notes/分镜.md',
-      expectedRevision: nextRead.revision,
       edits: [
         { op: 'delete', startLine: 2, endLine: 3 },
         { op: 'replace', startLine: 3, endLine: 4, text: 'x' },
@@ -254,7 +239,6 @@ it('applies line-anchored edits, guards expect, keeps CRLF and reports no_change
   const noChange = await executeEditFile(
     {
       path: '/notes/分镜.md',
-      expectedRevision: nextRead.revision,
       edits: [{ op: 'append', text: '' }],
     },
     context(),
@@ -352,4 +336,51 @@ it('greps text and generated documents with modes, context and case sensitivity'
   const invalid = await executeGrepFiles({ pattern: '[' }, context())
   expect(invalid.success).toBe(false)
   expect(payload(invalid).code).toBe('invalid_pattern')
+})
+
+it('edits the latest body under one lock and never uses the history stack for saves', async () => {
+  const asset = fixture.addTextAsset('a.md', fixture.root.id, 'start')
+  const path = '/a.md'
+  const read = payload(await executeReadFile({ path }, context()))
+  fixture.saveTextContent(asset.id, 'manual')
+  const before = fixture.getHistorySummary()
+  const [one, two] = await Promise.all(
+    ['one', 'two'].map((text) =>
+      executeEditFile({ path, edits: [{ op: 'append', text }] }, context()),
+    ),
+  )
+  expect(payload(one)).toMatchObject({ changed: true, historyDescription: null })
+  expect(payload(two)).toMatchObject({ changed: true, historyDescription: null })
+  const content = 'manual\none\ntwo'
+  expect(fixture.textContents.get(asset.id)).toBe(content)
+  expect(payload(await executeWriteFile({ path, content }, context()))).toMatchObject({
+    changed: false,
+    historyDescription: null,
+  })
+  expect(
+    payload(
+      await executeEditFile(
+        { path, expectedRevision: read.revision, edits: [{ op: 'append', text: 'x' }] },
+        context(),
+      ),
+    ).code,
+  ).toBe('invalid_arguments')
+  expect(
+    (
+      await executeEditFile(
+        { path, edits: [{ op: 'delete', startLine: 4, endLine: 4 }] },
+        context(),
+      )
+    ).success,
+  ).toBe(false)
+  expect(fixture.textContents.get(asset.id)).toBe(content)
+  expect(fixture.getHistorySummary()).toEqual(before)
+  fixture.removeAsset(asset.id)
+  expect(
+    payload(await executeEditFile({ path, edits: [{ op: 'append', text: 'x' }] }, context())).code,
+  ).toBe('path_not_found')
+  expect(payload(await executeWriteFile({ path, content }, context()))).toMatchObject({
+    action: 'created',
+    historyDescription: null,
+  })
 })

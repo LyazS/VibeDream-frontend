@@ -243,7 +243,8 @@ it.each(['before', 'read', 'decode', 'encode'] as const)(
 it('rolls back a session save containing a missing image', async () => {
   const store = new AgentSessionStore()
   const original = session()
-  await appendLast(store, original, [attachment()])
+  const savedImage = attachment()
+  await appendLast(store, original, [savedImage])
   const changed = structuredClone(original)
   changed.updatedAt = 'changed'
   changed.messages.push({
@@ -259,7 +260,9 @@ it('rolls back a session save containing a missing image', async () => {
     appendLast(store, changed, [agentImageFixture('new', 'user', 'project')]),
   ).rejects.toBeDefined()
   expect(await readSessions(store, 'user', 'project')).toEqual([original])
-  expect((await store.readImage(original, 'image'))?.original.byteSize).toBe(20)
+  expect((await store.readImage(original, 'image'))?.original.byteSize).toBe(
+    savedImage.original.byteSize,
+  )
   expect(await store.readImage(original, 'new')).toBeUndefined()
   expect(await store.readImage({ ...original, userId: 'other' }, 'image')).toBeUndefined()
   expect(await store.readImage({ ...original, id: 'other' }, 'image')).toBeUndefined()

@@ -68,7 +68,7 @@ export const editFileDefinition: ModelTool = {
   name: 'edit_file',
   description: `What It Does
 -------------
-按行锚点局部编辑一个文本文件。单次调用应用 1–20 条编辑，只写一次盘、只校验一次 expectedRevision，返回 unified diff。
+按行锚点局部编辑一个文本文件或一张 SVG 图片的源码。SVG 修改后必须能解码，改动链接 SVG 会转为工程托管图片，外部原件保持不变。单次调用应用 1–20 条编辑，对当前正文应用编辑，只保存一次，返回 unified diff。
 
 Use When
 ---------
@@ -78,11 +78,11 @@ Use When
 Do NOT Use When
 ---------------
 - 整篇重写或新建文本文件时，使用 write_file
-- 目标是媒体文件、字体文件、二进制文件或效果包图片时，改用 read_file 查看文件说明
+- 目标是 SVG 以外的媒体、字体或二进制文件时，改用 read_file 查看文件说明
 
 Input Semantics
 ---------------
-- path 必须是资产库中已存在的文本文件的绝对路径。expectedRevision 必填，来自最近一次 read_file。
+- path 必须是资产库中已存在的文本文件或 SVG 图片的绝对路径。需要检查原文时提供 expect。
 - 行号 1-based，startLine ≤ endLine，范围必须落在 1..totalLines。
 - edits 之间不得重叠或同行竞争；工具内部按行号降序应用。
 - 保留文件原有换行风格与末尾是否有换行。
@@ -91,7 +91,7 @@ Input Semantics
 Returns
 -------
 { tool, path, revision, appliedEdits, beforeLines, afterLines, diff, historyDescription }
-- diff 截断到 40 行；冲突返回 content_conflict 并附当前 revision / totalLines。
+- diff 截断到 40 行。正文保存不进入工程撤销历史。
 
 Limitations
 -----------
@@ -102,12 +102,7 @@ Limitations
       path: {
         type: 'string',
         minLength: 1,
-        description: '资产库中已存在的文本文件的绝对路径。',
-      },
-      expectedRevision: {
-        type: 'string',
-        minLength: 1,
-        description: '上一次 read_file 返回的 revision。',
+        description: '资产库中已存在的文本文件或 SVG 图片的绝对路径。',
       },
       edits: {
         type: 'array',
@@ -117,7 +112,7 @@ Limitations
         items: editSchema,
       },
     },
-    required: ['path', 'expectedRevision', 'edits'],
+    required: ['path', 'edits'],
     additionalProperties: false,
   },
 }

@@ -11,6 +11,7 @@ import {
   createBinaryLibraryAssetData,
   type BinaryLibraryAssetData,
 } from '@/core/binary-assets/types'
+import { arrayBytes, type ArrayLayout } from '../files/npy'
 import { BINARY_FORMATS } from '@/core/asset/definitions/binaryFormats'
 
 function getStorageOptions(context: AssetContentContext) {
@@ -84,6 +85,12 @@ export function createBinaryFamilyDefinition(
     },
 
     hydrateAsset(meta): BinaryLibraryAssetData {
+      if (
+        meta.format === 'binary.npy' &&
+        (!meta.metadata ||
+          arrayBytes(meta.metadata as unknown as ArrayLayout) >= meta.content.byteLength)
+      )
+        throw new Error('NPY 元数据无效')
       return createBinaryLibraryAssetData({
         id: meta.id,
         name: meta.name,

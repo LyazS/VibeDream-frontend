@@ -4,12 +4,12 @@ export const readFileDefinition: ModelTool = {
   name: 'read_file',
   description: `What It Does
 -------------
-按资产库绝对路径读取文件。文本文件返回正文与内容版本 revision，媒体文件、字体文件、二进制文件及异常文件返回即时生成的只读 Markdown 文档（Asset Doc v1）。支持按行分页。
+按资产库绝对路径读取文件。文本文件和 SVG 图片返回 UTF-8 正文与内容版本 revision，其他媒体文件、字体文件、二进制文件及异常文件返回即时生成的只读 Markdown 文档（Asset Doc v1）。支持按行分页。
 
 Use When
 ---------
 - 已知文件路径，需要查看文本正文、媒体元数据、字体/LUT 元数据或诊断信息
-- 需要拿到 revision，之后用 write_file / edit_file 覆盖写
+- 修改前读取当前正文，revision 仅表示本次快照
 - 需要分页读取长文本或生成的文件说明
 
 Do NOT Use When
@@ -35,7 +35,7 @@ Returns
 
 Limitations
 -----------
-只读，不读取媒体文件字节，也不提供媒体索引摘要或分镜。`,
+SVG 源码读取上限 1 MiB。其他媒体仅提供说明，不读取原始字节，也不提供媒体索引摘要或分镜。`,
   parameters: {
     type: 'object',
     properties: {

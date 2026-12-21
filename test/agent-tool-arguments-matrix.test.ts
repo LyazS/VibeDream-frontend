@@ -24,9 +24,9 @@ const fixtures: Record<string, Fixture> = {
   read_project_info: { required: {} },
   modify_project_info: { required: { match: { name: '旧标题' }, apply: { name: '新标题' } } },
   read_file: { required: { path }, optional: { offset: 1, limit: 10, view: 'content' } },
-  write_file: { required: { path, content: '分镜\n' }, optional: { expectedRevision: revision } },
+  write_file: { required: { path, content: '分镜\n' } },
   edit_file: {
-    required: { path, expectedRevision: revision, edits: [{ op: 'append', text: '片尾' }] },
+    required: { path, edits: [{ op: 'append', text: '片尾' }] },
   },
   glob_files: {
     required: { pattern: '**/*.md' },
@@ -317,14 +317,14 @@ describe('argument boundaries and nested alternatives', () => {
     for (const edit of optionalCombinations(fields)) {
       check(
         'edit_file',
-        { path, expectedRevision: revision, edits: [{ op, ...edit }] },
+        { path, edits: [{ op, ...edit }] },
         Object.keys(edit).length === Object.keys(fields).length,
         `${op} fields=${Object.keys(edit).join(', ')}`,
       )
     }
     check(
       'edit_file',
-      { path, expectedRevision: revision, edits: [{ op, ...fields, unknownField: 1 }] },
+      { path, edits: [{ op, ...fields, unknownField: 1 }] },
       false,
       `${op} extra field`,
     )
@@ -389,4 +389,8 @@ it.each(['mark_point', 'view_zoom'])('%s validates exact pixel tuples', (name) =
   check(name, { ...fixtures[name]!.required, at: start }, name === 'view_zoom', 'at')
   for (const point of [[], [1], [0, 0, 1], [0, -1], [0, 1.2]])
     check(name, { ...fixtures[name]!.required, point }, false, 'point')
+})
+
+it.each(['write_file', 'edit_file'])('%s rejects removed expectedRevision', (tool) => {
+  check(tool, { ...fixtures[tool]!.required, expectedRevision: revision }, false, 'removed field')
 })

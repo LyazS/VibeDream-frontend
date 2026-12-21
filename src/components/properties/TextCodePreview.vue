@@ -86,7 +86,7 @@ let loadToken = 0
 
 /**
  * 正文只在本组件作用域内存在。每次加载都读盘，`retry` 因此能读到磁盘最新内容。
- * 保存完成（saving 结束）后重新读取一次，避免预览停留在旧正文。
+ * 正文保存或撤销删除时，按变更通知重新读取，避免预览停留在旧正文。
  */
 function load(options: { keepContent?: boolean } = {}): void {
   const token = ++loadToken
@@ -102,16 +102,9 @@ function retry(): void {
 }
 
 watch(
-  () => props.asset.id,
-  () => load(),
+  [() => props.asset.id, () => assetRuntimeStore.getContentVersion(props.asset.id)],
+  ([id], [previousId]) => load({ keepContent: id === previousId }),
   { immediate: true },
-)
-
-watch(
-  () => status.value,
-  (next, previous) => {
-    if (previous === 'saving') load({ keepContent: next === 'ready' })
-  },
 )
 
 onBeforeUnmount(() => {

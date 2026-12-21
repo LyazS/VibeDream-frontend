@@ -1,12 +1,14 @@
 import { validateSubjectMasks, type SubjectMask } from '@/core/segmentation/mask'
 import { isEqual } from 'lodash'
 import { withStorageLock } from '@/core/storage/withStorageLock'
-import { extractSourceData } from '@/core/datasource/core/DataSourceTypes'
+import { DataSourceFactory, extractSourceData } from '@/core/datasource/core/DataSourceTypes'
 import type { UnifiedMediaItemData } from '@/core/mediaitem/types'
+import type { MediaInfo } from './files/probe'
 import { validateSubjectTracks, type SubjectTrack } from '@/core/tracking/track'
 import { toRaw } from 'vue'
 import {
   withProjectLibraryLock,
+  isHoldingProjectLibraryLock,
   type ProjectLibraryLockContext,
 } from '@/core/directory/libraryLock'
 import {
@@ -23,9 +25,15 @@ import {
   isLinkedFileRecord,
 } from '@/core/datasource/providers/linked-file/LinkedFileSource'
 import { fileSystemService } from '@/core/managers/filesystem/fileSystemService'
+import { storageErrorCode } from './files/errors'
 import { FileSystemError } from '@/core/filesystem/errors/FileSystemError'
 import { ErrorCode } from '@/core/filesystem/errors/ErrorCodes'
-import { allocateCopyName, normalizeLibraryName } from '@/core/directory/libraryName'
+import {
+  allocateCopyName,
+  normalizeLibraryName,
+  splitLibraryName,
+  isValidLibraryDirectoryName,
+} from '@/core/directory/libraryName'
 import { extractExtension } from '@/core/utils/mediaPathUtils'
 import {
   generateBinaryAssetId,
@@ -97,7 +105,7 @@ export type LinkedMetaCommit =
       initial: true
     }
   | {
-      source: import('@/core/datasource/providers/linked-file/LinkedFileSource').LinkedFileSourceData
+      source: UnifiedMediaItemData['source']
       onCommitted: () => void
     }
 
@@ -114,17 +122,43 @@ export interface AssetPersistenceLibrary {
   removeAssetInLock(assetId: string, lockContext: ProjectLibraryLockContext): Promise<void>
 }
 
-export interface AssetImportRequest {
+export interface CommitGuard {
+  lock?: ProjectLibraryLockContext
+  beforeCommit?: () => void
+  validateName?: (name: string) => void
+}
+
+function commitInLock<T>(
+  scope: AssetPersistenceContext,
+  lock: ProjectLibraryLockContext | undefined,
+  commit: (lock: ProjectLibraryLockContext) => Promise<T>,
+) {
+  if (!lock) return withProjectLibraryLock(scope, commit)
+  if (
+    !isHoldingProjectLibraryLock(lock) ||
+    lock.scope.projectId !== scope.projectId ||
+    lock.scope.workspaceKey !== scope.workspaceKey
+  )
+    throw new AssetOperationError('workspace_changed', '工程写锁已失效')
+  return commit(lock)
+}
+
+function validateText(text: string) {
+  if (text.includes('\0') || /[\uD800-\uDFFF]/u.test(text))
+    throw new AssetOperationError('invalid_data', '正文含 NUL 或无效 Unicode 字符')
+}
+
+export interface AssetImportRequest extends CommitGuard {
+  nameConflict?: 'copy' | 'error'
   file: File
   targetDirectoryId: string
   familyHint?: AssetFamily
   projectId?: string
   name?: string
-  metadata?: Record<string, unknown>
   signal?: AbortSignal
 }
 
-export interface CreateAssetContentRequest {
+export interface CreateAssetContentRequest extends CommitGuard {
   family: AssetFamily
   formatId: string
   name: string
@@ -298,6 +332,7 @@ export class AssetPersistenceService {
     request.signal?.throwIfAborted()
 
     const input = createAssetFileInput(request.file, request.familyHint)
+    input.signal = request.signal
     const { family, format } = await this.registry.resolveAndValidateFile(input)
     context.assertActive()
     request.signal?.throwIfAborted()
@@ -321,11 +356,7 @@ export class AssetPersistenceService {
     if (!metadata && format.readMetadata) {
       metadata = await format.readMetadata(input)
     }
-    metadata =
-      request.metadata || metadata
-        ? { ...(metadata ?? {}), ...(request.metadata ?? {}) }
-        : undefined
-
+    context.assertActive()
     const normalizedFileExtension = normalizeAssetExtension(extractExtension(request.file.name))
     const supportedExtensions = format.extensions.map(normalizeAssetExtension)
     const extension = supportedExtensions.includes(normalizedFileExtension)
@@ -335,33 +366,44 @@ export class AssetPersistenceService {
     return this.createAssetWithContent(
       {
         family: family.family,
+        lock: request.lock,
         formatId: format.id,
         name: request.name ?? request.file.name,
         parentDirectoryId: request.targetDirectoryId,
         content,
         extension,
         metadata,
-        mimeType: request.file.type || format.mimeTypes?.[0],
+        mimeType:
+          format.id === 'media.svg' ? 'image/svg+xml' : request.file.type || format.mimeTypes?.[0],
         projectId: context.projectId,
         signal: request.signal,
+        beforeCommit: () => {
+          context.assertActive()
+          request.beforeCommit?.()
+        },
+        validateName: request.validateName,
       },
-      'copy',
+      request.nameConflict ?? 'copy',
     )
   }
 
-  async createTextAsset(request: {
-    name: string
-    ext: string
-    parentDirectoryId: string
-    content: string
-    projectId?: string
-    signal?: AbortSignal
-  }): Promise<UnifiedLibraryAssetData> {
+  async createTextAsset(
+    request: CommitGuard & {
+      name: string
+      ext: string
+      parentDirectoryId: string
+      content: string
+      projectId?: string
+      signal?: AbortSignal
+    },
+  ): Promise<UnifiedLibraryAssetData> {
     const format = this.registry.getFormat(`text.${request.ext.replace(/^\./, '')}`)
     if (!format) throw new Error(`文本格式未注册: ${request.ext}`)
     return this.createAssetWithContent(
       {
         family: 'text',
+        lock: request.lock,
+        beforeCommit: request.beforeCommit,
         formatId: format.format.id,
         name: request.name,
         parentDirectoryId: request.parentDirectoryId,
@@ -377,10 +419,12 @@ export class AssetPersistenceService {
   async saveContent(
     asset: LibraryAssetBase,
     content: AssetContent,
-    options: { expectedRevision?: string | null } = {},
+    options: CommitGuard & {
+      expectedRevision?: string | null
+      svgInfo?: MediaInfo
+    } = {},
   ): Promise<{ revision: string | null }> {
     const context = this.captureContext()
-    const scope = { projectId: context.projectId, workspaceKey: context.workspaceKey }
     const save = async () => {
       assertContextActive(context)
       this.assertAssetActive(asset as UnifiedLibraryAssetData)
@@ -393,9 +437,22 @@ export class AssetPersistenceService {
       if (options.expectedRevision !== undefined) {
         await this.assertExpectedRevision(asset, context, options.expectedRevision)
       }
+      if (content.kind === 'text') validateText(content.value)
       const byteLength = assetContentByteLength(content)
       this.assertWithinFormatLimit(asset, byteLength)
+      const original = asset as UnifiedLibraryAssetData
       const rollbackState = await this.captureContentRollbackState(asset, context)
+      const svg =
+        isMediaAsset(original) && original.format === 'media.svg'
+          ? await this.prepareSvgUpdate(original, content, options.svgInfo, rollbackState)
+          : undefined
+      options.beforeCommit?.()
+      if (
+        content.kind === 'text' &&
+        rollbackState.content?.kind === 'text' &&
+        rollbackState.content.value === content.value
+      )
+        return { revision: await computeTextRevision(content.value) }
       try {
         await repository.write(asset, content, toContentContext(context))
         await this.verifyContentWrite(asset, context, byteLength)
@@ -406,15 +463,13 @@ export class AssetPersistenceService {
         throw error
       }
 
-      asset.content = {
-        ...asset.content,
-        byteLength,
-      }
-      asset.updatedAt = new Date().toISOString()
-
+      const next = svg?.next ?? original
+      next.content = { ...asset.content, byteLength }
+      next.updatedAt = new Date().toISOString()
       let saved: boolean
       try {
-        saved = await this.writeMeta(asset as UnifiedLibraryAssetData, context)
+        if (svg) options.beforeCommit?.()
+        saved = await this.writeMeta(next, context, svg?.sourceChange)
       } catch (error) {
         await this.rollbackFailedContentSave(asset, rollbackState, context)
         throw error
@@ -423,15 +478,66 @@ export class AssetPersistenceService {
         await this.rollbackFailedContentSave(asset, rollbackState, context)
         throw new Error('保存资产 Meta 失败')
       }
+      if (svg) {
+        svg.publish()
+        if (svg.sourceChange && context.workspaceKey)
+          await this.reconcileLinkedHandles(
+            { projectId: context.projectId, workspaceKey: context.workspaceKey },
+            context,
+          ).catch((error) => console.warn('链接句柄回收延后到下次打开工程', error))
+      }
       // 保存成功后把新版本一并交回调用方，下一次保存才能带上 expectedRevision。
       return {
         revision: content.kind === 'text' ? await computeTextRevision(content.value) : null,
       }
     }
     // 回滚也会写回旧 Meta。与蒙版、轨迹提交共用素材锁，覆盖快照到回滚的整个周期。
-    return withProjectLibraryLock(scope, () =>
+    return commitInLock(context, options.lock, () =>
       asset.family === 'media' ? this.withMediaLock(context, asset.id, save) : save(),
     )
+  }
+
+  /** 先暂存尺寸和来源，正文与 Meta 提交后再更新已有图片。外部文件始终只读。 */
+  private async prepareSvgUpdate(
+    asset: UnifiedMediaItemData,
+    content: AssetContent,
+    info: MediaInfo | undefined,
+    rollback: ContentRollbackState,
+  ) {
+    if (content.kind !== 'binary' || !info?.width || !info.height)
+      throw new AssetOperationError('invalid_data', '缺少 SVG 解码结果')
+    if (!rollback.metaText) throw new AssetOperationError('content_missing', '图片记录缺失')
+    let sourceChange: LinkedMetaCommit | undefined
+    if (asset.source.type === 'linked-file') {
+      if (rollback.content) throw new AssetOperationError('path_exists', '工程中已存在同名托管正文')
+      const source = DataSourceFactory.createUserSelectedSourceFromBaseData({
+        type: 'user-selected',
+      })
+      source.progress = 100
+      sourceChange = {
+        source,
+        onCommitted: () => {
+          asset.source = source
+        },
+      }
+    } else {
+      if (rollback.content?.kind !== 'binary')
+        throw new AssetOperationError('content_missing', '原图片正文缺失')
+      // OPFS 返回的 File 可能随覆写失效，回滚必须持有独立的原始字节。
+      rollback.content.value = new Blob([await rollback.content.value.arrayBuffer()])
+    }
+    const next = { ...asset, metadata: { ...asset.metadata, info } }
+    delete next.metadata.indexing
+    return {
+      next,
+      sourceChange,
+      publish() {
+        asset.content = next.content
+        asset.metadata = next.metadata
+        asset.updatedAt = next.updatedAt
+        if (sourceChange) asset.source = sourceChange.source
+      },
+    }
   }
 
   /**
@@ -983,6 +1089,14 @@ export class AssetPersistenceService {
           rawMeta = await this.storage.readMeta(context.projectId, id)
           if (rawMeta === null) {
             hasEmptyFiles = true
+            // 首次写入中断会留下空占位文件。它不可能引用链接句柄，扫描仍然完整。
+            invalidMetaFiles.push({
+              path,
+              id,
+              rawMeta,
+              errorCode: 'meta_invalid',
+              errorMessage: '资产 Meta 为空',
+            })
             continue
           }
           const meta = parseAssetMetaFile(rawMeta)
@@ -1128,9 +1242,9 @@ export class AssetPersistenceService {
       throw new AssetOperationError('workspace_changed', '创建所属工程已切换')
     }
     const library = this.requireLibrary()
-    const scope = { projectId: context.projectId, workspaceKey: context.workspaceKey }
 
-    return withProjectLibraryLock(scope, async (lockContext) => {
+    return commitInLock(context, request.lock, async (lockContext) => {
+      request.beforeCommit?.()
       context.assertActive()
       request.signal?.throwIfAborted()
       if (!library.hasDirectory(request.parentDirectoryId)) {
@@ -1138,7 +1252,7 @@ export class AssetPersistenceService {
       }
 
       const normalizedName = normalizeLibraryName(request.name)
-      if (!normalizedName) {
+      if (!isValidLibraryDirectoryName(request.name)) {
         throw new AssetOperationError('invalid_name', '素材名称不能为空')
       }
 
@@ -1155,6 +1269,7 @@ export class AssetPersistenceService {
         assetName = validation.normalizedName
       }
 
+      request.validateName?.(assetName)
       const resolved = this.registry.getFormat(request.formatId)
       if (!resolved || resolved.family.family !== request.family) {
         throw new AssetOperationError('unsupported_format', `资产格式未注册: ${request.formatId}`)
@@ -1164,7 +1279,14 @@ export class AssetPersistenceService {
       if (!extension) {
         throw new AssetOperationError('invalid_format', `资产格式缺少扩展名: ${format.id}`)
       }
+      if (request.content.kind === 'text') validateText(request.content.value)
       const normalizedExtension = normalizeAssetExtension(extension)
+      if (splitLibraryName(assetName).extension.toLowerCase() !== normalizedExtension)
+        throw new AssetOperationError('invalid_extension', '文件名与格式不符')
+      if (nameConflict === 'copy') {
+        const valid = library.validateLibraryItemName(assetName, request.parentDirectoryId)
+        if (!valid.ok) throw new AssetOperationError(valid.code, valid.error)
+      }
       const supportedExtensions = format.extensions.map(normalizeAssetExtension)
       if (!supportedExtensions.includes(normalizedExtension)) {
         throw new AssetOperationError('invalid_extension', `资产扩展名与格式不匹配: ${extension}`)
@@ -1199,21 +1321,35 @@ export class AssetPersistenceService {
         updatedAt: now,
       }) as UnifiedLibraryAssetData
 
-      let contentWritten = false
-      let metaWritten = false
+      let contentAttempted = false
+      let metaAttempted = false
       let added = false
       try {
         context.assertActive()
         const repository = this.contentRepositoryFor(asset)
         if (!repository) throw new AssetOperationError('unsupported_format', '资产正文无法写入')
+        // 只清理本次创建的文件，即使随机 ID 恰好碰到未登记的孤立正文也不覆盖。
+        if (
+          (await this.storage.contentExists(context.projectId, asset)) ||
+          (await this.storage.metaExists(context.projectId, asset.id))
+        )
+          throw new AssetOperationError('path_exists', '资产存储位置已被占用')
+        context.assertActive()
+        request.signal?.throwIfAborted()
+        request.beforeCommit?.()
+        request.validateName?.(assetName)
+        if (!library.hasDirectory(request.parentDirectoryId))
+          throw new AssetOperationError('directory_not_found', '目标素材目录不存在')
+        const current = library.validateLibraryItemName(assetName, request.parentDirectoryId)
+        if (!current.ok) throw new AssetOperationError(current.code, current.error)
+        contentAttempted = true
         await repository.write(asset, request.content, toContentContext(context))
         await this.verifyContentWrite(asset, context, contentMeta.byteLength)
-        contentWritten = true
         context.assertActive()
 
         const meta = resolved.family.serializeMeta(asset as never)
+        metaAttempted = true
         await this.storage.writeMeta(context.projectId, meta, toStorageOptions(context))
-        metaWritten = true
         context.assertActive()
 
         library.addAsset(asset)
@@ -1226,15 +1362,15 @@ export class AssetPersistenceService {
             console.warn('[AssetPersistence] 导入失败后清理资产失败', cleanupError)
           })
         } else {
-          if (metaWritten) {
+          if (metaAttempted) {
             await this.storage
               .deleteAssetFiles(context.projectId, asset, toStorageOptions(context), 'meta')
               .catch(() => undefined)
           }
-          if (contentWritten) {
+          if (contentAttempted) {
             const repository = this.contentRepositoryFor(asset)
             if (repository) {
-              await repository.delete(asset, toContentContext(context))
+              await repository.delete(asset, toContentContext(context)).catch(() => undefined)
             } else {
               await this.storage.deleteAssetFiles(
                 context.projectId,
@@ -1247,7 +1383,7 @@ export class AssetPersistenceService {
         }
         if (error instanceof AssetOperationError) throw error
         throw new AssetOperationError(
-          'persistence_failed',
+          storageErrorCode(error),
           error instanceof Error ? error.message : '保存资产失败',
         )
       }

@@ -378,3 +378,15 @@ export async function importWithExpiredSession(path: string) {
     },
   })
 }
+
+export async function seedSvg(path: string) {
+  const file = await fixtureFile(path, true)
+  const writable = await file.createWritable()
+  await writable.write(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="16"><rect width="32" height="16" fill="red"/></svg>',
+  )
+  await writable.close()
+  return hashFile(await file.getFile())
+}
+
+export { editLinkedSvg, inspectSvg } from './assetFilesHarness'

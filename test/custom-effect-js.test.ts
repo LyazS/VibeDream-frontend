@@ -156,7 +156,7 @@ export function render(ctx, state) {
 }
 export function render(ctx, state) {}
 `,
-      'assets/icon.svg': '<svg xmlns="http://www.w3.org/2000/svg"></svg>',
+      'assets/icon.svg': new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"></svg>'),
     }
 
     try {

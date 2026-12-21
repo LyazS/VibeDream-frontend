@@ -87,10 +87,10 @@ describe('AssetModule unified lifecycle', () => {
 
   it('rejects a duplicate name across media and text in the same directory', () => {
     const module = createModule()
-    module.addAsset(createMediaAsset('media_1', '场景.json'))
+    module.addAsset(createMediaAsset('media_1', '场景.md'))
     module.addAsset(createTextLibraryAssetData('text_1', 'notes.md', '.md', 'dir_root'))
 
-    expect(module.updateAssetName('text_1', '场景.json')).toMatchObject({
+    expect(module.updateAssetName('text_1', '场景.md')).toMatchObject({
       ok: false,
       code: 'duplicate_name',
     })

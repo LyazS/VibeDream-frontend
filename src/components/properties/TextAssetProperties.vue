@@ -2,12 +2,6 @@
   <div class="text-asset-properties">
     <div class="text-asset-header">
       <span class="text-asset-name" :title="asset.name">{{ asset.name }}</span>
-      <n-button size="tiny" secondary @click="openEditor">
-        <template #icon>
-          <component :is="IconComponents.EXPAND" size="14px" />
-        </template>
-        {{ t('media.textFile.expandEdit') }}
-      </n-button>
     </div>
 
     <div class="properties-section">
@@ -34,14 +28,8 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { NButton } from 'naive-ui'
 import { useAppI18n } from '@/core/composables/useI18n'
-import { useUnifiedStore } from '@/core/unifiedStore'
-import { IconComponents } from '@/constants/iconComponents'
-import {
-  formatTextByteSize,
-  getTextFileTypeLabelKey,
-} from '@/core/text-assets/textFileDefinitions'
+import { formatTextByteSize, getTextFileTypeLabelKey } from '@/core/text-assets/textFileDefinitions'
 import type { TextLibraryAssetData } from '@/core/text-assets/types'
 import TextCodePreview from './TextCodePreview.vue'
 
@@ -51,14 +39,9 @@ interface Props {
 
 const props = defineProps<Props>()
 const { t } = useAppI18n()
-const unifiedStore = useUnifiedStore()
 
 const typeLabel = computed(() => t(getTextFileTypeLabelKey(props.asset.ext)))
 const sizeLabel = computed(() => formatTextByteSize(props.asset.content.byteLength))
-
-function openEditor(): void {
-  unifiedStore.openTextEditor(props.asset.id)
-}
 </script>
 
 <style scoped>
@@ -73,8 +56,6 @@ function openEditor(): void {
 .text-asset-header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--spacing-md);
   padding-bottom: var(--spacing-md);
   border-bottom: 1px solid var(--color-border-primary);
 }

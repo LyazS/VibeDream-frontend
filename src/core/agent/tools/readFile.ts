@@ -1,7 +1,7 @@
+import { canReadText, readTextSource } from '@/core/asset/files/text'
 /** read_file 按资产库路径读取文本正文或文件说明文档。 */
 
-import { isTextAsset } from '@/core/asset/types'
-import { useUnifiedStore } from '@/core/unifiedStore'
+import { isTextAsset, type UnifiedLibraryAssetData } from '@/core/asset/types'
 import { generateAssetDocument } from '../services/assetDocument'
 import type { ToolDefinition, ToolExecutionContext } from './types'
 import { buildToolSuccess } from './utils/result'
@@ -90,18 +90,17 @@ function textAssetEnvelope(
 
 /** 读取文本资产正文；错误码按工具契约转换。 */
 export async function readTextAssetContent(
-  assetId: string,
+  asset: UnifiedLibraryAssetData,
   context: ToolExecutionContext,
 ): Promise<{ content: string; revision: string }> {
-  const store = useUnifiedStore()
-  const result = await store.ensureTextContent(assetId)
+  const result = await readTextSource(asset, context.signal)
   assertCurrent(context)
   if (!result.success) {
     if (result.code === 'content_missing' || result.code === 'missing') {
       throw new LibraryToolError('content_missing', '正文文件缺失。')
     }
-    if (result.code === 'workspace_changed') {
-      throw new LibraryToolError('workspace_changed', result.error)
+    if (['workspace_changed', 'invalid_data', 'content_too_large'].includes(result.code)) {
+      throw new LibraryToolError(result.code, result.error)
     }
     if (result.code === 'item_not_found') {
       throw new LibraryToolError('path_not_found', '读取期间文件已被移除。')
@@ -183,7 +182,7 @@ export async function executeReadFile(
     }
 
     const asset = entry.asset
-    if (isTextAsset(asset)) {
+    if (isTextAsset(asset) || canReadText(asset)) {
       if (view === 'meta') {
         return buildToolSuccess('read_file', {
           ...textAssetEnvelope(entry),
@@ -196,7 +195,7 @@ export async function executeReadFile(
           lines: [],
         })
       }
-      const { content, revision } = await readTextAssetContent(asset.id, context)
+      const { content, revision } = await readTextAssetContent(asset, context)
       const window = readWindow(content, offset, limit)
       return buildToolSuccess('read_file', {
         ...textAssetEnvelope(entry),

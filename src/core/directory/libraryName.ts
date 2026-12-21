@@ -15,7 +15,7 @@ export function isValidLibraryDirectoryName(name: string): boolean {
       normalizedName !== '.' &&
       normalizedName !== '..' &&
       !/[\/\\]/.test(normalizedName) &&
-      !/[\u0000-\u001f\u007f]/.test(normalizedName),
+      !/[\u0000-\u001f\u007f-\u009f]/.test(name),
   )
 }
 
@@ -85,10 +85,7 @@ export function allocateCopyName(name: string, occupiedNames: Set<string>): stri
   occupiedNames.add(candidate)
   return candidate
 }
-export function allocateDirectoryCopyName(
-  name: string,
-  occupiedNames: Set<string>,
-): string {
+export function allocateDirectoryCopyName(name: string, occupiedNames: Set<string>): string {
   const normalizedName = normalizeLibraryName(name)
   if (!hasLibraryName(occupiedNames, normalizedName)) {
     occupiedNames.add(normalizedName)

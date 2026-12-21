@@ -277,7 +277,13 @@ describe('rename_library_item ID contract', () => {
       if (isDirectory) directories.renameDirectory(folderId, '用户改名')
       else media.getMediaItem(mediaId)!.name = '用户改名'
       const itemId = isDirectory ? folderId : mediaId
-      const { result, output } = await rename(request(itemId, isDirectory ? '镜头' : '镜头01.mp4'))
+      const { result, output } = await rename(
+        request(
+          itemId,
+          isDirectory ? '镜头' : '镜头01.mp4',
+          isDirectory ? '精选镜头' : '精选镜头.mp4',
+        ),
+      )
       expect(result.success).toBe(false)
       expect(output).toEqual({
         tool: 'rename_library_item',
@@ -296,9 +302,15 @@ describe('rename_library_item ID contract', () => {
       if (isDirectory) directories.moveDirectoryToParent(folderId, rootId)
       else media.getMediaItem(mediaId)!.parentDirectoryId = rootId
       const itemId = isDirectory ? folderId : mediaId
-      const { result, output } = await rename(request(itemId, isDirectory ? '镜头' : '镜头01.mp4'))
+      const { result, output } = await rename(
+        request(
+          itemId,
+          isDirectory ? '镜头' : '镜头01.mp4',
+          isDirectory ? '精选镜头' : '精选镜头.mp4',
+        ),
+      )
       expect(result.success).toBe(true)
-      expect(output.after).toEqual({ name: '精选镜头' })
+      expect(output.after).toEqual({ name: isDirectory ? '精选镜头' : '精选镜头.mp4' })
       expect(
         isDirectory
           ? directories.getDirectory(itemId)!.parentId
@@ -321,7 +333,7 @@ describe('rename_library_item ID contract', () => {
     directories.renameDirectory(parentId, '新视频')
     directories.moveDirectoryToParent(parentId, target.id)
     expect((await rename()).result.success).toBe(true)
-    expect((await rename(request(mediaId, '镜头01.mp4', '片段'))).result.success).toBe(true)
+    expect((await rename(request(mediaId, '镜头01.mp4', '片段.mp4'))).result.success).toBe(true)
   })
 
   it('compares match.name verbatim while normalizing only newName', async () => {
@@ -351,11 +363,11 @@ describe('rename_library_item ID contract', () => {
     const unusualMediaId = 'dir_is_a_media'
     addMedia(unusualMediaId)
     expect((await rename(request(unusualDirId))).result.success).toBe(true)
-    expect((await rename(request(unusualMediaId, '镜头01.mp4', '独立素材'))).result.success).toBe(
-      true,
-    )
+    expect(
+      (await rename(request(unusualMediaId, '镜头01.mp4', '独立素材.mp4'))).result.success,
+    ).toBe(true)
     expect(store.renameDirectoryWithHistory).toHaveBeenCalledWith(unusualDirId, '精选镜头')
-    expect(store.renameAssetWithHistory).toHaveBeenCalledWith(unusualMediaId, '独立素材')
+    expect(store.renameAssetWithHistory).toHaveBeenCalledWith(unusualMediaId, '独立素材.mp4')
   })
 
   it.each(['directory', 'media'])('rejects missing direct-parent records for %s', async (kind) => {
@@ -385,12 +397,13 @@ describe('rename_library_item ID contract', () => {
     directories.getDirectory(other.id)!.name = '镜头'
     expect((await rename(request(other.id, '镜头', '其他2'))).result.success).toBe(true)
 
+    folder('镜头.mp4', parentId)
     const otherMedia = addMedia('media_other')
-    expect((await rename(request(mediaId, '镜头01.mp4', '镜头'))).output.code).toBe(
+    expect((await rename(request(mediaId, '镜头01.mp4', '镜头.mp4'))).output.code).toBe(
       'duplicate_name',
     )
-    expect((await rename(request(mediaId, '镜头01.mp4', '临时'))).result.success).toBe(true)
-    expect((await rename(request(mediaId, '临时', otherMedia.name))).output.code).toBe(
+    expect((await rename(request(mediaId, '镜头01.mp4', '临时.mp4'))).result.success).toBe(true)
+    expect((await rename(request(mediaId, '临时.mp4', otherMedia.name))).output.code).toBe(
       'duplicate_name',
     )
   })
@@ -456,7 +469,9 @@ describe('rename_library_item ID contract', () => {
       mocks.save.mockResolvedValueOnce(false)
       if (failure === 'false') mocks.save.mockResolvedValueOnce(false)
       else mocks.save.mockRejectedValueOnce(new Error('rollback failed'))
-      expect((await rename(request(mediaId, '镜头01.mp4'))).output.code).toBe('rollback_failed')
+      expect((await rename(request(mediaId, '镜头01.mp4', '精选镜头.mp4'))).output.code).toBe(
+        'rollback_failed',
+      )
       expect(media.getMediaItem(mediaId)!.name).toBe('镜头01.mp4')
       expect(history.getHistorySummary().totalCommands).toBe(0)
     },
@@ -470,7 +485,9 @@ describe('rename_library_item ID contract', () => {
         else assetModule.assets.value.splice(0, 1)
         return false
       })
-      expect((await rename(request(mediaId, '镜头01.mp4'))).output.code).toBe('rollback_failed')
+      expect((await rename(request(mediaId, '镜头01.mp4', '精选镜头.mp4'))).output.code).toBe(
+        'rollback_failed',
+      )
       expect(mocks.save).toHaveBeenCalledTimes(1)
       if (change === 'rename') expect(media.getMediaItem(mediaId)!.name).toBe('用户的新名称')
       else expect(media.getMediaItem(mediaId)).toBeUndefined()

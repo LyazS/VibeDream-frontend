@@ -1,11 +1,13 @@
 import type { useUnifiedStore } from '@/core/unifiedStore'
-import { assetPersistenceService } from '@/core/asset/persistence'
+import { assetPersistenceService, type CommitGuard } from '@/core/asset/persistence'
 import { isMediaAsset } from '@/core/asset/types'
 import type { UnifiedMediaItemData } from '@/core/mediaitem/types'
 
-export interface MediaFileImportOptions {
+export interface MediaFileImportOptions extends Pick<CommitGuard, 'lock'> {
   /** Agent 必须等待就绪，手动导入默认在登记后返回，由后台完成处理。 */
   waitUntilReady?: boolean
+  nameConflict?: 'copy' | 'error'
+  beforeCommit?: (name: string) => void
   /** 批量导入器预先分配的名称，仍会在登记前再次检查当前目录。 */
   allocatedName?: string
   projectId?: string
@@ -26,14 +28,14 @@ export class MediaFileImportError extends Error {
 
 type MediaImportStore = Pick<
   ReturnType<typeof useUnifiedStore>,
-  'projectId' |
-  'directories' |
-  'getDirectory' |
-  'getSiblingItemNames' |
-  'addAsset' |
-  'getMediaItem' |
-  'removeAssetInLock' |
-  'ensureMediaReady'
+  | 'projectId'
+  | 'directories'
+  | 'getDirectory'
+  | 'getSiblingItemNames'
+  | 'addAsset'
+  | 'getMediaItem'
+  | 'removeAssetInLock'
+  | 'ensureMediaReady'
 >
 
 /** 手动导入与 Agent 共用的数据源创建、目录登记、解码和持久化入口。 */
@@ -68,11 +70,18 @@ export function createMediaFileImportService(store: MediaImportStore) {
     try {
       const imported = await assetPersistenceService.importFile({
         file,
+        lock: options.lock,
         targetDirectoryId: directoryId,
         familyHint: 'media',
         projectId,
         name: options.allocatedName ?? file.name,
         signal: options.signal,
+        nameConflict: options.nameConflict,
+        beforeCommit: () => {
+          assertCurrent()
+          if (options.nameConflict === 'error') options.beforeCommit?.(file.name)
+        },
+        validateName: options.nameConflict === 'copy' ? options.beforeCommit : undefined,
       })
       if (!isMediaAsset(imported)) throw new Error('导入文件不是媒体资产')
       mediaItem = imported
@@ -96,7 +105,7 @@ export function createMediaFileImportService(store: MediaImportStore) {
         },
       }
     } catch (error) {
-      if (error instanceof MediaFileImportError) throw error
+      if (error instanceof MediaFileImportError || options.nameConflict) throw error
       throw new MediaFileImportError(
         'import_failed',
         error instanceof Error ? error.message : '媒体导入失败',

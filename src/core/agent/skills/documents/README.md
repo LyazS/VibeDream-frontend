@@ -5,7 +5,7 @@
 - 从资产库根目录 `/` 浏览时，只会看到资产库中的目录和文件。内部文档通过 `/__internal__/` 下的路径读取。
 - 只读：`mkdir`、`rename`、`move`、`delete`、`write_file`、`edit_file` 一律返回 `internal_read_only`。
 - 只能按路径读取：`read_file`（正文分页）、`glob_files`（枚举）、`grep_files`（检索）。
-- `read_file` 对内部文件的返回里 `revision` 为 `null`、带 `internal: true`，不能拿来做写入的 `expectedRevision`。
+- `read_file` 对内部文件的返回里 `revision` 为 `null`、带 `internal: true`，仅供读取。
 
 ## 目录结构
 

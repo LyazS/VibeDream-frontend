@@ -69,22 +69,18 @@ describe('asset registry resolution', () => {
     expect(result.value.family.family).toBe('media')
   })
 
-  it('resolves a renamed file by its real signature instead of the extension', async () => {
+  it('rejects renamed JPEG bytes under a PNG extension', async () => {
     const result = await assetRegistry.resolveByFile(
       createAssetFileInput(createFile(JPEG_BYTES, 'image.png', 'image/png')),
     )
-    expect(result.status).toBe('resolved')
-    if (result.status !== 'resolved') return
-    expect(result.value.format.id).toBe('media.jpg')
+    expect(result.status).toBe('unsupported')
   })
 
-  it('keeps a declared extension when no signature matches', async () => {
+  it('rejects an invalid signature', async () => {
     const result = await assetRegistry.resolveByFile(
       createAssetFileInput(createFile('original image bytes', 'image.png', 'image/png')),
     )
-    expect(result.status).toBe('resolved')
-    if (result.status !== 'resolved') return
-    expect(result.value.format.id).toBe('media.png')
+    expect(result.status).toBe('unsupported')
   })
 
   it('accepts an SVG whose DOCTYPE or comments precede the root element', async () => {
@@ -111,31 +107,25 @@ describe('asset registry resolution', () => {
     expect(result.value.format.id).toBe('media.svg')
   })
 
-  it('resolves a text .svg when the content has no media signature', async () => {
+  it('rejects an invalid SVG signature even without a MIME type', async () => {
     const result = await assetRegistry.resolveByFile(
       createAssetFileInput(createFile('not an svg document', 'notes.svg')),
     )
-    expect(result.status).toBe('resolved')
-    if (result.status !== 'resolved') return
-    expect(result.value.format.id).toBe('text.svg')
+    expect(result.status).toBe('unsupported')
   })
 
-  it('prefers a positive signature over a candidate without sniff', async () => {
+  it('resolves SVG only as an image without a MIME type', async () => {
     const result = await assetRegistry.resolveByFile(
       createAssetFileInput(createFile(SVG_TEXT, 'drawing.svg')),
     )
-    expect(result.status).toBe('resolved')
-    if (result.status !== 'resolved') return
-    expect(result.value.format.id).toBe('media.svg')
+    expect(result).toMatchObject({ status: 'resolved', value: { format: { id: 'media.svg' } } })
   })
 
-  it('falls back to signature sniffing when the extension is unknown', async () => {
+  it('rejects an unknown extension even for PNG bytes', async () => {
     const result = await assetRegistry.resolveByFile(
       createAssetFileInput(createFile(PNG_BYTES, 'unknown.bin')),
     )
-    expect(result.status).toBe('resolved')
-    if (result.status !== 'resolved') return
-    expect(result.value.format.id).toBe('media.png')
+    expect(result.status).toBe('unsupported')
   })
 
   it('returns ambiguous when multiple formats share an extension and no signal wins', async () => {
@@ -144,12 +134,14 @@ describe('asset registry resolution', () => {
     const formatA = {
       id: 'text.avg-a',
       family: 'text',
+      capabilities: [],
       extensions: ['.avg'],
       mimeTypes: ['text/x-avg-a'],
     } as const
     const formatB = {
       id: 'text.avg-b',
       family: 'text',
+      capabilities: [],
       extensions: ['.avg'],
       mimeTypes: ['text/x-avg-b'],
     } as const
@@ -174,6 +166,7 @@ describe('asset registry resolution', () => {
     const duplicateId = {
       id: 'text.json',
       family: 'text',
+      capabilities: [],
       extensions: ['.dup'],
     } as const
     expect(() =>
@@ -187,6 +180,7 @@ describe('asset registry resolution', () => {
     const duplicateExtension = {
       id: 'text.dup',
       family: 'text',
+      capabilities: [],
       extensions: ['.dup', '.DUP'],
     } as const
     expect(() =>
@@ -317,5 +311,96 @@ describe('asset capability matching', () => {
         assertActive: () => {},
       }),
     ).rejects.toMatchObject({ code: 'family_mismatch' })
+  })
+})
+
+describe('format policy', () => {
+  const groups = [
+    [
+      'text',
+      'txt md json js glsl vert frag',
+      undefined,
+      ['preview.text', 'edit.text', 'package.file'],
+    ],
+    [
+      'media',
+      'png jpg jpeg gif webp bmp tiff',
+      'image',
+      ['preview.media', 'timeline.visual', 'package.file'],
+    ],
+    [
+      'media',
+      'mp4 m4v mov webm mkv avi wmv flv 3gp',
+      'video',
+      ['preview.media', 'timeline.visual', 'timeline.audio'],
+    ],
+    ['media', 'svg', 'image', ['preview.media', 'edit.text', 'timeline.visual', 'package.file']],
+    ['media', 'ogg mp3 wav aac flac m4a wma', 'audio', ['preview.media', 'timeline.audio']],
+    ['font', 'ttf otf', undefined, ['preview.font', 'package.file']],
+    ['binary', 'cube', undefined, ['package.file']],
+    ['binary', 'npy', undefined, []],
+  ] as const
+  for (const [family, names, mediaType, expected] of groups)
+    for (const name of names.split(' ')) {
+      const format = family + '.' + name
+      it(format + ' grants exactly the declared capabilities', () => {
+        expect(assetRegistry.capabilitiesFor({ family, format, mediaType })).toEqual(expected)
+      })
+    }
+  it.each(['media', 'font', 'text', 'binary'] as const)(
+    'denies an unprivileged %s format before reading',
+    async (family) => {
+      const registry = new AssetRegistry()
+      const read = vi.fn()
+      const base = assetRegistry.getFamily(family)!
+      const id = family + '.test'
+      registry.registerFamily({
+        ...base,
+        adapters: { ...base.adapters, packageFile: { supports: () => true, read } },
+        formats: [{ id, family, extensions: ['.test'], capabilities: [] }],
+      })
+      const asset = { format: id, family, mediaType: 'image' }
+      expect(registry.capabilitiesFor(asset)).toEqual([])
+      expect(registry.getCapabilityAdapter(registry.getFormat(id)!, 'package.file')).toBeUndefined()
+      await expect(
+        registry.readForCapability(asset, 'package.file', {
+          projectId: 'project',
+          workspaceKey: null,
+          assertActive() {},
+        }),
+      ).rejects.toMatchObject({ code: 'capability_unsupported' })
+      expect(read).not.toHaveBeenCalled()
+    },
+  )
+  it('checks the adapter even for declared capabilities', () => {
+    const asset = { family: 'media', format: 'media.png', mediaType: 'audio' }
+    expect(assetRegistry.supports(asset, 'package.file')).toBe(false)
+    expect(assetRegistry.supports(asset, 'timeline.audio')).toBe(false)
+  })
+  it('rejects reserved extensions, empty stems, truncated and invalid inputs', async () => {
+    const registry = new AssetRegistry()
+    expect(() =>
+      registry.registerFamily({
+        ...createTextFamilyDefinition(),
+        formats: [{ id: 'text.bad', family: 'text', extensions: ['.MeTa'], capabilities: [] }],
+      }),
+    ).toThrow()
+    for (const file of [
+      createFile(PNG_BYTES, 'a.png'),
+      createFile('x', '.txt'),
+      createFile('a', 'x.meta'),
+      createFile('x', 'x.abc', 'text/plain'),
+      createFile(new Uint8Array([255]), 'x.md'),
+      createFile('a\0b', 'x.txt'),
+    ])
+      await expect(
+        assetRegistry.resolveAndValidateFile(createAssetFileInput(file)),
+      ).rejects.toThrow()
+    const svg = createFile(SVG_TEXT, 'example.svg', 'image/svg+xml')
+    expect(assetRegistry.getFormatByExtension('.svg')?.id).toBe('media.svg')
+    expect(assetRegistry.getFormatByExtension('.svg', 'text')).toBeUndefined()
+    await expect(
+      assetRegistry.resolveAndValidateFile(createAssetFileInput(svg, 'text')),
+    ).rejects.toMatchObject({ code: 'unsupported_format' })
   })
 })

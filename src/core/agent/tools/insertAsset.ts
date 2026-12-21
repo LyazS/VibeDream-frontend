@@ -1,3 +1,4 @@
+import { assetRegistry } from '@/core/asset/registryInstance'
 /** insert_asset 按路径把媒体文件或效果包插入时间轴。 */
 
 import { isMediaAsset } from '@/core/asset/types'
@@ -184,7 +185,10 @@ export async function executeInsertAsset(
       throw new LibraryToolError('track_not_found', '目标轨道不存在。', { trackId })
     }
     const expectedTrackType = asset.mediaType === 'audio' ? 'audio' : 'video'
-    if (track.type !== expectedTrackType) {
+    if (
+      track.type !== expectedTrackType ||
+      !assetRegistry.supports(asset, track.type === 'audio' ? 'timeline.audio' : 'timeline.visual')
+    ) {
       throw new LibraryToolError('invalid_track_type', '媒体文件类型与目标轨道类型不匹配。', {
         mediaType: asset.mediaType,
         trackType: track.type,

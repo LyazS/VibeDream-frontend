@@ -1,8 +1,8 @@
+import { canReadText, readTextSource } from '@/core/asset/files/text'
 /** grep_files 逐行搜索文本文件、生成文档和 `/__internal__` 技能文档。 */
 
 import { isTextAsset, type UnifiedLibraryAssetData } from '@/core/asset/types'
 import { getTextByteLength } from '@/core/text-assets/textFileDefinitions'
-import { useUnifiedStore } from '@/core/unifiedStore'
 import { generateAssetDocument } from '../services/assetDocument'
 import type { ToolDefinition, ToolExecutionContext } from './types'
 import { buildToolSuccess } from './utils/result'
@@ -86,9 +86,8 @@ async function readSearchableContent(
   asset: UnifiedLibraryAssetData,
   context: ToolExecutionContext,
 ): Promise<{ source: 'text' | 'media-view'; content: string; bytes: number } | { error: string }> {
-  if (isTextAsset(asset)) {
-    const store = useUnifiedStore()
-    const result = await store.ensureTextContent(asset.id)
+  if (canReadText(asset)) {
+    const result = await readTextSource(asset, context.signal)
     assertCurrent(context)
     if (!result.success) return { error: result.code ?? 'read_failed' }
     return { source: 'text', content: result.content, bytes: getTextByteLength(result.content) }
@@ -113,7 +112,8 @@ function collectLibrarySources(
       if (entry.kind !== 'file') return
       const asset = entry.asset
       if (!asset) return
-      const isText = isTextAsset(asset)
+      const isText = canReadText(asset)
+      if (isTextAsset(asset) && !isText) return
       if (include === 'text' && !isText) return
       if (include === 'media' && isText) return
       sources.push({ path: entry.path, read: () => readSearchableContent(asset, context) })

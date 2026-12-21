@@ -222,6 +222,10 @@ export function createUnifiedVideoThumbnailModule(registry: ModuleRegistry) {
 
         // 生成缩略图 URL
         const thumbnailUrl = await canvasToBlob(canvas)
+        if (mediaItem.runtime.bunny?.imageClip !== imageBitmap) {
+          URL.revokeObjectURL(thumbnailUrl)
+          return
+        }
 
         // 对于图片类型，所有帧使用相同的缩略图
         cacheThumbnail({
@@ -331,7 +335,17 @@ export function createUnifiedVideoThumbnailModule(registry: ModuleRegistry) {
     return cached?.blobUrl || null
   }
 
+  async function refreshImageThumbnail(timelineItemId: string) {
+    const key = generateCacheKey(timelineItemId, 0, 0, 0)
+    const cached = thumbnailCache.value.get(key)
+    if (!cached) return
+    thumbnailCache.value.delete(key)
+    URL.revokeObjectURL(cached.blobUrl)
+    await processTimelineItemRequests(timelineItemId, [{ framePosition: 0, timestamp: Date.now() }])
+  }
+
   return {
+    refreshImageThumbnail,
     requestThumbnails,
     cancelTasks,
     cleanup,

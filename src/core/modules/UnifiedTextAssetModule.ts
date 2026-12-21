@@ -1,27 +1,24 @@
-import { ref } from 'vue'
+import { AssetFileError, storageErrorCode } from '@/core/asset/files/errors'
 import { isTextAsset } from '@/core/asset/types'
 import { assetRuntimeStore } from '@/core/asset/runtimeStore'
-import { AssetOperationError, assetPersistenceService } from '@/core/asset/persistence'
+import {
+  AssetOperationError,
+  assetPersistenceService,
+  type CommitGuard,
+} from '@/core/asset/persistence'
 import type { ModuleRegistry } from '@/core/modules/ModuleRegistry'
 import { MODULE_NAMES } from '@/core/modules/ModuleRegistry'
 import type { UnifiedDirectoryModule } from '@/core/modules/UnifiedDirectoryModule'
-import type { UnifiedHistoryModule } from '@/core/modules/UnifiedHistoryModule'
 import type { AssetModule } from '@/core/modules/AssetModule'
 import {
-  SaveTextContentCommand,
-  type TextContentOperations,
-} from '@/core/modules/commands/LibraryCommands'
-import { historyLabels } from '@/core/modules/historyLabel'
-import {
   TEXT_FILE_DEFINITIONS,
-  getTextByteLength,
   resolveCreateTextFileName,
   validateTextAssetFileName,
   type TextFileExtension,
 } from '@/core/text-assets/textFileDefinitions'
 import type { TextLibraryAssetData } from '@/core/text-assets/types'
 
-export interface CreateTextAssetRequest {
+export interface CreateTextAssetRequest extends CommitGuard {
   name: string
   ext: TextFileExtension
   parentDirectoryId: string
@@ -37,7 +34,7 @@ export type TextContentResult =
   | {
       success: true
       content: string
-      /** 内容版本：写回时作为 `expectedRevision` 传给保存接口。 */
+      /** 这次读取的正文快照版本。 */
       revision: string
     }
   | { success: false; error: string; code: string }
@@ -50,21 +47,19 @@ function failure(
   error: unknown,
   fallback: string,
 ): { success: false; error: string; code: string } {
-  if (error instanceof AssetOperationError) {
+  if (error instanceof AssetOperationError || error instanceof AssetFileError) {
     return { success: false, error: error.message, code: error.code }
   }
   return {
     success: false,
     error: error instanceof Error ? error.message : fallback,
-    code: 'persistence_failed',
+    code: storageErrorCode(error),
   }
 }
 
 export function createUnifiedTextAssetModule(registry: ModuleRegistry) {
   const assetModule = registry.get<AssetModule>(MODULE_NAMES.ASSET)
   const directoryModule = registry.get<UnifiedDirectoryModule>(MODULE_NAMES.DIRECTORY)
-
-  const editorAssetId = ref<string | null>(null)
 
   function getTextAsset(assetId: string | null): TextLibraryAssetData | undefined {
     const asset = assetModule.getAsset(assetId)
@@ -87,6 +82,8 @@ export function createUnifiedTextAssetModule(registry: ModuleRegistry) {
     try {
       const asset = await assetPersistenceService.createTextAsset({
         name: resolution.name,
+        lock: request.lock,
+        beforeCommit: request.beforeCommit,
         ext: request.ext,
         parentDirectoryId: request.parentDirectoryId,
         content: request.content ?? TEXT_FILE_DEFINITIONS[request.ext].defaultContent,
@@ -130,13 +127,13 @@ export function createUnifiedTextAssetModule(registry: ModuleRegistry) {
   }
 
   /**
-   * 显式保存正文。持久化服务在素材库锁内写入正文和 Meta；
+   * 供文件服务保存正文。持久化服务在素材库锁内写入正文和 Meta；
    * 传入 `expectedRevision` 时若磁盘内容已变化则拒绝写入并返回冲突。
    */
   async function saveTextContent(
     assetId: string,
     content: string,
-    options: { expectedRevision?: string | null } = {},
+    options: CommitGuard & { expectedRevision?: string | null } = {},
   ): Promise<SaveTextContentResult> {
     const asset = getTextAsset(assetId)
     if (!asset) return { success: false, error: '文本资产不存在', code: 'path_not_found' }
@@ -151,95 +148,19 @@ export function createUnifiedTextAssetModule(registry: ModuleRegistry) {
       )
       if (!saved.revision) throw new Error('文本正文缺少内容版本')
       assetRuntimeStore.setStatus(assetId, 'ready')
+      assetRuntimeStore.bumpContentVersion(assetId)
       return { success: true, revision: saved.revision }
     } catch (error) {
       const message = error instanceof Error ? error.message : '保存正文失败'
-      const code = error instanceof AssetOperationError ? error.code : 'persistence_failed'
+      const code =
+        error instanceof AssetOperationError || error instanceof AssetFileError
+          ? error.code
+          : storageErrorCode(error)
       if (getTextAsset(assetId) === asset) {
         assetRuntimeStore.setStatus(assetId, hadContent ? 'ready' : 'error', message)
       }
       return { success: false, error: message, code }
     }
-  }
-
-  /**
-   * 带撤销历史的文本保存：payload 保存前后正文与 revision，
-   * 撤销时同样校验 expectedRevision，正文被外部修改则拒绝回滚。
-   */
-  async function saveTextContentWithHistory(
-    assetId: string,
-    content: string,
-    options: { expectedRevision?: string | null } = {},
-  ): Promise<SaveTextContentResult> {
-    const asset = getTextAsset(assetId)
-    if (!asset) {
-      return { success: false, error: '文本资产不存在', code: 'path_not_found' }
-    }
-    // 历史模块可能尚未注册（例如早期单测或极端装配顺序）；此时退化为无历史保存。
-    let history: UnifiedHistoryModule | null = null
-    try {
-      history = registry.get<UnifiedHistoryModule>(MODULE_NAMES.HISTORY)
-    } catch {
-      history = null
-    }
-    // 正文快照超过 1 MiB 时不进撤销栈，避免历史内存随大文件膨胀。
-    const undoable = getTextByteLength(content) <= 1024 * 1024
-    if (!history || !options.expectedRevision || !undoable) {
-      return saveTextContent(assetId, content, options)
-    }
-
-    const operations: TextContentOperations = {
-      getAsset: getTextAsset,
-      addAsset: (next) => assetModule.addAsset(next),
-      removeAsset: (id) => assetModule.removeAsset(id),
-    }
-    const command = new SaveTextContentCommand(
-      assetId,
-      content,
-      options.expectedRevision,
-      operations,
-      historyLabels.saveTextContent(asset.name),
-    )
-    try {
-      await history.executeCommand(command)
-      const revision = command.afterRevisionValue
-      if (!revision) {
-        return { success: false, error: '文本正文缺少内容版本', code: 'persistence_failed' }
-      }
-      const commands = history.getHistorySummary().commands
-      return {
-        success: true,
-        revision,
-        historyDescription: commands[commands.length - 1]?.description ?? null,
-      }
-    } catch (error) {
-      const code =
-        error && typeof error === 'object' && 'toolCode' in error
-          ? String((error as { toolCode?: unknown }).toolCode)
-          : 'persistence_failed'
-      return {
-        success: false,
-        error: error instanceof Error ? error.message : '保存正文失败',
-        code,
-      }
-    }
-  }
-
-  /** 重新读盘，供编辑器在工具写入或撤销后刷新显示。 */
-  async function reloadTextContent(assetId: string): Promise<TextContentResult> {
-    const result = await ensureTextContent(assetId)
-    if (result.success) assetRuntimeStore.bumpContentVersion(assetId)
-    return result
-  }
-
-  function openTextEditor(assetId: string): boolean {
-    if (!getTextAsset(assetId)) return false
-    editorAssetId.value = assetId
-    return true
-  }
-
-  function closeTextEditor(): void {
-    editorAssetId.value = null
   }
 
   assetModule.registerFamilyHandler('text', {
@@ -252,22 +173,13 @@ export function createUnifiedTextAssetModule(registry: ModuleRegistry) {
         ? { ok: true, normalizedName: resolved.name }
         : { ok: false, error: resolved.error, code: resolved.code }
     },
-    cleanupRuntime: async (asset) => {
-      if (!isTextAsset(asset)) return
-      if (editorAssetId.value === asset.id) editorAssetId.value = null
-    },
   })
 
   return {
-    editorAssetId,
     getTextAsset,
     createTextAsset,
     ensureTextContent,
     saveTextContent,
-    saveTextContentWithHistory,
-    reloadTextContent,
-    openTextEditor,
-    closeTextEditor,
   }
 }
 

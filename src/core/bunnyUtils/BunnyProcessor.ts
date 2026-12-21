@@ -4,6 +4,7 @@ import { generateThumbnailForUnifiedMediaItemBunny } from '@/core/bunnyUtils/thu
 import { ThumbnailMode, THUMBNAIL_CONSTANTS } from '@/constants/ThumbnailConstants'
 import { BUNNY_CONCURRENCY } from '@/constants/ConcurrencyConstants'
 import { BunnyMedia } from '../mediabunny/bunny-media'
+import { takeInspectedBitmap, openImage } from '@/core/asset/files/probe'
 import { fileToImageBitmap } from '@/core/bunnyUtils/ToBitmap'
 import { markRaw } from 'vue'
 import { RENDERER_FPS } from '@/core/mediabunny/constant'
@@ -81,7 +82,11 @@ export class BunnyProcessor {
       }
       case 'image': {
         // 与聊天附件的原图像素上限一致，首次导入和刷新后加载都解码完整原图。
-        const bmedia = await fileToImageBitmap(targetFile, { maxPixels: 40_000_000 })
+        const bmedia =
+          takeInspectedBitmap(targetFile) ??
+          (mediaItem.format === 'media.svg'
+            ? await openImage(targetFile, true)
+            : await fileToImageBitmap(targetFile, { maxPixels: 40_000_000 }))
         bunnyObjects = {
           imageClip: bmedia,
           originalWidth: bmedia.width,

@@ -688,8 +688,9 @@ export class JsRenderRuntime {
     if (sourcePath) {
       this.assertDeclared(sourcePath, 'SVG 文件')
       const content = this.files[sourcePath]
-      if (typeof content !== 'string') throw new Error(`SVG 文件必须是文本: ${sourcePath}`)
-      source = content
+      if (!(content instanceof Uint8Array) || !/\.svg$/i.test(sourcePath))
+        throw new Error(`SVG 文件必须是包内 SVG 图片: ${sourcePath}`)
+      source = new TextDecoder('utf-8', { fatal: true }).decode(content)
     } else {
       source = options.data!
     }

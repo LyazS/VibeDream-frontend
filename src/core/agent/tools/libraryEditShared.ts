@@ -53,15 +53,8 @@ export function getDirectoryAncestorIds(dirId: string): Set<string> {
   return ids
 }
 
-export class LibraryToolError extends Error {
-  constructor(
-    public readonly code: string,
-    message: string,
-    public readonly details?: Record<string, unknown>,
-  ) {
-    super(message)
-  }
-}
+import { AssetFileError as LibraryToolError } from '@/core/asset/files/errors'
+export { LibraryToolError }
 
 export function resolveLibraryItemById(itemIdValue: unknown): {
   displayItem: DisplayItem

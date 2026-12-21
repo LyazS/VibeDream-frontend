@@ -4,7 +4,7 @@ export const grepFilesDefinition: ModelTool = {
   name: 'grep_files',
   description: `What It Does
 -------------
-在资产库中按正则逐行搜索：文本文件扫描正文，媒体文件、字体文件、二进制文件及异常文件扫描即时生成的 Markdown 文档。支持上下文行、大小写、三种输出模式和限额截断。
+在资产库中按正则逐行搜索：文本文件和 SVG 图片扫描正文，其他媒体文件、字体文件、二进制文件及异常文件扫描即时生成的 Markdown 文档。支持上下文行、大小写、三种输出模式和限额截断。
 
 Use When
 ---------
@@ -23,7 +23,7 @@ Input Semantics
 - pattern 必填，JS 正则，长度上限 200；编译失败返回 invalid_pattern。
 - path 是起点目录的绝对路径，默认 /（资产库根目录）。
 - path 也可以是 /__internal__ 内部只读文档目录；这类结果带 internal=true，全部按 text 处理。
-- include 为 text / media / all，默认 all。media 指扫描生成文档，也包括字体文件、二进制文件及异常文件的文档。
+- include 为 text / media / all，默认 all。text 包括 SVG 源码。media 指扫描生成文档，也包括字体文件、二进制文件及异常文件的文档。
 - outputMode 为 content / files_with_matches / count，默认 content。
 - contextLines 0–3，仅 content 模式附加前后行；maxMatches 1–200，默认 50；timeoutMs 1000–15000，默认 8000。
 - 限额：扫描文件 ≤ 2000、正文 ≤ 32 MiB、命中 ≤ maxMatches、总时长 ≤ timeoutMs；触顶置 truncated=true 并给 stopReason。
@@ -36,7 +36,7 @@ Returns
 
 Limitations
 -----------
-不做语义检索，不搜索媒体文件字节。自定义效果包内的文本文件也可搜索。`,
+不做语义检索，不支持二进制匹配。自定义效果包内的文本文件也可搜索。`,
   parameters: {
     type: 'object',
     properties: {

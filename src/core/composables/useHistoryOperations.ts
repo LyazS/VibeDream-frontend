@@ -189,8 +189,9 @@ export function useHistoryOperations(
   async function moveLibraryItemsWithHistory(
     items: DisplayItem[],
     targetDirectoryId: string,
+    beforeCommit?: () => void,
   ): Promise<void> {
-    if (items.length === 1 && items[0].type === 'directory') {
+    if (!beforeCommit && items.length === 1 && items[0].type === 'directory') {
       await unifiedHistoryModule.executeCommand(
         new MoveDirectoryCommand(items[0].id, targetDirectoryId, unifiedDirectoryModule),
       )
@@ -198,7 +199,13 @@ export function useHistoryOperations(
     }
 
     await unifiedHistoryModule.executeCommand(
-      new MoveLibraryItemsCommand(items, targetDirectoryId, unifiedDirectoryModule),
+      new MoveLibraryItemsCommand(
+        items,
+        targetDirectoryId,
+        unifiedDirectoryModule,
+        undefined,
+        beforeCommit,
+      ),
     )
   }
 
@@ -595,7 +602,8 @@ export function useHistoryOperations(
 
   async function setMotionFollowWithHistory(id: string, next: MotionFollow) {
     const item = getEditableTimelineItemOrWarn(id, '修改跟踪轨迹')
-    if (!item || !TimelineItemQueries.hasVisualProperties(item) || isEqual(next, item.motionFollow)) return
+    if (!item || !TimelineItemQueries.hasVisualProperties(item) || isEqual(next, item.motionFollow))
+      return
     await unifiedHistoryModule.executeCommand(
       new UpdateMotionFollowCommand(id, item.motionFollow, next, unifiedTimelineModule),
     )

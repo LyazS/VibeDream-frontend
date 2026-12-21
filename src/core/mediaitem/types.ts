@@ -79,6 +79,7 @@ export interface UnifiedMediaItemData extends LibraryAssetBase {
  * 统一媒体项目元数据接口
  */
 export interface UnifiedMediaItemMetadata {
+  info?: import('@/core/asset/files/probe').MediaInfo
   /**
    * 视频素材拥有的主体轨迹摘要列表，随素材写入 .meta。
    * 时间轴片段通过 mediaItemId 共享此列表，只显示素材入出点范围内有记录的轨迹。

@@ -27,7 +27,7 @@ import type { AgentSession } from '@/core/agent/types'
 import { AgentMessageRole, emptyAgentDraft, MessagePartType } from '@/core/agent/types'
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
 import type { SimpleCommand } from '@/core/modules/commands/types'
-import { agentFiles, agentImageFixture } from './helpers/agent-files'
+import { agentFiles, agentImageFixture, originalPng } from './helpers/agent-files'
 
 const active = vi.hoisted(() => ({ store: null as unknown as ReturnType<typeof makeStore> }))
 vi.mock('@/core/unifiedStore', () => ({ useUnifiedStore: () => active.store }))
@@ -177,6 +177,7 @@ let sessions: AgentSessionStore
 
 beforeEach(async () => {
   vi.clearAllMocks()
+  vi.stubGlobal('createImageBitmap', async () => ({ width: 3840, height: 2160, close: vi.fn() }))
   indexedDBService.close()
   vi.stubGlobal('indexedDB', new IDBFactory())
   agentFiles.clear()
@@ -209,9 +210,9 @@ describe('import_asset integration', () => {
     const media = mediaByName('source.png')
     expect(media.mediaStatus).toBe('ready')
     expect(media.parentDirectoryId).toBe(active.store.rootId)
-    expect(await agentFiles.get(`projects/p1/assets/${media.id}.png`)!.text()).toBe(
-      'original image bytes',
-    )
+    expect(
+      Buffer.from(await agentFiles.get(`projects/p1/assets/${media.id}.png`)!.arrayBuffer()),
+    ).toEqual(originalPng)
     const meta = JSON.parse(await agentFiles.get(`projects/p1/assets/${media.id}.meta`)!.text())
     expect(meta).toMatchObject({
       kind: 'asset',
@@ -387,8 +388,8 @@ describe('import_asset integration', () => {
       mediaType: 'image',
       parentDirectoryId: active.store.rootId,
     })
-    expect(await assetPersistenceService.loadMediaFile(reloaded!).then((file) => file.text())).toBe(
-      'original image bytes',
-    )
+    expect(
+      Buffer.from(await (await assetPersistenceService.loadMediaFile(reloaded!)).arrayBuffer()),
+    ).toEqual(originalPng)
   })
 })

@@ -243,10 +243,7 @@ it('rejects every write path under /__internal__ with internal_read_only', async
 
   const attempts = [
     executeWriteFile({ path: '/__internal__/note.md', content: 'x' }, context()),
-    executeEditFile(
-      { path: README, expectedRevision: 'rev', edits: [{ op: 'append', text: 'x' }] },
-      context(),
-    ),
+    executeEditFile({ path: README, edits: [{ op: 'append', text: 'x' }] }, context()),
     executeLibraryStructure('mkdir', { path: '/__internal__/skill' }, context()),
     executeLibraryStructure('rename', { path: README, newName: 'x.md' }, context()),
     executeLibraryStructure('move', { paths: [README], targetDir: '/' }, context()),

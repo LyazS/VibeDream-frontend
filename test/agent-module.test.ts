@@ -3201,7 +3201,7 @@ describe('text Agent orchestration', () => {
       runtime.validate({
         id: '1',
         name: 'edit_file',
-        args: { path: '/a.md', expectedRevision: 'r', edits: '{"op":"append","text":"x"}' },
+        args: { path: '/a.md', edits: '{"op":"append","text":"x"}' },
       }),
     ).toThrow('TOOL_ARGUMENTS_INVALID')
     expect(() =>

@@ -72,6 +72,8 @@ export class OPFSAdapter implements IFileSystemAdapter {
   }
 
   writeStream(path: string, produce: StreamProducer): Promise<void> {
+    // 每个写入器独占随机暂存路径。等待下一帧期间必须允许其他工程提交。
+    if (/^\.lightcut-staging\/[\da-f-]+\.(mp4|webm)$/.test(path)) return this.write(path, produce)
     return this.mutate(path, () => this.write(path, produce))
   }
 

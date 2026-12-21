@@ -1,3 +1,4 @@
+import { assetRegistry } from '@/core/asset/registryInstance'
 import { useUnifiedStore } from '@/core/unifiedStore'
 import { MediaItemQueries } from '@/core/mediaitem'
 import { generateTimelineItemId } from '@/core/utils/idGenerator'
@@ -40,6 +41,22 @@ export function useTimelineItemOperations() {
         throw new Error('找不到对应的素材项目')
       }
 
+      const track = unifiedStore.getTrack(trackId)
+      if (
+        !track ||
+        (track.type !== 'audio' && track.type !== 'video') ||
+        !assetRegistry.supports(
+          storeMediaItem,
+          track.type === 'audio' ? 'timeline.audio' : 'timeline.visual',
+        )
+      )
+        throw new Error('该格式不支持目标轨道')
+      await unifiedStore.ensureMediaReady(mediaItemId)
+      if (
+        storeMediaItem.mediaStatus !== 'ready' ||
+        unifiedStore.getMediaItem(mediaItemId) !== storeMediaItem
+      )
+        throw new Error('素材未就绪')
       // 检查素材状态和拖拽条件
       const hasError = MediaItemQueries.hasError(storeMediaItem)
 
@@ -107,6 +124,7 @@ export function useTimelineItemOperations() {
     } catch (error) {
       console.error('❌ [UnifiedTimeline] 创建时间轴项目失败:', error)
       unifiedStore.messageError(`创建时间轴项目失败：${(error as Error).message}`)
+      throw error
     }
   }
 

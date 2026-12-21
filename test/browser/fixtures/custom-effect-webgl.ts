@@ -386,8 +386,9 @@ async function testSvgAsset(gl: WebGL2RenderingContext): Promise<number[]> {
 }
 export function render(ctx, state) {}
 `,
-    'assets/badge.svg':
+    'assets/badge.svg': new TextEncoder().encode(
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="#22d3ee"/></svg>',
+    ),
   }
   const runtime = new JsRenderRuntime()
   const executor = new WebGLExecutor(gl)

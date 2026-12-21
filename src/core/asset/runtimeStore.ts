@@ -10,7 +10,7 @@ import type { AssetContentStatus, AssetRuntimeState } from './types'
 export class AssetRuntimeStore {
   private readonly states = reactive(new Map<string, AssetRuntimeState>())
   /**
-   * 正文变更版本：工具写入或撤销后递增，编辑器据此重新读盘。
+   * 正文变更版本：工具写入或撤销后递增，只读预览据此重新读盘。
    * 它只表示「磁盘正文可能变了」，不承载正文本身。
    */
   private readonly contentVersions = reactive(new Map<string, number>())

@@ -22,7 +22,7 @@ import {
   type TextAssetMetadata,
   type TextLibraryAssetData,
 } from '@/core/text-assets/types'
-import { TEXT_FORMATS } from '@/core/asset/definitions/textFormats'
+import { TEXT_FORMATS, decodeTextFile } from '@/core/asset/definitions/textFormats'
 
 function getTextExtension(asset: TextLibraryAssetData): TextFileExtension {
   const extension = asset.content.extension
@@ -87,17 +87,11 @@ export function createTextFamilyDefinition(
     createAsset(input: AssetCreateInput): TextLibraryAssetData {
       const extension = input.format.extensions[0]
       if (!isTextFileExtension(extension)) throw new Error(`文本格式无效: ${input.format.id}`)
-      return createTextLibraryAssetData(
-        input.id,
-        input.name,
-        extension,
-        input.parentDirectoryId,
-        {
-          createdAt: input.createdAt,
-          updatedAt: input.updatedAt,
-          byteLength: input.content.byteLength,
-        },
-      )
+      return createTextLibraryAssetData(input.id, input.name, extension, input.parentDirectoryId, {
+        createdAt: input.createdAt,
+        updatedAt: input.updatedAt,
+        byteLength: input.content.byteLength,
+      })
     },
 
     hydrateAsset(meta): TextLibraryAssetData {
@@ -139,15 +133,7 @@ export function createTextFamilyDefinition(
     },
 
     async importFile(input: AssetImportInput) {
-      const bytes = await input.readBytes()
-      input.signal?.throwIfAborted()
-      let text: string
-      try {
-        text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
-      } catch {
-        throw new Error('文本文件不是有效的 UTF-8')
-      }
-      if (text.includes('\u0000')) throw new Error('文本文件包含二进制 NUL 字节')
+      const text = await decodeTextFile(input)
       const metadata = input.format.readMetadata
         ? await input.format.readMetadata(input)
         : { encoding: 'utf-8', language: 'plaintext' }

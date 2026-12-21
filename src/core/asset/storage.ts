@@ -83,7 +83,10 @@ export class AssetStorageService {
     checkActive()
     const path = this.getContentPath(projectId, asset)
     if (asset.content.storageKind === 'text') {
-      const value = await this.fileSystem.readFile(path)
+      const blob = await this.fileSystem.readFileAsBlob(path)
+      const value = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(
+        await blob.arrayBuffer(),
+      )
       checkActive()
       return { kind: 'text', value }
     }

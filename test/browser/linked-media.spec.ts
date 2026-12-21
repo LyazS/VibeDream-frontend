@@ -78,7 +78,7 @@ test('keeps the clip and reauthorizes a persisted directory after closing the ed
     [`${first.id}.meta`, `${second.id}.meta`].sort(),
   )
   expect(await call(page, 'getBindingIds')).toHaveLength(1)
-  await call(page, 'renameAndMove', second.id, 'Trimmed take')
+  await call(page, 'renameAndMove', second.id, 'Trimmed take.webm')
   const originalClip = (await call(page, 'attachTrimmedClip', second.id))!
   await call(page, 'removeMedia', first.id)
   expect(await call(page, 'readMedia', second.id)).toBe(b)
@@ -118,7 +118,7 @@ test('keeps the clip and reauthorizes a persisted directory after closing the ed
   expect(await call(reopened, 'getMedia')).toMatchObject([
     {
       id: second.id,
-      name: 'Trimmed take',
+      name: 'Trimmed take.webm',
       directory: 'root',
       status: 'missing',
       issue: 'permission',
@@ -396,4 +396,28 @@ test('discards an import whose originating session expired before processing', a
   expect(await call(page, 'getMedia')).toEqual([])
   expect(await call(page, 'getBindingIds')).toEqual([])
   expect(await call(page, 'mediaFolderEntries')).toEqual([])
+})
+
+test('editing a linked SVG keeps the external original and moves the same asset to managed storage', async ({
+  page,
+}) => {
+  await project(page)
+  const path = 'shoot/logo.svg'
+  const original = await call(page, 'seedSvg', path)
+  await linkFiles(page, [path])
+  await expect.poll(async () => (await call(page, 'getMedia')).length).toBe(1)
+  const [asset] = await call(page, 'getMedia')
+  expect(asset!.source.type).toBe('linked-file')
+  const result = await call(page, 'editLinkedSvg')
+  expect(result).toMatchObject({
+    same: false,
+    changed: true,
+    image: { id: asset!.id, color: [0, 255, 0, 255] },
+  })
+  expect(await call(page, 'originalDigest', path)).toBe(original)
+  expect(await call(page, 'getBindingIds')).toHaveLength(0)
+  await page.reload()
+  await expect.poll(() => call(page, 'projectReady')).toBe(true)
+  expect(await call(page, 'inspectSvg')).toEqual(result.image)
+  expect((await call(page, 'getMedia'))[0]!.source.type).toBe('user-selected')
 })

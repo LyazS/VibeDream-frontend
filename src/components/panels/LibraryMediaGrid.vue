@@ -259,21 +259,6 @@
           @confirm="handleCreateCustomEffect"
         />
 
-        <!-- 创建文本文件对话框 -->
-        <CreateTextFileModal
-          :show="showCreateTextModal"
-          :current-directory-id="currentDir?.id || ''"
-          @close="showCreateTextModal = false"
-          @confirm="handleCreateTextFile"
-        />
-
-        <!-- 文本编辑器 -->
-        <TextAssetEditorModal
-          :show="Boolean(textEditorAssetId)"
-          :asset-id="textEditorAssetId"
-          @close="unifiedStore.closeTextEditor()"
-        />
-
         <!-- 重命名对话框 -->
         <RenameModal
           :show="showRenameModal"
@@ -295,7 +280,7 @@
           ref="fileInput"
           type="file"
           multiple
-          accept="video/*,image/*,audio/*,.ttf,.otf,.cube"
+          :accept="assetRegistry.getImportAccept().join(',')"
           style="display: none"
           @change="handleFileSelect"
         />
@@ -364,8 +349,6 @@ import {
 import LinkedMediaImportProgressModal from '@/components/modals/LinkedMediaImportProgressModal.vue'
 import CreateFolderModal from '@/components/modals/CreateFolderModal.vue'
 import CreateCustomEffectModal from '@/components/modals/CreateCustomEffectModal.vue'
-import CreateTextFileModal from '@/components/modals/CreateTextFileModal.vue'
-import TextAssetEditorModal from '@/components/modals/TextAssetEditorModal.vue'
 import RenameModal from '@/components/modals/RenameModal.vue'
 import AssetThumbnail from '@/components/panels/AssetThumbnail.vue'
 import MediaPreviewModal from '@/components/modals/MediaPreviewModal.vue'
@@ -405,7 +388,6 @@ import { fileSystemService } from '@/core/managers/filesystem/fileSystemService'
 import {
   getTextFileTypeLabelKey,
   validateTextAssetFileName,
-  type TextFileExtension,
 } from '@/core/text-assets/textFileDefinitions'
 
 const unifiedStore = useUnifiedStore()
@@ -481,9 +463,7 @@ watch(
 )
 
 const showCreateDirModal = ref(false)
-const showCreateTextModal = ref(false)
 const showCreateCustomEffectModal = ref(false)
-const textEditorAssetId = computed(() => unifiedStore.textEditorAssetId)
 const libraryScrollbar = ref<ScrollbarInst | null>(null)
 const mediaGridScrollViewport = ref<HTMLElement>()
 const librarySelectionSurface = ref<HTMLElement>()
@@ -736,14 +716,6 @@ const currentMenuItems = computed((): MenuItem[] => {
           showContextMenu.value = false
         },
       },
-      {
-        label: t('media.textFile.new'),
-        icon: IconComponents.TEXT_FILE,
-        onClick: () => {
-          showCreateTextModal.value = true
-          showContextMenu.value = false
-        },
-      },
       // 导入作为独立一级菜单，明确区分“创建文件夹”和“添加素材”
       {
         label: t('media.import'),
@@ -949,42 +921,12 @@ const currentMenuItems = computed((): MenuItem[] => {
   } else {
     // 资产菜单
     const targetAsset = getAsset(target.id)
-    if (isTextAsset(targetAsset)) {
-      return [
-        {
-          label: t('media.textFile.edit'),
-          icon: IconComponents.EDIT,
-          onClick: () => {
-            unifiedStore.openTextEditor(target.id)
-            showContextMenu.value = false
-          },
-        },
-        { type: 'separator' },
-        {
-          label: t('media.cut'),
-          icon: IconComponents.CUT,
-          onClick: handleCut,
-        },
-        {
-          label: t('media.rename'),
-          icon: IconComponents.EDIT,
-          onClick: () => {
-            startRename(target)
-            showContextMenu.value = false
-          },
-        },
-        { type: 'separator' },
-        {
-          label: t('media.delete'),
-          icon: IconComponents.DELETE,
-          onClick: () => {
-            removeAssetItem(target.id)
-            showContextMenu.value = false
-          },
-        },
-      ]
-    }
-    if (isFontAsset(targetAsset) || isBinaryAsset(targetAsset) || isUnsupportedAsset(targetAsset)) {
+    if (
+      isTextAsset(targetAsset) ||
+      isFontAsset(targetAsset) ||
+      isBinaryAsset(targetAsset) ||
+      isUnsupportedAsset(targetAsset)
+    ) {
       return [
         {
           label: t('media.cut'),
@@ -1207,11 +1149,10 @@ function isItemSelected(item: DisplayItem): boolean {
 function onItemDoubleClick(item: DisplayItem): void {
   if (item.type === 'directory') {
     unifiedStore.navigateToDir(item.id)
-  } else if (isTextAssetItem(item.id)) {
-    unifiedStore.openTextEditor(item.id)
   } else {
     const libraryAsset = getAsset(item.id)
     if (
+      isTextAsset(libraryAsset) ||
       isFontAsset(libraryAsset) ||
       isBinaryAsset(libraryAsset) ||
       isUnsupportedAsset(libraryAsset)
@@ -1224,7 +1165,7 @@ function onItemDoubleClick(item: DisplayItem): void {
     }
 
     // 只有ready状态的媒体才能预览
-    if (asset.mediaStatus !== 'ready') {
+    if (asset.mediaStatus !== 'ready' || !assetRegistry.supports(asset, 'preview.media')) {
       unifiedStore.messageWarning(t('media.previewNotReady', { name: asset.name }))
       return
     }
@@ -1730,31 +1671,6 @@ async function handleCreateCustomEffect(value: { name: string; presetId: string 
   unifiedStore.messageSuccess(t('media.customEffectCreateSuccess'))
 }
 
-// 处理创建文本文件
-async function handleCreateTextFile(value: {
-  name: string
-  ext: TextFileExtension
-}): Promise<void> {
-  if (!currentDir.value) return
-
-  const result = await unifiedStore.createTextFile({
-    name: value.name,
-    ext: value.ext,
-    parentDirectoryId: currentDir.value.id,
-  })
-  if (!result.success) {
-    unifiedStore.messageError(
-      result.code === 'duplicate_name'
-        ? t('media.duplicateName')
-        : t('media.textFile.createFailed', { error: result.error }),
-    )
-    return
-  }
-
-  showCreateTextModal.value = false
-  unifiedStore.messageSuccess(t('media.textFile.createSuccess', { name: result.asset.name }))
-}
-
 // ==================== 文件导入 ====================
 
 // 触发文件选择
@@ -1782,25 +1698,32 @@ async function processFiles(files: File[]): Promise<void> {
     return
   }
 
+  const scope = assetPersistenceService.captureContext()
   let success = 0
   let failed = 0
   for (const file of files) {
     try {
       const resolved = await assetRegistry.resolveByFile(createAssetFileInput(file))
-      if (resolved.status !== 'resolved') {
-        throw new Error(t('media.unsupportedAssetHint'))
-      }
-      if (resolved.value.family.family === 'media') {
+      const familyHint = resolved.status === 'resolved' ? resolved.value.format.family : undefined
+      scope.assertActive()
+      if (familyHint === 'media') {
         await mediaFileImportService.importFile(file, directoryId, {
           onBackgroundError: (error) =>
             console.error(t('media.fileProcessFailed', { name: file.name }), error),
         })
       } else {
-        await assetPersistenceService.importFile({ file, targetDirectoryId: directoryId })
+        await assetPersistenceService.importFile({
+          file,
+          familyHint,
+          targetDirectoryId: directoryId,
+        })
       }
       success += 1
     } catch (error) {
       failed += 1
+      unifiedStore.messageError(
+        file.name + ' — ' + (error instanceof Error ? error.message : String(error)),
+      )
       console.error(t('media.fileProcessFailed', { name: file.name }), error)
     }
   }
@@ -2090,6 +2013,11 @@ async function triggerDirectoryImport(): Promise<void> {
 
   try {
     const handle = await window.showDirectoryPicker()
+    const managed = await fileSystemService.getManagedProjectsRoot()
+    if (managed && (await managed.resolve(handle)) !== null) {
+      unifiedStore.messageWarning(t('media.importProtected'))
+      return
+    }
     await importExternalRoots([{ kind: 'directory', handle }], targetDirectoryId, 'directory')
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') return
@@ -2119,6 +2047,7 @@ async function importExternalRoots(
   try {
     const summary = await externalMediaImportService.importExternalMedia(roots, targetDirectoryId, {
       signal: abortController.signal,
+      managed: await fileSystemService.getManagedProjectsRoot(),
       concurrency: 2,
     })
     reportMediaImportSummary(summary, kind)
@@ -2137,6 +2066,28 @@ async function importExternalRoots(
 }
 
 function reportMediaImportSummary(summary: DirectoryImportSummary, kind: ExternalImportKind): void {
+  if (summary.skipped.length) {
+    const count = (reason: string) =>
+      summary.skipped.filter((item) => item.reason === reason).length
+    const failed = count('failed') + count('unreadable')
+    const pending = count('cancelled')
+    const title = t('media.importReport', {
+      added: summary.queued,
+      failed,
+      pending,
+      skipped: summary.skipped.length - failed - pending,
+    })
+    showLinkedReport(
+      title,
+      summary.skipped.map(
+        (item) =>
+          item.relativePath.join('/') +
+          ' — ' +
+          (item.message || t('media.importReason.' + item.reason)),
+      ),
+    )
+    return
+  }
   if (summary.cancelled) {
     unifiedStore.messageInfo(t('media.directoryImportCancelled'))
     return
@@ -2167,10 +2118,6 @@ function reportMediaImportSummary(summary: DirectoryImportSummary, kind: Externa
         failed: summary.skipped.length,
       }),
     )
-  }
-
-  if (summary.skipped.length > 0) {
-    console.warn('素材导入跳过的项目:', summary.skipped)
   }
 }
 
@@ -2242,6 +2189,7 @@ async function addMediaItem(
   try {
     await mediaFileImportService.importFile(file, targetDirectoryId, {
       allocatedName,
+      signal: mediaImportAbortController?.signal,
       onBackgroundError: (error) =>
         console.error(t('media.fileProcessFailed', { name: file.name }), error),
     })

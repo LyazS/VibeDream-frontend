@@ -337,7 +337,8 @@ describe('custom effect package presets', () => {
   })
 
   it('recognizes the effect package text extensions', () => {
-    for (const ext of ['.json', '.js', '.glsl', '.vert', '.frag', '.svg']) {
+    expect(isTextFileExtension('.svg')).toBe(false)
+    for (const ext of ['.json', '.js', '.glsl', '.vert', '.frag']) {
       expect(isTextFileExtension(ext)).toBe(true)
     }
     expect(resolveCreateTextFileName('main.js', '.js')).toMatchObject({

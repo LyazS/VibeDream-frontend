@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fileSystemService } from '@/core/managers/filesystem/fileSystemService'
 import { assetPersistenceService } from '@/core/asset/persistence'
@@ -179,10 +180,7 @@ describe('media file identity persistence', () => {
   })
 
   it('imports media files without reading bytes into the heap', async () => {
-    const header = new Uint8Array(16)
-    header.set([0, 0, 0, 16], 0)
-    header.set([0x66, 0x74, 0x79, 0x70], 4)
-    header.set([0x69, 0x73, 0x6f, 0x6d], 8)
+    const header = readFileSync('test/browser/fixtures/track-30.mp4')
     const file = new File([header], 'clip.mp4', { type: 'video/mp4' })
     const readSpy = vi.spyOn(file, 'arrayBuffer')
     assetPersistenceService.configureLibrary({

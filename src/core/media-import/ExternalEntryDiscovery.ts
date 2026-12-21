@@ -1,3 +1,4 @@
+import { skipScannedEntry } from './scanPolicy'
 import type {
   DiscoveredExternalEntries,
   DiscoveredFile,
@@ -32,6 +33,7 @@ export function captureDroppedLinkedRoots(
 export async function discoverExternalImportEntries(
   roots: ExternalImportRoot[],
   signal?: AbortSignal,
+  managed?: FileSystemDirectoryHandle | null,
 ): Promise<DiscoveredExternalEntries> {
   const files: DiscoveredFile[] = []
   const skipped: SkippedImportItem[] = []
@@ -53,7 +55,15 @@ export async function discoverExternalImportEntries(
         return
       }
 
-      await discoverDirectory(root.handle, sourceId, [root.handle.name], files, skipped, signal)
+      await discoverDirectory(
+        root.handle,
+        sourceId,
+        [root.handle.name],
+        files,
+        skipped,
+        signal,
+        managed,
+      )
     }),
   )
 
@@ -67,6 +77,7 @@ async function discoverDirectory(
   files: DiscoveredFile[],
   skipped: SkippedImportItem[],
   signal?: AbortSignal,
+  managed?: FileSystemDirectoryHandle | null,
 ): Promise<void> {
   if (signal?.aborted) {
     skipped.push({ sourceId, relativePath, reason: 'cancelled' })
@@ -74,6 +85,10 @@ async function discoverDirectory(
   }
 
   try {
+    if (skipScannedEntry(handle.name) || (managed && (await managed.resolve(handle)) !== null)) {
+      skipped.push({ sourceId, relativePath, reason: 'unsupported', message: '跳过受保护的目录' })
+      return
+    }
     for await (const [name, childHandle] of handle.entries()) {
       if (signal?.aborted) {
         skipped.push({ sourceId, relativePath, reason: 'cancelled' })
@@ -81,8 +96,17 @@ async function discoverDirectory(
       }
 
       const childPath = [...relativePath, name]
+      if (skipScannedEntry(name)) {
+        skipped.push({
+          sourceId,
+          relativePath: childPath,
+          reason: 'unsupported',
+          message: '跳过受保护的条目',
+        })
+        continue
+      }
       if (childHandle.kind === 'directory') {
-        await discoverDirectory(childHandle, sourceId, childPath, files, skipped, signal)
+        await discoverDirectory(childHandle, sourceId, childPath, files, skipped, signal, managed)
         continue
       }
 

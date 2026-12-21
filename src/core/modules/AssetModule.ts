@@ -6,7 +6,12 @@ import type {
   NameNormalizationResult,
   UnifiedLibraryAssetData,
 } from '@/core/asset/types'
-import { getLibraryNameKey, normalizeLibraryName } from '@/core/directory/libraryName'
+import {
+  splitLibraryName,
+  isValidLibraryDirectoryName,
+  getLibraryNameKey,
+  normalizeLibraryName,
+} from '@/core/directory/libraryName'
 import {
   isHoldingProjectLibraryLock,
   withProjectLibraryLock,
@@ -102,6 +107,8 @@ export function createAssetModule(_registry: ModuleRegistry) {
     asset: UnifiedLibraryAssetData,
     input: string,
   ): NameNormalizationResult {
+    if (!isValidLibraryDirectoryName(input))
+      return { ok: false, error: '素材名称无效', code: 'invalid_name' }
     const handler = familyHandlers.get(asset.family)
     if (handler?.normalizeName) {
       return handler.normalizeName(asset, input)
@@ -111,6 +118,9 @@ export function createAssetModule(_registry: ModuleRegistry) {
     if (!normalizedName) {
       return { ok: false, error: '素材名称不能为空', code: 'invalid_name' }
     }
+    const ext = splitLibraryName(asset.name).extension
+    if (splitLibraryName(normalizedName).extension.toLowerCase() !== ext.toLowerCase())
+      return { ok: false, code: 'invalid_extension', error: '改名须保留原扩展名' }
     return { ok: true, normalizedName }
   }
 

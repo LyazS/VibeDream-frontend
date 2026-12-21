@@ -1,3 +1,5 @@
+import { inspectMedia } from '../asset/files/probe'
+import { skipScannedEntry } from './scanPolicy'
 import type { useUnifiedStore } from '@/core/unifiedStore'
 import { BunnyProcessor, disposeBunnyObjects } from '@/core/bunnyUtils/BunnyProcessor'
 import {
@@ -135,7 +137,7 @@ export async function importLinkedMedia(
       })
       return
     }
-    if (protectedEntry) {
+    if (protectedEntry || (root.kind === 'directory' && skipScannedEntry(handle.name))) {
       problems.push({
         path: path.join('/'),
         reason: 'protected',
@@ -174,9 +176,10 @@ export async function importLinkedMedia(
   const attempted = await forEachConcurrent(candidates, stopped, async (entry) => {
     try {
       const file = await entry.handle.getFile()
-      const resolved = await assetRegistry.resolveAndValidateFile(
-        createAssetFileInput(file, 'media'),
-      )
+      const resolved = await assetRegistry.resolveAndValidateFile({
+        ...createAssetFileInput(file, 'media'),
+        signal,
+      })
       const mediaType = getMediaFormatCategory(resolved.format.id)
       if (resolved.family.family !== 'media' || !mediaType) {
         throw new AssetImportError('unsupported_format', '文件不是媒体格式')
@@ -213,93 +216,106 @@ export async function importLinkedMedia(
     accepted,
     stopped,
     async ({ entry, file, mediaType, formatId, extension }) => {
-    const path = entry.path.join('/')
-    const directoryLink = entry.root.kind === 'directory'
-    const relativePath = entry.path.slice(1).join('/')
-    let published = false
-    let media: ReturnType<typeof createUnifiedMediaItemData> | undefined
-    try {
-      assertActive()
-      if (directoryLink) splitLinkedRelativePath(relativePath)
-      const identity = {
-        type: 'linked-file' as const,
-        handleId: entry.rootId,
-        size: file.size,
-        contentSha256: await hashFile(file, signal),
-      }
-      const record: LinkedFileRecord = directoryLink
-        ? { ...identity, handleKind: 'directory', relativePath }
-        : { ...identity, handleKind: 'file' }
-      const source = createLinkedFileSource(record)
-      const item = createUnifiedMediaItemData(generateMediaId(), file.name, source, {
-        ext: extension,
-        format: formatId,
-        mimeType: file.type,
-        byteLength: file.size,
-        parentDirectoryId: targetDirectoryId,
-        mediaType,
-      })
-      media = item
-      const decoded = await processor.processMedia(item, file)
-      item.duration = Number(decoded.durationN)
-      item.mediaStatus = 'ready'
-      item.source.progress = 100
+      const path = entry.path.join('/')
+      const directoryLink = entry.root.kind === 'directory'
+      const relativePath = entry.path.slice(1).join('/')
+      let published = false
+      let media: ReturnType<typeof createUnifiedMediaItemData> | undefined
+      try {
+        assertActive()
+        if (directoryLink) splitLinkedRelativePath(relativePath)
+        const identity = {
+          type: 'linked-file' as const,
+          handleId: entry.rootId,
+          size: file.size,
+          contentSha256: await hashFile(file, signal),
+        }
+        const record: LinkedFileRecord = directoryLink
+          ? { ...identity, handleKind: 'directory', relativePath }
+          : { ...identity, handleKind: 'file' }
+        const source = createLinkedFileSource(record)
+        const item = createUnifiedMediaItemData(generateMediaId(), file.name, source, {
+          ext: extension,
+          format: formatId,
+          mimeType: file.type,
+          byteLength: file.size,
+          parentDirectoryId: targetDirectoryId,
+          mediaType,
+        })
+        item.metadata = {
+          info: await inspectMedia(
+            { ...createAssetFileInput(file, 'media'), signal },
+            formatId.slice(6),
+            mediaType,
+          ),
+        }
+        media = item
+        const decoded = await processor.processMedia(item, file)
+        item.duration = Number(decoded.durationN)
+        item.mediaStatus = 'ready'
+        item.source.progress = 100
 
-      await withLinkedProjectLock(scope, async () => {
-        await assertProjectExists()
-        assertActive()
-        const managedRoot = await fileSystemService.getManagedProjectsRoot()
-        await assertExternalEntry(managedRoot, entry.root)
-        if (entry.root !== entry.handle) await assertExternalEntry(managedRoot, entry.handle)
-        assertActive()
-        item.parentDirectoryId = ensureDirectories(entry)
-        item.name = allocateCopyName(
-          file.name,
-          new Set(store.getSiblingItemNames(item.parentDirectoryId)),
-        )
-        await withLibraryNameReservation(projectId, item.parentDirectoryId, item.name, async () => {
-          // Always await the directory snapshot, including when a preceding attempt failed to save it.
-          await store.saveCurrentProject({ directoryChanged: true })
-          assertActive()
-          if (!(await getLinkedHandle(scope, entry.rootId))) {
-            assertActive()
-            await registerLinkedHandle(scope, entry.rootId, entry.root)
-          }
-          const assertCommitActive = () => {
-            assertActive()
-            if (!store.getDirectory(item.parentDirectoryId)) throw new Error('素材目录已删除')
-          }
-          const persisted = await assetPersistenceService.saveMeta(
-            item,
-            { ...context, assertActive: assertCommitActive },
-            { source, initial: true },
-          )
-          if (!persisted) {
-            await assetPersistenceService.reconcileLinkedHandles(scope, context).catch(() => {})
-            throw new Error('链接素材记录保存失败')
-          }
+        await withLinkedProjectLock(scope, async () => {
           await assertProjectExists()
           assertActive()
-          if (!store.getDirectory(item.parentDirectoryId)) {
-            const metaPath = fileSystemService.paths.getAssetMetaPath(projectId, item.id)
-            if (await fileSystemService.fileExists(metaPath)) {
-              await fileSystemService.deleteFile(metaPath, { workspaceKey, assertActive })
-            }
-            await assetPersistenceService.reconcileLinkedHandles(scope, context).catch(() => {})
-            throw new Error('素材目录已删除')
-          }
-          store.addAsset(item)
-          published = true
-          succeeded++
+          const managedRoot = await fileSystemService.getManagedProjectsRoot()
+          await assertExternalEntry(managedRoot, entry.root)
+          if (entry.root !== entry.handle) await assertExternalEntry(managedRoot, entry.handle)
+          assertActive()
+          item.parentDirectoryId = ensureDirectories(entry)
+          item.name = allocateCopyName(
+            file.name,
+            new Set(store.getSiblingItemNames(item.parentDirectoryId)),
+          )
+          await withLibraryNameReservation(
+            projectId,
+            item.parentDirectoryId,
+            item.name,
+            async () => {
+              // Always await the directory snapshot, including when a preceding attempt failed to save it.
+              await store.saveCurrentProject({ directoryChanged: true })
+              assertActive()
+              if (!(await getLinkedHandle(scope, entry.rootId))) {
+                assertActive()
+                await registerLinkedHandle(scope, entry.rootId, entry.root)
+              }
+              const assertCommitActive = () => {
+                assertActive()
+                if (!store.getDirectory(item.parentDirectoryId)) throw new Error('素材目录已删除')
+              }
+              const persisted = await assetPersistenceService.saveMeta(
+                item,
+                { ...context, assertActive: assertCommitActive },
+                { source, initial: true },
+              )
+              if (!persisted) {
+                await assetPersistenceService.reconcileLinkedHandles(scope, context).catch(() => {})
+                throw new Error('链接素材记录保存失败')
+              }
+              await assertProjectExists()
+              assertActive()
+              if (!store.getDirectory(item.parentDirectoryId)) {
+                const metaPath = fileSystemService.paths.getAssetMetaPath(projectId, item.id)
+                if (await fileSystemService.fileExists(metaPath)) {
+                  await fileSystemService.deleteFile(metaPath, { workspaceKey, assertActive })
+                }
+                await assetPersistenceService.reconcileLinkedHandles(scope, context).catch(() => {})
+                throw new Error('素材目录已删除')
+              }
+              store.addAsset(item)
+              published = true
+              succeeded++
+            },
+          )
         })
-      })
-    } catch (error) {
-      problems.push({ path, reason: 'failed', message: describe(error) })
-    } finally {
-      if (!published) await disposeBunnyObjects(media?.runtime.bunny).catch(() => {})
-      onProgress({ phase: 'processing', current: ++completed, total: accepted.length })
-    }
-  })
+      } catch (error) {
+        problems.push({ path, reason: 'failed', message: describe(error) })
+      } finally {
+        if (!published) await disposeBunnyObjects(media?.runtime.bunny).catch(() => {})
+        onProgress({ phase: 'processing', current: ++completed, total: accepted.length })
+      }
+    },
+  )
 
   function ensureDirectories(entry: Candidate) {
     let parentId = targetDirectoryId

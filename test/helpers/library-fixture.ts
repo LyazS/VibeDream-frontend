@@ -275,7 +275,7 @@ export function createLibraryFixture() {
     return { success: true as const, content, revision: revisionOf(id) }
   }
 
-  function saveTextContentWithHistory(
+  function saveTextContent(
     id: string,
     content: string,
     options: { expectedRevision?: string | null } = {},
@@ -289,7 +289,7 @@ export function createLibraryFixture() {
     asset.content.byteLength = new TextEncoder().encode(content).length
     asset.updatedAt = now
     const revision = touchRevision(id)
-    history.push(`保存文本：${asset.name}`)
+
     return { success: true as const, revision, historyDescription: `保存文本：${asset.name}` }
   }
 
@@ -478,7 +478,12 @@ export function createLibraryFixture() {
     getHistorySummary,
     getTrack,
     ensureTextContent,
-    saveTextContentWithHistory,
+    captureLibraryContext: () => ({
+      projectId: 'project',
+      workspaceKey: null,
+      assertActive: () => {},
+    }),
+    saveTextContent,
     createTextFile,
     removeAsset,
     deleteTextAssetWithHistory,

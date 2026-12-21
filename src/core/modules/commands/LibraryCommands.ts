@@ -34,6 +34,9 @@ interface DirectoryOperations {
     targetFolderId: string,
   ): { success: boolean; error?: string; code?: string }
   getAssetDirectoryId(assetId: string): string | null
+  withMoveLock?(
+    run: (move: DirectoryOperations['moveAssetsAtomically']) => Promise<void>,
+  ): Promise<void>
   moveAssetsAtomically(
     moves: Array<{ assetId: string; targetDirectoryId: string }>,
   ): Promise<{ success: boolean; error?: string; code?: string }>
@@ -181,6 +184,27 @@ export class RenameDirectoryCommand extends LibraryCommandBase {
       this.directoryModule.renameDirectory(this.directoryId, this.oldName),
       '无法撤销文件夹重命名',
     )
+  }
+}
+
+type Location = { parentId: string; name: string }
+
+export class RelocateLibraryItemCommand extends LibraryCommandBase {
+  constructor(
+    private item: DisplayItem,
+    private from: Location,
+    private to: Location,
+    private relocate: import('../UnifiedDirectoryModule').UnifiedDirectoryModule['relocateItem'],
+    private check?: () => void,
+  ) {
+    super(historyLabels.moveLibraryItems(1))
+  }
+  async execute() {
+    requireSuccess(await this.relocate(this.item, this.from, this.to, this.check), '无法移动项目')
+    this.check = undefined
+  }
+  async undo() {
+    requireSuccess(await this.relocate(this.item, this.to, this.from), '无法撤销移动')
   }
 }
 
@@ -353,6 +377,7 @@ export class MoveLibraryItemsCommand extends LibraryCommandBase {
     private readonly targetDirectoryId: string,
     private readonly directoryModule: DirectoryOperations,
     historyLabel?: HistoryLabel,
+    private beforeCommit?: () => void,
   ) {
     super(historyLabel ?? historyLabels.moveLibraryItems(items.length))
   }
@@ -433,6 +458,7 @@ export class MoveLibraryItemsCommand extends LibraryCommandBase {
   }
 
   private async moveAssets(
+    move: DirectoryOperations['moveAssetsAtomically'],
     targetFor: (descriptor: Extract<MoveDescriptor, { type: 'asset' }>) => string,
   ) {
     const assetMoves = (this.descriptors || [])
@@ -446,7 +472,7 @@ export class MoveLibraryItemsCommand extends LibraryCommandBase {
       return
     }
 
-    requireSuccess(await this.directoryModule.moveAssetsAtomically(assetMoves), '无法移动素材')
+    requireSuccess(await move(assetMoves), '无法移动素材')
   }
 
   private moveDirectories(
@@ -499,7 +525,18 @@ export class MoveLibraryItemsCommand extends LibraryCommandBase {
     }
   }
 
+  private inLock(run: (move: DirectoryOperations['moveAssetsAtomically']) => Promise<void>) {
+    if (this.directoryModule.withMoveLock) return this.directoryModule.withMoveLock(run)
+    return run(this.directoryModule.moveAssetsAtomically.bind(this.directoryModule))
+  }
+
   async execute(): Promise<void> {
+    await this.inLock((move) => this.executeInLock(move))
+    this.beforeCommit = undefined
+  }
+
+  private async executeInLock(move: DirectoryOperations['moveAssetsAtomically']): Promise<void> {
+    this.beforeCommit?.()
     if (!this.directoryModule.getDirectory(this.targetDirectoryId)) {
       throw new HistoryPreconditionError('目标文件夹不存在')
     }
@@ -525,7 +562,7 @@ export class MoveLibraryItemsCommand extends LibraryCommandBase {
         this.moveDirectories([descriptor], () => this.targetDirectoryId)
         movedDirectories.push(descriptor)
       }
-      await this.moveAssets(() => this.targetDirectoryId)
+      await this.moveAssets(move, () => this.targetDirectoryId)
       assetsMoved = true
       if (
         directoryDescriptors.some((descriptor) => {
@@ -542,7 +579,7 @@ export class MoveLibraryItemsCommand extends LibraryCommandBase {
       const rollbackErrors: string[] = []
       if (assetsMoved) {
         try {
-          await this.moveAssets((descriptor) => descriptor.sourceParentId)
+          await this.moveAssets(move, (descriptor) => descriptor.sourceParentId)
         } catch (rollbackError) {
           rollbackErrors.push(
             rollbackError instanceof Error ? rollbackError.message : '恢复素材失败',
@@ -585,6 +622,10 @@ export class MoveLibraryItemsCommand extends LibraryCommandBase {
   }
 
   async undo(): Promise<void> {
+    await this.inLock((move) => this.undoInLock(move))
+  }
+
+  private async undoInLock(move: DirectoryOperations['moveAssetsAtomically']): Promise<void> {
     if (!this.descriptors) {
       throw new HistoryPreconditionError('移动项目的历史数据不存在')
     }
@@ -596,14 +637,14 @@ export class MoveLibraryItemsCommand extends LibraryCommandBase {
         descriptor.type === 'directory',
     )
 
-    await this.moveAssets((descriptor) => descriptor.sourceParentId)
+    await this.moveAssets(move, (descriptor) => descriptor.sourceParentId)
     const restoredDirectories: Array<Extract<MoveDescriptor, { type: 'directory' }>> = []
     try {
       this.restoreDirectories(directoryDescriptors, restoredDirectories)
     } catch (error) {
       try {
         this.moveDirectories(restoredDirectories, () => this.targetDirectoryId)
-        await this.moveAssets(() => this.targetDirectoryId)
+        await this.moveAssets(move, () => this.targetDirectoryId)
       } catch (rollbackError) {
         throw Object.assign(
           new HistoryPreconditionError(
@@ -635,16 +676,8 @@ async function readTextContent(
   return { content: result.content.value, revision: result.revision }
 }
 
-async function writeTextContent(
-  asset: TextLibraryAssetData,
-  content: string,
-  expectedRevision: string | null | undefined,
-): Promise<string> {
-  const saved = await assetPersistenceService.saveContent(
-    asset,
-    { kind: 'text', value: content },
-    { expectedRevision },
-  )
+async function writeTextContent(asset: TextLibraryAssetData, content: string): Promise<string> {
+  const saved = await assetPersistenceService.saveContent(asset, { kind: 'text', value: content })
   if (!saved.revision) {
     throw Object.assign(new HistoryPreconditionError('文本正文缺少内容版本'), {
       toolCode: 'persistence_failed',
@@ -653,68 +686,6 @@ async function writeTextContent(
   assetRuntimeStore.setStatus(asset.id, 'ready')
   assetRuntimeStore.bumpContentVersion(asset.id)
   return saved.revision
-}
-
-/**
- * 文本正文保存命令。payload 保存前后正文与两侧 revision；
- * 撤销时若正文已被别人改过，拒绝回滚而不是强行覆盖。
- */
-export class SaveTextContentCommand extends LibraryCommandBase {
-  private beforeContent: string | null = null
-  private beforeRevision: string | null = null
-  private afterRevision: string | null = null
-
-  constructor(
-    private readonly assetId: string,
-    private readonly afterContent: string,
-    private readonly expectedRevision: string,
-    private readonly operations: TextContentOperations,
-    historyLabel?: HistoryLabel,
-  ) {
-    super(historyLabel ?? historyLabels.saveTextContent(assetId))
-  }
-
-  async execute(): Promise<void> {
-    const asset = this.operations.getAsset(this.assetId)
-    if (!asset) {
-      throw Object.assign(new HistoryPreconditionError('文本资产不存在，无法保存'), {
-        toolCode: 'path_not_found',
-      })
-    }
-
-    if (this.beforeContent === null) {
-      const current = await readTextContent(asset)
-      if (current.revision !== this.expectedRevision) {
-        throw Object.assign(new HistoryPreconditionError('正文已被其他操作修改'), {
-          toolCode: 'content_conflict',
-        })
-      }
-      this.beforeContent = current.content
-      this.beforeRevision = current.revision
-    } else if (this.beforeRevision === null) {
-      throw new HistoryPreconditionError('文本保存的历史数据不存在')
-    }
-
-    this.afterRevision = await writeTextContent(asset, this.afterContent, this.beforeRevision)
-  }
-
-  /** 最近一次执行或重做后的内容版本。 */
-  get afterRevisionValue(): string | null {
-    return this.afterRevision
-  }
-
-  async undo(): Promise<void> {
-    if (this.beforeContent === null || this.afterRevision === null) {
-      throw new HistoryPreconditionError('文本保存的历史数据不存在')
-    }
-    const asset = this.operations.getAsset(this.assetId)
-    if (!asset) {
-      throw Object.assign(new HistoryPreconditionError('文本资产不存在，无法撤销保存'), {
-        toolCode: 'path_not_found',
-      })
-    }
-    this.beforeRevision = await writeTextContent(asset, this.beforeContent, this.afterRevision)
-  }
 }
 
 /**
@@ -768,7 +739,7 @@ export class DeleteTextAssetCommand extends LibraryCommandBase {
     if (this.updatedAt) this.asset.updatedAt = this.updatedAt
     this.operations.addAsset(this.asset)
     try {
-      await writeTextContent(this.asset, this.content, undefined)
+      await writeTextContent(this.asset, this.content)
       this.asset.createdAt = this.createdAt
       if (this.updatedAt) this.asset.updatedAt = this.updatedAt
       await assetPersistenceService.saveMeta(this.asset)

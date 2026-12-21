@@ -10,9 +10,11 @@ function createFontFormat(
   mimeTypes: string[],
 ): AssetFormatDefinition {
   const expected = id === 'font.ttf' ? 'ttf' : 'otf'
+  const cache = new WeakMap<File, SfntMetadata>()
   return {
     id,
     family: 'font',
+    capabilities: ['preview.font', 'package.file'],
     extensions: [ext],
     mimeTypes,
     maxBytes: FONT_MAX_BYTES,
@@ -30,12 +32,11 @@ function createFontFormat(
       }
       const bytes = await input.readBytes()
       input.signal?.throwIfAborted()
-      validateStandaloneSfnt(bytes, expected)
+      cache.set(input.file, validateStandaloneSfnt(bytes, expected).metadata)
     },
     async readMetadata(input) {
-      const bytes = await input.readBytes()
-      const result = validateStandaloneSfnt(bytes, expected)
-      const metadata: SfntMetadata = result.metadata
+      const metadata =
+        cache.get(input.file) ?? validateStandaloneSfnt(await input.readBytes(), expected).metadata
       return { ...metadata }
     },
   }

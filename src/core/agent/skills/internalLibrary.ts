@@ -1,3 +1,4 @@
+import { parseLibraryPath } from '@/core/asset/files/libraryFileView'
 /**
  * Agent 内部目录：`/__internal__/` 的只读虚拟文档树。
  *
@@ -120,40 +121,7 @@ export function isInternalPath(input: unknown): boolean {
   const trimmed = input.trim()
   if (!trimmed.startsWith('/')) return false
   const firstSegment = trimmed.slice(1).split('/')[0] ?? ''
-  return firstSegment.toLowerCase() === INTERNAL_ROOT_SEGMENT
-}
-
-function parseInternalSegments(input: string): string[] {
-  if (typeof input !== 'string' || !input.trim()) {
-    throw new LibraryToolError('path_invalid', '路径必须是非空字符串。')
-  }
-  const trimmed = input.trim()
-  if (!trimmed.startsWith('/')) {
-    throw new LibraryToolError('path_invalid', '路径必须以 / 开头。', { path: input })
-  }
-  if (trimmed.includes('\\')) {
-    throw new LibraryToolError('path_invalid', '路径不能包含反斜杠。', { path: input })
-  }
-  if (/[\u0000-\u001f\u007f]/.test(trimmed)) {
-    throw new LibraryToolError('path_invalid', '路径不能包含控制字符。', { path: input })
-  }
-
-  const body = trimmed.replace(/\/+$/, '')
-  if (body === '') return []
-
-  const segments = body.split('/').slice(1)
-  for (const segment of segments) {
-    if (!segment) {
-      throw new LibraryToolError('path_invalid', '路径不能包含空段。', { path: input })
-    }
-    if (segment === '.' || segment === '..') {
-      throw new LibraryToolError('path_invalid', '路径不能包含 . 或 .. 段。', { path: input })
-    }
-    if (/[\u0000-\u001f\u007f]/.test(segment)) {
-      throw new LibraryToolError('path_invalid', '路径段不能包含控制字符。', { path: input })
-    }
-  }
-  return segments
+  return firstSegment.trim().normalize('NFC').toLowerCase() === INTERNAL_ROOT_SEGMENT
 }
 
 /**
@@ -161,7 +129,7 @@ function parseInternalSegments(input: string): string[] {
  * 缺失段返回 `path_not_found`，中间段是文件返回 `path_invalid`。
  */
 export function resolveInternalEntry(input: string): InternalEntry {
-  const segments = parseInternalSegments(input)
+  const { segments } = parseLibraryPath(input)
   if (segments.length === 0 || segments[0]!.toLowerCase() !== INTERNAL_ROOT_SEGMENT) {
     throw new LibraryToolError('path_invalid', '不是内部目录路径。', { path: input })
   }

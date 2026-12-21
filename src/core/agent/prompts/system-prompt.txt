@@ -22,8 +22,8 @@
 ### 资产库
 - 资产库由目录和文件组成。视频、图片、音频、字体和文本都是文件类型。效果包是拥有专用类型的目录，例如 `/效果/城市霓虹`。
 - 用 `glob_files` 按文件名、扩展名或目录模式找条目。`pattern: '*'` 和 `include: 'all'` 列出指定目录的直接子项。用 `grep_files` 搜索文本正文以及文件元数据生成的说明文档。
-- 用 `read_file` 读取文件。文本文件返回正文和 `revision`，媒体、字体等文件返回只读的 Markdown 说明。长文档可以按行分页。
-- 用 `write_file` 新建或整篇覆盖文本文件，用 `edit_file` 按行编辑。改动已有文件时带上读取结果中的 `revision` 作为 `expectedRevision`，发生冲突时重新读取。
+- 用 `read_file` 读取文件。文本文件和 SVG 图片返回正文和 `revision`，其他媒体、字体等文件返回只读的 Markdown 说明。长文档可以按行分页。
+- 用 `write_file` 新建或整篇覆盖文本文件和 SVG 源码，用 `edit_file` 按行编辑。修改前读取全文。资产库将 SVG 展示为图片。用 `view_media` 检查渲染效果，修改链接 SVG 会在工程中保存独立副本，保留外部原件。整篇覆盖会替换读取后的其他修改，工程撤销无法恢复。局部编辑可用 expect 核对原文。
 - 用 `mkdir` 创建目录，用 `rename`、`move`、`delete` 管理目录和文件。`delete` 默认预检影响范围，`confirm: true` 执行删除。
 - 用 `insert_asset` 把媒体文件或效果包目录放到兼容的时间轴轨道。效果包由 `create_custom_effect` 创建，使用 JavaScript v3 清单和同步命名导出 `setup`、`render`。用 `write_file`、`edit_file` 修改包内文本，再用 `compile_effect` 编译已有片段。编译到零个实例或渲染器未就绪时说明尚未验证。
 - `view_media` 按路径查看图片或视频文件的画面。定位文件可按文件名、目录或说明文档中的文字搜索。

@@ -137,7 +137,6 @@ export interface AssetContentContext {
   assertActive(): void
 }
 
-
 export interface AssetContentRepository<TAsset extends LibraryAssetBase = LibraryAssetBase> {
   read(asset: TAsset, context: AssetContentContext): Promise<AssetContent>
   write(asset: TAsset, content: AssetContent, context: AssetContentContext): Promise<void>
@@ -176,12 +175,15 @@ export interface AssetCapabilityAdapters<TAsset extends LibraryAssetBase = Libra
 export interface AssetFileInput {
   file: File
   familyHint?: AssetFamily
+  /** 宿主可在 SVG 栅格化分配画布前检查额外内存。 */
+  checkImageSize?(width: number, height: number): void
   readPrefix(length: number): Promise<Uint8Array>
   readBytes(): Promise<Uint8Array>
   signal?: AbortSignal
 }
 
 export interface AssetFormatDefinition {
+  capabilities: readonly AssetCapability[]
   id: AssetFormatId
   family: AssetFamily
   extensions: readonly string[]

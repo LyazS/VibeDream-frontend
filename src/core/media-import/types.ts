@@ -22,7 +22,7 @@ export interface DiscoveredFile {
 export interface SkippedImportItem {
   sourceId: string
   relativePath: string[]
-  reason: 'unsupported' | 'invalid' | 'unreadable' | 'cancelled'
+  reason: 'unsupported' | 'invalid' | 'unreadable' | 'cancelled' | 'failed'
   message?: string
 }
 
@@ -80,6 +80,7 @@ export interface DirectoryImportOperations {
 }
 
 export interface ExternalMediaImportOptions {
+  managed?: FileSystemDirectoryHandle | null
   signal?: AbortSignal
   concurrency?: number
   onProgress?: (progress: DirectoryImportProgress) => void

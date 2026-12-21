@@ -30,11 +30,11 @@ import {
   type UnifiedMediaItemData,
   type UnifiedMediaItemMetadata,
 } from '@/core/mediaitem/types'
-import { detectFileMediaType } from '@/core/utils/mediaTypeDetector'
 import { MEDIA_FORMATS, type MediaFormatDefinition } from '@/core/asset/definitions/mediaFormats'
 
 interface MediaAssetMetadata extends Record<string, unknown> {
   mediaType: MediaTypeOrUnknown
+  info?: UnifiedMediaItemMetadata['info']
   duration?: number
   source: BaseDataSourcePersistedData | LinkedFileLocation
   mediaStatus?: 'error' | 'cancelled' | 'missing'
@@ -229,6 +229,7 @@ export function createMediaFamilyDefinition(
         mediaStatus: metadata?.mediaStatus ?? 'pending',
         metadata: metadata
           ? {
+              ...(metadata.info ? { info: metadata.info } : {}),
               ...(metadata.subjectMasks ? { subjectMasks: metadata.subjectMasks } : {}),
               ...(metadata.subjectTracks ? { subjectTracks: metadata.subjectTracks } : {}),
               ...(metadata.indexing ? { indexing: metadata.indexing } : {}),
@@ -240,6 +241,23 @@ export function createMediaFamilyDefinition(
 
     hydrateAsset(meta): UnifiedMediaItemData {
       const metadata = parseMediaMetadata(meta.metadata)
+      const category = MEDIA_FORMATS.find((format) => format.id === meta.format)?.category
+      if (category && metadata.mediaType !== 'unknown' && metadata.mediaType !== category)
+        throw new Error('媒体类型与格式不一致')
+      if (metadata.info) {
+        const { width, height, seconds, fps, frames, hasAudio } = metadata.info
+        if (
+          !isPlainObject(metadata.info) ||
+          [width, height, frames].some(
+            (value) => value !== undefined && (!Number.isSafeInteger(value) || value <= 0),
+          ) ||
+          [seconds, fps].some(
+            (value) => value !== undefined && (!Number.isFinite(value) || value <= 0),
+          ) ||
+          (hasAudio !== undefined && typeof hasAudio !== 'boolean')
+        )
+          throw new Error('媒体尺寸或时长无效')
+      }
       return createUnifiedMediaItemData(meta.id, meta.name, createMediaSource(metadata.source), {
         ext: meta.content.extension,
         format: meta.format,
@@ -252,11 +270,13 @@ export function createMediaFamilyDefinition(
         duration: metadata.duration,
         mediaStatus: metadata.mediaStatus ?? 'pending',
         metadata:
+          metadata.info ||
           metadata.indexing ||
           metadata.musicAnalysis ||
           metadata.subjectTracks ||
           metadata.subjectMasks
             ? {
+                ...(metadata.info ? { info: metadata.info } : {}),
                 ...(metadata.subjectMasks ? { subjectMasks: metadata.subjectMasks } : {}),
                 ...(metadata.subjectTracks ? { subjectTracks: metadata.subjectTracks } : {}),
                 ...(metadata.indexing ? { indexing: metadata.indexing } : {}),
@@ -299,18 +319,17 @@ export function createMediaFamilyDefinition(
     async importFile(input: AssetImportInput) {
       input.signal?.throwIfAborted()
       const format = input.format as MediaFormatDefinition
-      const detected = detectFileMediaType(input.file)
-      const mediaType =
-        detected === 'unknown' && format.category
-          ? format.category
-          : (detected as MediaTypeOrUnknown)
+      const metadata = await format.readMetadata!(input)
       const content: AssetContent = { kind: 'binary', value: input.file }
-      return { content, metadata: { mediaType } }
+      return { content, metadata }
     },
 
     contentRepository,
     adapters: {
       preview: { kind: 'media', supports: () => true },
+      textEditor: {
+        supports: (asset) => asset.format === 'media.svg' && asset.mediaType === 'image',
+      },
       timeline: {
         visual: {
           kind: 'visual',

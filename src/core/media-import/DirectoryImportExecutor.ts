@@ -104,7 +104,14 @@ export async function executeDirectoryImportPlan(
   })
 
   if (options.signal?.aborted) {
-    return createCancelledSummary(0, 0, skipped)
+    return createCancelledSummary(0, 0, [
+      ...skipped,
+      ...plan.files.map(({ sourceId, relativePath }) => ({
+        sourceId,
+        relativePath,
+        reason: 'cancelled' as const,
+      })),
+    ])
   }
 
   const fileNames = preflightFileImportNames(plan, targetDirectoryId, operations, directoryIdByPath)
@@ -155,7 +162,7 @@ export async function executeDirectoryImportPlan(
           skipped.push({
             sourceId: plannedFile.sourceId,
             relativePath: plannedFile.relativePath,
-            reason: 'unreadable',
+            reason: options.signal?.aborted ? 'cancelled' : 'failed',
             message: getErrorMessage(error),
           })
         }

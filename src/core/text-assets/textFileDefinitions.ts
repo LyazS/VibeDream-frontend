@@ -1,14 +1,6 @@
 import { normalizeLibraryName } from '@/core/directory/libraryName'
 
-export type TextFileExtension =
-  | '.json'
-  | '.md'
-  | '.txt'
-  | '.js'
-  | '.glsl'
-  | '.vert'
-  | '.frag'
-  | '.svg'
+export type TextFileExtension = '.json' | '.md' | '.txt' | '.js' | '.glsl' | '.vert' | '.frag'
 
 export type TextLanguage = 'json' | 'markdown' | 'plaintext' | 'javascript' | 'glsl'
 
@@ -20,7 +12,6 @@ export const TEXT_FILE_EXTENSIONS: readonly TextFileExtension[] = [
   '.glsl',
   '.vert',
   '.frag',
-  '.svg',
 ]
 
 export const TEXT_FILE_DEFINITIONS = {
@@ -73,13 +64,6 @@ export const TEXT_FILE_DEFINITIONS = {
     typeLabelKey: 'media.textFile.typeFragmentShader',
     mimeType: 'text/plain',
   },
-  '.svg': {
-    label: 'SVG',
-    language: 'plaintext',
-    defaultContent: '<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%">\n</svg>\n',
-    typeLabelKey: 'media.textFile.typeSvg',
-    mimeType: 'text/plain',
-  },
 } as const satisfies Record<
   TextFileExtension,
   {
@@ -121,14 +105,14 @@ function validateTextFileNameInput(input: string): TextFileNameInputResult {
   if (normalizedName === '.' || normalizedName === '..') {
     return { ok: false, code: 'invalid_name', error: '文件名不能为 . 或 ..' }
   }
-  if (/[/\\]/.test(normalizedName) || /[\u0000-\u001f\u007f]/.test(normalizedName)) {
+  if (/[/\\]/.test(normalizedName) || /[\u0000-\u001f\u007f-\u009f]/.test(input)) {
     return { ok: false, code: 'invalid_name', error: '文件名不能包含路径分隔符或控制字符' }
   }
   return { ok: true, name: normalizedName }
 }
 
 /**
- * 仅用于新建文本文件：用户已显式选择格式，因此输入可以只包含文件主体。
+ * 仅用于新建文本文件：调用方已指定格式，因此输入可以只包含文件主体。
  * 返回的 name 始终包含选中的扩展名，存储路径仍使用资产 ID。
  */
 export function resolveCreateTextFileName(

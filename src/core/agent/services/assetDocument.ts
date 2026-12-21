@@ -110,7 +110,7 @@ function formatMusicAnalysis(analysis: MusicAnalysisMetadata): string {
 }
 
 function generateMediaDocument(asset: MediaLibraryAssetData): string {
-  const size = MediaItemQueries.getOriginalSize(asset)
+  const size = asset.metadata?.info ?? MediaItemQueries.getOriginalSize(asset)
   const duration = mediaDuration(asset)
   const header = frontMatter([
     ['docVersion', ASSET_DOC_VERSION],
@@ -194,7 +194,9 @@ function generateBinaryDocument(asset: BinaryLibraryAssetData): string {
     ['byteLength', asset.content.byteLength],
     ...metadataLines,
   ])
-  const lines = [header, '', `# ${asset.name}`, '', '## LUT 信息', '']
+  if (asset.format === 'binary.npy')
+    return [header, '', '# ' + asset.name, '', 'NPY 数值数组', ''].join('\n')
+  const lines = [header, '', '# ' + asset.name, '', '## LUT 信息', '']
   if (typeof metadata.size === 'number') {
     const size = metadata.size
     lines.push(`- 尺寸：${size}³`)

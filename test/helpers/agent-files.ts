@@ -37,12 +37,17 @@ export const agentFileAdapter = {
 
 export const agentFileSystem = new FileSystemService(agentFileAdapter)
 
+export const originalPng = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+  'base64',
+)
+
 export function agentImageFixture(
   id = crypto.randomUUID(),
   userId = 'u1',
   projectId = 'p1',
 ): AgentImage {
-  const original = new Blob(['original image bytes'], { type: 'image/png' })
+  const original = new Blob([originalPng], { type: 'image/png' })
   const relativePath = agentFileSystem.paths.getAgentAttachmentPath(projectId, id, 'image/png')
   agentFiles.set(relativePath, original)
   return {

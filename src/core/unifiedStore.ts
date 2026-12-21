@@ -1,10 +1,14 @@
-import { cleanupTimelineItemBunny } from '@/core/bunnyUtils/timelineItemSetup'
+import {
+  cleanupTimelineItemBunny,
+  setupTimelineItemBunny,
+} from '@/core/bunnyUtils/timelineItemSetup'
 import { isMediaAsset } from '@/core/asset/types'
 import { disposeBunnyObjects } from '@/core/bunnyUtils/BunnyProcessor'
+import { RelocateLibraryItemCommand } from './modules/commands/LibraryCommands'
 import { assetPersistenceService } from '@/core/asset/persistence'
 import { assetRegistry } from '@/core/asset/registryInstance'
 import { markLinkedMediaReadable } from '@/core/datasource/providers/linked-file/LinkedMediaReader'
-import type { UnifiedMediaItemData } from '@/core/mediaitem/types'
+import type { BunnyObjects, UnifiedMediaItemData } from '@/core/mediaitem/types'
 import { defineStore } from 'pinia'
 import { createAssetModule } from '@/core/modules/AssetModule'
 import { createUnifiedMediaModule } from '@/core/modules/UnifiedMediaModule'
@@ -336,6 +340,27 @@ export const useUnifiedStore = defineStore('unified', () => {
   function cancelMusicStructureAnalysis(mediaId: string) {
     return jobRuntime.cancel(getResourceId(MUSIC_STRUCTURE_ANALYSIS_RESOURCE_TYPE, mediaId))
   }
+  /** 已落盘的图片换帧。保留引用该资产的片段、裁剪范围和变换。 */
+  async function replaceImageRuntime(media: UnifiedMediaItemData, bunny: BunnyObjects) {
+    if (unifiedMediaModule.getMediaItem(media.id) !== media) {
+      await disposeBunnyObjects(bunny)
+      return
+    }
+    const previous = media.runtime.bunny
+    media.runtime.bunny = bunny
+    const clips = unifiedTimelineModule.timelineItems.value.filter(
+      (item) => item.mediaItemId === media.id && item.mediaType === 'image',
+    )
+    await Promise.all(
+      clips.map(async (item) => {
+        if (item.runtime.clipRuntime) await setupTimelineItemBunny(item, media)
+        await unifiedVideoThumbnailModule.refreshImageThumbnail(item.id)
+      }),
+    )
+    // 已开始的导出或截帧仍可能引用旧位图，最后一个引用释放后由浏览器回收。
+    if (previous?.thumbnailUrl) URL.revokeObjectURL(previous.thumbnailUrl)
+  }
+
   async function reloadLinkedMedia(media: UnifiedMediaItemData, file: File): Promise<void> {
     const clips = unifiedTimelineModule.timelineItems.value.filter(
       (item) => item.mediaItemId === media.id,
@@ -847,6 +872,15 @@ export const useUnifiedStore = defineStore('unified', () => {
     createDirectoryWithHistory: historyOperations.createDirectoryWithHistory,
     renameDirectoryWithHistory: historyOperations.renameDirectoryWithHistory,
     deleteEmptyDirectoryWithHistory: historyOperations.deleteEmptyDirectoryWithHistory,
+    relocateItemWithHistory: (
+      item: import('./directory/types').DisplayItem,
+      from: { parentId: string; name: string },
+      to: { parentId: string; name: string },
+      check: () => void,
+    ) =>
+      unifiedHistoryModule.executeCommand(
+        new RelocateLibraryItemCommand(item, from, to, unifiedDirectoryModule.relocateItem, check),
+      ),
     renameAssetWithHistory: historyOperations.renameAssetWithHistory,
     deleteTextAssetWithHistory: historyOperations.deleteTextAssetWithHistory,
     moveLibraryItemsWithHistory: historyOperations.moveLibraryItemsWithHistory,
@@ -872,6 +906,7 @@ export const useUnifiedStore = defineStore('unified', () => {
     findMediaProcessingTaskView,
     ensureMediaReady,
     reloadLinkedMedia,
+    replaceImageRuntime,
     ensureMusicStructureAnalysis,
     ensureMediaIndexing,
     cancelMediaIndexing,
@@ -886,11 +921,7 @@ export const useUnifiedStore = defineStore('unified', () => {
     createTextFile,
     ensureTextContent: unifiedTextAssetModule.ensureTextContent,
     saveTextContent: unifiedTextAssetModule.saveTextContent,
-    saveTextContentWithHistory: unifiedTextAssetModule.saveTextContentWithHistory,
-    reloadTextContent: unifiedTextAssetModule.reloadTextContent,
-    textEditorAssetId: unifiedTextAssetModule.editorAssetId,
-    openTextEditor: unifiedTextAssetModule.openTextEditor,
-    closeTextEditor: unifiedTextAssetModule.closeTextEditor,
+    captureLibraryContext: () => assetPersistenceService.captureContext(),
 
     // 分辨率管理方法
     getVideoOriginalResolution: unifiedMediaModule.getVideoOriginalResolution,

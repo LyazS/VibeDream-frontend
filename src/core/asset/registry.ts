@@ -31,6 +31,7 @@ export type AssetImportErrorCode =
   | 'ambiguous_format'
   | 'signature_mismatch'
   | 'import_validation_failed'
+  | 'content_too_large'
 
 export class AssetImportError extends Error {
   constructor(
@@ -42,7 +43,8 @@ export class AssetImportError extends Error {
   }
 }
 
-import { extractExtension } from '@/core/utils/mediaPathUtils'
+import { splitLibraryName, isValidLibraryDirectoryName } from '@/core/directory/libraryName'
+import { AssetFileError } from './files/errors'
 
 const PREFIX_LENGTH = 4096
 
@@ -90,7 +92,9 @@ function isMimeMatch(format: AssetFormatDefinition, mimeType: string): boolean {
 }
 
 function extensionOf(file: File): string {
-  return extractExtension(file.name)
+  return isValidLibraryDirectoryName(file.name)
+    ? splitLibraryName(file.name).extension.toLowerCase()
+    : ''
 }
 
 function asciiAt(prefix: Uint8Array, offset: number, text: string): boolean {
@@ -135,7 +139,7 @@ export function sniffFileSignature(formatId: AssetFormatId, prefix: Uint8Array):
         if (next === rest) break
         rest = next
       }
-      return /^<svg[\s>]/i.test(rest)
+      return /^<svg[\s/>]/i.test(rest)
     }
     case 'media.mp4':
     case 'media.m4v':
@@ -172,15 +176,10 @@ export function sniffFileSignature(formatId: AssetFormatId, prefix: Uint8Array):
   }
 }
 
-function hasSniff(format: AssetFormatDefinition): boolean {
-  return typeof format.sniff === 'function'
-}
-
 export class AssetRegistry {
   private readonly families = new Map<AssetFamilyId, AssetFamilyDefinition>()
   private readonly formats = new Map<AssetFormatId, ResolvedAssetType>()
   private readonly extensionIndex = new Map<string, AssetFormatId[]>()
-  private readonly mimeIndex = new Map<string, AssetFormatId[]>()
 
   registerFamily(definition: AssetFamilyDefinition): void {
     if (this.families.has(definition.family)) {
@@ -219,13 +218,6 @@ export class AssetRegistry {
       candidates.push(format.id)
       this.extensionIndex.set(extension, candidates)
     }
-    for (const mimeType of format.mimeTypes ?? []) {
-      const normalizedMime = mimeType.trim().toLowerCase()
-      if (!normalizedMime) continue
-      const candidates = this.mimeIndex.get(normalizedMime) ?? []
-      candidates.push(format.id)
-      this.mimeIndex.set(normalizedMime, candidates)
-    }
   }
 
   private assertFormatCanRegister(
@@ -247,6 +239,9 @@ export class AssetRegistry {
     }
 
     const extensions = format.extensions.map(normalizeAssetExtension)
+    if (extensions.some((ext) => !/^\.[^./\\\s]+$/.test(ext) || ext === '.meta')) {
+      throw new Error('资产扩展名无效或已保留')
+    }
     if (new Set(extensions).size !== extensions.length) {
       throw new Error(`资产格式包含重复扩展名: ${format.id}`)
     }
@@ -290,8 +285,8 @@ export class AssetRegistry {
     capability: AssetCapability,
   ): boolean {
     const resolved = this.resolveByAsset(asset)
-    if (!resolved) return false
-    const adapter = getCapabilityAdapter(resolved.family.adapters, capability)
+    if (!resolved || 'invalid' in asset || 'unsupported' in asset) return false
+    const adapter = this.getCapabilityAdapter(resolved, capability)
     return adapter?.supports(asset as never) ?? false
   }
 
@@ -299,7 +294,21 @@ export class AssetRegistry {
     resolved: ResolvedAssetType,
     capability: AssetCapability,
   ): ReturnType<typeof getCapabilityAdapter> {
+    const registered = this.formats.get(resolved.format.id)
+    if (
+      registered?.family !== resolved.family ||
+      registered.format !== resolved.format ||
+      resolved.format.family !== resolved.family.family ||
+      !resolved.format.capabilities?.includes(capability)
+    )
+      return undefined
     return getCapabilityAdapter(resolved.family.adapters, capability)
+  }
+
+  capabilitiesFor(asset: { format: string; family: string }): AssetCapability[] {
+    return (
+      this.resolveByAsset(asset)?.format.capabilities?.filter((c) => this.supports(asset, c)) ?? []
+    )
   }
 
   getImportAccept(options?: { family?: AssetFamily }): string[] {
@@ -320,108 +329,34 @@ export class AssetRegistry {
     const extension = extensionOf(input.file)
     const mimeType = input.file.type.trim().toLowerCase()
 
-    const extensionCandidates = this.extensionIndex.get(extension) ?? []
-    const mimeCandidates = mimeType ? (this.mimeIndex.get(mimeType) ?? []) : []
-    const candidateIds = new Set<AssetFormatId>()
-
-    const addCandidate = (formatId: AssetFormatId): void => {
-      const resolved = this.formats.get(formatId)
-      if (!resolved) return
-      if (input.familyHint && resolved.family.family !== input.familyHint) return
-      candidateIds.add(formatId)
+    let candidates = (this.extensionIndex.get(extension) ?? [])
+      .map((id) => this.formats.get(id)!)
+      .filter((c) => !input.familyHint || c.family.family === input.familyHint)
+    if (!candidates.length) return { status: 'unsupported', reason: 'no_matching_format' }
+    if (!input.familyHint && candidates.length > 1) {
+      const narrowed = candidates.filter((c) => isMimeMatch(c.format, mimeType))
+      if (narrowed.length) candidates = narrowed
     }
-
-    if (extensionCandidates.length > 0) {
-      for (const formatId of extensionCandidates) addCandidate(formatId)
-    }
-    if (candidateIds.size === 0 && mimeCandidates.length > 0) {
-      for (const formatId of mimeCandidates) addCandidate(formatId)
-    }
-
-    if (candidateIds.size > 0) {
-      const candidates = [...candidateIds]
-        .map((id) => this.formats.get(id))
-        .filter((value): value is ResolvedAssetType => Boolean(value))
-      const withMimeFirst = [...candidates].sort((left, right) => {
-        const leftMime = isMimeMatch(left.format, mimeType) ? 0 : 1
-        const rightMime = isMimeMatch(right.format, mimeType) ? 0 : 1
-        return leftMime - rightMime
-      })
-
-      const needsSignature = candidates.some((candidate) => hasSniff(candidate.format))
-      const prefix = needsSignature ? await input.readPrefix(PREFIX_LENGTH) : undefined
-      input.signal?.throwIfAborted()
-
-      // 先在候选集内按文件头判定：`.svg` 这类同扩展名跨 family 的情况靠它区分。
-      const sniffed = prefix
-        ? withMimeFirst.filter(
-            (candidate) => hasSniff(candidate.format) && candidate.format.sniff!(prefix),
-          )
-        : []
-      if (sniffed.length === 1) return { status: 'resolved', value: sniffed[0]! }
-      if (sniffed.length > 1) {
-        const narrowed = sniffed.filter((candidate) => isMimeMatch(candidate.format, mimeType))
-        if (narrowed.length === 1) return { status: 'resolved', value: narrowed[0]! }
-        return { status: 'ambiguous', candidates: sniffed }
-      }
-
-      // 扩展名与文件头不一致（改名、导出器写错 MIME）时以真实文件头为准，
-      // 否则「.jpg 里装的 PNG」会被直接判成不支持。
-      if (prefix) {
-        const bySignature = [...this.formats.values()].filter(
-          (candidate) =>
-            (!input.familyHint || candidate.family.family === input.familyHint) &&
-            hasSniff(candidate.format) &&
-            candidate.format.sniff!(prefix),
-        )
-        if (bySignature.length === 1) return { status: 'resolved', value: bySignature[0]! }
-        if (bySignature.length > 1) {
-          const byExtension = bySignature.filter((candidate) =>
-            candidate.format.extensions.some(
-              (value) => normalizeAssetExtension(value) === extension,
-            ),
-          )
-          if (byExtension.length === 1) return { status: 'resolved', value: byExtension[0]! }
-          const byMime = bySignature.filter((candidate) => isMimeMatch(candidate.format, mimeType))
-          if (byMime.length === 1) return { status: 'resolved', value: byMime[0]! }
-          // 同一份文件头常对应多个等价扩展名（.jpg/.jpeg），按注册顺序取第一个。
-          return { status: 'resolved', value: bySignature[0]! }
-        }
-      }
-
-      // 文件头无法识别时退回扩展名/MIME 的唯一命中，交给各格式的 validateImport 兜底，
-      // 避免把无法嗅探的容器变体（或旧版本能导入的文件）一刀切成「不支持」。
-      const mimeMatched = withMimeFirst.filter((candidate) =>
-        isMimeMatch(candidate.format, mimeType),
+    if (candidates.length > 1) return { status: 'ambiguous', candidates }
+    const value = candidates[0]!
+    if (value.format.maxBytes !== undefined && input.file.size > value.format.maxBytes)
+      return { status: 'unsupported', reason: 'content_too_large' }
+    if (
+      value.family.family === 'media' &&
+      mimeType &&
+      !isMimeMatch(value.format, mimeType) &&
+      [...this.formats.values()].some(
+        (item) => item.family.family === 'media' && isMimeMatch(item.format, mimeType),
       )
-      if (mimeMatched.length === 1) return { status: 'resolved', value: mimeMatched[0]! }
-      if (mimeMatched.length > 1) return { status: 'ambiguous', candidates: mimeMatched }
-      const matched = withMimeFirst.filter((candidate) => !hasSniff(candidate.format))
-      if (matched.length === 1) return { status: 'resolved', value: matched[0]! }
-      if (matched.length > 1) return { status: 'ambiguous', candidates: matched }
-      if (withMimeFirst.length === 1) return { status: 'resolved', value: withMimeFirst[0]! }
-      return { status: 'unsupported', reason: 'signature_mismatch' }
-    }
-
-    const sniffCandidates = [...this.formats.values()].filter(
-      (candidate) =>
-        (!input.familyHint || candidate.family.family === input.familyHint) &&
-        hasSniff(candidate.format),
     )
-    if (sniffCandidates.length === 0) {
-      return { status: 'unsupported', reason: 'no_matching_format' }
+      return { status: 'unsupported', reason: 'signature_mismatch' }
+    if (value.format.sniff && value.format.family !== 'binary') {
+      const prefix = await input.readPrefix(PREFIX_LENGTH)
+      input.signal?.throwIfAborted()
+      if (!value.format.sniff(prefix))
+        return { status: 'unsupported', reason: 'signature_mismatch' }
     }
-
-    const prefix = await input.readPrefix(PREFIX_LENGTH)
-    input.signal?.throwIfAborted()
-    const matched = sniffCandidates.filter((candidate) => candidate.format.sniff!(prefix))
-    if (matched.length === 1) return { status: 'resolved', value: matched[0]! }
-    if (matched.length > 1) {
-      const mimeMatched = matched.filter((candidate) => isMimeMatch(candidate.format, mimeType))
-      if (mimeMatched.length === 1) return { status: 'resolved', value: mimeMatched[0]! }
-      return { status: 'ambiguous', candidates: matched }
-    }
-    return { status: 'unsupported', reason: 'no_matching_format' }
+    return { status: 'resolved', value }
   }
 
   async resolveAndValidateFile(input: AssetFileInput): Promise<ResolvedAssetType> {
@@ -433,19 +368,31 @@ export class AssetRegistry {
       )
     }
     if (result.status === 'unsupported') {
+      if (result.reason === 'content_too_large')
+        throw new AssetImportError('content_too_large', '文件超过格式大小限制')
       const code =
         result.reason === 'signature_mismatch' ? 'signature_mismatch' : 'unsupported_format'
-      throw new AssetImportError(code, `不支持的文件格式: ${input.file.name}`)
+      throw new AssetImportError(
+        code,
+        `文件格式不支持或与扩展名不符，请检查扩展名: ${input.file.name}`,
+      )
     }
     try {
       await result.value.format.validateImport?.(input)
     } catch (error) {
-      if (error instanceof AssetImportError) throw error
+      input.signal?.throwIfAborted()
+      if (
+        error instanceof AssetImportError ||
+        error instanceof AssetFileError ||
+        error instanceof DOMException
+      )
+        throw error
       throw new AssetImportError(
         'import_validation_failed',
         error instanceof Error ? error.message : '文件校验失败',
       )
     }
+    input.signal?.throwIfAborted()
     return result.value
   }
 
@@ -465,8 +412,8 @@ export class AssetRegistry {
       throw new AssetCapabilityError('capability_unsupported', `能力不支持内容读取: ${capability}`)
     }
 
-    const adapter = getCapabilityAdapter(resolved.family.adapters, capability)
-    if (!adapter || !adapter.supports(asset as never)) {
+    const adapter = this.getCapabilityAdapter(resolved, capability)
+    if (!adapter || !this.supports(asset, capability)) {
       throw new AssetCapabilityError('capability_unsupported', '资产不支持效果包文件')
     }
     const packageAdapter = resolved.family.adapters.packageFile
