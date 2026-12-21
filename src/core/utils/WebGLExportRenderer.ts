@@ -4,6 +4,7 @@ import { TimelineWebGLRenderer } from '@/core/webgl2/renderer/TimelineWebGLRende
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
 import type { MediaType } from '@/core/mediaitem/types'
 import type {
+  CustomEffectPackage,
   CustomEffectTimelineItemData,
   RecompilePreviewPackage,
 } from '@/core/custom-effects/types'
@@ -34,6 +35,7 @@ interface WebGLExportRendererOptions {
 export class WebGLExportRenderer {
   readonly canvas: HTMLCanvasElement
   private readonly renderer: TimelineWebGLRenderer
+  private readonly snapshots = new Map<string, CustomEffectPackage>()
 
   constructor(options: WebGLExportRendererOptions) {
     this.canvas = document.createElement('canvas')
@@ -42,6 +44,7 @@ export class WebGLExportRenderer {
 
     this.renderer = new TimelineWebGLRenderer({
       canvas: this.canvas,
+      failOnEffectError: true,
       projectSize: options.projectSize,
       getTrack: options.getTrack,
       getMediaItem: options.getMediaItem,
@@ -74,19 +77,25 @@ export class WebGLExportRenderer {
     signal: AbortSignal,
     recompilePreviewPackage?: RecompilePreviewPackage,
   ): Promise<void> {
-    // 截帧和视频导出每个会话只走一次。等预览重建完成，离屏实例再独立读包。
+    // 同一会话按目录固定快照，后续跳帧命中同包的其他项时仍使用同一份文件。
     const failures: CustomEffectCompilationFailure[] = []
     for (const directoryId of new Set(items.map((item) => item.effectDirectoryId))) {
       signal.throwIfAborted()
+      if (this.snapshots.has(directoryId)) continue
       if (!recompilePreviewPackage) throw new Error('未提供预览效果包编译接口')
       const result = await abortable(recompilePreviewPackage(directoryId, 'offscreen'), signal)
       for (const failure of result.failures) failures.push({ ...failure, directoryId })
+      if (result.failures.length === 0) {
+        if (!result.snapshot) throw new Error(`未取得效果包快照: ${directoryId}`)
+        this.snapshots.set(directoryId, result.snapshot)
+      }
     }
     if (failures.length) throw new CustomEffectCompilationError(failures)
-    await this.renderer.compileCustomEffects(items, signal)
+    await this.renderer.compileCustomEffects(items, signal, this.snapshots)
   }
 
   dispose(): void {
+    this.snapshots.clear()
     this.renderer.dispose()
   }
 }

@@ -1,5 +1,5 @@
 import { computeCustomEffectTiming } from '@/core/custom-effects/timing'
-import { LuaRenderRuntime } from '@/core/custom-effects/runtime/lua/LuaRenderRuntime'
+import { JsRenderRuntime } from '@/core/custom-effects/runtime/js/JsRenderRuntime'
 import {
   WebGLExecutor,
   getRenderResourceTexture,
@@ -37,6 +37,8 @@ interface SmokeResult {
   halfFloatError?: number
   /** 转场槽位验收：wipe 模式左右半帧颜色、清空槽位后的主屏兜底。 */
   slotTransition?: {
+    first: number[]
+    last: number[]
     left: number[]
     right: number[]
     fallback: number[]
@@ -129,6 +131,7 @@ function averageRgbDiff(left: Uint8Array, right: Uint8Array): number {
 }
 
 interface RunPresetOptions {
+  frame?: number
   /** 覆盖默认参数；槽位值由宿主注入的 hostTextures 决定。 */
   params?: Record<string, unknown>
   /** 槽位纹理与状态；key 为 config.json 中声明的 texture 参数名。 */
@@ -156,7 +159,7 @@ async function runPreset(
   for (const asset of createCustomEffectPresetBinaryAssets(preset)) {
     files[asset.path] = asset.bytes
   }
-  const runtime = new LuaRenderRuntime()
+  const runtime = new JsRenderRuntime()
   const executor = new WebGLExecutor(gl)
 
   // 未显式提供槽位纹理时，按 1×1 透明黑补位：生产渲染器同样总是为每个槽位注入纹理。
@@ -191,13 +194,12 @@ async function runPreset(
   gl.polygonOffset(1.5, 2.5)
 
   try {
-    await runtime.compile(files['main.lua'] as string, files, {
+    await runtime.compile(files['main.js'] as string, files, {
       externalTextures: getCustomEffectSlotParamKeys(preset.effectParams),
     })
-    const hostTextures = new Map<
-      string,
-      { texture: WebGLTexture; width: number; height: number }
-    >([['MAIN_INPUT', { texture: inputTexture, width: WIDTH, height: HEIGHT }]])
+    const hostTextures = new Map<string, { texture: WebGLTexture; width: number; height: number }>([
+      ['MAIN_INPUT', { texture: inputTexture, width: WIDTH, height: HEIGHT }],
+    ])
     for (const [key, binding] of options.slots?.textures ?? []) {
       hostTextures.set(key, binding)
     }
@@ -206,8 +208,9 @@ async function runPreset(
         hostTextures.set(key, { texture: slotFallbackTexture, width: 1, height: 1 })
       }
     }
+    const timing = timingAt(options.frame ?? 15)
     const graph = await runtime.buildGraph({
-      timing: timingAt(15),
+      timing,
       width: WIDTH,
       height: HEIGHT,
       params: options.params ?? {},
@@ -218,7 +221,7 @@ async function runPreset(
       height: HEIGHT,
       outputFramebuffer: output.framebuffer,
       hostTextures,
-      time: timingAt(15).time,
+      time: timing.time,
     })
 
     const viewport = gl.getParameter(gl.VIEWPORT) as Int32Array
@@ -292,43 +295,25 @@ function createTestImageBytes(): Uint8Array {
 
 function createImageEffectFiles(bytes: Uint8Array): Record<string, string | Uint8Array> {
   return {
-    'main.lua': `local rg = require("render_graph")
-
-local image = rg.imageTexture("image", {
-  source = "assets/colors.png",
-  minFilter = "nearest",
-  magFilter = "nearest",
-})
-
-local vertices = rg.vertexBuffer({
-  data = { -1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1 },
-  type = "float32"
-})
-
-local quad = rg.mesh({
-  vertexBuffers = { position = vertices },
-  vertexCount = 6,
-  attributes = { position = { components = 2, type = "float32" } }
-})
-
-rg.program("imageEffect", {
-  vertex = "shaders/fullscreen.vert",
-  fragment = "shaders/image.frag"
-})
-
-local output = rg.outputTarget()
-output:addDrawCell("image", {
-  mesh = quad,
-  program = "imageEffect",
-  textures = { u_image = image }
-})
-
-function setup()
-  return {}
-end
-
-function render(ctx, state)
-end
+    'main.js': `export function setup() {
+  const image = rg.imageTexture("image", {
+    source: "assets/colors.png", minFilter: "nearest", magFilter: "nearest"
+  })
+  const vertices = rg.vertexBuffer({
+    data: [-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1],
+    type: "float32"
+  })
+  const quad = rg.mesh({
+    vertexBuffers: { position: vertices },
+    vertexCount: 6,
+    attributes: { position: { components: 2, type: "float32" } }
+  })
+  rg.program("imageEffect", { vertex: "shaders/fullscreen.vert", fragment: "shaders/image.frag" })
+  rg.outputTarget().addDrawCell("image", {
+    mesh: quad, program: "imageEffect", textures: { u_image: image }
+  })
+}
+export function render(ctx, state) {}
 `,
     'shaders/fullscreen.vert': `#version 300 es
 in vec2 a_position;
@@ -356,12 +341,12 @@ void main() {
 
 async function testImageTexture(gl: WebGL2RenderingContext): Promise<Record<string, number[]>> {
   const files = createImageEffectFiles(createTestImageBytes())
-  const runtime = new LuaRenderRuntime()
+  const runtime = new JsRenderRuntime()
   const executor = new WebGLExecutor(gl)
   const output = createOutputTarget(gl)
 
   try {
-    await runtime.compile(files['main.lua'] as string, files, {
+    await runtime.compile(files['main.js'] as string, files, {
       declaredFiles: Object.keys(files),
     })
     const graph = await runtime.buildGraph({
@@ -395,28 +380,21 @@ async function testImageTexture(gl: WebGL2RenderingContext): Promise<Record<stri
 
 async function testSvgAsset(gl: WebGL2RenderingContext): Promise<number[]> {
   const files = {
-    'main.lua': `local rg = require("render_graph")
-
-local output = rg.outputTarget()
-local badge = rg.svg("badge", { source = "assets/badge.svg" })
-output:addVectorCell("badge", { svg = badge, width = 64, height = 64 })
-
-function setup()
-  return {}
-end
-
-function render(ctx, state)
-end
+    'main.js': `export function setup() {
+  const badge = rg.svg("badge", { source: "assets/badge.svg" })
+  rg.outputTarget().addVectorCell("badge", { svg: badge, width: 64, height: 64 })
+}
+export function render(ctx, state) {}
 `,
     'assets/badge.svg':
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="#22d3ee"/></svg>',
   }
-  const runtime = new LuaRenderRuntime()
+  const runtime = new JsRenderRuntime()
   const executor = new WebGLExecutor(gl)
   const output = createOutputTarget(gl)
 
   try {
-    await runtime.compile(files['main.lua'], files, {
+    await runtime.compile(files['main.js'], files, {
       declaredFiles: Object.keys(files),
     })
     const graph = await runtime.buildGraph({
@@ -481,56 +459,34 @@ async function testResourceFeatures(
   gl: WebGL2RenderingContext,
   output: { texture: WebGLTexture; framebuffer: WebGLFramebuffer },
 ): Promise<NonNullable<SmokeResult['resourceFeature']>> {
-  const source = `local rg = require("render_graph")
-
-local scene = rg.renderTarget("scene", {
-  width = 8,
-  height = 8,
-  format = "rgba8",
-  colorSpace = "srgb",
-  mipmaps = true,
-  minFilter = "linear",
-  magFilter = "linear",
-  anisotropy = 4,
-  depth = { format = "depth24", sampled = true, clear = 1 }
-})
-scene:setDepth({ enabled = true, func = "lequal", write = true, clear = 1 })
-
-local vertices = rg.vertexBuffer({
-  data = { -1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1 },
-  type = "float32"
-})
-local quad = rg.mesh({
-  vertexBuffers = { position = vertices },
-  vertexCount = 6,
-  attributes = { position = { components = 2, type = "float32" } }
-})
-rg.program("sceneProgram", {
-  vertex = "shaders/fullscreen.vert",
-  fragment = "shaders/scene.frag"
-})
-rg.program("readProgram", {
-  vertex = "shaders/fullscreen.vert",
-  fragment = "shaders/read.frag"
-})
-
-scene:addDrawCell("scene", { mesh = quad, program = "sceneProgram" })
-
-local output = rg.outputTarget()
-output:addDrawCell("read", {
-  mesh = quad,
-  program = "readProgram",
-  textures = {
-    u_scene = scene,
-    u_depth = { id = "scene", depth = true }
-  }
-})
-
-function setup() return {} end
-function render(ctx, state) end
+  const source = `export function setup() {
+  const scene = rg.renderTarget("scene", {
+    width: 8, height: 8, format: "rgba8", colorSpace: "srgb", mipmaps: true,
+    minFilter: "linear", magFilter: "linear", anisotropy: 4,
+    depth: { format: "depth24", sampled: true, clear: 1 }
+  })
+  scene.setDepth({ enabled: true, func: "lequal", write: true, clear: 1 })
+  const vertices = rg.vertexBuffer({
+    data: [-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1],
+    type: "float32"
+  })
+  const quad = rg.mesh({
+    vertexBuffers: { position: vertices },
+    vertexCount: 6,
+    attributes: { position: { components: 2, type: "float32" } }
+  })
+  rg.program("sceneProgram", { vertex: "shaders/fullscreen.vert", fragment: "shaders/scene.frag" })
+  rg.program("readProgram", { vertex: "shaders/fullscreen.vert", fragment: "shaders/read.frag" })
+  scene.addDrawCell("scene", { mesh: quad, program: "sceneProgram" })
+  rg.outputTarget().addDrawCell("read", {
+    mesh: quad, program: "readProgram",
+    textures: { u_scene: scene, u_depth: { name: "scene", depth: true } }
+  })
+}
+export function render(ctx, state) {}
 `
   const files = {
-    'main.lua': source,
+    'main.js': source,
     'shaders/fullscreen.vert': `#version 300 es
 in vec2 a_position;
 out vec2 v_uv;
@@ -563,7 +519,7 @@ void main() {
 }
 `,
   }
-  const runtime = new LuaRenderRuntime()
+  const runtime = new JsRenderRuntime()
   const executor = new WebGLExecutor(gl)
   let probeFramebuffer: WebGLFramebuffer | null = null
   const assertNoGlError = (label: string): void => {
@@ -577,7 +533,7 @@ void main() {
     }
     await runtime.compile(source, files, {
       declaredFiles: Object.keys(files),
-      entryPath: 'main.lua',
+      entryPath: 'main.js',
     })
     const graph = await runtime.buildGraph({
       timing: timingAt(0),
@@ -677,17 +633,22 @@ async function testSlotTransition(
   const params = { mode: 'wipe', softness: 0.02 }
 
   try {
-    const bound = await runPreset(gl, inputTexture, output, 'crossfade-transition', {
-      params,
-      slots: {
-        textures: new Map([
-          ['from', { texture: fromTexture, width: WIDTH, height: HEIGHT }],
-          ['to', { texture: toTexture, width: WIDTH, height: HEIGHT }],
-        ]),
-        states: { from: slotState(WIDTH, HEIGHT, true), to: slotState(WIDTH, HEIGHT, true) },
-      },
-    })
+    const renderBound = (frame: number) =>
+      runPreset(gl, inputTexture, output, 'crossfade-transition', {
+        frame,
+        params,
+        slots: {
+          textures: new Map([
+            ['from', { texture: fromTexture, width: WIDTH, height: HEIGHT }],
+            ['to', { texture: toTexture, width: WIDTH, height: HEIGHT }],
+          ]),
+          states: { from: slotState(WIDTH, HEIGHT, true), to: slotState(WIDTH, HEIGHT, true) },
+        },
+      })
 
+    const bound = await renderBound(15)
+    const last = await renderBound(30)
+    const first = await renderBound(0)
     const fallback = await runPreset(gl, inputTexture, output, 'crossfade-transition', {
       params,
       slots: {
@@ -698,6 +659,8 @@ async function testSlotTransition(
 
     // 采样点取上半帧：主屏输入该处是绿色，A 是红色、B 是蓝色，三者互不相同。
     return {
+      first: pixelAt(first.pixels, 56, 48),
+      last: pixelAt(last.pixels, 8, 48),
       left: pixelAt(bound.pixels, 8, 48),
       right: pixelAt(bound.pixels, 56, 48),
       fallback: pixelAt(fallback.pixels, 56, 48),

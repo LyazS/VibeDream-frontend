@@ -11,7 +11,7 @@ export function assetContentByteLength(content: AssetContent): number {
 }
 
 /**
- * 打包消费方（效果包、Lua 运行时）仍然需要可直接解析的字节，
+ * 打包消费方（效果包、JavaScript 运行时）仍然需要可直接解析的字节，
  * 只在进入打包契约时物化一次。
  */
 export async function toPackageFileContent(

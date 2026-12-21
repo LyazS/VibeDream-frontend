@@ -33,7 +33,7 @@ export const customEffectPackageRepository = {
     return assembleEffectPackage(directoryId, requireDirectorySource())
   },
 
-  /** 只读取并校验 config.json，不加载清单内的 Lua、Shader 或图片正文。 */
+  /** 只读取并校验 config.json，不加载清单内的 JavaScript、Shader 或图片正文。 */
   async readConfig(directoryId: string): Promise<CustomEffectConfig> {
     const source = requireDirectorySource()
     return readCustomEffectConfig(directoryId, source)

@@ -36,7 +36,7 @@ import { NButton } from 'naive-ui'
 import hljs from 'highlight.js/lib/core'
 import glslLanguage from 'highlight.js/lib/languages/glsl'
 import jsonLanguage from 'highlight.js/lib/languages/json'
-import luaLanguage from 'highlight.js/lib/languages/lua'
+import javascriptLanguage from 'highlight.js/lib/languages/javascript'
 import markdownLanguage from 'highlight.js/lib/languages/markdown'
 import { useAppI18n } from '@/core/composables/useI18n'
 import { assetRuntimeStore } from '@/core/asset/runtimeStore'
@@ -48,7 +48,7 @@ import 'highlight.js/styles/github-dark.css'
 
 hljs.registerLanguage('json', jsonLanguage)
 hljs.registerLanguage('markdown', markdownLanguage)
-hljs.registerLanguage('lua', luaLanguage)
+hljs.registerLanguage('javascript', javascriptLanguage)
 hljs.registerLanguage('glsl', glslLanguage)
 
 interface Props {

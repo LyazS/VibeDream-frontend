@@ -224,12 +224,20 @@ it('creates a blank effect package by default and reports its files', async () =
   expect(payload(created)).toMatchObject({ path: '/效果/城市霓虹', presetId: 'blank' })
   expect(payload(created).createdFiles).toEqual([
     'config.json',
-    'main.lua',
+    'main.js',
     'shaders/fullscreen.vert',
     'shaders/effect.frag',
   ])
-  // 空白包只有 config 与 main.lua，不带演示图片、LUT 或预设参数。
-  expect(fixture.getAllAssets().map((asset) => asset.name)).toEqual(['config.json', 'main.lua'])
+  expect(fixture.getAllAssets().map((asset) => asset.name)).toEqual([
+    'config.json',
+    'main.js',
+    'fullscreen.vert',
+    'effect.frag',
+  ])
+  expect(fixture.getAllAssets().find((asset) => asset.name === 'main.js')).toMatchObject({
+    format: 'text.js',
+    content: { extension: '.js', mimeType: 'text/javascript' },
+  })
 
   const demo = await executeCreateCustomEffect(
     { parentPath: '/效果', name: '参数演示', presetId: 'parameter-demo' },

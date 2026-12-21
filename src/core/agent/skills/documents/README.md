@@ -15,7 +15,7 @@
 └── skills/
     ├── clip-properties/
     │   └── SKILL.md
-    └── lua/
+    └── custom-effect-js/
         └── SKILL.md
 ```
 
@@ -23,12 +23,12 @@
 
 | 路径 | 内容 | 何时读取 |
 | --- | --- | --- |
-| `/__internal__/skills/lua/SKILL.md` | 自定义效果包的 `config.json`、Lua 生命周期、`render_graph` API、着色器约定、常见报错 | 新建或修改效果包里的 `.lua` / `.frag` / `.vert` 之前 |
+| `/__internal__/skills/custom-effect-js/SKILL.md` | 自定义效果包的 `config.json`、QuickJS 模块与生命周期、`rg` API、着色器约定、常见报错 | 新建或修改效果包里的 `.js` / `.frag` / `.vert` 之前 |
 | `/__internal__/skills/clip-properties/SKILL.md` | 片段属性组、静态路径与取值约束、关键帧通道与值形态 | 查询片段属性含义，或准备修改静态属性、关键帧时 |
 
 ## 用法
 
 - 枚举：`glob_files`，`path: "/__internal__"`、`pattern: "**"`、`include: "all"`。
 - 读取：`read_file` 传绝对路径；文档较长时用 `offset` / `limit` 分页。
-- 检索：`grep_files`，`path: "/__internal__/skills"` 加关键词，例如 `render_graph`。
+- 检索：`grep_files`，`path: "/__internal__/skills"` 加关键词，例如 `QuickJS`。
 - 技能文档提供对应操作的参数规则和示例。修改效果包后可用 `compile_effect` 验证。

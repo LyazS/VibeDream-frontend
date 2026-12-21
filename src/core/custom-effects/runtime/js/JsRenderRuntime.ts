@@ -1,10 +1,10 @@
-import luaWasmUrl from 'wasmoon/dist/glue.wasm?url'
-import { decorateProxy, LuaFactory, LuaLibraries, type LuaEngine } from 'wasmoon'
+import { EffectVm, loadEffectEngine, ResourceRef } from './EffectVm'
 import { parseCubeLutValues } from '@/core/lut-assets/cube'
 import {
   RenderGraphBuilder,
   RenderPassBuilder,
   normalizeVertexAttributeLayout,
+  isSupportedTopology,
 } from '../render-graph/graph'
 import type {
   AffineMatrix,
@@ -38,11 +38,7 @@ import { decodeSvgFont } from '../svg/font'
 import { SvgDocument } from '../svg/document'
 import { parsePath } from '../vector/path'
 import { TextFont } from '../render-graph/text-layout'
-import {
-  assertAllowedAssetSource,
-  isAbsoluteSource,
-  isRuntimeOwnedSource,
-} from '../assetSourcePolicy'
+import { isAbsoluteSource } from '../assetSourcePolicy'
 
 const defaultFontUrl = `${import.meta.env.BASE_URL}fonts/NotoSansSC-Regular.otf`
 
@@ -97,14 +93,12 @@ interface HandledResource {
   id: ResourceId
 }
 
-type LuaState = Record<string, unknown>
-
 export interface CustomEffectFrameOptions {
   timing: CustomEffectTiming
   width: number
   height: number
   params: Record<string, unknown>
-  /** 纹理槽位状态，透传给 Lua 的 `ctx.slots`。 */
+  /** 纹理槽位状态，透传给 JavaScript 的 `ctx.slots`。 */
   slots?: Record<string, CustomEffectSlotState>
   subjectTracks?: EffectSubjectTracks
 }
@@ -112,7 +106,7 @@ export interface CustomEffectFrameOptions {
 /** 编译期文件清单；声明后未列入清单的路径会得到明确错误。 */
 export interface CustomEffectRuntimeCompileOptions {
   declaredFiles?: readonly string[]
-  /** 入口文件相对路径，用于 Lua 报错和诊断定位。 */
+  /** 入口文件相对路径，用于 JavaScript 报错和诊断定位。 */
   entryPath?: string
   /** config.json 中声明为 `texture` 的参数名；这些名字会成为可读的 external texture。 */
   externalTextures?: readonly string[]
@@ -123,41 +117,32 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function normalizeNumericArray(value: unknown, label: string): number[] {
-  if (Array.isArray(value)) return value.map((item) => Number(item))
-  if (isRecord(value)) {
-    const entries = Object.entries(value)
-      .filter(([key]) => /^\d+$/.test(key))
-      .sort(([left], [right]) => Number(left) - Number(right))
-    if (entries.length > 0) return entries.map(([, item]) => Number(item))
-  }
-  throw new Error(`${label} 必须是数字数组`)
+  if (!Array.isArray(value) || !value.every(Number.isFinite))
+    throw new Error(`${label} 必须是有限数字数组`)
+  return value
 }
 
-/**
- * 首版 Lua Render Graph 运行时。
- *
- * 在 wasmoon 沙箱中执行 setup/render，把 Lua 声明的资源写入 RenderGraphBuilder。
- * 只开放渲染所需库，不注入 DOM、网络或文件系统能力。
- */
-export class LuaRenderRuntime {
-  private readonly factory: LuaFactory
-  private engine?: LuaEngine
+function booleanValue(value: unknown, label: string): boolean {
+  if (typeof value !== 'boolean') throw new Error(`${label} 必须是布尔值`)
+  return value
+}
+
+/** 单个时间轴效果项的渲染图、静态资源及同步脚本环境。 */
+export class JsRenderRuntime {
+  private vm?: EffectVm
   private builder?: RenderGraphBuilder
-  private state: LuaState = {}
+  private generation = 0
+  private bufferCapacity = 0
   private files: Record<string, string | Uint8Array> = {}
-  private declaredFiles?: Set<string>
+  private declaredFiles = new Set<string>()
   /** 可读的 external texture 名：`MAIN_INPUT` 加上 config.json 声明的 `texture` 参数名。 */
   private externalTextureNames: Set<string> = new Set([CUSTOM_EFFECT_MAIN_INPUT])
   private resourceCounter = 0
-  private outputPass?: { handle: ReturnType<LuaRenderRuntime['createPassHandle']> }
-  private readonly targetPasses = new Map<
-    string,
-    ReturnType<LuaRenderRuntime['createPassHandle']>
-  >()
+  private outputPass?: { handle: ReturnType<JsRenderRuntime['createPassHandle']> }
+  private readonly targetPasses = new Map<string, ReturnType<JsRenderRuntime['createPassHandle']>>()
   private readonly imageUrls = new Map<string, string>()
   private readonly declaredFonts = new Map<string, FontDefinition>()
   private readonly loadedFontData = new Map<string, Uint8Array>()
-  private readonly fontFiles = new Map<string, Promise<Uint8Array>>()
   private readonly shapedFonts = new Map<Uint8Array, TextFont>()
   private readonly vectorDocuments = new Map<
     string,
@@ -166,10 +151,7 @@ export class LuaRenderRuntime {
   private creatingResources = false
   private readonly fontLoader: (source: string) => Promise<Uint8Array>
 
-  constructor(
-    options: { wasmUrl?: string; loadFont?: (source: string) => Promise<Uint8Array> } = {},
-  ) {
-    this.factory = new LuaFactory(options.wasmUrl ?? luaWasmUrl)
+  constructor(options: { loadFont?: (source: string) => Promise<Uint8Array> } = {}) {
     this.fontLoader =
       options.loadFont ??
       (async (source) => {
@@ -184,126 +166,31 @@ export class LuaRenderRuntime {
     files: Record<string, string | Uint8Array>,
     options: CustomEffectRuntimeCompileOptions = {},
   ): Promise<void> {
-    this.clearImageUrls()
-    this.declaredFiles = options.declaredFiles ? new Set(options.declaredFiles) : undefined
-    this.externalTextureNames = new Set([
-      CUSTOM_EFFECT_MAIN_INPUT,
-      ...(options.externalTextures ?? []),
-    ])
-    this.files = files
-    this.resourceCounter = 0
-    this.outputPass = undefined
-    this.targetPasses.clear()
-    this.vectorDocuments.clear()
-    this.declaredFonts.clear()
-    this.loadedFontData.clear()
-    this.shapedFonts.clear()
-    this.creatingResources = true
-    const builder = new RenderGraphBuilder()
-    const engine = await this.factory.createEngine({
-      openStandardLibs: false,
-      injectObjects: false,
-      functionTimeout: 2000,
-    })
-
+    this.close()
+    const generation = this.generation
+    const entry = options.entryPath ?? 'main.js'
+    if (Object.hasOwn(files, entry) && files[entry] !== entrySource) {
+      throw new Error(`入口与效果包快照不一致: ${entry}`)
+    }
+    const snapshot = { ...files, [entry]: entrySource }
+    const declared = new Set(options.declaredFiles ?? Object.keys(snapshot))
     try {
-      for (const library of [
-        LuaLibraries.Base,
-        LuaLibraries.Table,
-        LuaLibraries.String,
-        LuaLibraries.Math,
-      ]) {
-        engine.global.loadLibrary(library)
-      }
-
-      engine.global.set('__render_graph_sdk', () => this.createSdk(builder))
-      engine.global.set('__lua_file', (path: string) => {
-        this.assertDeclared(path, 'Lua 模块')
-        const content = files[path]
-        return typeof content === 'string' ? content : undefined
-      })
-      engine.global.set('__shader_file', (path: string) => {
-        this.assertDeclared(path, 'Shader 文件')
-        const content = files[path]
-        if (content === undefined) throw new Error(`Shader 文件不存在: ${path}`)
-        if (typeof content !== 'string') throw new Error(`Shader 文件必须是文本: ${path}`)
-        return content
-      })
-
-      await engine.doString(`
-        -- 轨迹按值传入 Lua 表，避免修改缓存或每次调用时把整个 self 传回宿主。
-        function __render_subject_tracks(ctx, state, query)
-          local now = ctx.timelineFrame
-          for key, target in pairs(ctx.subjectTracks) do
-            function target:sampleAt(frame)
-              return query(key, frame)
-            end
-            function target:sample(offset)
-              assert(type(offset) == "number" and math.abs(offset) <= 9007199254740991 and offset % 1 == 0,
-                     "subjectTrack.sample requires an integer offset")
-              return query(key, now + offset)
-            end
-          end
-          return render(ctx, state)
-        end
-
-        local moduleCache = {}
-        local loadingModules = {}
-
-        local function modulePath(name)
-          if type(name) ~= "string" or name == "" then
-            error("module name must be a non-empty string", 3)
-          end
-          local path = name:gsub("\\\\", "/")
-          if not path:find("/", 1, true) and not path:match("%.lua$") then path = path:gsub("%.", "/") end
-          if path:sub(-4) ~= ".lua" then path = path .. ".lua" end
-          if path:sub(1, 1) == "/" then error("module path must stay inside the effect package: " .. name, 3) end
-          for segment in path:gmatch("[^/]+") do
-            if segment == "." or segment == ".." then error("module path must stay inside the effect package: " .. name, 3) end
-          end
-          return path
-        end
-
-        function require(name)
-          if name == "render_graph" then
-            if moduleCache[name] == nil then moduleCache[name] = __render_graph_sdk() end
-            return moduleCache[name]
-          end
-          local path = modulePath(name)
-          if moduleCache[path] ~= nil then return moduleCache[path] end
-          if loadingModules[path] then error("cyclic Lua module dependency: " .. path, 2) end
-          local source = __lua_file(path)
-          if source == nil then error("Lua module not found: " .. path, 2) end
-          local chunk, loadError = load(source, "@" .. path, "t", _ENV)
-          if not chunk then error(loadError, 2) end
-          loadingModules[path] = true
-          local result = chunk()
-          loadingModules[path] = nil
-          if result == nil then result = true end
-          moduleCache[path] = result
-          return result
-        end
-      `)
-      this.builder = builder
-      engine.global.set('__custom_effect_entry_source', entrySource)
-      engine.global.set('__custom_effect_entry_path', options.entryPath ?? 'main.lua')
-      await engine.doString(`
-        local chunk, loadError = load(__custom_effect_entry_source, "@" .. __custom_effect_entry_path, "t", _ENV)
-        if not chunk then error(loadError, 0) end
-        return chunk()
-      `)
-
-      const setup = engine.global.get('setup')
-      const render = engine.global.get('render')
-      if (typeof setup !== 'function') throw new Error('效果包必须定义 setup()')
-      if (typeof render !== 'function') throw new Error('效果包必须定义 render(ctx, state)')
-
-      const state = await setup()
-      this.state = state && typeof state === 'object' ? (state as LuaState) : {}
-      // setup() 之后封存结构：render() 只能更新句柄，不能新建资源/材质/Pass。
-      builder.seal()
+      const engine = await loadEffectEngine()
+      this.assertCurrent(generation)
+      this.files = snapshot
+      this.declaredFiles = declared
+      this.externalTextureNames = new Set([
+        CUSTOM_EFFECT_MAIN_INPUT,
+        ...(options.externalTextures ?? []),
+      ])
+      const builder = new RenderGraphBuilder()
+      const vm = (this.vm = new EffectVm(engine, entry))
+      this.creatingResources = true
+      vm.initialize(snapshot, declared, this.createSdk(builder))
       this.creatingResources = false
-      await this.loadDeclaredFonts()
+      builder.seal()
+      await this.loadDeclaredFonts(builder, generation)
+      this.assertCurrent(generation)
       for (const { document, font, fonts } of this.vectorDocuments.values()) {
         if (!font) continue
         const bytes = this.loadedFontData.get(font)
@@ -319,84 +206,58 @@ export class LuaRenderRuntime {
           document.setFontFaces(faces)
         }
       }
-      const previousEngine = this.engine
-      this.engine = engine
-      previousEngine?.global.close()
+      // 缺主输出、错误资源类型及图依赖在编译阶段报告。
+      builder.compile(OUTPUT_TARGET_ID)
+      this.builder = builder
     } catch (error) {
-      engine.global.close()
-      this.engine = undefined
-      this.builder = undefined
-      this.creatingResources = false
-      this.clearImageUrls()
-      throw this.normalizeError(error)
+      if (generation === this.generation) this.close()
+      throw error
     }
   }
 
+  private assertCurrent(generation: number) {
+    if (generation !== this.generation) throw new Error('效果编译已失效')
+  }
+
   get materialDefinitions(): ReadonlyMap<MaterialId, MaterialDefinition> {
-    if (!this.engine || !this.builder) throw new Error('Lua 运行时尚未编译')
+    if (!this.builder) throw new Error('JavaScript 运行时尚未编译')
     return this.builder.materialDefinitions
   }
 
   async buildGraph(options: CustomEffectFrameOptions): Promise<RenderGraph> {
-    if (!this.engine || !this.builder) {
-      throw new Error('Lua 运行时尚未编译')
-    }
-
-    let tracks = options.subjectTracks
-    const render = this.engine.global.get(tracks ? '__render_subject_tracks' : 'render')
-    if (typeof render !== 'function') throw new Error('效果包缺少 render(ctx, state)')
-
+    if (!this.vm || !this.builder) throw new Error('JavaScript 运行时尚未编译')
     const context: CustomEffectFrameContext = {
       ...options.timing,
       width: options.width,
       height: options.height,
-      params: options.params,
-      slots: options.slots ?? {},
-      subjectTracks: tracks?.current ?? {},
-    }
-
-    // Lua 可把方法存入 state。渲染结束后解除对该帧索引和工程对象的引用。
-    try {
-      const asTable = (value: object) => decorateProxy(value, { proxy: false })
-      const subjectTracks = asTable(
-        Object.fromEntries(
-          Object.entries(context.subjectTracks).map(([key, sample]) => [key, asTable(sample)]),
+      params: Object.fromEntries(
+        Object.entries(options.params).filter(
+          ([, value]) =>
+            typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean',
         ),
-      )
-      if (tracks) {
-        await render(
-          asTable({ ...context, subjectTracks }),
-          this.state,
-          (key: string, frame: number) => {
-            if (!tracks) throw new Error('主体轨迹仅在当前 render 中可用')
-            return asTable(tracks.sampleAt(key, frame))
-          },
-        )
-      } else {
-        await render({ ...context, subjectTracks }, this.state)
-      }
-      // 结构已在 setup() 之前封存，每帧只编译当前句柄状态；不需要任何过期/回收窗口。
-      return this.builder.compile(OUTPUT_TARGET_ID)
-    } catch (error) {
-      throw this.normalizeError(error)
-    } finally {
-      tracks = undefined
+      ),
+      slots: options.slots ?? {},
+      subjectTracks: options.subjectTracks?.current ?? {},
     }
+    this.vm.render(context, options.subjectTracks)
+    return this.builder.compile(OUTPUT_TARGET_ID)
   }
 
-  async close(): Promise<void> {
-    this.engine?.global.close()
-    this.engine = undefined
+  close(): void {
+    this.generation++
+    this.vm?.close()
+    this.vm = undefined
     this.builder = undefined
-    this.state = {}
-    this.declaredFiles = undefined
+    this.files = {}
+    this.declaredFiles.clear()
+    this.resourceCounter = 0
+    this.bufferCapacity = 0
     this.outputPass = undefined
     this.targetPasses.clear()
     this.vectorDocuments.clear()
     this.declaredFonts.clear()
     this.loadedFontData.clear()
     this.shapedFonts.clear()
-    this.fontFiles.clear()
     this.creatingResources = false
     this.clearImageUrls()
   }
@@ -405,6 +266,15 @@ export class LuaRenderRuntime {
     const nextId = (prefix: string): ResourceId => {
       this.resourceCounter += 1
       return `__effect_${prefix}_${this.resourceCounter}`
+    }
+
+    const bufferId = (handle: unknown, kind: 'vertex' | 'index', label: string) => {
+      const id = this.handleId(handle, label)
+      const buffer = builder.getResource(id)
+      if (buffer?.kind !== 'buffer' || buffer.bufferKind !== kind) {
+        throw new Error(`${label} 需要 ${kind} buffer 句柄`)
+      }
+      return id
     }
 
     const createPassHandle = (pass: RenderPassBuilder) => this.createPassHandle(pass, builder)
@@ -432,7 +302,8 @@ export class LuaRenderRuntime {
       },
 
       renderTarget: (name: string, descriptor: Record<string, unknown> = {}) => {
-        if (!name || name === OUTPUT_TARGET_ID) throw new Error('renderTarget 需要唯一名称')
+        if (typeof name !== 'string' || !name || name === OUTPUT_TARGET_ID)
+          throw new Error('renderTarget 需要唯一名称')
         const cached = this.targetPasses.get(name)
         if (cached) return cached
         builder.renderTarget(
@@ -448,6 +319,9 @@ export class LuaRenderRuntime {
       },
 
       texture: (name: string, descriptor: Record<string, unknown>) => {
+        if (descriptor.source !== undefined)
+          throw new Error('texture 不允许 source，请使用 imageTexture')
+        if (descriptor.data !== undefined) normalizeNumericArray(descriptor.data, 'texture data')
         const normalized = {
           ...descriptor,
           width: (descriptor.width as number | 'viewport' | undefined) ?? 'viewport',
@@ -474,7 +348,7 @@ export class LuaRenderRuntime {
       },
 
       lut: (name: string, descriptor: { source?: string } = {}) => {
-        if (!name) throw new Error('lut 需要名称')
+        if (typeof name !== 'string' || !name) throw new Error('lut 需要名称')
         if (typeof descriptor.source !== 'string') {
           throw new Error(`lut ${name} 需要 source`)
         }
@@ -543,9 +417,11 @@ export class LuaRenderRuntime {
         attributes?: Record<string, unknown>
       }) => {
         const id = nextId('mesh')
+        const topology = descriptor.topology ?? 'triangles'
+        if (!isSupportedTopology(topology)) throw new Error('mesh topology 无效')
         const vertexBuffers: Record<string, ResourceId> = {}
         for (const [semantic, handle] of Object.entries(descriptor.vertexBuffers ?? {})) {
-          vertexBuffers[semantic] = this.handleId(handle, `mesh ${id} ${semantic} buffer`)
+          vertexBuffers[semantic] = bufferId(handle, 'vertex', `mesh ${id} ${semantic} buffer`)
         }
         const attributes: Record<string, VertexAttributeLayout> = {}
         for (const [semantic, layout] of Object.entries(descriptor.attributes ?? {})) {
@@ -553,10 +429,11 @@ export class LuaRenderRuntime {
         }
         builder.mesh(id, {
           vertexBuffers,
-          indexBuffer: descriptor.indexBuffer
-            ? this.handleId(descriptor.indexBuffer, `mesh ${id} index buffer`)
-            : undefined,
-          topology: descriptor.topology === 'triangle-strip' ? 'triangle-strip' : 'triangles',
+          indexBuffer:
+            descriptor.indexBuffer !== undefined
+              ? bufferId(descriptor.indexBuffer, 'index', `mesh ${id} index buffer`)
+              : undefined,
+          topology,
           vertexCount: descriptor.vertexCount,
           indexCount: descriptor.indexCount,
           attributes,
@@ -568,7 +445,7 @@ export class LuaRenderRuntime {
         name: string,
         descriptor: { vertex: string; fragment: string; vertexInputs?: Record<string, string> },
       ) => {
-        if (!name) throw new Error('program 需要名称')
+        if (typeof name !== 'string' || !name) throw new Error('program 需要名称')
         builder.program(name, {
           vertex: this.readShaderFile(descriptor.vertex),
           fragment: this.readShaderFile(descriptor.fragment),
@@ -588,7 +465,7 @@ export class LuaRenderRuntime {
           atlas?: { pageSize?: number; padding?: number }
         } = {},
       ): string => {
-        if (!name) throw new Error('font 需要名称')
+        if (typeof name !== 'string' || !name) throw new Error('font 需要名称')
         if (this.declaredFonts.has(name)) throw new Error(`字体已存在: ${name}`)
         const definition: FontDefinition = {
           family: descriptor.family?.trim() || 'Noto Sans SC',
@@ -644,8 +521,11 @@ export class LuaRenderRuntime {
 
   private createPassHandle(pass: RenderPassBuilder, builder: RenderGraphBuilder) {
     return {
-      id: pass.pass.id,
+      id: pass.pass.writes[0],
       setDepth: (state: { enabled?: boolean; func?: string; write?: boolean; clear?: number }) => {
+        this.assertCanDeclareDrawable('setDepth')
+        if (state.enabled !== undefined) booleanValue(state.enabled, 'depth.enabled')
+        if (state.write !== undefined) booleanValue(state.write, 'depth.write')
         pass.setDepth({
           enabled: state.enabled,
           func: state.func as import('../render-graph/types').DepthFunc | undefined,
@@ -657,7 +537,10 @@ export class LuaRenderRuntime {
         cull?: 'back' | 'front' | 'none'
         frontFace?: 'ccw' | 'cw'
         polygonOffset?: { factor: number; units: number }
-      }) => pass.setRaster(state),
+      }) => {
+        this.assertCanDeclareDrawable('setRaster')
+        pass.setRaster(state)
+      },
       addDrawCell: (
         name: string,
         options: {
@@ -684,11 +567,11 @@ export class LuaRenderRuntime {
       },
       clear: (color: [number, number, number, number]) => {
         this.assertCanDeclareDrawable('clear')
-        pass.clear(color)
+        pass.clear(this.normalizeColor(color, 'clear'))
       },
       clearColor: (attachment: string, color: [number, number, number, number]) => {
         this.assertCanDeclareDrawable(`clearColor ${attachment}`)
-        pass.clearColor(attachment, color)
+        pass.clearColor(attachment, this.normalizeColor(color, 'clearColor'))
       },
       clearDepth: (value: number) => {
         this.assertCanDeclareDrawable('clearDepth')
@@ -774,7 +657,7 @@ export class LuaRenderRuntime {
         return {
           ...glyph,
           setEnabled: (enabled: boolean) => {
-            command.enabled = enabled
+            command.enabled = booleanValue(enabled, 'setEnabled')
           },
           setBlend: (blend: DrawTextCommand['blend']) => {
             command.blend = blend
@@ -795,7 +678,7 @@ export class LuaRenderRuntime {
     },
     builder: RenderGraphBuilder,
   ) {
-    if (!this.creatingResources) throw new Error('SVG 资源必须在 setup() 之前创建')
+    if (options.strict !== undefined) booleanValue(options.strict, 'svg.strict')
     const hasSource = typeof options.source === 'string' && options.source.length > 0
     const hasData = typeof options.data === 'string' && options.data.length > 0
     if (hasSource === hasData) throw new Error('svg 需要 source 和 data 二选一')
@@ -818,15 +701,6 @@ export class LuaRenderRuntime {
       if (href.startsWith('#')) {
         throw new Error(`SVG 图片不支持片段引用: ${href}`)
       }
-      if (isAbsoluteSource(href)) {
-        // 绝对地址只接受运行时自己生成的 blob:/data:；外部 URL 会被 VectorRenderer fetch。
-        if (!isRuntimeOwnedSource(href)) {
-          throw new Error(`SVG 图片只支持包内文件或运行时生成的 blob:/data: 地址: ${href}`)
-        }
-        continue
-      }
-      // 相对地址必须命中已声明的包内文件：交给 VectorRenderer 按页面 URL 解析
-      // 会变成同源请求（`href="../../api/..."` 也能构造出来）。
       const path = this.resolveRelativePackagePath(sourcePath, href)
       const bytes = this.files[path]
       if (!(bytes instanceof Uint8Array)) {
@@ -840,9 +714,7 @@ export class LuaRenderRuntime {
       if (!face.source) continue
       const id = `__svg_font:${name}:${index}`
       const key = `${face.family}:${face.weight}:${face.style}`
-      const faceSource = isAbsoluteSource(face.source)
-        ? assertAllowedAssetSource(face.source, 'SVG @font-face', 'font')
-        : this.resolveRelativePackagePath(sourcePath, face.source)
+      const faceSource = this.resolveRelativePackagePath(sourcePath, face.source)
       const definition: FontDefinition = { family: face.family, source: faceSource }
       this.declaredFonts.set(id, definition)
       builder.font(id, definition)
@@ -879,8 +751,9 @@ export class LuaRenderRuntime {
     options: { font: unknown; text?: string; size?: number; atlas?: 'msdf' },
     builder: RenderGraphBuilder,
   ) {
-    if (!name) throw new Error('glyphRun 需要名称')
-    const font = this.handleId(options.font, `glyph run ${name} font`)
+    if (typeof name !== 'string' || !name) throw new Error('glyphRun 需要名称')
+    const font = options.font
+    if (typeof font !== 'string') throw new Error(`glyph run ${name} 需要字体名`)
     if (options.atlas !== undefined && options.atlas !== 'msdf') {
       throw new Error('glyphRun 只支持 msdf atlas')
     }
@@ -929,7 +802,7 @@ export class LuaRenderRuntime {
         builder.updateTextLayout(layoutId, { style: normalized })
       },
       setEnabled: (enabled: boolean) => {
-        command.enabled = enabled
+        command.enabled = booleanValue(enabled, 'setEnabled')
       },
     }
   }
@@ -946,7 +819,7 @@ export class LuaRenderRuntime {
         command.opacity = value
       },
       setEnabled: (enabled: boolean) => {
-        command.enabled = enabled
+        command.enabled = booleanValue(enabled, 'setEnabled')
       },
       setViewport: (width: number, height: number) => {
         if (!(width > 0 && height > 0 && Number.isFinite(width) && Number.isFinite(height))) {
@@ -964,27 +837,28 @@ export class LuaRenderRuntime {
     index: number,
     value: unknown,
   ): void {
-    if (!Number.isInteger(index) || index < 1) throw new Error('Glyph index 必须从 1 开始')
+    if (!Number.isInteger(index) || index < 0) throw new Error('Glyph index 必须从 0 开始')
     const resource = builder.getGlyphRun(id)
     if (!resource) throw new Error(`未知 GlyphRun: ${id}`)
-    if (index > resource.transforms.length && index > this.getGlyphCount(builder, id)) {
+    if (index >= this.getGlyphCount(builder, id)) {
       throw new Error(`Glyph index 超出字形数量: ${index}`)
     }
     const transforms = [...resource.transforms]
-    while (transforms.length < index) transforms.push({})
-    transforms[index - 1] = this.normalizeGlyphTransform(value, `glyph ${index}`)
+    while (transforms.length <= index) transforms.push({})
+    transforms[index] = this.normalizeGlyphTransform(value, `glyph ${index}`)
     builder.updateGlyphRun(id, { transforms })
   }
 
   private setGlyphTransforms(builder: RenderGraphBuilder, id: string, value: unknown): void {
-    const transforms = this.normalizeTable(value, `glyph run ${id} transforms`)
+    if (!Array.isArray(value)) throw new Error(`glyph run ${id} transforms 必须是数组`)
+    const transforms = value
     const count = this.getGlyphCount(builder, id)
     if (transforms.length !== count) {
       throw new Error(`Glyph transform 数组必须包含 ${count} 项`)
     }
     builder.updateGlyphRun(id, {
       transforms: transforms.map((item, index) =>
-        this.normalizeGlyphTransform(item, `glyph ${index + 1}`),
+        this.normalizeGlyphTransform(item, `glyph ${index}`),
       ),
     })
   }
@@ -1003,15 +877,15 @@ export class LuaRenderRuntime {
   }
 
   private normalizeGlyphTransform(value: unknown, label: string): GlyphTransform {
-    if (!isRecord(value)) throw new Error(`${label} 必须是表`)
-    const vector = (key: string, length: number): number[] | undefined => {
+    if (!isRecord(value)) throw new Error(`${label} 必须是对象`)
+    const vector = (key: string): number[] | undefined => {
       const raw = value[key]
       if (raw === undefined) return undefined
-      return normalizeNumericArray(raw, `${label}.${key}`).slice(0, length)
+      return normalizeNumericArray(raw, `${label}.${key}`)
     }
-    const position = vector('position', 2)
-    const scale = vector('scale', 2)
-    const color = vector('color', 4)
+    const position = vector('position')
+    const scale = vector('scale')
+    const color = vector('color')
     if (position && position.length !== 2) throw new Error(`${label}.position 需要两个数字`)
     if (scale && scale.length !== 2) throw new Error(`${label}.scale 需要两个数字`)
     if (
@@ -1040,17 +914,6 @@ export class LuaRenderRuntime {
       ...(opacity === undefined ? {} : { opacity }),
       ...(reveal === undefined ? {} : { reveal }),
     }
-  }
-
-  private normalizeTable(value: unknown, label: string): unknown[] {
-    if (Array.isArray(value)) return value
-    if (isRecord(value)) {
-      return Object.entries(value)
-        .filter(([key]) => /^\d+$/.test(key))
-        .sort(([left], [right]) => Number(left) - Number(right))
-        .map(([, item]) => item)
-    }
-    throw new Error(`${label} 必须是数组`)
   }
 
   private normalizeColor(value: unknown, label: string): [number, number, number, number] {
@@ -1097,7 +960,7 @@ export class LuaRenderRuntime {
         command.blend = this.normalizeBlend(blend, `draw cell ${name} blend`)
       },
       setEnabled: (enabled: boolean) => {
-        command.enabled = enabled
+        command.enabled = booleanValue(enabled, 'setEnabled')
       },
       setInstanceCount: (count: number) => {
         command.instanceCount = this.normalizeInstanceCount(count)
@@ -1144,6 +1007,15 @@ export class LuaRenderRuntime {
       descriptor.data === undefined
         ? undefined
         : normalizeNumericArray(descriptor.data, `${kind} buffer`)
+    const capacity = descriptor.capacity ?? data?.length ?? 0
+    if (
+      !Number.isSafeInteger(capacity) ||
+      capacity < 0 ||
+      this.bufferCapacity + capacity > 4_194_304
+    ) {
+      throw new Error('效果缓冲区容量超过限制')
+    }
+    this.bufferCapacity += capacity
     const resource = { ...descriptor, data }
     if (kind === 'vertex') builder.vertexBuffer(id, resource)
     else builder.indexBuffer(id, resource)
@@ -1163,29 +1035,24 @@ export class LuaRenderRuntime {
     textures?: Record<string, unknown>,
   ): void {
     for (const [uniform, value] of Object.entries(textures ?? {})) {
-      const objectValue = isRecord(value) ? value : undefined
-      const textureName =
-        typeof value === 'string'
-          ? value
-          : typeof objectValue?.id === 'string'
-            ? objectValue.id
-            : typeof objectValue?.name === 'string'
-              ? objectValue.name
-              : undefined
-      if (!textureName) throw new Error(`纹理绑定 ${uniform} 需要纹理句柄`)
-      command.uniforms = {
-        ...(command.uniforms ?? {}),
-        [uniform]: {
-          type: 'sampler2D',
-          value: {
-            name: textureName,
-            offset: Number(objectValue?.offset ?? 0),
-            ...(objectValue?.depth === true ? { depth: true } : {}),
-          },
-        },
-      }
-      pass.read(textureName)
+      const binding = this.sampler(value, uniform)
+      command.uniforms = { ...command.uniforms, [uniform]: binding }
+      pass.read(binding.value.name)
     }
+  }
+
+  private sampler(value: unknown, uniform: string) {
+    const descriptor = isRecord(value) && !(value instanceof ResourceRef) ? value : undefined
+    const name =
+      value instanceof ResourceRef ? value.id : typeof value === 'string' ? value : descriptor?.name
+    if (typeof name !== 'string' || !name || descriptor?.id !== undefined) {
+      throw new Error(`纹理绑定 ${uniform} 需要纹理句柄或名称`)
+    }
+    const offset = descriptor?.offset ?? 0
+    if (typeof offset !== 'number' || !Number.isSafeInteger(offset))
+      throw new Error('纹理 offset 必须是整数')
+    const depth = descriptor?.depth === undefined ? false : booleanValue(descriptor.depth, 'depth')
+    return { type: 'sampler2D' as const, value: { name, offset, ...(depth ? { depth } : {}) } }
   }
 
   private registerUniformDependencies(
@@ -1205,37 +1072,14 @@ export class LuaRenderRuntime {
 
   private normalizeUniform(value: unknown, name: string): UniformBindings[string] {
     if (!isRecord(value) || typeof value.type !== 'string') {
-      throw new Error(`uniform ${name} 必须是 { type, value } 表`)
+      throw new Error(`uniform ${name} 必须是 { type, value } 对象`)
     }
     if (!UNIFORM_TYPES.includes(value.type as UniformType)) {
       throw new Error(`uniform ${name} 使用不支持的类型: ${value.type}`)
     }
     const type = value.type as UniformType
 
-    if (type === 'sampler2D') {
-      if (typeof value.value === 'string') {
-        return { type, value: { name: value.value, offset: 0 } }
-      }
-      if (isRecord(value.value)) {
-        const resource =
-          typeof value.value.id === 'string'
-            ? value.value.id
-            : typeof value.value.name === 'string'
-              ? value.value.name
-              : undefined
-        if (resource) {
-          return {
-            type,
-            value: {
-              name: resource,
-              offset: Number(value.value.offset ?? 0),
-              ...(value.value.depth === true ? { depth: true } : {}),
-            },
-          }
-        }
-      }
-      throw new Error(`sampler uniform ${name} 需要纹理句柄`)
-    }
+    if (type === 'sampler2D') return this.sampler(value.value, name)
 
     if (typeof value.value === 'number') return { type, value: value.value }
     return { type, value: normalizeNumericArray(value.value, `uniform ${name}`) }
@@ -1243,7 +1087,7 @@ export class LuaRenderRuntime {
 
   private normalizeUniforms(value: unknown): UniformBindings | undefined {
     if (value === undefined || value === null) return undefined
-    if (!isRecord(value)) throw new Error('uniforms 必须是表')
+    if (!isRecord(value)) throw new Error('uniforms 必须是对象')
     const result: UniformBindings = {}
     for (const [name, raw] of Object.entries(value)) {
       result[name] = this.normalizeUniform(raw, name)
@@ -1259,9 +1103,9 @@ export class LuaRenderRuntime {
       if (value === 'additive') {
         return { enabled: true, srcRGB: 'one', dstRGB: 'one', srcAlpha: 'one', dstAlpha: 'one' }
       }
-      throw new Error(`${label} 必须是 alpha、premultiplied、additive 或 blend 表`)
+      throw new Error(`${label} 必须是 alpha、premultiplied、additive 或 blend 对象`)
     }
-    if (!isRecord(value)) throw new Error(`${label} 必须是 blend 表`)
+    if (!isRecord(value)) throw new Error(`${label} 必须是 blend 对象`)
 
     const factor = (key: string): BlendFactor | undefined => {
       const item = value[key]
@@ -1287,7 +1131,8 @@ export class LuaRenderRuntime {
       color = values as [number, number, number, number]
     }
     return {
-      enabled: value.enabled === undefined ? undefined : Boolean(value.enabled),
+      enabled:
+        value.enabled === undefined ? undefined : booleanValue(value.enabled, 'blend.enabled'),
       srcRGB: factor('srcRGB'),
       dstRGB: factor('dstRGB'),
       srcAlpha: factor('srcAlpha'),
@@ -1306,8 +1151,7 @@ export class LuaRenderRuntime {
   }
 
   private handleId(value: unknown, label: string): string {
-    if (typeof value === 'string') return value
-    if (isRecord(value) && typeof value.id === 'string') return value.id
+    if (value instanceof ResourceRef) return value.id
     throw new Error(`${label} 必须是资源句柄`)
   }
 
@@ -1320,18 +1164,18 @@ export class LuaRenderRuntime {
   }
 
   private assertDeclared(path: string, label: string): void {
-    if (this.declaredFiles && !this.declaredFiles.has(path)) {
+    if (!this.declaredFiles.has(path)) {
       throw new Error(`${label}未在 config.json files 中声明: ${path}`)
     }
   }
 
   /**
-   * 绘制单元与清屏命令同样是结构：只能在模块加载或 `setup()` 期间声明。
+   * 绘制单元与清屏命令同样是结构：只能在 `setup()` 期间声明。
    * `render()` 里每帧追加命令会让同一个缓存 Pass 重复绘制，且没有回收入口。
    */
   private assertCanDeclareDrawable(label: string): void {
     if (!this.creatingResources) {
-      throw new Error(`${label} 必须在 setup() 之前声明；render() 里只能更新已有句柄`)
+      throw new Error(`${label} 必须在 setup() 中声明，render() 里只能更新已有句柄`)
     }
   }
 
@@ -1363,16 +1207,18 @@ export class LuaRenderRuntime {
   }
 
   private resolveRelativePackagePath(basePath: string | undefined, href: string): string {
-    const baseDirectory = basePath?.includes('/')
-      ? basePath.slice(0, basePath.lastIndexOf('/'))
-      : ''
-    const parts = `${baseDirectory}/${href}`.split('/')
-    const normalized: string[] = []
-    for (const part of parts) {
-      if (part === '..') normalized.pop()
-      else if (part && part !== '.') normalized.push(part)
+    if (isAbsoluteSource(href) || /[\\?#]/.test(href))
+      throw new Error(`SVG 仅支持包内文件: ${href}`)
+    const parts = basePath?.split('/').slice(0, -1) ?? []
+    for (const part of href.split('/')) {
+      if (part === '..') {
+        if (!parts.length) throw new Error(`SVG 引用越出包目录: ${href}`)
+        parts.pop()
+      } else if (part && part !== '.') parts.push(part)
     }
-    return normalized.join('/')
+    const path = parts.join('/')
+    this.assertDeclared(path, 'SVG 引用')
+    return path
   }
 
   private packageBytesDataUrl(path: string, bytes: Uint8Array): string {
@@ -1384,44 +1230,30 @@ export class LuaRenderRuntime {
   }
 
   private normalizeStringArray(value: unknown, label: string): string[] {
-    if (Array.isArray(value)) return value.map(String)
-    if (isRecord(value)) {
-      const entries = Object.entries(value)
-        .filter(([key]) => /^\d+$/.test(key))
-        .sort(([left], [right]) => Number(left) - Number(right))
-      if (entries.length > 0) return entries.map(([, item]) => String(item))
+    if (!Array.isArray(value) || !value.every((item) => typeof item === 'string')) {
+      throw new Error(`${label} 必须是字符串数组`)
     }
-    throw new Error(`${label} 必须是字符串数组`)
+    return value
   }
 
-  private async loadDeclaredFonts(): Promise<void> {
-    await Promise.all(
-      [...this.declaredFonts].map(async ([id, font]) => {
-        const source = font.source ?? defaultFontUrl
-        let bytes = this.files[source]
-        if (bytes !== undefined && !(bytes instanceof Uint8Array)) {
-          throw new Error(`字体 ${id} 必须是二进制 TTF/OTF: ${source}`)
-        }
-        if (bytes === undefined) {
-          // 字体来源同样受策略约束：包内文件、blob:/data: 和同源地址，避免效果包任意探测外部主机。
-          const allowed = assertAllowedAssetSource(source, `字体 ${id}`, 'font')
-          let pending = this.fontFiles.get(allowed)
-          if (!pending) {
-            pending = this.fontLoader(allowed)
-            this.fontFiles.set(allowed, pending)
-            pending.catch(() => this.fontFiles.delete(allowed))
-          }
-          bytes = await pending
-        }
-        if (id.startsWith('__svg_font:')) bytes = await decodeSvgFont(bytes)
-        this.builder?.updateFontData(id, bytes)
-        this.loadedFontData.set(id, bytes)
-      }),
-    )
-  }
-
-  private normalizeError(error: unknown): Error {
-    return error instanceof Error ? error : new Error(String(error))
+  private async loadDeclaredFonts(builder: RenderGraphBuilder, generation: number): Promise<void> {
+    let defaultFont: Promise<Uint8Array> | undefined
+    for (const [id, font] of this.declaredFonts) {
+      let bytes: Uint8Array
+      if (font.source) {
+        this.assertDeclared(font.source, `字体 ${id}`)
+        const source = this.files[font.source]
+        if (!(source instanceof Uint8Array))
+          throw new Error(`字体 ${id} 必须是二进制: ${font.source}`)
+        bytes = id.startsWith('__svg_font:') ? await decodeSvgFont(source) : source
+      } else {
+        defaultFont ??= this.fontLoader(defaultFontUrl)
+        bytes = await defaultFont
+      }
+      this.assertCurrent(generation)
+      builder.updateFontData(id, bytes)
+      this.loadedFontData.set(id, bytes)
+    }
   }
 }
 

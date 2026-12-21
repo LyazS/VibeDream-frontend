@@ -375,16 +375,16 @@ test('saving alone keeps the preview until the explicit button is clicked', asyn
 
   const original = await callHarness<string | null>(page, 'compiledEffectFile', [
     fixture.itemId,
-    'main.lua',
+    'main.js',
   ])
   expect(original).toBeTruthy()
-  const edited = `${original}\n-- edited for explicit recompile\n`
-  await callHarness(page, 'saveEffectTextFile', [fixture.directoryId, 'main.lua', edited])
+  const edited = `${original}\n// edited for explicit recompile\n`
+  await callHarness(page, 'saveEffectTextFile', [fixture.directoryId, 'main.js', edited])
 
   // Even after the old 250ms version window, the running instance keeps the old source.
   await page.waitForTimeout(400)
-  expect(await callHarness(page, 'compiledEffectFile', [fixture.itemId, 'main.lua'])).toBe(original)
-  expect(await callHarness(page, 'compiledEffectFile', [secondItemId, 'main.lua'])).toBeNull()
+  expect(await callHarness(page, 'compiledEffectFile', [fixture.itemId, 'main.js'])).toBe(original)
+  expect(await callHarness(page, 'compiledEffectFile', [secondItemId, 'main.js'])).toBeNull()
 
   const recompileButton = directoryProperties.getByRole('button', {
     name: 'Recompile Effect Package',
@@ -393,12 +393,12 @@ test('saving alone keeps the preview until the explicit button is clicked', asyn
   await recompileButton.click()
 
   await expect
-    .poll(() => callHarness(page, 'compiledEffectFile', [fixture.itemId, 'main.lua']))
-    .toContain('-- edited for explicit recompile')
+    .poll(() => callHarness(page, 'compiledEffectFile', [fixture.itemId, 'main.js']))
+    .toContain('// edited for explicit recompile')
   // The package-level action also compiles the other clip sharing this directory.
   await expect
-    .poll(() => callHarness(page, 'compiledEffectFile', [secondItemId, 'main.lua']))
-    .toContain('-- edited for explicit recompile')
+    .poll(() => callHarness(page, 'compiledEffectFile', [secondItemId, 'main.js']))
+    .toContain('// edited for explicit recompile')
 })
 
 test('reports shader errors when recompiling a clip outside the playhead', async ({ page }) => {
@@ -647,4 +647,63 @@ test('subject spotlight binds a video without takeover and survives save, captur
     [true, false, false],
     [true, true, true],
   ])
+})
+
+test('isolates an unsupported manifest and stops affected captures and exports on JS frame errors', async ({
+  page,
+}) => {
+  await openWorkspace(page)
+  await callHarness(page, 'createEffectProject')
+  await expect.poll(() => callHarness(page, 'projectReady')).toBe(true)
+  const { itemId, directoryId } = await callHarness<{ itemId: string; directoryId: string }>(
+    page,
+    'createSelectedEffectItem',
+    ['blank', 'JS effect', 0],
+  )
+  await expect
+    .poll(() => callHarness(page, 'compiledEffectFile', [itemId, 'main.js']))
+    .toContain('export function setup()')
+  const config = await callHarness<string>(page, 'compiledEffectFile', [itemId, 'config.json'])
+  expect(JSON.parse(config)).toEqual({
+    schemaVersion: 3,
+    entry: 'main.js',
+    files: ['main.js', 'shaders/fullscreen.vert', 'shaders/effect.frag'],
+  })
+
+  await callHarness(page, 'saveEffectTextFile', [
+    directoryId,
+    'config.json',
+    JSON.stringify({ ...JSON.parse(config), schemaVersion: 2 }),
+  ])
+  await callHarness(page, 'saveAndReadEffectRange', [itemId])
+  await page.reload()
+  await expect.poll(() => callHarness(page, 'projectReady')).toBe(true)
+  await expect
+    .poll(() => callHarness(page, 'effectItemStatus', [itemId]))
+    .toMatchObject({
+      status: 'error',
+      error: expect.stringContaining('schemaVersion 必须为 3（检测到 2）'),
+    })
+  expect(await callHarness(page, 'checkEffectOutput', ['capture'])).toMatchObject({
+    ok: false,
+    failures: [{ itemId, message: expect.stringContaining('schemaVersion 必须为 3（检测到 2）') }],
+  })
+  expect(await callHarness(page, 'compiledEffectFile', [itemId, 'main.js'])).toBeNull()
+  await callHarness(page, 'saveEffectTextFile', [directoryId, 'config.json', config])
+  await callHarness(page, 'saveEffectTextFile', [
+    directoryId,
+    'main.js',
+    'export function setup(){rg.outputTarget()}\nexport function render(){throw Error("bad frame")}',
+  ])
+  for (const operation of ['capture', 'export']) {
+    await expect(callHarness(page, 'checkEffectOutput', [operation])).rejects.toThrow(
+      /main\.js:2:.*bad frame/,
+    )
+  }
+  await callHarness(page, 'saveEffectTextFile', [
+    directoryId,
+    'main.js',
+    'export function setup(){rg.outputTarget().clear([0,1,0,1])}\nexport function render(){}',
+  ])
+  expect(await callHarness(page, 'checkEffectOutput', ['capture'])).toMatchObject({ ok: true })
 })

@@ -27,7 +27,7 @@ vi.mock('@/core/custom-effects/packageRepository', () => ({
 }))
 
 const README = '/__internal__/README.md'
-const LUA_SKILL = '/__internal__/skills/lua/SKILL.md'
+const CUSTOM_EFFECT_JS_SKILL = '/__internal__/skills/custom-effect-js/SKILL.md'
 const CLIP_PROPERTIES_SKILL = '/__internal__/skills/clip-properties/SKILL.md'
 
 let fixture: LibraryFixture
@@ -70,13 +70,17 @@ it('detects internal paths and resolves the bundled document tree', () => {
   const root = resolveInternalEntry('/__internal__/')
   expect(root).toMatchObject({ kind: 'directory', path: '/__internal__', relativePath: '' })
 
-  const skill = resolveInternalEntry(LUA_SKILL)
+  const skill = resolveInternalEntry(CUSTOM_EFFECT_JS_SKILL)
   expect(skill).toMatchObject({
     kind: 'file',
     name: 'SKILL.md',
-    parentPath: '/__internal__/skills/lua',
+    parentPath: '/__internal__/skills/custom-effect-js',
   })
-  expect(skill.content).toContain('render_graph')
+  expect(skill.content).toContain('QuickJS')
+  expect(skill.content).toContain('export function setup()')
+  expect(skill.content).toContain('export function render(ctx, { draw })')
+  expect(skill.content).toContain('render(ctx, { draw, lut })')
+  expect(skill.content).not.toContain('state.draw.')
   expect(skill.byteLength).toBeGreaterThan(4096)
 
   const listing = listInternalDescendants('/__internal__')
@@ -85,8 +89,8 @@ it('detects internal paths and resolves the bundled document tree', () => {
     '/__internal__/skills',
     '/__internal__/skills/clip-properties',
     CLIP_PROPERTIES_SKILL,
-    '/__internal__/skills/lua',
-    LUA_SKILL,
+    '/__internal__/skills/custom-effect-js',
+    CUSTOM_EFFECT_JS_SKILL,
   ])
   expect(listing.scannedDirectories).toBe(4)
 
@@ -111,14 +115,16 @@ it('reads internal documents through read_file with pagination and no revision',
   })
   expect(full.totalLines as number).toBeGreaterThan(10)
   expect(readAllLines(await executeReadFile({ path: README }, context()))).toContain(
-    '/__internal__/skills/lua/SKILL.md',
+    '/__internal__/skills/custom-effect-js/SKILL.md',
   )
 
   const window = payload(await executeReadFile({ path: README, offset: 2, limit: 2 }, context()))
   expect(window).toMatchObject({ offset: 2, returnedLines: 2, truncated: true, revision: null })
   expect((window.lines as Array<{ n: number }>).map((line) => line.n)).toEqual([2, 3])
 
-  const meta = payload(await executeReadFile({ path: LUA_SKILL, view: 'meta' }, context()))
+  const meta = payload(
+    await executeReadFile({ path: CUSTOM_EFFECT_JS_SKILL, view: 'meta' }, context()),
+  )
   expect(meta).toMatchObject({
     document: 'meta',
     internal: true,
@@ -128,18 +134,24 @@ it('reads internal documents through read_file with pagination and no revision',
     revision: null,
   })
 
-  const skill = await executeReadFile({ path: LUA_SKILL, limit: 2000 }, context())
+  const skill = await executeReadFile({ path: CUSTOM_EFFECT_JS_SKILL, limit: 2000 }, context())
   const content = readAllLines(skill)
   expect(content).toContain('## 4. `rg` 资源 API')
   expect(content).toContain('compile_effect')
 
   const clipSkill = await executeReadFile({ path: CLIP_PROPERTIES_SKILL }, context())
   expect(clipSkill.success).toBe(true)
-  expect(payload(clipSkill)).toMatchObject({ path: CLIP_PROPERTIES_SKILL, internal: true, revision: null })
+  expect(payload(clipSkill)).toMatchObject({
+    path: CLIP_PROPERTIES_SKILL,
+    internal: true,
+    revision: null,
+  })
   expect(readAllLines(clipSkill)).toContain('`visual.position.x`')
   expect(readAllLines(clipSkill)).toContain('`visual.position`')
   expect(readAllLines(clipSkill)).toContain('`audio.volume`')
-  expect(readAllLines(await executeReadFile({ path: README }, context()))).toContain(CLIP_PROPERTIES_SKILL)
+  expect(readAllLines(await executeReadFile({ path: README }, context()))).toContain(
+    CLIP_PROPERTIES_SKILL,
+  )
 
   const directory = await executeReadFile({ path: '/__internal__' }, context())
   expect(directory.success).toBe(false)
@@ -160,8 +172,8 @@ it('enumerates internal documents with glob_files but never surfaces them from t
     '/__internal__/skills',
     '/__internal__/skills/clip-properties',
     CLIP_PROPERTIES_SKILL,
-    '/__internal__/skills/lua',
-    LUA_SKILL,
+    '/__internal__/skills/custom-effect-js',
+    CUSTOM_EFFECT_JS_SKILL,
   ])
   const files = (all.entries as Array<Record<string, unknown>>).filter(
     (entry) => entry.kind === 'file',
@@ -173,7 +185,7 @@ it('enumerates internal documents with glob_files but never surfaces them from t
     await executeGlobFiles({ path: '/__internal__', pattern: 'skills/**' }, context()),
   )
   expect((skillsOnly.entries as Array<Record<string, unknown>>).map((entry) => entry.path)).toEqual(
-    [CLIP_PROPERTIES_SKILL, LUA_SKILL],
+    [CLIP_PROPERTIES_SKILL, CUSTOM_EFFECT_JS_SKILL],
   )
 
   const nonText = payload(
@@ -190,37 +202,37 @@ it('enumerates internal documents with glob_files but never surfaces them from t
 
 it('greps internal documents and keeps the library root free of internal hits', async () => {
   const content = payload(
-    await executeGrepFiles({ path: '/__internal__', pattern: 'render_graph' }, context()),
+    await executeGrepFiles({ path: '/__internal__', pattern: 'QuickJS' }, context()),
   )
   expect(content).toMatchObject({ root: '/__internal__', internal: true, truncated: false })
   expect(content.matchCount as number).toBeGreaterThan(0)
   const matches = content.matches as Array<{ path: string; source: string; line: number }>
-  // README 的技能清单也会提到 render_graph，命中允许来自两个内部文档。
-  expect(matches.every((match) => [README, LUA_SKILL].includes(match.path))).toBe(true)
-  expect(matches.some((match) => match.path === LUA_SKILL)).toBe(true)
+  // README 的技能清单也会提到 QuickJS，命中允许来自两个内部文档。
+  expect(matches.every((match) => [README, CUSTOM_EFFECT_JS_SKILL].includes(match.path))).toBe(true)
+  expect(matches.some((match) => match.path === CUSTOM_EFFECT_JS_SKILL)).toBe(true)
   expect(matches.every((match) => match.source === 'text')).toBe(true)
   expect(matches[0]?.line).toBeGreaterThan(0)
 
   const files = payload(
     await executeGrepFiles(
-      { path: '/__internal__', pattern: 'render_graph', outputMode: 'files_with_matches' },
+      { path: '/__internal__', pattern: 'QuickJS', outputMode: 'files_with_matches' },
       context(),
     ),
   )
   expect((files.files as Array<{ path: string }>).map((file) => file.path)).toEqual([
     README,
-    LUA_SKILL,
+    CUSTOM_EFFECT_JS_SKILL,
   ])
 
   const media = payload(
     await executeGrepFiles(
-      { path: '/__internal__', pattern: 'render_graph', include: 'media' },
+      { path: '/__internal__', pattern: 'QuickJS', include: 'media' },
       context(),
     ),
   )
   expect(media).toMatchObject({ matchCount: 0, matches: [], internal: true })
 
-  const empty = payload(await executeGrepFiles({ pattern: 'render_graph' }, context()))
+  const empty = payload(await executeGrepFiles({ pattern: 'QuickJS' }, context()))
   expect(empty).toMatchObject({ matchCount: 0, root: '/' })
   expect(empty.internal).toBeUndefined()
 })

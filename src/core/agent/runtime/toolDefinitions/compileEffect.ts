@@ -8,7 +8,7 @@ export const compileEffectDefinition: ModelTool = {
 
 Use When
 ---------
-- 用 write_file 或 edit_file 修改效果包内的 config.json、Lua 或着色器源文件后验证
+- 用 write_file 或 edit_file 修改效果包内的 config.json、JavaScript 或着色器源文件后验证
 - 需要查看效果包组装或编译的具体报错
 
 Do NOT Use When
@@ -28,7 +28,7 @@ Returns
 
 Limitations
 -----------
-只触发编译，资产库文件和时间轴保持原样。时间轴渲染时同样会显示编译错误。`,
+只编译时间轴上已有实例。compiledItemCount 为 0 或 compileSkipped 非空时不能声称已验证。编译成功后需另行预览或截帧检查 render 和画面。`,
   parameters: {
     type: 'object',
     properties: {

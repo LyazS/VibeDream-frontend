@@ -3,9 +3,11 @@ import type { MediaType, UnifiedMediaItemData } from '@/core/mediaitem/types'
 import type { SubjectMaskBinding } from '@/core/segmentation/binding'
 import type {
   CustomEffectCompileResult,
+  CustomEffectPackage,
   CustomEffectTimelineItemData,
 } from '@/core/custom-effects/types'
 import type { VisualFrame } from '@/core/timelineitem/runtime/TimelineClipRuntime'
+import { isCustomEffectItemVisibleAtFrame } from '@/core/custom-effects/timing'
 import { resolveEffectSubjectTracks } from '@/core/custom-effects/subjectTracks'
 import { CustomEffectRegistry } from '@/core/custom-effects/CustomEffectRegistry'
 import {
@@ -32,6 +34,7 @@ import { TimelineItemQueries } from '@/core/timelineitem/queries'
 import { RENDERER_FPS } from '@/core/mediabunny/constant'
 
 interface TimelineWebGLRendererOptions {
+  failOnEffectError?: boolean
   canvas: HTMLCanvasElement
   /** 工程坐标尺寸，默认与输出一致。 */
   projectSize?: { width: number; height: number }
@@ -105,6 +108,7 @@ export class TimelineWebGLRenderer {
     const maskBindings = new Map<string, SubjectMaskBinding>()
     const ctx: RenderPassContext = {
       maskBindings,
+      failOnEffectError: this.options.failOnEffectError,
       gl: this.runtime.gl,
       runtime: this.runtime,
       textures: this.runtime.textures,
@@ -139,12 +143,22 @@ export class TimelineWebGLRenderer {
       this.options.getTrack(trackId)?.isVisible === true
     // 只为「本帧活跃」的效果项判断槽位：error / 时间范围外 / 轨道隐藏的效果项既不渲染
     // 也不接管片段，不需要（也不应该）为它们等编译。
-    const activeEffectItems = customEffectItems.filter((item) =>
-      isEffectItemActiveAtFrame(item, currentFrame, {
-        isTrackVisible: isTrackVisible(item.trackId),
+    const activeEffectItems = customEffectItems.filter((item) => {
+      const visible = isTrackVisible(item.trackId)
+      // 复用截帧会话时，之前失败的实例不能在后续命中帧被静默跳过。
+      if (
+        this.options.failOnEffectError &&
+        visible &&
+        item.timelineStatus === 'error' &&
+        isCustomEffectItemVisibleAtFrame(item, currentFrame)
+      ) {
+        throw new Error(`效果项 ${item.id} 渲染失败: ${item.runtime.error}`)
+      }
+      return isEffectItemActiveAtFrame(item, currentFrame, {
+        isTrackVisible: visible,
         selectedBoundary: false,
-      }),
-    )
+      })
+    })
     const slotPlanOptions = {
       currentFrame,
       effectItems: activeEffectItems,
@@ -184,7 +198,11 @@ export class TimelineWebGLRenderer {
     const pending = activeEffectItems.filter((item) => !item.runtime.slotParamKeys)
     if (pending.length > 0) {
       await Promise.all(
-        pending.map((item) => this.effectRegistry.ensureInstance(item).catch(() => undefined)),
+        pending.map((item) =>
+          this.effectRegistry.ensureInstance(item).catch((error) => {
+            if (this.options.failOnEffectError) throw error
+          }),
+        ),
       )
       slotPlan = planEffectSlots({
         ...slotPlanOptions,
@@ -259,12 +277,13 @@ export class TimelineWebGLRenderer {
   async compileCustomEffects(
     items: readonly CustomEffectTimelineItemData[],
     signal: AbortSignal,
+    snapshots: ReadonlyMap<string, CustomEffectPackage>,
   ): Promise<void> {
     const failures: CustomEffectCompilationFailure[] = []
     for (const item of items) {
       signal.throwIfAborted()
       try {
-        await this.effectRegistry.ensureInstance(item)
+        await this.effectRegistry.ensureInstance(item, snapshots.get(item.effectDirectoryId))
       } catch (error) {
         failures.push({
           itemId: item.id,

@@ -4,19 +4,19 @@ export type TextFileExtension =
   | '.json'
   | '.md'
   | '.txt'
-  | '.lua'
+  | '.js'
   | '.glsl'
   | '.vert'
   | '.frag'
   | '.svg'
 
-export type TextLanguage = 'json' | 'markdown' | 'plaintext' | 'lua' | 'glsl'
+export type TextLanguage = 'json' | 'markdown' | 'plaintext' | 'javascript' | 'glsl'
 
 export const TEXT_FILE_EXTENSIONS: readonly TextFileExtension[] = [
   '.json',
   '.md',
   '.txt',
-  '.lua',
+  '.js',
   '.glsl',
   '.vert',
   '.frag',
@@ -45,12 +45,12 @@ export const TEXT_FILE_DEFINITIONS = {
     typeLabelKey: 'media.textFile.typeText',
     mimeType: 'text/plain',
   },
-  '.lua': {
-    label: 'Lua',
-    language: 'lua',
+  '.js': {
+    label: 'JavaScript',
+    language: 'javascript',
     defaultContent: '',
-    typeLabelKey: 'media.textFile.typeLua',
-    mimeType: 'text/x-lua',
+    typeLabelKey: 'media.textFile.typeJavaScript',
+    mimeType: 'text/javascript',
   },
   '.glsl': {
     label: 'GLSL',

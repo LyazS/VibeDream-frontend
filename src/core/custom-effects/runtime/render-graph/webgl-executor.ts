@@ -225,12 +225,14 @@ export class WebGLExecutor {
       const live = collectLiveResources(graph)
       this.ensureTargets(graph, options.width, options.height, live)
       await this.ensureExternalTextures(graph, live)
+      if (this.destroyed) throw new Error('自定义效果执行器已销毁')
       this.pruneUnusedMeshes(live)
       this.pruneUnusedPrograms(graph)
       this.ensureBuffers(graph, live)
 
       for (const pass of graph.passes) {
         await this.executePass(pass, graph, options)
+        if (this.destroyed) throw new Error('自定义效果执行器已销毁')
       }
     } finally {
       this.restoreState(state)
@@ -758,6 +760,8 @@ export class WebGLExecutor {
             premultiplyAlpha: 'none',
           })
           try {
+            if (this.destroyed) throw new Error('自定义效果执行器已销毁')
+            gl.bindTexture(gl.TEXTURE_2D, texture)
             gl.texImage2D(
               gl.TEXTURE_2D,
               0,

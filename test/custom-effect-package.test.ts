@@ -4,6 +4,7 @@ vi.mock('@/core/managers/filesystem/fileSystemService', () => ({
   fileSystemService: {},
 }))
 import type { MediaLibraryAssetData, UnifiedLibraryAssetData } from '@/core/asset/types'
+import { createAssetMetaFile } from '@/core/asset/meta'
 import type { DisplayItem, VirtualDirectory } from '@/core/directory/types'
 import { createBinaryLibraryAssetData } from '@/core/binary-assets/types'
 import {
@@ -225,7 +226,7 @@ describe('custom effect package presets', () => {
       const files = createCustomEffectPresetFiles(preset)
       expect(Object.keys(files).sort()).toEqual([
         'config.json',
-        'main.lua',
+        'main.js',
         'shaders/effect.frag',
         'shaders/fullscreen.vert',
       ])
@@ -320,8 +321,10 @@ describe('custom effect package presets', () => {
       } else {
         expect(config.params).toBeUndefined()
       }
-      expect(files[config.entry]).toContain('function setup()')
-      expect(files[config.entry]).toContain('function render(ctx, state)')
+      const handles = presetId === 'parameter-demo' ? '{ draw, lut }' : '{ draw }'
+      expect(files[config.entry]).toContain('export function setup()')
+      expect(files[config.entry]).toContain(`return ${handles}`)
+      expect(files[config.entry]).toContain(`export function render(ctx, ${handles})`)
       expect(files['shaders/effect.frag']).toContain('#version 300 es')
       expect(files['shaders/fullscreen.vert']).toContain('#version 300 es')
     },
@@ -334,13 +337,13 @@ describe('custom effect package presets', () => {
   })
 
   it('recognizes the effect package text extensions', () => {
-    for (const ext of ['.json', '.lua', '.glsl', '.vert', '.frag', '.svg']) {
+    for (const ext of ['.json', '.js', '.glsl', '.vert', '.frag', '.svg']) {
       expect(isTextFileExtension(ext)).toBe(true)
     }
-    expect(resolveCreateTextFileName('main.lua', '.lua')).toMatchObject({
+    expect(resolveCreateTextFileName('main.js', '.js')).toMatchObject({
       ok: true,
-      name: 'main.lua',
-      ext: '.lua',
+      name: 'main.js',
+      ext: '.js',
     })
   })
 })
@@ -350,11 +353,11 @@ describe('custom effect package from virtual directories', () => {
     const fixture = createDirectorySource()
     addDefaultPresetFiles(fixture)
     fixture.addDirectory('dir_lib', 'lib', 'dir_effect')
-    fixture.addTextAsset('asset_lib', 'animation.lua', 'dir_lib', 'return {}\n')
+    fixture.addTextAsset('asset_lib', 'animation.js', 'dir_lib', 'export const value = 1\n')
     setPackageConfig(fixture, {
-      schemaVersion: 2,
-      entry: 'main.lua',
-      files: ['main.lua', 'lib/animation.lua', 'shaders/fullscreen.vert', 'shaders/effect.frag'],
+      schemaVersion: 3,
+      entry: 'main.js',
+      files: ['main.js', 'lib/animation.js', 'shaders/fullscreen.vert', 'shaders/effect.frag'],
     })
 
     const effectPackage = await assembleEffectPackage('dir_effect', fixture.source)
@@ -362,8 +365,8 @@ describe('custom effect package from virtual directories', () => {
     expect(effectPackage.directoryId).toBe('dir_effect')
     expect(Object.keys(effectPackage.files).sort()).toEqual([
       'config.json',
-      'lib/animation.lua',
-      'main.lua',
+      'lib/animation.js',
+      'main.js',
       'shaders/effect.frag',
       'shaders/fullscreen.vert',
     ])
@@ -374,12 +377,12 @@ describe('custom effect package from virtual directories', () => {
     const fixture = createDirectorySource()
     addDefaultPresetFiles(fixture)
     fixture.addDirectory('dir_lib', 'lib', 'dir_effect')
-    fixture.addTextAsset('asset_lib', 'animation.lua', 'dir_lib', 'return {}\n')
+    fixture.addTextAsset('asset_lib', 'animation.js', 'dir_lib', 'export const value = 1\n')
     fixture.addImageAsset('asset_media', 'noise.png', 'dir_effect', new Uint8Array([1, 2, 3]))
     setPackageConfig(fixture, {
-      schemaVersion: 2,
-      entry: 'main.lua',
-      files: ['main.lua', 'shaders/fullscreen.vert', 'shaders/effect.frag'],
+      schemaVersion: 3,
+      entry: 'main.js',
+      files: ['main.js', 'shaders/fullscreen.vert', 'shaders/effect.frag'],
     })
     fixture.reads.length = 0
 
@@ -387,7 +390,7 @@ describe('custom effect package from virtual directories', () => {
 
     expect(Object.keys(effectPackage.files).sort()).toEqual([
       'config.json',
-      'main.lua',
+      'main.js',
       'shaders/effect.frag',
       'shaders/fullscreen.vert',
     ])
@@ -399,7 +402,7 @@ describe('custom effect package from virtual directories', () => {
     const fixture = createDirectorySource()
     addDefaultPresetFiles(fixture)
     fixture.addDirectory('dir_lib', 'lib', 'dir_effect')
-    fixture.addTextAsset('asset_lib', 'animation.lua', 'dir_lib', 'return {}\n')
+    fixture.addTextAsset('asset_lib', 'animation.js', 'dir_lib', 'export const value = 1\n')
     fixture.reads.length = 0
 
     const config = await readCustomEffectConfig('dir_effect', fixture.source)
@@ -413,20 +416,20 @@ describe('custom effect package from virtual directories', () => {
     const fixture = createDirectorySource()
     addDefaultPresetFiles(fixture)
     setPackageConfig(fixture, {
-      schemaVersion: 2,
-      entry: 'main.lua',
-      files: ['main.lua', 'shaders/fullscreen.vert', 'shaders/effect.frag', 'lib/missing.lua'],
+      schemaVersion: 3,
+      entry: 'main.js',
+      files: ['main.js', 'shaders/fullscreen.vert', 'shaders/effect.frag', 'lib/missing.js'],
     })
 
     await expect(assembleEffectPackage('dir_effect', fixture.source)).rejects.toThrow(
-      /清单文件不存在: lib\/missing\.lua/,
+      /清单文件不存在: lib\/missing\.js/,
     )
   })
 
   it('rejects a package without config.json', async () => {
     const fixture = createDirectorySource()
     fixture.addDirectory('dir_effect', 'Broken', 'root', CUSTOM_EFFECT_DIRECTORY_TYPE)
-    fixture.addTextAsset('asset_main', 'main.lua', 'dir_effect', 'function setup() end')
+    fixture.addTextAsset('asset_main', 'main.js', 'dir_effect', 'export function setup() {}')
 
     await expect(assembleEffectPackage('dir_effect', fixture.source)).rejects.toThrow(
       /config\.json/,
@@ -440,11 +443,11 @@ describe('custom effect package from virtual directories', () => {
       'asset_config',
       'config.json',
       'dir_effect',
-      '{"schemaVersion":2,"entry":"main.lua","files":["main.lua"]}',
+      '{"schemaVersion":3,"entry":"main.js","files":["main.js"]}',
     )
 
     await expect(assembleEffectPackage('dir_effect', fixture.source)).rejects.toThrow(
-      /清单文件不存在: main\.lua/,
+      /清单文件不存在: main\.js/,
     )
   })
 
@@ -454,9 +457,9 @@ describe('custom effect package from virtual directories', () => {
     const bytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])
     fixture.addImageAsset('asset_media', 'noise.png', 'dir_effect', bytes)
     setPackageConfig(fixture, {
-      schemaVersion: 2,
-      entry: 'main.lua',
-      files: ['main.lua', 'shaders/fullscreen.vert', 'shaders/effect.frag', 'noise.png'],
+      schemaVersion: 3,
+      entry: 'main.js',
+      files: ['main.js', 'shaders/fullscreen.vert', 'shaders/effect.frag', 'noise.png'],
     })
     fixture.reads.length = 0
 
@@ -466,40 +469,46 @@ describe('custom effect package from virtual directories', () => {
     expect(fixture.reads.filter((id) => id === 'asset_media')).toHaveLength(1)
   })
 
-  it('rejects a manifest path with an unsupported asset kind', async () => {
-    const fixture = createDirectorySource()
-    addDefaultPresetFiles(fixture)
-    const binaryAsset = {
-      id: 'asset_binary',
-      family: 'binary',
-      format: 'binary.unknown',
-      name: 'noise.bin',
-      parentDirectoryId: 'dir_effect',
-      createdAt: '2026-12-05T00:00:00.000Z',
-      updatedAt: '2026-12-05T00:00:00.000Z',
-      content: {
-        storageKind: 'binary',
-        extension: '.bin',
-        byteLength: 0,
-      },
-    } as unknown as UnifiedLibraryAssetData
-    fixture.assets.set(binaryAsset.id, binaryAsset)
-    fixture.contents.get('dir_effect')?.push({ id: binaryAsset.id, type: 'asset' })
-    setPackageConfig(fixture, {
-      schemaVersion: 2,
-      entry: 'main.lua',
-      files: ['main.lua', 'noise.bin'],
-    })
+  it.each([
+    ['binary', '.bin'],
+    ['text', '.unknown'],
+  ] as const)(
+    'checks unregistered %s assets with the %s extension during assembly',
+    async (family, extension) => {
+      const fixture = createDirectorySource()
+      addDefaultPresetFiles(fixture, 'blank')
+      const meta = createAssetMetaFile({
+        id: 'asset_unknown',
+        family,
+        format: family + extension,
+        name: 'extra' + extension,
+        parentDirectoryId: 'dir_effect',
+        createdAt: '2026-12-05T00:00:00.000Z',
+        updatedAt: '2026-12-05T00:00:00.000Z',
+        content: { storageKind: family, extension, byteLength: 0 },
+      })
+      fixture.assets.set(meta.id, {
+        ...meta,
+        unsupported: true,
+        reason: 'format_not_registered',
+        meta,
+      })
+      fixture.contents.get('dir_effect')?.push({ id: meta.id, type: 'asset' })
+      const files = ['main.js', meta.name]
+      setPackageConfig(fixture, { schemaVersion: 3, files })
 
-    await expect(assembleEffectPackage('dir_effect', fixture.source)).rejects.toThrow(
-      /清单文件类型不支持: noise\.bin/,
-    )
-  })
+      expect((await readCustomEffectConfig('dir_effect', fixture.source)).files).toEqual(files)
+      await expect(assembleEffectPackage('dir_effect', fixture.source)).rejects.toThrow(
+        `清单文件类型不支持: ${meta.name}`,
+      )
+      expect(fixture.reads).not.toContain(meta.id)
+    },
+  )
 
   it('rejects duplicate package paths', async () => {
     const fixture = createDirectorySource()
     addDefaultPresetFiles(fixture)
-    fixture.addTextAsset('asset_duplicate', 'main.lua', 'dir_effect', 'function setup() end')
+    fixture.addTextAsset('asset_duplicate', 'main.js', 'dir_effect', 'export function setup() {}')
 
     await expect(assembleEffectPackage('dir_effect', fixture.source)).rejects.toThrow(/重复路径/)
   })
@@ -510,6 +519,52 @@ describe('custom effect package from virtual directories', () => {
 
     await expect(assembleEffectPackage('dir_plain', fixture.source)).rejects.toThrow(
       /custom-effect/,
+    )
+  })
+
+  it.each([2, 4])('rejects schema version %i before reading the script', async (schemaVersion) => {
+    const fixture = createDirectorySource()
+    addDefaultPresetFiles(fixture, 'blank')
+    setPackageConfig(fixture, { schemaVersion, files: ['main.js'] })
+    for (const read of [readCustomEffectConfig, assembleEffectPackage]) {
+      await expect(read('dir_effect', fixture.source)).rejects.toThrow(
+        `/Film Grain · config.json: schemaVersion 必须为 3（检测到 ${schemaVersion}）。仅支持 JavaScript v3`,
+      )
+    }
+    expect(fixture.reads).toEqual(['asset_1', 'asset_1'])
+  })
+
+  it('requires a registered text.js asset and a readable text body', async () => {
+    const fixture = createDirectorySource()
+    addDefaultPresetFiles(fixture, 'blank')
+    const asset = fixture.assets.get('asset_2')!
+    expect(asset).toMatchObject({
+      name: 'main.js',
+      format: 'text.js',
+      content: { mimeType: 'text/javascript' },
+    })
+    asset.format = 'text.txt'
+    await expect(assembleEffectPackage('dir_effect', fixture.source)).rejects.toThrow(
+      /text.js.*main.js/,
+    )
+    asset.format = 'text.js'
+    fixture.textContents.delete(asset.id)
+    fixture.images.set(asset.id, new Uint8Array([1]))
+    await expect(assembleEffectPackage('dir_effect', fixture.source)).rejects.toThrow(
+      /main.js.*文本/,
+    )
+  })
+
+  it('rejects mid-read edits even when the original metadata object was mutated in place', async () => {
+    const fixture = createDirectorySource()
+    addDefaultPresetFiles(fixture, 'blank')
+    const read = fixture.source.readPackageFile
+    fixture.source.readPackageFile = async (id) => {
+      if (id === 'asset_3') fixture.assets.get('asset_2')!.updatedAt = 'changed'
+      return read(id)
+    }
+    await expect(assembleEffectPackage('dir_effect', fixture.source)).rejects.toThrow(
+      /发生变化.*main.js/,
     )
   })
 })

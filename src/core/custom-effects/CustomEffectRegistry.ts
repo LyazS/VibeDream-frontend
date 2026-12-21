@@ -1,5 +1,6 @@
-import { getSubjectTrackParamKeys } from './config'
 import { isEqual } from 'lodash'
+import { markRaw } from 'vue'
+import { getSubjectTrackParamKeys } from './config'
 import type {
   CustomEffectCompileResult,
   CustomEffectPackage,
@@ -10,251 +11,235 @@ import { CustomEffectInstance } from './CustomEffectInstance'
 import { customEffectPackageRepository } from './packageRepository'
 import { getCustomEffectSlotParamKeys } from './textureSlots'
 
-/**
- * 效果包级缓存和效果项实例注册表。
- *
- * 实例在首次渲染时编译并按时间轴项缓存；效果包内容修改后不会自动失效，
- * 手动编译和视频导出会通过 recompilePackage() 重建预览实例。时间轴截帧只重建
- * 「命中本次截帧范围且轨道可见」的效果项所属的包，范围之外的效果包保持原样。
- */
+interface ItemEntry {
+  item: CustomEffectTimelineItemData
+  instance?: CustomEffectInstance
+  pending?: Promise<CustomEffectInstance>
+  failure?: string
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+/** 同包复用文件快照。条目身份标记实例的生命周期，删除后即使复用同一 ID 也不会接收旧结果。 */
 export class CustomEffectRegistry {
   private readonly packageCache = new Map<string, Promise<CustomEffectPackage>>()
-  private readonly instances = new Map<string, CustomEffectInstance>()
-  private readonly instancePromises = new Map<string, Promise<CustomEffectInstance>>()
-  private readonly failedInstances = new Map<string, string>()
+  private readonly entries = new Map<string, ItemEntry>()
   private readonly recompilePromises = new Map<string, Promise<CustomEffectCompileResult>>()
+  private generation = 0
 
   constructor(private readonly gl: WebGL2RenderingContext) {}
 
-  async ensureInstance(item: CustomEffectTimelineItemData): Promise<CustomEffectInstance> {
-    const recompiling = this.recompilePromises.get(item.effectDirectoryId)
-    if (recompiling) {
-      await recompiling
-      const compiled = this.instances.get(item.id)
-      if (compiled) return compiled
-      const failed = this.failedInstances.get(item.id)
-      if (failed !== undefined) throw new Error(failed)
+  private entryFor(item: CustomEffectTimelineItemData): ItemEntry {
+    let entry = this.entries.get(item.id)
+    if (!entry) {
+      entry = { item }
+      this.entries.set(item.id, entry)
     }
+    return entry
+  }
 
-    const existing = this.instances.get(item.id)
-    if (existing) return existing
+  private isCurrent(entry: ItemEntry): boolean {
+    return this.entries.get(entry.item.id) === entry
+  }
 
-    const pending = this.instancePromises.get(item.id)
-    if (pending) return pending
-
-    const failed = this.failedInstances.get(item.id)
-    if (failed !== undefined) throw new Error(failed)
-
-    return this.compileItem(item)
+  async ensureInstance(
+    item: CustomEffectTimelineItemData,
+    snapshot?: CustomEffectPackage,
+  ): Promise<CustomEffectInstance> {
+    const entry = this.entryFor(item)
+    const rebuilding = this.recompilePromises.get(item.effectDirectoryId)
+    if (rebuilding) await rebuilding
+    if (!this.isCurrent(entry)) throw new Error('效果项已移除')
+    if (entry.pending) return entry.pending
+    if (entry.instance) return entry.instance
+    if (entry.failure !== undefined) throw new Error(entry.failure)
+    return this.compileItem(entry, snapshot)
   }
 
   async render(
     item: CustomEffectTimelineItemData,
     request: CustomEffectRenderRequest,
   ): Promise<void> {
+    const instance = await this.ensureInstance(item)
+    const entry = this.entries.get(item.id)
+    if (!entry || entry.instance !== instance) throw new Error('效果实例已失效')
     try {
-      const instance = await this.ensureInstance(item)
       await instance.render(request)
-      item.timelineStatus = 'ready'
-      item.runtime.error = undefined
     } catch (error) {
-      item.timelineStatus = 'error'
-      item.runtime.error = error instanceof Error ? error.message : String(error)
-      throw error
+      if (entry.instance !== instance) throw error
+      const path = instance.effectPackage.directoryPath ?? item.effectDirectoryId
+      const message = `${path} · 渲染帧 ${request.timing.timelineFrame} · ${messageOf(error)}`
+      this.fail(entry, message)
+      throw new Error(message)
     }
   }
 
-  /**
-   * 重新编译一个效果包。
-   *
-   * 会丢弃包缓存和旧实例，重新读取当前目录内容，然后按顺序重建传入项。
-   * 返回每个时间轴项的编译结果；单个项失败不会阻止其他项继续编译。
-   */
+  /** 同一目录合并重编译。离屏渲染只共享这次核对过的源码和资源，独立创建实例。 */
   async recompilePackage(
     directoryId: string,
     items: CustomEffectTimelineItemData[],
     trigger: 'manual' | 'offscreen' = 'manual',
   ): Promise<CustomEffectCompileResult> {
-    const pending = this.recompilePromises.get(directoryId)
-    if (pending) return pending
-
-    const recompilePromise = (async () => {
-      // 先等待同项的在途编译结束，避免旧结果覆盖新实例。
-      for (const item of items) {
-        const compiling = this.instancePromises.get(item.id)
-        if (compiling) await compiling.catch(() => undefined)
-      }
-
-      const previous = this.packageCache.get(directoryId)
-      this.invalidatePackage(directoryId)
-
-      for (const item of items) {
-        this.failedInstances.delete(item.id)
-        item.runtime.effectInstance = undefined
-        item.runtime.error = undefined
-        item.runtime.slotParamKeys = undefined
-        item.runtime.subjectTrackParamKeys = undefined
-        item.runtime.pinnedSubjectTracks = undefined
-        item.timelineStatus = 'loading'
-      }
-
-      const updateVersion = () => {
-        const id = crypto.randomUUID()
-        for (const item of items) item.runtime.recompileId = id
-      }
-      let effectPackage: CustomEffectPackage
-      try {
-        effectPackage = await customEffectPackageRepository.readPackage(directoryId)
-        this.packageCache.set(directoryId, Promise.resolve(effectPackage))
-        // 包一读出来就把槽位参数名写进每个项的 runtime：编译失败的项虽然不进渲染队列，
-        // 但「这条包声明了哪些槽位」仍是事实，拖放校验与面板钉住判断都读这个字段。
-        // 写入之后渲染器也不会再为该项等待编译（它只处理尚未写入的项）。
-        const slotParamKeys = getCustomEffectSlotParamKeys(effectPackage.config.params)
-        const subjectTrackParamKeys = getSubjectTrackParamKeys(effectPackage.config.params)
-        for (const item of items) {
-          item.runtime.slotParamKeys = slotParamKeys
-          item.runtime.subjectTrackParamKeys = subjectTrackParamKeys
-        }
-      } catch (error) {
-        updateVersion()
-        const message = error instanceof Error ? error.message : String(error)
-        for (const item of items) {
-          this.failedInstances.set(item.id, message)
-          item.timelineStatus = 'error'
-          item.runtime.error = message
-        }
-        return {
-          directoryId,
-          compiledItemIds: [],
-          failures: items.map((item) => ({ itemId: item.id, message })),
-        }
-      }
-
-      const compiledItemIds: string[] = []
-      const failures: CustomEffectCompileResult['failures'] = []
-      for (const item of items) {
-        try {
-          await this.compileItem(item, effectPackage)
-          compiledItemIds.push(item.id)
-        } catch (error) {
-          failures.push({
-            itemId: item.id,
-            message: error instanceof Error ? error.message : String(error),
-          })
-        }
-      }
-
-      // 放大和标点也会重建实例。仅在这次离屏重编译读到的包内容相同时保留旧图。
-      if (
-        trigger === 'manual' ||
-        failures.length ||
-        !isEqual((await previous)?.files, effectPackage.files)
-      ) {
-        updateVersion()
-      }
-      return { directoryId, compiledItemIds, failures }
-    })()
-
-    this.recompilePromises.set(directoryId, recompilePromise)
+    let pending = this.recompilePromises.get(directoryId)
+    if (!pending) {
+      pending = this.rebuild(
+        directoryId,
+        items.map((item) => this.entryFor(item)),
+        trigger,
+      )
+      this.recompilePromises.set(directoryId, pending)
+    }
     try {
-      return await recompilePromise
+      const result = await pending
+      if (trigger === 'offscreen') return result
+      return { directoryId, compiledItemIds: result.compiledItemIds, failures: result.failures }
     } finally {
-      if (this.recompilePromises.get(directoryId) === recompilePromise) {
+      if (this.recompilePromises.get(directoryId) === pending)
         this.recompilePromises.delete(directoryId)
+    }
+  }
+
+  private async rebuild(
+    directoryId: string,
+    entries: ItemEntry[],
+    trigger: 'manual' | 'offscreen',
+  ): Promise<CustomEffectCompileResult> {
+    const generation = this.generation
+    const check = () => {
+      if (this.generation !== generation) throw new Error('效果包编译已取消')
+    }
+    // 排在首轮编译之后，避免两次构建并发写入同一时间轴项。
+    await Promise.allSettled(entries.map((entry) => entry.pending))
+    check()
+    const previous = this.packageCache.get(directoryId)
+    this.packageCache.delete(directoryId)
+    for (const entry of entries) {
+      if (!this.isCurrent(entry)) continue
+      this.release(entry)
+      entry.item.timelineStatus = 'loading'
+    }
+
+    const result: CustomEffectCompileResult = { directoryId, compiledItemIds: [], failures: [] }
+    const version = crypto.randomUUID()
+    const updateVersion = () => {
+      for (const entry of entries)
+        if (this.isCurrent(entry)) entry.item.runtime.recompileId = version
+    }
+
+    let snapshot: CustomEffectPackage
+    try {
+      snapshot = await this.loadPackage(directoryId)
+    } catch (error) {
+      check()
+      const message = messageOf(error)
+      for (const entry of entries) {
+        if (!this.isCurrent(entry)) continue
+        this.fail(entry, message)
+        result.failures.push({ itemId: entry.item.id, message })
+      }
+      updateVersion()
+      return result
+    }
+
+    for (const entry of entries) {
+      check()
+      if (!this.isCurrent(entry)) continue
+      try {
+        await this.compileItem(entry, snapshot)
+        if (this.isCurrent(entry)) result.compiledItemIds.push(entry.item.id)
+      } catch (error) {
+        if (this.isCurrent(entry))
+          result.failures.push({ itemId: entry.item.id, message: messageOf(error) })
       }
     }
+
+    check()
+    if (
+      trigger === 'manual' ||
+      result.failures.length ||
+      !isEqual((await previous)?.files, snapshot.files)
+    ) {
+      updateVersion()
+    }
+    return { ...result, snapshot }
   }
 
   disposeItem(itemId: string): void {
-    const instance = this.instances.get(itemId)
-    if (instance) void instance.dispose()
-    this.instances.delete(itemId)
-    this.failedInstances.delete(itemId)
-    this.instancePromises.delete(itemId)
+    const entry = this.entries.get(itemId)
+    if (!entry) return
+    this.entries.delete(itemId)
+    this.release(entry)
   }
 
   dispose(): void {
-    for (const instance of this.instances.values()) {
-      void instance.dispose()
-    }
-    this.instances.clear()
-    this.instancePromises.clear()
-    this.failedInstances.clear()
+    this.generation++
+    for (const id of this.entries.keys()) this.disposeItem(id)
     this.packageCache.clear()
     this.recompilePromises.clear()
   }
 
-  private async compileItem(
-    item: CustomEffectTimelineItemData,
-    effectPackage?: CustomEffectPackage,
-  ): Promise<CustomEffectInstance> {
-    const pending = this.instancePromises.get(item.id)
-    if (pending) return pending
-
-    const instancePromise = (async () => {
-      item.timelineStatus = 'loading'
-      item.runtime.error = undefined
-      try {
-        const packageContent = effectPackage ?? (await this.loadPackage(item.effectDirectoryId))
-        // 先写槽位参数名再编译：编译失败时项会进 error（不参与接管），但 key 仍然是这条包的事实。
-        item.runtime.slotParamKeys = getCustomEffectSlotParamKeys(packageContent.config.params)
-        item.runtime.subjectTrackParamKeys = getSubjectTrackParamKeys(packageContent.config.params)
-        const instance = new CustomEffectInstance(this.gl, packageContent)
-        try {
-          await instance.ensureCompiled()
-        } catch (error) {
-          // GLSL 编译失败时，先前已链接的 Program 与 Lua 实例仍需释放。
-          await instance.dispose().catch((disposeError) => {
-            console.error(`[custom-effect] 释放编译失败的实例时出错: ${item.id}`, disposeError)
-          })
-          throw error
-        }
-        this.instances.set(item.id, instance)
-        this.failedInstances.delete(item.id)
-        item.runtime.effectInstance = instance
-        item.timelineStatus = 'ready'
-        return instance
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error)
-        this.failedInstances.set(item.id, message)
-        item.runtime.effectInstance = undefined
-        item.timelineStatus = 'error'
-        item.runtime.error = message
-        throw error
-      }
-    })()
-
-    this.instancePromises.set(item.id, instancePromise)
-    try {
-      return await instancePromise
-    } finally {
-      if (this.instancePromises.get(item.id) === instancePromise) {
-        this.instancePromises.delete(item.id)
-      }
-    }
+  private release(entry: ItemEntry): void {
+    const { instance, item } = entry
+    entry.instance = undefined
+    entry.failure = undefined
+    item.runtime.effectInstance = undefined
+    item.runtime.error = undefined
+    item.runtime.slotParamKeys = undefined
+    item.runtime.subjectTrackParamKeys = undefined
+    item.runtime.pinnedSubjectTracks = undefined
+    if (instance)
+      void instance.dispose().catch((error) => {
+        console.error(`[custom-effect] 释放实例失败: ${item.id}`, error)
+      })
   }
 
-  private invalidatePackage(directoryId: string): void {
-    this.packageCache.delete(directoryId)
-    for (const [itemId, instance] of this.instances) {
-      if (instance.effectPackage.directoryId !== directoryId) continue
-      void instance.dispose()
-      this.instances.delete(itemId)
-      this.failedInstances.delete(itemId)
-      this.instancePromises.delete(itemId)
+  private fail(entry: ItemEntry, message: string): void {
+    this.release(entry)
+    entry.failure = message
+    entry.item.timelineStatus = 'error'
+    entry.item.runtime.error = message
+  }
+
+  private async compileItem(
+    entry: ItemEntry,
+    snapshot?: CustomEffectPackage,
+  ): Promise<CustomEffectInstance> {
+    const { item } = entry
+    item.timelineStatus = 'loading'
+    item.runtime.error = undefined
+    const compile = async () => {
+      const pkg = snapshot ?? (await this.loadPackage(item.effectDirectoryId))
+      if (!this.isCurrent(entry)) throw new Error('效果项已移除')
+      const instance = markRaw(new CustomEffectInstance(this.gl, pkg))
+      entry.instance = instance
+      await instance.ensureCompiled()
+      if (!this.isCurrent(entry) || entry.instance !== instance) throw new Error('效果实例已失效')
+      item.runtime.slotParamKeys = getCustomEffectSlotParamKeys(pkg.config.params)
+      item.runtime.subjectTrackParamKeys = getSubjectTrackParamKeys(pkg.config.params)
+      item.runtime.effectInstance = instance
+      item.timelineStatus = 'ready'
+      return instance
+    }
+    entry.pending = compile()
+    try {
+      return await entry.pending
+    } catch (error) {
+      if (this.isCurrent(entry)) this.fail(entry, messageOf(error))
+      throw error
+    } finally {
+      entry.pending = undefined
     }
   }
 
   private loadPackage(directoryId: string): Promise<CustomEffectPackage> {
     const cached = this.packageCache.get(directoryId)
     if (cached) return cached
-
     const pending = customEffectPackageRepository.readPackage(directoryId)
     this.packageCache.set(directoryId, pending)
     pending.catch(() => {
-      if (this.packageCache.get(directoryId) === pending) {
-        this.packageCache.delete(directoryId)
-      }
+      if (this.packageCache.get(directoryId) === pending) this.packageCache.delete(directoryId)
     })
     return pending
   }

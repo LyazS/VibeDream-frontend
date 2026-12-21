@@ -8,8 +8,8 @@ export const writeFileDefinition: ModelTool = {
 
 Use When
 ---------
-- 新建 .md / .txt / .json / .lua / .glsl / .vert / .frag / .svg 文本文件
-- 需要整篇改写文本文件，包括自定义效果包内的 config.json、Lua 与着色器
+- 新建 .md / .txt / .json / .js / .glsl / .vert / .frag / .svg 文本文件
+- 需要整篇改写文本文件，包括自定义效果包内的 config.json、JavaScript 与着色器
 
 Do NOT Use When
 ---------------
@@ -22,7 +22,7 @@ Input Semantics
 - path 是资产库中文件的绝对路径。文件已存在时覆盖，不存在时新建。
 - 覆盖已有文本文件必须带 expectedRevision，来自最近一次 read_file 或上一次写入返回值。
 - 新建要求父目录已存在；扩展名必须是 TEXT_FILE_EXTENSIONS 之一。
-- 不做 JSON/Lua/效果包清单语法校验：写坏由属性面板、渲染或 compile_effect 呈现。
+- 不做 JSON/JavaScript/效果包清单语法校验：写坏由属性面板、渲染或 compile_effect 呈现。
 
 Returns
 -------

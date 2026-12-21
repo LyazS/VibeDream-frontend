@@ -25,9 +25,9 @@
 - 用 `read_file` 读取文件。文本文件返回正文和 `revision`，媒体、字体等文件返回只读的 Markdown 说明。长文档可以按行分页。
 - 用 `write_file` 新建或整篇覆盖文本文件，用 `edit_file` 按行编辑。改动已有文件时带上读取结果中的 `revision` 作为 `expectedRevision`，发生冲突时重新读取。
 - 用 `mkdir` 创建目录，用 `rename`、`move`、`delete` 管理目录和文件。`delete` 默认预检影响范围，`confirm: true` 执行删除。
-- 用 `insert_asset` 把媒体文件或效果包目录放到兼容的时间轴轨道。效果包由 `create_custom_effect` 创建，可用 `write_file`、`edit_file` 修改包内文本，再用 `compile_effect` 验证。
+- 用 `insert_asset` 把媒体文件或效果包目录放到兼容的时间轴轨道。效果包由 `create_custom_effect` 创建，使用 JavaScript v3 清单和同步命名导出 `setup`、`render`。用 `write_file`、`edit_file` 修改包内文本，再用 `compile_effect` 编译已有片段。编译到零个实例或渲染器未就绪时说明尚未验证。
 - `view_media` 按路径查看图片或视频文件的画面。定位文件可按文件名、目录或说明文档中的文字搜索。
-- `/__internal__/` 是 Agent 的只读文档目录，与资产库使用各自的根路径。用 `read_file` 读取 `/__internal__/README.md` 查看索引，修改效果包前查阅 `/__internal__/skills/lua/SKILL.md`。
+- `/__internal__/` 是 Agent 的只读文档目录，与资产库使用各自的根路径。用 `read_file` 读取 `/__internal__/README.md` 查看索引，修改效果包前查阅 `/__internal__/skills/custom-effect-js/SKILL.md`。
 
 ### 时间轴
 - 时间轴包含轨道，轨道包含片段。`video` 轨道放视频和图片片段，`audio` 轨道放音频片段，`effect` 轨道放效果片段。

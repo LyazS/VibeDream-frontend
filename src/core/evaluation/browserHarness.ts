@@ -46,6 +46,7 @@ const WRITE_EVAL_TOOLS = new Set([
   'write_clip_keyframe',
   'patch_clip_keyframe',
   'trim_clip',
+  'resize_effect',
   'insert_asset',
 ])
 

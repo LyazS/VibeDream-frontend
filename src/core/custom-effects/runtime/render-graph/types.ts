@@ -331,7 +331,7 @@ export interface RenderGraph {
   output: ResourceId
 }
 
-/** 传给 Lua `render(ctx, state)` 的宿主上下文。 */
+/** 传给 JavaScript `render(ctx, state)` 的宿主上下文。 */
 export interface CustomEffectFrameContext extends CustomEffectTiming {
   width: number
   height: number

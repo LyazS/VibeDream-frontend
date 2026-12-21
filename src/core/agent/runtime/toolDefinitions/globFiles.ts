@@ -40,7 +40,7 @@ Limitations
       pattern: {
         type: 'string',
         minLength: 1,
-        description: 'glob 模式，例如 **/*.md、视频/*.mp4、*.{json,lua}。',
+        description: 'glob 模式，例如 **/*.md、视频/*.mp4、*.{json,js}。',
       },
       path: {
         type: 'string',

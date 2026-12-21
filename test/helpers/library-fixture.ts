@@ -4,6 +4,11 @@
  */
 
 import { reactive } from 'vue'
+import {
+  createCustomEffectPresetFiles,
+  getCustomEffectPreset,
+} from '@/core/custom-effects/templates'
+import { getTextFileDefinition, isTextFileExtension } from '@/core/text-assets/textFileDefinitions'
 
 export interface FixtureAsset {
   id: string
@@ -125,7 +130,7 @@ export function createLibraryFixture() {
       content: {
         storageKind: 'text',
         extension: ext,
-        mimeType: 'text/markdown',
+        mimeType: isTextFileExtension(ext) ? getTextFileDefinition(ext).mimeType : 'text/plain',
         byteLength: new TextEncoder().encode(content).length,
       },
       ext,
@@ -389,11 +394,16 @@ export function createLibraryFixture() {
 
   async function createCustomEffect(name: string, parentId: string, presetId = 'parameter-demo') {
     const directory = addDirectory(name, parentId, 'custom-effect')
-    addTextAsset('config.json', directory.id, '{"schemaVersion":2}')
-    addTextAsset('main.lua', directory.id, 'return {}')
+    const preset = getCustomEffectPreset(presetId)!
+    const shaders = addDirectory('shaders', directory.id)
+    for (const [path, source] of Object.entries(createCustomEffectPresetFiles(preset))) {
+      const [folder, file] = path.split('/')
+      addTextAsset(file ?? folder, file ? shaders.id : directory.id, source)
+    }
     if (presetId === 'parameter-demo') {
-      addMediaAsset('test-pattern.png', directory.id, 'image', { width: 64, height: 64 })
-      addBinaryAsset('cinematic.cube', directory.id, { size: 33 })
+      const assets = addDirectory('assets', directory.id)
+      addMediaAsset('test-pattern.png', assets.id, 'image', { width: 64, height: 64 })
+      addBinaryAsset('cinematic.cube', assets.id, { size: 33 })
     }
     history.push(`创建效果包：${name}`)
     return { success: true as const, directoryId: directory.id }

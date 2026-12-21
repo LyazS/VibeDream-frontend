@@ -7,8 +7,8 @@ import type { PinnedSubjectTracks } from './subjectTracks'
 /** 素材库中自定义效果目录的类型标识。 */
 export const CUSTOM_EFFECT_DIRECTORY_TYPE = 'custom-effect'
 
-/** 首版固定使用的效果运行时。 */
-export const CUSTOM_EFFECT_RUNTIME = 'lua-render-graph' as const
+/** 自定义效果运行时。 */
+export const CUSTOM_EFFECT_RUNTIME = 'js-render-graph' as const
 
 /** 宿主注入的主屏输入纹理名。 */
 export const CUSTOM_EFFECT_MAIN_INPUT = 'MAIN_INPUT' as const
@@ -17,7 +17,7 @@ export const CUSTOM_EFFECT_MAIN_INPUT = 'MAIN_INPUT' as const
 export const CUSTOM_EFFECT_DEFAULT_DURATION_FRAMES = 90
 
 export interface CustomEffectConfig {
-  schemaVersion: 2
+  schemaVersion: 3
   entry: string
   /**
    * 必填的文件清单，只能包含效果包内的相对路径。组装时只加载清单内文件，
@@ -93,12 +93,15 @@ export interface CustomEffectParamDefinition {
 /** 解码后的效果包。相对路径使用 `/` 分隔，不包含目录前缀。 */
 export interface CustomEffectPackage {
   directoryId: string
+  directoryPath?: string
   config: CustomEffectConfig
   files: Record<string, string | Uint8Array>
 }
 
 /** 效果包级重新编译的汇总结果。 */
 export interface CustomEffectCompileResult {
+  /** 仅供离屏渲染器复用本次预览重编译的文件快照。 */
+  snapshot?: CustomEffectPackage
   directoryId: string
   compiledItemIds: string[]
   failures: Array<{ itemId: string; message: string }>
@@ -165,7 +168,7 @@ export interface CustomEffectTimelineItemData {
   runtime: CustomEffectTimelineItemRuntime
 }
 
-/** 单个纹理槽位在当前帧的状态，透传给 Lua 的 `ctx.slots[key]`。 */
+/** 单个纹理槽位在当前帧的状态，透传给 JavaScript 的 `ctx.slots[key]`。 */
 export interface CustomEffectSlotState {
   /** 槽位是否绑定了一个可解析的时间轴片段（不要求这一帧有画面）。 */
   assigned: boolean

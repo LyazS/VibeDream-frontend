@@ -705,6 +705,7 @@ export class RenderGraphBuilder {
   }
 
   private assertNewResource(id: ResourceId): void {
+    if (typeof id !== 'string' || !id) throw new Error('资源名必须是非空字符串')
     this.assertStructureOpen(`资源 ${id}`)
     if (this.resources.has(id)) throw new Error(`资源已存在: ${id}`)
   }
@@ -1112,8 +1113,11 @@ export function normalizeVertexAttributeLayout(
   value: unknown,
   label: string,
 ): VertexAttributeLayout {
-  if (!value || typeof value !== 'object') throw new Error(`${label} 必须是表`)
+  if (!value || typeof value !== 'object') throw new Error(`${label} 必须是对象`)
   const raw = value as Record<string, unknown>
+  if (raw.normalized !== undefined && typeof raw.normalized !== 'boolean') {
+    throw new Error(`${label}.normalized 必须是布尔值`)
+  }
   const components = Number(raw.components ?? 0)
   if (![1, 2, 3, 4].includes(components)) {
     throw new Error(`${label}.components 必须是 1 到 4`)

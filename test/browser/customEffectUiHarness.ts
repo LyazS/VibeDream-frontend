@@ -148,6 +148,11 @@ export async function saveAndReadEffectRange(itemId: string) {
   return timeline?.customEffectItems.find((item) => item.id === itemId)?.timeRange
 }
 
+export function effectItemStatus(itemId: string) {
+  const item = useUnifiedStore().getCustomEffectItem(itemId)
+  return item && { status: item.timelineStatus, error: item.runtime.error }
+}
+
 export function setEffectTimelineStatus(
   itemId: string,
   status: 'ready' | 'loading' | 'error',
@@ -418,14 +423,14 @@ export async function spotlightNeighbourPixels(id: string) {
   const pkg = await customEffectPackageRepository.readPackage(effect.effectDirectoryId)
   await saveEffectTextFile(
     effect.effectDirectoryId,
-    'main.lua',
-    String(pkg.files['main.lua']).replace(
-      'local t = ctx.subjectTracks.target',
-      `local target = ctx.subjectTracks.target
-  assert(ctx.params.target == nil and target.assigned and not target.active)
-  local before = target:sample(-1)
-  local t = target:sampleAt(ctx.timelineFrame + 1)
-  assert(before.active and before.u > 0.5 and t.active and t.u < 0.5)`,
+    'main.js',
+    String(pkg.files['main.js']).replace(
+      'const t = ctx.subjectTracks.target',
+      `const target = ctx.subjectTracks.target
+  if (ctx.params.target !== undefined || !target.assigned || target.active) throw Error('bad binding')
+  const before = target.sample(-1)
+  const t = target.sampleAt(ctx.timelineFrame + 1)
+  if (!(before.active && before.u > 0.5 && t.active && t.u < 0.5)) throw Error('bad track')`,
     ),
   )
   await store.resizeCustomEffectItem(id, { timelineStartTime: 1, timelineEndTime: 2 })

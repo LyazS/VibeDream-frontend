@@ -144,7 +144,7 @@ describe('CustomEffectPass', () => {
   })
 })
 
-it('passes the last active timeline frame to subject sampling and keeps references out of Lua params', async () => {
+it('passes the last active timeline frame to subject sampling and keeps references out of JavaScript params', async () => {
   const item = createCustomEffectTimelineItem({
     effectDirectoryId: 'dir',
     trackId: 'effect',

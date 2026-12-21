@@ -1,9 +1,9 @@
 import type { CustomEffectConfig, CustomEffectParamDefinition } from './types'
 
 export const DEFAULT_CUSTOM_EFFECT_CONFIG: CustomEffectConfig = {
-  schemaVersion: 2,
-  entry: 'main.lua',
-  files: ['main.lua', 'shaders/fullscreen.vert', 'shaders/effect.frag'],
+  schemaVersion: 3,
+  entry: 'main.js',
+  files: ['main.js', 'shaders/fullscreen.vert', 'shaders/effect.frag'],
 }
 
 export const DEFAULT_CUSTOM_EFFECT_FULLSCREEN_VERTEX = `#version 300 es
@@ -16,63 +16,46 @@ void main() {
 }
 `
 
-/** 空白模板：只搭一个直通画面的渲染骨架，参数、素材与着色器逻辑都留给后续写入。 */
-const FULLSCREEN_MAIN_LUA = `local rg = require("render_graph")
+const FULLSCREEN_SETUP = `export function setup() {
+  const vertices = rg.vertexBuffer({
+    data: [-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1],
+    type: 'float32'
+  })
+  const quad = rg.mesh({
+    vertexBuffers: { position: vertices },
+    vertexCount: 6,
+    attributes: { position: { components: 2, type: 'float32' } }
+  })
+  rg.program('effect', {
+    vertex: 'shaders/fullscreen.vert',
+    fragment: 'shaders/effect.frag'
+  })
+  const mainInput = rg.externalTexture('MAIN_INPUT')
+`
 
-local vertices = rg.vertexBuffer({
-  data = {
-    -1, -1,
-     1, -1,
-    -1,  1,
-    -1,  1,
-     1, -1,
-     1,  1
-  },
-  type = "float32"
-})
-
-local quad = rg.mesh({
-  vertexBuffers = { position = vertices },
-  vertexCount = 6,
-  attributes = {
-    position = { components = 2, type = "float32" }
-  }
-})
-
-rg.program("effect", {
-  vertex = "shaders/fullscreen.vert",
-  fragment = "shaders/effect.frag"
-})
-
--- MAIN_INPUT 是宿主注入的上游画面。
-local mainInput = rg.externalTexture("MAIN_INPUT")
-local output = rg.outputTarget()
-
-local draw = output:addDrawCell("effect", {
-  mesh = quad,
-  program = "effect",
-  textures = {
-    u_input = mainInput
-  }
-})
-
-function setup()
-  return {}
-end
+const FULLSCREEN_MAIN_JS =
+  FULLSCREEN_SETUP +
+  `  const draw = rg.outputTarget().addDrawCell('effect', {
+    mesh: quad,
+    program: 'effect',
+    textures: { u_input: mainInput }
+  })
+  return { draw }
+}
 
 `
-const SPOTLIGHT_MAIN_LUA =
-  FULLSCREEN_MAIN_LUA +
-  `function render(ctx, state)
-  local t = ctx.subjectTracks.target
-  local u, v, radius = 0, 0, 0
-  if t and t.active then
-    u, v = t.u, t.v
-    radius = 0.5 * math.sqrt(t.width^2 + t.height^2) * (ctx.params.scale or 1.2)
-  end
-  draw:setUniform("u_light", { type = "vec3", value = { u, v, radius } })
-end
+
+const SPOTLIGHT_MAIN_JS =
+  FULLSCREEN_MAIN_JS +
+  `export function render(ctx, { draw }) {
+  const t = ctx.subjectTracks.target
+  const light = t?.active
+    ? [t.u, t.v, Math.hypot(t.width, t.height) * (ctx.params.scale ?? 1.2) / 2]
+    : [0, 0, 0]
+  draw.setUniform('u_light', { type: 'vec3', value: light })
+}
 `
+
 const SPOTLIGHT_FRAGMENT = `#version 300 es
 precision highp float;
 
@@ -92,11 +75,11 @@ void main() {
   outColor = vec4(base.rgb * (1.0 - 0.6 * edge), base.a);
 }
 `
-const BLANK_MAIN_LUA =
-  FULLSCREEN_MAIN_LUA +
-  `function render(ctx, state)
-  draw:setUniform("u_progress", { type = "float", value = ctx.progress })
-end
+const BLANK_MAIN_JS =
+  FULLSCREEN_MAIN_JS +
+  `export function render(ctx, { draw }) {
+  // 直通模板无需逐帧更新。
+}
 `
 
 const BLANK_FRAGMENT = `#version 300 es
@@ -104,8 +87,6 @@ precision highp float;
 
 in vec2 v_uv;
 uniform sampler2D u_input;
-uniform float u_progress;
-uniform float u_time;
 out vec4 outColor;
 
 void main() {
@@ -200,112 +181,33 @@ void main() {
  * 交叉淡化转场：两个纹理槽位（from / to）由宿主按被拖入的时间轴片段注入。
  * 槽位未绑定、失效或播放头不在源片段范围时，采样到的是 1×1 透明黑。
  */
-const CROSSFADE_TRANSITION_MAIN_LUA = `local rg = require("render_graph")
-
-local vertices = rg.vertexBuffer({
-  data = {
-    -1, -1,
-     1, -1,
-    -1,  1,
-    -1,  1,
-     1, -1,
-     1,  1
-  },
-  type = "float32"
-})
-
-local quad = rg.mesh({
-  vertexBuffers = { position = vertices },
-  vertexCount = 6,
-  attributes = {
-    position = { components = 2, type = "float32" }
-  }
-})
-
-rg.program("transition", {
-  vertex = "shaders/fullscreen.vert",
-  fragment = "shaders/effect.frag"
-})
-
--- 槽位纹理由宿主按被拖入的时间轴片段注入；未绑定或播放头不在片段范围时是透明黑。
-local slotFrom = rg.externalTexture("from")
-local slotTo = rg.externalTexture("to")
-local mainInput = rg.externalTexture("MAIN_INPUT")
-local output = rg.outputTarget()
-
-local draw = output:addDrawCell("transition", {
-  mesh = quad,
-  program = "transition",
-  textures = {
-    u_from = slotFrom,
-    u_to = slotTo,
-    u_main = mainInput
-  }
-})
-
-local MODES = {
-  crossfade = 0.0,
-  slide = 1.0,
-  wipe = 2.0,
-  zoom = 3.0
+const CROSSFADE_TRANSITION_MAIN_JS =
+  FULLSCREEN_SETUP +
+  `  const draw = rg.outputTarget().addDrawCell('transition', {
+    mesh: quad,
+    program: 'effect',
+    textures: {
+      u_from: rg.externalTexture('from'),
+      u_to: rg.externalTexture('to'),
+      u_main: mainInput
+    }
+  })
+  return { draw }
 }
 
-local function numberParam(params, name, fallback)
-  local value = params and params[name]
-  if type(value) == "number" then
-    return value
-  end
-  return fallback
-end
-
-local function stringParam(params, name, fallback)
-  local value = params and params[name]
-  if type(value) == "string" then
-    return value
-  end
-  return fallback
-end
-
--- wasmoon 会把宿主对象包装成 userdata，这里不做 type() 判断，只做 nil 检查。
-local function slotOf(ctx, key)
-  local slots = ctx.slots
-  if slots == nil then
-    return nil
-  end
-  return slots[key]
-end
-
-local function slotAspect(ctx, key)
-  local slot = slotOf(ctx, key)
-  if slot ~= nil and slot.active and slot.height and slot.height > 0 then
-    return slot.width / slot.height
-  end
-  return ctx.width / math.max(1, ctx.height)
-end
-
-local function slotActive(ctx, key)
-  local slot = slotOf(ctx, key)
-  if slot ~= nil and slot.active then
-    return 1.0
-  end
-  return 0.0
-end
-
-function setup()
-  return {}
-end
-
-function render(ctx, state)
-  local mode = MODES[stringParam(ctx.params, "mode", "crossfade")]
-  draw:setUniform("u_progress", { type = "float", value = ctx.progress })
-  draw:setUniform("u_mode", { type = "float", value = mode or 0.0 })
-  draw:setUniform("u_softness", { type = "float", value = numberParam(ctx.params, "softness", 0.08) })
-  draw:setUniform("u_canvas_aspect", { type = "float", value = ctx.width / math.max(1, ctx.height) })
-  draw:setUniform("u_from_aspect", { type = "float", value = slotAspect(ctx, "from") })
-  draw:setUniform("u_to_aspect", { type = "float", value = slotAspect(ctx, "to") })
-  draw:setUniform("u_from_active", { type = "float", value = slotActive(ctx, "from") })
-  draw:setUniform("u_to_active", { type = "float", value = slotActive(ctx, "to") })
-end
+export function render(ctx, { draw }) {
+  const set = (name, value) => draw.setUniform(name, { type: 'float', value })
+  const aspect = ctx.width / Math.max(1, ctx.height)
+  set('u_progress', ctx.progress)
+  set('u_mode', ({ crossfade: 0, slide: 1, wipe: 2, zoom: 3 })[ctx.params.mode] ?? 0)
+  set('u_softness', ctx.params.softness ?? 0.08)
+  set('u_canvas_aspect', aspect)
+  for (const key of ['from', 'to']) {
+    const slot = ctx.slots[key]
+    set('u_' + key + '_aspect', slot?.active && slot.height > 0 ? slot.width / slot.height : aspect)
+    set('u_' + key + '_active', slot?.active ? 1 : 0)
+  }
+}
 `
 
 const CROSSFADE_TRANSITION_FRAGMENT = `#version 300 es
@@ -386,131 +288,48 @@ void main() {
  * 参数演示：一份包同时演示五类效果参数（number / angle / boolean / enum / text）、
  * 包内图片资产（rg.imageTexture）和包内 .cube 二进制资产（rg.lut）。
  */
-const PARAMETER_DEMO_MAIN_LUA = `local rg = require("render_graph")
+const PARAMETER_DEMO_MAIN_JS =
+  FULLSCREEN_SETUP +
+  `  const pattern = rg.imageTexture('pattern', {
+    source: 'assets/test-pattern.png',
+    minFilter: 'linear',
+    magFilter: 'linear',
+    wrapS: 'repeat',
+    wrapT: 'repeat'
+  })
+  const lut = rg.lut('cinematic', { source: 'assets/cinematic.cube' })
+  const draw = rg.outputTarget().addDrawCell('effect', {
+    mesh: quad,
+    program: 'effect',
+    textures: { u_input: mainInput, u_pattern: pattern, u_lut: lut }
+  })
+  return { draw, lut }
+}
 
-local vertices = rg.vertexBuffer({
-  data = {
-    -1, -1,
-     1, -1,
-    -1,  1,
-    -1,  1,
-     1, -1,
-     1,  1
-  },
-  type = "float32"
-})
+function parseHexColor(value) {
+  const hex = value.replace(/^#/, '')
+  if (!/^[0-9a-f]{6}$/i.test(hex)) return [0.13, 0.83, 0.93]
+  return [0, 2, 4].map(i => parseInt(hex.slice(i, i + 2), 16) / 255)
+}
 
-local quad = rg.mesh({
-  vertexBuffers = { position = vertices },
-  vertexCount = 6,
-  attributes = {
-    position = { components = 2, type = "float32" }
-  }
-})
-
-rg.program("effect", {
-  vertex = "shaders/fullscreen.vert",
-  fragment = "shaders/effect.frag"
-})
-
-local mainInput = rg.externalTexture("MAIN_INPUT")
-
--- 包内图片资产：路径必须同时出现在 config.files，rg.imageTexture 会把它变成可采样纹理。
-local pattern = rg.imageTexture("pattern", {
-  source = "assets/test-pattern.png",
-  minFilter = "linear",
-  magFilter = "linear",
-  wrapS = "repeat",
-  wrapT = "repeat"
-})
-
--- 包内二进制资产：.cube 由 rg.lut 解析成 3D LUT 纹理，lut.size 是网格边长。
-local cinematic = rg.lut("cinematic", { source = "assets/cinematic.cube" })
-
-local mainOutput = rg.outputTarget()
-local effectDraw = mainOutput:addDrawCell("effect", {
-  mesh = quad,
-  program = "effect",
-  textures = {
-    u_input = mainInput,
-    u_pattern = pattern,
-    u_lut = cinematic
-  }
-})
-
-local function numberParam(params, name, fallback)
-  local value = params and params[name]
-  if type(value) == "number" then
-    return value
-  end
-  return fallback
-end
-
-local function booleanParam(params, name, fallback)
-  local value = params and params[name]
-  if type(value) == "boolean" then
-    return value
-  end
-  return fallback
-end
-
-local function stringParam(params, name, fallback)
-  local value = params and params[name]
-  if type(value) == "string" then
-    return value
-  end
-  return fallback
-end
-
-local function parseHexColor(value)
-  local hex = string.gsub(value, "#", "")
-  if #hex ~= 6 then
-    return 0.13, 0.83, 0.93
-  end
-  local r = tonumber(string.sub(hex, 1, 2), 16)
-  local g = tonumber(string.sub(hex, 3, 4), 16)
-  local b = tonumber(string.sub(hex, 5, 6), 16)
-  if not r or not g or not b then
-    return 0.13, 0.83, 0.93
-  end
-  return r / 255.0, g / 255.0, b / 255.0
-end
-
-local function paletteIndex(value)
-  if value == "sunset" then
-    return 1.0
-  end
-  if value == "mono" then
-    return 2.0
-  end
-  return 0.0
-end
-
-function setup()
-  return {}
-end
-
-function render(ctx, state)
-  local intensity = numberParam(ctx.params, "intensity", 1.0)
-  local lutMix = numberParam(ctx.params, "lutMix", 0.6)
-  local patternMix = numberParam(ctx.params, "patternMix", 0.35)
-  local angle = numberParam(ctx.params, "angle", 0.0)
-  local invert = booleanParam(ctx.params, "invert", false)
-  local palette = stringParam(ctx.params, "palette", "neon")
-  local tint = stringParam(ctx.params, "tint", "#22d3ee")
-  local tintR, tintG, tintB = parseHexColor(tint)
-
-  effectDraw:setUniform("u_progress", { type = "float", value = ctx.progress })
-  effectDraw:setUniform("u_time", { type = "float", value = ctx.time })
-  effectDraw:setUniform("u_intensity", { type = "float", value = intensity })
-  effectDraw:setUniform("u_lut_mix", { type = "float", value = lutMix })
-  effectDraw:setUniform("u_pattern_mix", { type = "float", value = patternMix })
-  effectDraw:setUniform("u_lut_size", { type = "float", value = cinematic.size })
-  effectDraw:setUniform("u_angle", { type = "float", value = math.rad(angle) })
-  effectDraw:setUniform("u_invert", { type = "float", value = invert and 1.0 or 0.0 })
-  effectDraw:setUniform("u_palette", { type = "float", value = paletteIndex(palette) })
-  effectDraw:setUniform("u_tint", { type = "vec3", value = { tintR, tintG, tintB } })
-end
+export function render(ctx, { draw, lut }) {
+  const p = ctx.params
+  const float = value => ({ type: 'float', value })
+  draw.update({
+    uniforms: {
+      u_progress: float(ctx.progress),
+      u_time: float(ctx.time),
+      u_intensity: float(p.intensity ?? 1),
+      u_lut_mix: float(p.lutMix ?? 0.6),
+      u_pattern_mix: float(p.patternMix ?? 0.35),
+      u_lut_size: float(lut.size),
+      u_angle: float((p.angle ?? 0) * Math.PI / 180),
+      u_invert: float(p.invert ? 1 : 0),
+      u_palette: float(p.palette === 'sunset' ? 1 : p.palette === 'mono' ? 2 : 0),
+      u_tint: { type: 'vec3', value: parseHexColor(p.tint ?? '#22d3ee') }
+    }
+  })
+}
 `
 
 /** 演示用测试图案（64×64 PNG），新建效果包时导入为 media 资产。 */
@@ -577,7 +396,7 @@ export interface CustomEffectPreset {
   /** i18n key suffix under `media.customEffectPresets`. */
   nameKey: string
   descriptionKey: string
-  mainLua: string
+  mainJs: string
   vertexShader: string
   fragmentShader: string
   /** 新建效果包时作为 media 资产导入的图片。 */
@@ -596,7 +415,7 @@ export const CUSTOM_EFFECT_PRESETS: readonly CustomEffectPreset[] = [
     id: 'parameter-demo',
     nameKey: 'media.customEffectPresets.parameterDemo.name',
     descriptionKey: 'media.customEffectPresets.parameterDemo.description',
-    mainLua: PARAMETER_DEMO_MAIN_LUA,
+    mainJs: PARAMETER_DEMO_MAIN_JS,
     vertexShader: DEFAULT_CUSTOM_EFFECT_FULLSCREEN_VERTEX,
     fragmentShader: PARAMETER_DEMO_FRAGMENT,
     imageAssets: [
@@ -670,7 +489,7 @@ export const CUSTOM_EFFECT_PRESETS: readonly CustomEffectPreset[] = [
     id: 'crossfade-transition',
     nameKey: 'media.customEffectPresets.crossfadeTransition.name',
     descriptionKey: 'media.customEffectPresets.crossfadeTransition.description',
-    mainLua: CROSSFADE_TRANSITION_MAIN_LUA,
+    mainJs: CROSSFADE_TRANSITION_MAIN_JS,
     vertexShader: DEFAULT_CUSTOM_EFFECT_FULLSCREEN_VERTEX,
     fragmentShader: CROSSFADE_TRANSITION_FRAGMENT,
     effectParams: {
@@ -707,7 +526,7 @@ export const CUSTOM_EFFECT_PRESETS: readonly CustomEffectPreset[] = [
     id: 'subject-spotlight',
     nameKey: 'media.customEffectPresets.subjectSpotlight.name',
     descriptionKey: 'media.customEffectPresets.subjectSpotlight.description',
-    mainLua: SPOTLIGHT_MAIN_LUA,
+    mainJs: SPOTLIGHT_MAIN_JS,
     vertexShader: DEFAULT_CUSTOM_EFFECT_FULLSCREEN_VERTEX,
     fragmentShader: SPOTLIGHT_FRAGMENT,
     effectParams: {
@@ -727,7 +546,7 @@ export const CUSTOM_EFFECT_PRESETS: readonly CustomEffectPreset[] = [
     id: 'blank',
     nameKey: 'media.customEffectPresets.blank.name',
     descriptionKey: 'media.customEffectPresets.blank.description',
-    mainLua: BLANK_MAIN_LUA,
+    mainJs: BLANK_MAIN_JS,
     vertexShader: DEFAULT_CUSTOM_EFFECT_FULLSCREEN_VERTEX,
     fragmentShader: BLANK_FRAGMENT,
   },
@@ -742,7 +561,7 @@ export function createCustomEffectPresetFiles(
   preset: CustomEffectPreset = CUSTOM_EFFECT_PRESETS[0],
 ): Record<string, string> {
   const presetFiles = {
-    'main.lua': preset.mainLua,
+    'main.js': preset.mainJs,
     'shaders/fullscreen.vert': preset.vertexShader,
     'shaders/effect.frag': preset.fragmentShader,
   }

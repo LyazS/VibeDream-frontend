@@ -302,8 +302,8 @@ export function normalizeEffectPackagePath(path: string, label = 'path'): string
     throw new Error(`${label} 不能为空`)
   }
 
-  const normalized = path.trim().replace(/\\/g, '/')
-  if (normalized.startsWith('/') || /^[a-z]+:/i.test(normalized)) {
+  const normalized = path.trim()
+  if (normalized.startsWith('/') || /[\\:?#\u0000-\u001f\u007f]/.test(normalized)) {
     throw new Error(`${label} 必须是效果包内的相对路径: ${path}`)
   }
 
@@ -331,6 +331,7 @@ function normalizeFileList(value: unknown, entry: string): string[] {
       throw new Error(`config.json: files[${index}] 必须是字符串`)
     }
     const normalized = normalizeEffectPackagePath(item, `config.json: files[${index}]`)
+    if (normalized === 'config.json') throw new Error('config.json 由宿主隐式读取，不得列入 files')
     if (seen.has(normalized)) {
       throw new Error(`config.json: files 包含重复路径: ${normalized}`)
     }
@@ -344,29 +345,30 @@ function normalizeFileList(value: unknown, entry: string): string[] {
   return files
 }
 
-/** 校验 config.json：schemaVersion 2、Lua 入口、必填文件清单和可选参数默认值。 */
+/** 所有入口共用 v3 清单校验。 */
 export function validateCustomEffectConfig(value: unknown): CustomEffectConfig {
   if (!isRecord(value)) {
     throw new Error('config.json 必须包含对象')
   }
 
-  if (value.schemaVersion !== 2) {
-    throw new Error('config.json: schemaVersion 必须为 2')
+  if (value.schemaVersion !== 3) {
+    const version = JSON.stringify(value.schemaVersion) ?? '缺失'
+    throw new Error(
+      `config.json: schemaVersion 必须为 3（检测到 ${version}）。仅支持 JavaScript v3`,
+    )
   }
 
-  if (typeof value.entry !== 'string' || !value.entry.trim()) {
-    throw new Error('config.json: entry 必须是非空字符串')
-  }
-
-  const entry = normalizeEffectPackagePath(value.entry, 'config.json: entry')
-  if (!entry.endsWith('.lua')) {
-    throw new Error('config.json: entry 必须是 .lua 文件')
+  const rawEntry = value.entry === undefined ? 'main.js' : value.entry
+  if (typeof rawEntry !== 'string') throw new Error('config.json: entry 必须是非空字符串')
+  const entry = normalizeEffectPackagePath(rawEntry, 'config.json: entry')
+  if (!entry.endsWith('.js')) {
+    throw new Error('config.json: entry 必须是 .js 文件')
   }
 
   const files = normalizeFileList(value.files, entry)
   const params = validateParams(value.params)
   return {
-    schemaVersion: 2,
+    schemaVersion: 3,
     entry,
     files,
     ...(params !== undefined ? { params } : {}),

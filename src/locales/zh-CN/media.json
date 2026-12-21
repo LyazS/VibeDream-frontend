@@ -335,7 +335,7 @@
       "typeJson": "JSON",
       "typeMarkdown": "Markdown",
       "typeText": "文本",
-      "typeLua": "Lua",
+      "typeJavaScript": "JavaScript",
       "typeGlsl": "GLSL",
       "typeVertexShader": "顶点着色器",
       "typeFragmentShader": "片元着色器",

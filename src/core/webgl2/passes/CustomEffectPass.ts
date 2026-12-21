@@ -75,7 +75,7 @@ export class CustomEffectPass {
         height: ctx.canvasHeight,
         timing,
         subjectTracks,
-        // 包删除或改名后，旧的绑定对象也不能通过普通参数泄露到 Lua。
+        // 包删除或改名后，旧的绑定对象也不能通过普通参数泄露到 JavaScript。
         params: Object.fromEntries(
           Object.entries(params).filter(
             ([key, value]) =>
@@ -86,6 +86,10 @@ export class CustomEffectPass {
       })
       this.lastFailureParams = undefined
     } catch (error) {
+      if (ctx.failOnEffectError) {
+        const message = error instanceof Error ? error.message : String(error)
+        throw new Error(`效果项 ${this.item.id} 渲染失败: ${message}`, { cause: error })
+      }
       this.lastFailureParams = paramsKey
       ctx.targets.copyMainReadToWrite()
       console.error(`[custom-effect] 效果执行失败，已透传输入主屏: ${this.item.id}`, error)

@@ -116,85 +116,105 @@ function assertCustomEffectRoot(
   }
 }
 
-async function readTextPackageFile(
+function packagePath(id: string, source: CustomEffectDirectorySource): string {
+  const segments: string[] = []
+  const visited = new Set<string>()
+  let directory = source.getDirectory(id)
+  while (directory && !visited.has(directory.id)) {
+    visited.add(directory.id)
+    if (directory.parentId || directory.id === id) segments.unshift(directory.name)
+    directory = directory.parentId ? source.getDirectory(directory.parentId) : undefined
+  }
+  return '/' + segments.join('/')
+}
+
+async function readFile(
   asset: UnifiedLibraryAssetData,
+  path: string,
   source: CustomEffectDirectorySource,
-  relativePath: string,
-): Promise<string> {
+): Promise<string | Uint8Array> {
   if (!assetRegistry.supports(asset, 'package.file')) {
-    throw new Error(`效果包清单文件类型不支持: ${relativePath}`)
+    throw new Error(`效果包清单文件类型不支持: ${path}`)
   }
-  const content = await source.readPackageFile(asset.id)
-  if (content.kind !== 'text') {
-    throw new Error(`效果包清单文件必须是文本: ${relativePath}`)
+  const script = path.endsWith('.js')
+  if (script && (!isTextAsset(asset) || asset.format !== 'text.js' || asset.ext !== '.js')) {
+    throw new Error(`JavaScript 模块必须是 text.js 文本资产: ${path}`)
   }
-  return content.value
+  try {
+    const content = await source.readPackageFile(asset.id)
+    if ((script || path === 'config.json') && content.kind !== 'text') {
+      throw new Error('必须是文本')
+    }
+    return content.value
+  } catch (error) {
+    throw new Error(`${path}: ${error instanceof Error ? error.message : String(error)}`)
+  }
 }
 
-async function readPackageConfig(
-  assets: Map<string, UnifiedLibraryAssetData>,
+// 正文保存会替换 content 并更新 updatedAt。异步读取前记录版本，完成时再按路径
+// 核对，避免重命名、替换或编辑文件期间读到跨版本的清单和源码。
+async function readSnapshot(
+  directoryId: string,
   source: CustomEffectDirectorySource,
-): Promise<{ configSource: string; config: CustomEffectConfig }> {
-  const configAsset = assets.get('config.json')
-  if (!configAsset) {
-    throw new Error('效果包缺少 config.json')
+  configOnly: boolean,
+): Promise<CustomEffectPackage> {
+  assertCustomEffectRoot(directoryId, source)
+  const directoryPath = packagePath(directoryId, source)
+  try {
+    const assets = collectPackageAssets(directoryId, source)
+    const versions = new Map(
+      Array.from(assets, ([path, asset]) => [
+        path,
+        { id: asset.id, updatedAt: asset.updatedAt, content: asset.content, format: asset.format },
+      ]),
+    )
+    const configAsset = assets.get('config.json')
+    if (!configAsset) throw new Error('效果包缺少 config.json')
+    if (!isTextAsset(configAsset)) throw new Error('效果包 config.json 必须是文本资产')
+    const configSource = await readFile(configAsset, 'config.json', source)
+    if (typeof configSource !== 'string') throw new Error('config.json 必须是文本')
+    const config = parseCustomEffectConfig(configSource)
+    const files: CustomEffectPackage['files'] = Object.create(null)
+    files['config.json'] = configSource
+    if (!configOnly) {
+      for (const path of config.files) {
+        const asset = assets.get(path)
+        if (!asset) throw new Error(`效果包清单文件不存在: ${path}`)
+        files[path] = await readFile(asset, path, source)
+      }
+    }
+    const current = collectPackageAssets(directoryId, source)
+    for (const path of Object.keys(files)) {
+      const before = versions.get(path)
+      const now = current.get(path)
+      if (
+        !now ||
+        !before ||
+        now.id !== before.id ||
+        now.updatedAt !== before.updatedAt ||
+        now.format !== before.format ||
+        now.content !== before.content
+      ) {
+        throw new Error(`效果包读取期间文件发生变化，请重新编译: ${path}`)
+      }
+    }
+    return { directoryId, directoryPath, config, files: Object.freeze(files) }
+  } catch (error) {
+    throw new Error(`${directoryPath} · ${error instanceof Error ? error.message : String(error)}`)
   }
-  if (!isTextAsset(configAsset)) {
-    throw new Error('效果包 config.json 必须是文本资产')
-  }
-
-  const configSource = await readTextPackageFile(configAsset, source, 'config.json')
-  return { configSource, config: parseCustomEffectConfig(configSource) }
 }
 
-/** 只遍历目录并读取 config.json，不加载清单文件正文。 */
+/** 参数面板只读清单，不加载脚本、着色器及其他资源正文。 */
 export async function readCustomEffectConfig(
   rootDirectoryId: string,
   source: CustomEffectDirectorySource,
 ): Promise<CustomEffectConfig> {
-  assertCustomEffectRoot(rootDirectoryId, source)
-  const assets = collectPackageAssets(rootDirectoryId, source)
-  const { config } = await readPackageConfig(assets, source)
-  return config
+  return (await readSnapshot(rootDirectoryId, source, true)).config
 }
 
-/**
- * 以 custom-effect 根目录为起点组装效果包。
- *
- * - `config.json` 始终加载。
- * - 只加载 `config.files` 清单内文件，未声明资产不会读取正文。
- * - 目录元数据仍会完整遍历，用于路径校验和版本计算。
- */
-export async function assembleEffectPackage(
+export function assembleEffectPackage(
   rootDirectoryId: string,
   source: CustomEffectDirectorySource,
 ): Promise<CustomEffectPackage> {
-  assertCustomEffectRoot(rootDirectoryId, source)
-  const assets = collectPackageAssets(rootDirectoryId, source)
-  const { configSource, config } = await readPackageConfig(assets, source)
-  const files: Record<string, string | Uint8Array> = { 'config.json': configSource }
-
-  for (const relativePath of config.files) {
-    if (relativePath === 'config.json') continue
-    const asset = assets.get(relativePath)
-    if (!asset) {
-      throw new Error(`效果包清单文件不存在: ${relativePath}`)
-    }
-    if (!assetRegistry.supports(asset, 'package.file')) {
-      throw new Error(`效果包清单文件类型不支持: ${relativePath}`)
-    }
-
-    const content = await source.readPackageFile(asset.id)
-    files[relativePath] = content.kind === 'text' ? content.value : content.value
-  }
-
-  if (files[config.entry] === undefined) {
-    throw new Error(`效果包缺少 Lua 入口: ${config.entry}`)
-  }
-
-  return {
-    directoryId: rootDirectoryId,
-    config,
-    files,
-  }
+  return readSnapshot(rootDirectoryId, source, false)
 }

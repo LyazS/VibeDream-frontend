@@ -12,6 +12,8 @@ interface SmokeResult {
   stateRestored?: boolean
   halfFloatError?: number
   slotTransition?: {
+    first: number[]
+    last: number[]
     left: number[]
     right: number[]
     fallback: number[]
@@ -26,7 +28,7 @@ interface SmokeResult {
   }
 }
 
-test('all presets execute through Lua + WebGL and restore host state', async ({ page }) => {
+test('all presets execute through QuickJS + WebGL and restore host state', async ({ page }) => {
   const pageErrors: string[] = []
   page.on('pageerror', (error) => pageErrors.push(error.message))
   await page.goto('/test/browser/fixtures/custom-effect-webgl.html')
@@ -65,14 +67,15 @@ test('all presets execute through Lua + WebGL and restore host state', async ({ 
   expect(result.svgAssetPixel).toEqual([34, 211, 238, 255])
   expect(result.dataUrlError).toContain('Blob URL')
 
-  // crossfade-transition 未绑定槽位时按设计回落到主屏，因此单独在 slotTransition 里验收。
-  for (const presetId of ['parameter-demo']) {
-    expect(result.diffs[presetId], `${presetId} should change the input`).toBeGreaterThan(4)
-  }
+  expect(result.diffs['parameter-demo']).toBeGreaterThan(4)
+  expect(result.diffs['subject-spotlight']).toBe(0)
+  expect(result.diffs['crossfade-transition']).toBe(0)
   // 纹理槽位：wipe 在 progress=0.5 时左半帧来自槽位 A、右半帧来自槽位 B；
   // 槽位清空后两个槽位都不可用，画面回落到主屏输入（绿）。
   const slotTransition = result.slotTransition
   if (!slotTransition) throw new Error('slot transition result missing')
+  expect(slotTransition.first).toEqual([255, 0, 0, 255])
+  expect(slotTransition.last).toEqual([0, 0, 255, 255])
   expect(slotTransition.left).toEqual([255, 0, 0, 255])
   expect(slotTransition.right).toEqual([0, 0, 255, 255])
   expect(slotTransition.fallback).toEqual([0, 255, 0, 255])

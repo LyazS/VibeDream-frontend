@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { CustomEffectPackage } from '@/core/custom-effects/types'
+import type { CustomEffectPackage, CustomEffectRenderRequest } from '@/core/custom-effects/types'
 import { createCustomEffectTimelineItem } from '@/core/custom-effects/timelineItem'
 
 const mocks = vi.hoisted(() => ({
@@ -46,12 +46,12 @@ function createPackage(
   return {
     directoryId: 'dir_effect',
     config: {
-      schemaVersion: 2,
-      entry: 'main.lua',
-      files: ['main.lua'],
+      schemaVersion: 3,
+      entry: 'main.js',
+      files: ['main.js'],
       ...(params ? { params } : {}),
     },
-    files: { 'config.json': '{}', 'main.lua': source },
+    files: { 'config.json': '{}', 'main.js': source },
   }
 }
 
@@ -95,7 +95,7 @@ describe('CustomEffectRegistry', () => {
     const item = createItem()
 
     const first = await registry.ensureInstance(item)
-    expect(first.effectPackage.files['main.lua']).toBe('v1')
+    expect(first.effectPackage.files['main.js']).toBe('v1')
     expect(mocks.readPackage).toHaveBeenCalledOnce()
 
     // 内容变化不会自动重新读取或替换实例。
@@ -113,7 +113,7 @@ describe('CustomEffectRegistry', () => {
     })
     expect(mocks.readPackage).toHaveBeenCalledTimes(2)
     expect(first.dispose).toHaveBeenCalledOnce()
-    expect(item.runtime.effectInstance?.effectPackage.files['main.lua']).toBe('v2')
+    expect(item.runtime.effectInstance?.effectPackage.files['main.js']).toBe('v2')
     expect(item.timelineStatus).toBe('ready')
   })
 
@@ -146,7 +146,7 @@ describe('CustomEffectRegistry', () => {
     last.resolve()
     await Promise.all([rebuilding, rendering])
     expect(onReady).toHaveBeenCalledWith(first.runtime.effectInstance)
-    expect(first.runtime.effectInstance?.effectPackage.files['main.lua']).toBe('v2')
+    expect(first.runtime.effectInstance?.effectPackage.files['main.js']).toBe('v2')
     expect(mocks.readPackage).toHaveBeenCalledTimes(2)
   })
 
@@ -169,7 +169,7 @@ describe('CustomEffectRegistry', () => {
     expect(result.compiledItemIds).toEqual([item.id])
     expect(item.timelineStatus).toBe('ready')
     expect(item.runtime.error).toBeUndefined()
-    expect(item.runtime.effectInstance?.effectPackage.files['main.lua']).toBe('broken')
+    expect(item.runtime.effectInstance?.effectPackage.files['main.js']).toBe('broken')
   })
 
   it('invalidates prior observations on explicit package recompilation, including failed rebuilds', async () => {
@@ -262,7 +262,7 @@ describe('CustomEffectRegistry', () => {
     expect(item.runtime.slotParamKeys).toEqual(['from'])
   })
 
-  it('keeps the texture params known even when the compile fails', async () => {
+  it('clears derived texture params when compilation fails', async () => {
     mocks.readPackage.mockResolvedValue(
       createPackage('broken', { from: { type: 'texture', default: '' } }),
     )
@@ -271,8 +271,71 @@ describe('CustomEffectRegistry', () => {
     const item = createItem()
 
     await expect(registry.ensureInstance(item)).rejects.toThrow('compile failed')
-    // 项进入 error（不参与接管），但「这条包声明了哪些槽位」仍是事实。
     expect(item.timelineStatus).toBe('error')
-    expect(item.runtime.slotParamKeys).toEqual(['from'])
+    expect(item.runtime.slotParamKeys).toBeUndefined()
+  })
+
+  it('does not publish a removed instance after async initialization finishes', async () => {
+    const pending = Promise.withResolvers<void>()
+    mocks.compile.mockReturnValueOnce(pending.promise)
+    mocks.readPackage.mockResolvedValue(createPackage('first'))
+    const registry = new CustomEffectRegistry({} as WebGL2RenderingContext)
+    const item = createItem()
+    const first = registry.ensureInstance(item)
+    await vi.waitFor(() => expect(mocks.compile).toHaveBeenCalledOnce())
+    registry.disposeItem(item.id)
+    expect(mocks.instances[0].dispose).toHaveBeenCalledOnce()
+    const replacement = await registry.ensureInstance(item)
+    pending.resolve()
+    await expect(first).rejects.toThrow(/已失效/)
+    expect(mocks.instances[0].dispose).toHaveBeenCalledOnce()
+    expect(item.runtime.effectInstance).toBe(replacement)
+    expect(item.timelineStatus).toBe('ready')
+    registry.dispose()
+  })
+
+  it('discards a package read after project reset and ignores a removed item during a rebuild', async () => {
+    const registry = new CustomEffectRegistry({} as WebGL2RenderingContext)
+    const item = createItem()
+    const pending = Promise.withResolvers<CustomEffectPackage>()
+    mocks.readPackage.mockReturnValueOnce(pending.promise).mockResolvedValue(createPackage('new'))
+    const reading = registry.recompilePackage('dir_effect', [item])
+    await vi.waitFor(() => expect(mocks.readPackage).toHaveBeenCalledOnce())
+    registry.dispose()
+    pending.resolve(createPackage('old'))
+    await expect(reading).rejects.toThrow(/已取消/)
+    expect(mocks.instances).toHaveLength(0)
+    const other = createItem()
+    const rebuilding = registry.recompilePackage('dir_effect', [item, other])
+    registry.disposeItem(item.id)
+    expect((await rebuilding).compiledItemIds).toEqual([other.id])
+    expect(item.runtime.effectInstance).toBeUndefined()
+    expect(other.runtime.effectInstance?.effectPackage.files['main.js']).toBe('new')
+    registry.dispose()
+  })
+
+  it('shares a snapshot with an independent offscreen instance and drops a failed render', async () => {
+    const preview = new CustomEffectRegistry({} as WebGL2RenderingContext)
+    const offscreen = new CustomEffectRegistry({} as WebGL2RenderingContext)
+    const item = createItem()
+    const clone = createItem()
+    mocks.readPackage.mockResolvedValue(createPackage('content', { from: { type: 'texture' } }))
+    const result = await preview.recompilePackage(item.effectDirectoryId, [item], 'offscreen')
+    const instance = await offscreen.ensureInstance(clone, result.snapshot)
+    expect(instance.effectPackage).toBe(item.runtime.effectInstance?.effectPackage)
+    expect(instance).not.toBe(item.runtime.effectInstance)
+    expect(mocks.readPackage).toHaveBeenCalledOnce()
+    mocks.instances[1].render.mockRejectedValueOnce(new Error('oops'))
+    await expect(
+      offscreen.render(clone, { timing: { timelineFrame: 15 } } as CustomEffectRenderRequest),
+    ).rejects.toThrow(/15.*oops/)
+    expect(clone.runtime.effectInstance).toBeUndefined()
+    expect(clone.runtime.slotParamKeys).toBeUndefined()
+    expect(clone.timelineStatus).toBe('error')
+    await expect(offscreen.ensureInstance(clone)).rejects.toThrow(/oops/)
+    expect(item.timelineStatus).toBe('ready')
+    expect(mocks.instances[1].dispose).toHaveBeenCalledOnce()
+    preview.dispose()
+    offscreen.dispose()
   })
 })

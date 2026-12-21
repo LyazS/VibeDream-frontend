@@ -270,7 +270,7 @@ it('matches glob patterns across levels and filters by include and family', asyn
   fixture.addTextAsset('根.md', fixture.root.id, '# 根')
   fixture.addMediaAsset('开场.mp4', fixture.root.id, 'video')
   const effect = fixture.addDirectory('城市霓虹', fixture.root.id, 'custom-effect')
-  fixture.addTextAsset('main.lua', effect.id, 'return {}')
+  fixture.addTextAsset('main.js', effect.id, 'export function setup() {}')
 
   const markdown = payload(await executeGlobFiles({ pattern: '**/*.md' }, context()))
   expect(markdown.entries.map((entry: { path: string }) => entry.path)).toEqual([
@@ -292,10 +292,10 @@ it('matches glob patterns across levels and filters by include and family', asyn
   expect(textOnly.entries.every((entry: { family?: string }) => entry.family === 'text')).toBe(true)
 
   const effectFiles = payload(
-    await executeGlobFiles({ pattern: '**/*.lua', path: '/城市霓虹' }, context()),
+    await executeGlobFiles({ pattern: '**/*.js', path: '/城市霓虹' }, context()),
   )
   expect(effectFiles.entries[0]).toMatchObject({
-    path: '/城市霓虹/main.lua',
+    path: '/城市霓虹/main.js',
     owner: 'custom-effect',
   })
 

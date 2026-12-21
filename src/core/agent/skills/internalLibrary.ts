@@ -6,7 +6,7 @@
  */
 
 import README_DOCUMENT from './documents/README.md?raw'
-import LUA_SKILL_DOCUMENT from './documents/skills/lua/SKILL.md?raw'
+import CUSTOM_EFFECT_JS_SKILL_DOCUMENT from './documents/skills/custom-effect-js/SKILL.md?raw'
 import CLIP_PROPERTIES_SKILL_DOCUMENT from './documents/skills/clip-properties/SKILL.md?raw'
 import { LibraryToolError } from '../tools/libraryEditShared'
 
@@ -42,8 +42,8 @@ const DOCUMENTS: readonly InternalDocument[] = [
     mimeType: 'text/markdown',
   },
   {
-    path: `${INTERNAL_ROOT_PATH}/skills/lua/SKILL.md`,
-    content: LUA_SKILL_DOCUMENT,
+    path: `${INTERNAL_ROOT_PATH}/skills/custom-effect-js/SKILL.md`,
+    content: CUSTOM_EFFECT_JS_SKILL_DOCUMENT,
     format: 'text.md',
     mimeType: 'text/markdown',
   },

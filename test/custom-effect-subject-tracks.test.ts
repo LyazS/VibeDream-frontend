@@ -100,9 +100,9 @@ describe('effect subject tracks', () => {
   it('validates declarations, stores only reference fields and isolates duplicates', () => {
     const config = (target: unknown) =>
       validateCustomEffectConfig({
-        schemaVersion: 2,
-        entry: 'main.lua',
-        files: ['main.lua'],
+        schemaVersion: 3,
+        entry: 'main.js',
+        files: ['main.js'],
         params: { target },
       })
     expect(getCustomEffectParamDefaults(config({ type: 'subjectTrack' }).params)).toBeUndefined()
@@ -290,7 +290,7 @@ describe('effect subject tracks', () => {
   })
 })
 
-it('projects independent strengths and chained size changes identically for Lua seeks and current frames', async () => {
+it('projects independent strengths and chained size changes identically for QuickJS seeks and current frames', async () => {
   const { clip, clips, effect, media, track, sample, pin, getMedia } = fixture()
   const frames = Object.fromEntries(
     Array.from({ length: 9 }, (_, i) => {

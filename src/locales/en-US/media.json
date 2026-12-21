@@ -335,7 +335,7 @@
       "typeJson": "JSON",
       "typeMarkdown": "Markdown",
       "typeText": "Text",
-      "typeLua": "Lua",
+      "typeJavaScript": "JavaScript",
       "typeGlsl": "GLSL",
       "typeVertexShader": "Vertex Shader",
       "typeFragmentShader": "Fragment Shader",

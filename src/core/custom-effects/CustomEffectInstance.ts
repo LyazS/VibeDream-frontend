@@ -2,19 +2,20 @@ import type { CustomEffectPackage, CustomEffectRenderRequest } from './types'
 import { CUSTOM_EFFECT_MAIN_INPUT } from './types'
 import type { CustomEffectInstanceStatus } from './types'
 import type { HostTextureBinding, ResourceId } from './runtime/render-graph/types'
-import { LuaRenderRuntime } from './runtime/lua/LuaRenderRuntime'
+import { JsRenderRuntime } from './runtime/js/JsRenderRuntime'
 import { WebGLExecutor } from './runtime/render-graph/webgl-executor'
 import { getCustomEffectSlotParamKeys } from './textureSlots'
 
 /**
  * 单个时间轴效果项的运行时。
- * 每个实例拥有独立的 Lua state、Shader Program 和 Graph target。
+ * 每个实例拥有独立的 JavaScript state、Shader Program 和 Graph target。
  */
 export class CustomEffectInstance {
   status: CustomEffectInstanceStatus = 'idle'
   error: string | undefined
 
-  private readonly lua = new LuaRenderRuntime()
+  private disposed = false
+  private readonly runtime = new JsRenderRuntime()
   private readonly executor: WebGLExecutor
   private compilePromise?: Promise<void>
 
@@ -27,7 +28,8 @@ export class CustomEffectInstance {
 
   async render(request: CustomEffectRenderRequest): Promise<void> {
     await this.ensureCompiled()
-    const graph = await this.lua.buildGraph({
+    this.assertActive()
+    const graph = await this.runtime.buildGraph({
       timing: request.timing,
       width: request.width,
       height: request.height,
@@ -49,6 +51,7 @@ export class CustomEffectInstance {
       ...request.slots.hostTextures,
     ])
 
+    this.assertActive()
     await this.executor.execute(graph, {
       width: request.width,
       height: request.height,
@@ -59,6 +62,7 @@ export class CustomEffectInstance {
   }
 
   async ensureCompiled(): Promise<void> {
+    this.assertActive()
     if (this.status === 'ready') return
     if (this.compilePromise) return this.compilePromise
 
@@ -68,19 +72,22 @@ export class CustomEffectInstance {
       try {
         const entry = this.effectPackage.files[this.effectPackage.config.entry]
         if (typeof entry !== 'string') {
-          throw new Error(`Lua 入口不是文本文件: ${this.effectPackage.config.entry}`)
+          throw new Error(`JavaScript 入口不是文本文件: ${this.effectPackage.config.entry}`)
         }
-        await this.lua.compile(entry, this.effectPackage.files, {
+        await this.runtime.compile(entry, this.effectPackage.files, {
           declaredFiles: this.effectPackage.config.files,
           entryPath: this.effectPackage.config.entry,
           externalTextures: getCustomEffectSlotParamKeys(this.effectPackage.config.params),
         })
-        this.executor.preparePrograms(this.lua.materialDefinitions)
+        this.assertActive()
+        this.executor.preparePrograms(this.runtime.materialDefinitions)
         this.status = 'ready'
       } catch (error) {
+        if (this.disposed) throw error
         this.status = 'error'
-        this.error = error instanceof Error ? error.message : String(error)
-        throw error
+        const path = this.effectPackage.directoryPath ?? this.effectPackage.directoryId
+        this.error = `${path} · 编译 · ${error instanceof Error ? error.message : String(error)}`
+        throw new Error(this.error)
       } finally {
         this.compilePromise = undefined
       }
@@ -89,9 +96,15 @@ export class CustomEffectInstance {
     return this.compilePromise
   }
 
+  private assertActive(): void {
+    if (this.disposed) throw new Error('效果实例已释放')
+  }
+
   async dispose(): Promise<void> {
+    if (this.disposed) return
+    this.disposed = true
+    this.runtime.close()
     this.executor.destroy()
-    await this.lua.close()
     this.status = 'idle'
     this.error = undefined
   }

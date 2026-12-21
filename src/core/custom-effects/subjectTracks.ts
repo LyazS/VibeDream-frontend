@@ -79,7 +79,7 @@ function resolveChain(
   return layers
 }
 
-/** 只在离屏快照上调用。即使来源隐藏或当前帧没有记录，Lua 仍可查询其他帧。 */
+/** 只在离屏快照上调用。即使来源隐藏或当前帧没有记录，JavaScript 仍可查询其他帧。 */
 export async function prepareEffectSubjectTracks(
   effects: readonly Effect[],
   clips: readonly Clip[],
@@ -200,7 +200,7 @@ function project(
   const box = index === undefined ? undefined : target.sample(index)?.box
   if (!box || !target.width || !target.height) return { assigned: true, active: false }
 
-  // Current preview includes live overlays. For Lua seeks, compose the ancestors
+  // Current preview includes live overlays. For JavaScript seeks, compose the ancestors
   // from the outermost valid source down, applying each scale only to its child.
   let visual = getCanvasVisual(target.clip)
   if (!current) {

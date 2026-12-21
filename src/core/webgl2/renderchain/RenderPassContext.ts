@@ -15,6 +15,8 @@ import { RenderTargetPool } from '@/core/webgl2/runtime/RenderTargetPool'
  * - pass 只消费渲染器为本轮上传的纹理；导出和截帧走同一套 renderer
  */
 export interface RenderPassContext {
+  /** 截帧和导出不允许缺少效果的帧进入编码器。 */
+  failOnEffectError?: boolean
   gl: WebGL2RenderingContext
   runtime: WebGL2Runtime
   textures: TextureManager

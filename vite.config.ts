@@ -2,7 +2,7 @@ import { fileURLToPath, URL } from 'node:url'
 import { existsSync } from 'node:fs'
 import { readFile, rm } from 'node:fs/promises'
 
-import { defineConfig, type Plugin } from 'vite'
+import { defaultClientConditions, defineConfig, type Plugin } from 'vite'
 import { wasmManifest } from './src/generated/model-manifest'
 import vue from '@vitejs/plugin-vue'
 import vueDevTools from 'vite-plugin-vue-devtools'
@@ -80,7 +80,8 @@ export default defineConfig({
   resolve: {
     // Use ONNX Runtime's external-Wasm build. The Wasm binary is published to R2 by
     // assets:prepare/assets:publish and must not be copied into the Pages artifact.
-    conditions: ['onnxruntime-web-use-extern-wasm'],
+    // Preserve browser resolution for QuickJS's synchronous Wasm loader.
+    conditions: ['onnxruntime-web-use-extern-wasm', ...defaultClientConditions],
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),
     },
