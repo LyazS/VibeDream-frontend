@@ -152,7 +152,9 @@ test('keeps text read-only in the library and refreshes its preview after Agent 
 }) => {
   await page.locator('.media-grid .empty-state').click({ button: 'right' })
   const menu = page.locator('.mx-context-menu')
+  await menu.getByText('New', { exact: true }).hover()
   await expect(menu.getByText('New Folder', { exact: true })).toBeVisible()
+  await expect(menu.getByText('New Custom Effect', { exact: true })).toBeVisible()
   await expect(menu.getByText('New Text File', { exact: true })).toHaveCount(0)
   await page.keyboard.press('Escape')
 
@@ -208,13 +210,7 @@ test('keeps text read-only in the library and refreshes its preview after Agent 
 test('shows SVG as an image and updates its existing clip and thumbnail through Agent source edits', async ({
   page,
 }) => {
-  const source =
-    '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="16">\n<rect width="32" height="16" fill="red"/>\n</svg>'
-  await page.locator('.media-grid input[type=file]').setInputFiles({
-    name: 'logo.svg',
-    mimeType: '',
-    buffer: Buffer.from(source),
-  })
+  await run(page, 'createManagedSvg')
   const item = page.locator('.media-grid .content-item').filter({ hasText: 'logo.svg' })
   const thumbnail = item.locator('.thumbnail-image')
   await expect(thumbnail).toBeVisible()

@@ -8,8 +8,6 @@ export interface MediaFileImportOptions extends Pick<CommitGuard, 'lock'> {
   waitUntilReady?: boolean
   nameConflict?: 'copy' | 'error'
   beforeCommit?: (name: string) => void
-  /** 批量导入器预先分配的名称，仍会在登记前再次检查当前目录。 */
-  allocatedName?: string
   projectId?: string
   signal?: AbortSignal
   isCurrent?: () => boolean
@@ -74,7 +72,6 @@ export function createMediaFileImportService(store: MediaImportStore) {
         targetDirectoryId: directoryId,
         familyHint: 'media',
         projectId,
-        name: options.allocatedName ?? file.name,
         signal: options.signal,
         nameConflict: options.nameConflict,
         beforeCommit: () => {

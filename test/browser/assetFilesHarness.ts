@@ -460,6 +460,10 @@ const svgPath = '/logo.svg'
 const svgSource = (color: string, width = 32) =>
   `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="16">\n<rect width="100%" height="100%" fill="${color}"/>\n</svg>`
 
+export async function createManagedSvg() {
+  await service().write(svgPath, svgSource('red'))
+}
+
 export async function editSvg() {
   const { executeReadFile } = await import('@/core/agent/tools/readFile')
   const { executeWriteFile } = await import('@/core/agent/tools/writeFile')

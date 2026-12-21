@@ -1,10 +1,9 @@
 import { it, expect, vi } from 'vitest'
-import { readFileSync } from 'node:fs'
 import { arrayBytes, decodeNpy, encodeNpy, parseNpy } from '@/core/asset/files/npy'
 import { serializeJson } from '@/core/asset/files/text'
 import { parseLibraryPath, assertWritableLibraryPath } from '@/core/asset/files/libraryFileView'
-import { discoverExternalImportEntries } from '@/core/media-import/ExternalEntryDiscovery'
-import { buildDirectoryImportPlan } from '@/core/media-import/DirectoryImportPlanBuilder'
+import { manualImportMode, manualImportAccept } from '@/core/media-import/manualImportPolicy'
+import { skipScannedEntry } from '@/core/media-import/scanPolicy'
 import { assetRegistry } from '@/core/asset/registryInstance'
 import { createAssetFileInput } from '@/core/asset/registry'
 import { rgba } from '@/core/asset/files/pixels'
@@ -131,56 +130,36 @@ it('limits input bytes before probing and rejects mismatched or empty media', as
     ),
   ).rejects.toThrow()
 })
-it('plans only verified media and never creates hidden or empty directory trees', async () => {
-  const file = new File([readFileSync('test/browser/fixtures/red.webm')], 'video.webm')
-  const plan = await buildDirectoryImportPlan({
-    skipped: [],
-    files: [
-      ['.git', file],
-      ['.config', file],
-      ['.lightcut-staging', file],
-      ['empty', new File(['txt'], 'a.txt')],
-      ['bad', new File(['bad'], 'bad.png')],
-      ['ok', file],
-    ].map(([dir, value]) => ({
-      sourceId: 'root',
-      file: value as File,
-      relativePath: [dir as string, (value as File).name],
-    })),
-  })
-  expect(plan.directories.map((d) => d.relativePath)).toEqual([['ok']])
-  expect(plan.files).toHaveLength(1)
-  expect(plan.skipped).toHaveLength(5)
+it('limits manual file selection, drops and directory scans independently of the registry', () => {
+  const extensions = Object.values(manualImportAccept()).flat()
+  for (const ext of ['.mp4', '.mp3', '.jpg', '.svg']) {
+    expect(extensions).toContain(ext)
+    for (const kind of ['file', 'directory'] as const)
+      expect(manualImportMode('test' + ext.toUpperCase(), kind)).toBe('link')
+  }
+  for (const ext of ['.ttf', '.otf', '.cube']) {
+    expect(extensions).toContain(ext)
+    expect(manualImportMode('test' + ext.toUpperCase(), 'file')).toBe('copy')
+    expect(manualImportMode('test' + ext, 'directory')).toBeUndefined()
+  }
+  for (const ext of ['.json', '.txt', '.md', '.js', '.vert', '.frag', '.glsl', '.npy']) {
+    expect(assetRegistry.getFormatByExtension(ext)).toBeDefined()
+    expect(extensions).not.toContain(ext)
+    for (const kind of ['file', 'directory'] as const)
+      expect(manualImportMode('test' + ext, kind)).toBeUndefined()
+  }
+  for (const ext of extensions) expect(manualImportMode('test' + ext, 'file')).toBeDefined()
+  for (const name of ['.svg', 'noExt', 'foo.meta', 'logo.svg.unknown'])
+    expect(manualImportMode(name, 'file')).toBeUndefined()
+})
+it('skips hidden and protected entries during directory scans', () => {
+  for (const name of ['.git', '.config', '.lightcut-staging', 'secret.mp4', '__internal__'])
+    expect(skipScannedEntry(name)).toBe(true)
+  expect(skipScannedEntry('projects')).toBe(false)
 })
 it('rejects wrong layouts and unavailable video encoders', async () => {
   expect(() =>
     rgba({ width: 2, height: 2, data: new Uint8Array(4), layout: 'rgba8' }, 1000),
   ).toThrow()
   await expect(supportsVideo('media.mp4', 64, 48)).resolves.toBe(false)
-})
-
-it('protects the managed subtree by identity while keeping ordinary projects folders', async () => {
-  const file = new File(['demo'], 'original.webm')
-  function folder() {
-    return {
-      name: 'projects',
-      kind: 'directory',
-      async *entries() {
-        yield [file.name, { kind: 'file', getFile: async () => file }]
-      },
-    } as unknown as FileSystemDirectoryHandle
-  }
-  const managed = folder(),
-    ordinary = folder()
-  managed.resolve = async (handle) => (handle === managed ? [] : null)
-  const result = await discoverExternalImportEntries(
-    [
-      { kind: 'directory', handle: managed },
-      { kind: 'directory', handle: ordinary },
-    ],
-    undefined,
-    managed,
-  )
-  expect(result.files.map((f) => f.relativePath)).toEqual([['projects', 'original.webm']])
-  expect(result.skipped).toMatchObject([{ sourceId: 'root-0' }])
 })

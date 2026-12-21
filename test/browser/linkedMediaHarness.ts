@@ -23,7 +23,7 @@ import { hashFile } from '@/core/utils/hashFile'
 import { ExportManager } from '@/core/utils/projectExporter'
 import { FileSystemAccessAdapter } from '@/core/filesystem/adapters/FileSystemAccessAdapter'
 import { relinkMediaFromPicker } from '@/core/datasource/providers/linked-file/LinkedMediaRecovery'
-import { importLinkedMedia } from '@/core/media-import/LinkedMediaImportService'
+import { importLibraryAssets } from '@/core/media-import/LibraryImportService'
 import type { VideoMediaItem } from '@/core/mediaitem/types'
 
 export { createProject, projectReady, importVideo } from './opfsHarness'
@@ -65,6 +65,65 @@ export function chooseDirectory(path: string) {
 
 export function chooseFiles(paths: string[]) {
   window.showOpenFilePicker = async () => Promise.all(paths.map((path) => fixtureFile(path)))
+}
+
+export async function seedDependency(path: string) {
+  const file = await fixtureFile(path, true)
+  const writer = await file.createWritable()
+  await writer.write(
+    path.endsWith('.otf')
+      ? await (await fetch('/fonts/NotoSansSC-Regular.otf')).blob()
+      : 'LUT_1D_SIZE 2\n0 0 0\n1 1 1\n',
+  )
+  await writer.close()
+  return hashFile(await file.getFile())
+}
+
+export async function deleteFixture(path: string) {
+  const parts = path.split('/')
+  const name = parts.pop()!
+  await (await directory(parts.join('/'))).removeEntry(name)
+}
+
+export function assetNames() {
+  return useUnifiedStore()
+    .getAllAssets()
+    .map((asset) => asset.name)
+    .sort()
+}
+
+export async function managedDigest(name: string) {
+  const asset = useUnifiedStore()
+    .getAllAssets()
+    .find((asset) => asset.name === name)!
+  const { content } = await assetPersistenceService.readContent(asset)
+  if (content.kind !== 'binary') throw Error('Expected binary project file')
+  return hashFile(content.value)
+}
+
+export async function dropEntries(files: string[], folders: string[]) {
+  const handles = [
+    ...(await Promise.all(files.map((path) => fixtureFile(path)))),
+    ...(await Promise.all(folders.map((path) => directory(path)))),
+  ]
+  const event = new DragEvent('drop', { bubbles: true, cancelable: true })
+  Object.defineProperty(event, 'dataTransfer', {
+    value: {
+      types: ['Files'],
+      items: handles.map((handle) => ({ kind: 'file', getAsFileSystemHandle: async () => handle })),
+    },
+  })
+  document.querySelector('.media-grid__selection-surface')!.dispatchEvent(event)
+}
+
+export async function setClipboardImage() {
+  const canvas = new OffscreenCanvas(8, 8)
+  canvas.getContext('2d')!.fillRect(0, 0, 8, 8)
+  const image = await canvas.convertToBlob()
+  Object.defineProperty(navigator, 'clipboard', {
+    value: { read: async () => [new ClipboardItem({ 'image/png': image })] },
+  })
+  return hashFile(image)
 }
 
 export async function protectWorkspaceProjects(path: string) {
@@ -370,7 +429,7 @@ export async function importWithExpiredSession(path: string) {
   const stop = new AbortController()
   const root = await directory(path)
   const store = useUnifiedStore()
-  return importLinkedMedia(store, [root], store.currentDir!.id, {
+  return importLibraryAssets(store, [root], store.currentDir!.id, {
     stop: stop.signal,
     signal: session.signal,
     onProgress: (progress) => {

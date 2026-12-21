@@ -274,24 +274,14 @@
           @update:show="showMediaPreviewModal = $event"
           @close="showMediaPreviewModal = false"
         />
-
-        <!-- 隐藏的文件输入 -->
-        <input
-          ref="fileInput"
-          type="file"
-          multiple
-          :accept="assetRegistry.getImportAccept().join(',')"
-          style="display: none"
-          @change="handleFileSelect"
-        />
       </n-scrollbar>
     </div>
     <LinkedMediaImportProgressModal
-      :visible="Boolean(linkedImportProgress)"
-      :stage="linkedImportProgressLabel"
-      :percentage="linkedImportPercentage"
-      :stopping="linkedImportStopping"
-      @cancel="stopLinkedOperation"
+      :visible="Boolean(libraryImportProgress)"
+      :stage="libraryImportProgressLabel"
+      :percentage="libraryImportPercentage"
+      :stopping="libraryImportStopping"
+      @cancel="stopLibraryOperation"
     />
 
     <Teleport to="body">
@@ -336,8 +326,6 @@ import {
   isTextAsset,
   isUnsupportedAsset,
 } from '@/core/asset/types'
-import { assetPersistenceService } from '@/core/asset/persistence'
-import { createAssetFileInput } from '@/core/asset/registry'
 import { assetRegistry } from '@/core/asset/registryInstance'
 import { IconComponents } from '@/constants/iconComponents'
 import {
@@ -359,22 +347,14 @@ import {
   MUSIC_ANALYSIS_MIN_DURATION_SECONDS,
 } from '@/core/utils/music-analysis'
 import {
-  captureDroppedLinkedRoots,
-  createExternalMediaImportService,
+  captureDroppedRoots,
   createMediaFileImportService,
-  type DirectoryImportSummary,
-  type ExternalImportRoot,
+  importLibraryAssets,
+  manualImportAccept,
+  type LibraryImportProgress,
 } from '@/core/media-import'
-
 import type { LinkedFileSourceData } from '@/core/datasource/providers/linked-file/LinkedFileSource'
-import {
-  withProjectLibraryLock,
-  type LinkedHandle,
-} from '@/core/datasource/providers/linked-file/LinkedMediaBindings'
-import {
-  importLinkedMedia,
-  type LinkedImportProgress,
-} from '@/core/media-import/LinkedMediaImportService'
+import type { LinkedHandle } from '@/core/datasource/providers/linked-file/LinkedMediaBindings'
 import {
   reauthorizeLinkedMedia,
   relinkMediaFromPicker,
@@ -417,7 +397,6 @@ function isFileDrag(event: DragEvent): boolean {
 
 // 组件状态
 const isDragOver = ref(false)
-const fileInput = ref<HTMLInputElement>()
 type ExternalImportKind = 'directory' | 'file'
 type LinkedRecoveryAction = 'authorize' | ExternalImportKind
 const linkedRecoveryActions = {
@@ -425,16 +404,14 @@ const linkedRecoveryActions = {
   file: { label: 'media.linked.relinkFile', icon: IconComponents.UPLOAD },
   directory: { label: 'media.linked.relinkFolder', icon: IconComponents.FOLDER_OPEN },
 } as const
-let mediaImportAbortController: AbortController | null = null
 let librarySession = new AbortController()
-let linkedImportStop: AbortController | undefined
+let libraryImportStop: AbortController | undefined
 let linkedRecoveryStop: AbortController | undefined
-let linkedImportStarting = false
-const linkedImportProgress = ref<LinkedImportProgress>()
-const linkedImportStopping = ref(false)
+const libraryImportProgress = ref<LibraryImportProgress>()
+const libraryImportStopping = ref(false)
 const linkedRecoveryBusy = ref(false)
-const linkedImportProgressLabel = computed(() => {
-  const progress = linkedImportProgress.value
+const libraryImportProgressLabel = computed(() => {
+  const progress = libraryImportProgress.value
   return progress
     ? t(
         `media.linked.${progress.phase}`,
@@ -444,8 +421,8 @@ const linkedImportProgressLabel = computed(() => {
     : ''
 })
 
-const linkedImportPercentage = computed(() => {
-  const progress = linkedImportProgress.value
+const libraryImportPercentage = computed(() => {
+  const progress = libraryImportProgress.value
   if (!progress?.total) return undefined
   return (progress.current / progress.total) * 100
 })
@@ -455,8 +432,7 @@ watch(
   () => {
     librarySession.abort()
     librarySession = new AbortController()
-    linkedImportProgress.value = undefined
-    mediaImportAbortController?.abort()
+    libraryImportProgress.value = undefined
     linkedRecoveryStop?.abort()
   },
   { flush: 'sync' },
@@ -525,19 +501,6 @@ type MenuItem =
 
 // 从 store 获取状态
 const currentDir = computed(() => unifiedStore.currentDir)
-const externalMediaImportService = createExternalMediaImportService({
-  getDirectory: (directoryId) => unifiedStore.getDirectory(directoryId),
-  getAllDirectories: () => unifiedStore.getAllDirectories(),
-  getSiblingItemNames: (parentDirectoryId) => unifiedStore.getSiblingItemNames(parentDirectoryId),
-  withLibraryLock: (run) =>
-    withProjectLibraryLock(
-      { projectId: unifiedStore.projectId, workspaceKey: fileSystemService.workspaceKey },
-      run,
-    ),
-  createDirectory: (name, parentDirectoryId) =>
-    unifiedStore.createDirectory(name, parentDirectoryId),
-  importMedia: addMediaItem,
-})
 const revealedAssetId = ref<string | null>(null)
 let revealedAssetTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -568,7 +531,6 @@ watch(
 
 onBeforeUnmount(() => {
   librarySession.abort()
-  mediaImportAbortController?.abort()
   linkedRecoveryStop?.abort()
   if (revealedAssetTimer) clearTimeout(revealedAssetTimer)
   librarySelectionSurfaceResizeObserver?.disconnect()
@@ -699,24 +661,28 @@ const currentMenuItems = computed((): MenuItem[] => {
   if (!contextMenuTarget.value) {
     // 空白区域菜单
     return [
-      // 新建文件夹作为直接操作，避免只有一个有效创建项时还要多展开一级
       {
-        label: t('media.newFolder'),
-        icon: IconComponents.FOLDER_ADD,
-        onClick: () => {
-          showCreateDirModal.value = true
-          showContextMenu.value = false
-        },
+        label: t('media.new'),
+        icon: IconComponents.ADD,
+        children: [
+          {
+            label: t('media.newFolder'),
+            icon: IconComponents.FOLDER_ADD,
+            onClick: () => {
+              showCreateDirModal.value = true
+              showContextMenu.value = false
+            },
+          },
+          {
+            label: t('media.newCustomEffect'),
+            icon: IconComponents.MAGIC,
+            onClick: () => {
+              showCreateCustomEffectModal.value = true
+              showContextMenu.value = false
+            },
+          },
+        ],
       },
-      {
-        label: t('media.newCustomEffect'),
-        icon: IconComponents.MAGIC,
-        onClick: () => {
-          showCreateCustomEffectModal.value = true
-          showContextMenu.value = false
-        },
-      },
-      // 导入作为独立一级菜单，明确区分“创建文件夹”和“添加素材”
       {
         label: t('media.import'),
         icon: IconComponents.UPLOAD,
@@ -725,33 +691,16 @@ const currentMenuItems = computed((): MenuItem[] => {
             label: t('media.importFiles'),
             icon: IconComponents.UPLOAD,
             onClick: () => {
-              triggerFileInput()
               showContextMenu.value = false
+              void importIntoLibrary('file')
             },
           },
           {
             label: t('media.importDirectory'),
             icon: IconComponents.FOLDER_OPEN,
             onClick: () => {
-              void triggerDirectoryImport()
               showContextMenu.value = false
-            },
-          },
-          { type: 'separator' },
-          {
-            label: t('media.linked.files'),
-            icon: IconComponents.UPLOAD,
-            onClick: () => {
-              showContextMenu.value = false
-              void triggerLinkedImport('file')
-            },
-          },
-          {
-            label: t('media.linked.directory'),
-            icon: IconComponents.FOLDER_OPEN,
-            onClick: () => {
-              showContextMenu.value = false
-              void triggerLinkedImport('directory')
+              void importIntoLibrary('directory')
             },
           },
           { type: 'separator' },
@@ -1419,7 +1368,7 @@ function handleFolderDragOver(event: DragEvent, folderId: string): void {
   event.preventDefault()
   event.stopPropagation()
 
-  // 外部文件和目录拖入文件夹时，按链接素材处理。
+  // 外部文件和目录使用与空白处相同的导入规则。
   if (isFileDrag(event)) {
     event.dataTransfer!.dropEffect = 'link'
     if (!folderDragState.value[folderId]) {
@@ -1475,8 +1424,7 @@ async function handleFolderDrop(event: DragEvent, folderId: string): Promise<voi
   }
 
   if (isFileDrag(event)) {
-    const roots = captureDroppedLinkedRoots(event.dataTransfer?.items ?? [])
-    void importCapturedLinkedRoots(roots, folderId)
+    void importIntoLibrary(event.dataTransfer!.items, folderId)
     return
   }
 
@@ -1526,14 +1474,7 @@ function handleDrop(event: DragEvent): void {
   isDragOver.value = false
 
   if (isFileDrag(event)) {
-    const targetDirectoryId = currentDir.value?.id
-    if (!targetDirectoryId) {
-      unifiedStore.messageError(t('media.selectDirectoryFirst'))
-      return
-    }
-
-    const roots = captureDroppedLinkedRoots(event.dataTransfer?.items ?? [])
-    void importCapturedLinkedRoots(roots, targetDirectoryId)
+    void importIntoLibrary(event.dataTransfer!.items)
   }
 }
 
@@ -1673,72 +1614,10 @@ async function handleCreateCustomEffect(value: { name: string; presetId: string 
 
 // ==================== 文件导入 ====================
 
-// 触发文件选择
-function triggerFileInput(): void {
-  if (!currentDir.value) {
-    unifiedStore.messageError(t('media.selectDirectoryFirst'))
-    return
-  }
-  fileInput.value?.click()
-}
-
-// 处理文件选择
-function handleFileSelect(event: Event): void {
-  const target = event.target as HTMLInputElement
-  const files = Array.from(target.files || [])
-  void processFiles(files)
-  target.value = ''
-}
-
-// 处理文件
-async function processFiles(files: File[]): Promise<void> {
-  const directoryId = currentDir.value?.id
-  if (!directoryId) {
-    unifiedStore.messageError(t('media.selectDirectoryFirst'))
-    return
-  }
-
-  const scope = assetPersistenceService.captureContext()
-  let success = 0
-  let failed = 0
-  for (const file of files) {
-    try {
-      const resolved = await assetRegistry.resolveByFile(createAssetFileInput(file))
-      const familyHint = resolved.status === 'resolved' ? resolved.value.format.family : undefined
-      scope.assertActive()
-      if (familyHint === 'media') {
-        await mediaFileImportService.importFile(file, directoryId, {
-          onBackgroundError: (error) =>
-            console.error(t('media.fileProcessFailed', { name: file.name }), error),
-        })
-      } else {
-        await assetPersistenceService.importFile({
-          file,
-          familyHint,
-          targetDirectoryId: directoryId,
-        })
-      }
-      success += 1
-    } catch (error) {
-      failed += 1
-      unifiedStore.messageError(
-        file.name + ' — ' + (error instanceof Error ? error.message : String(error)),
-      )
-      console.error(t('media.fileProcessFailed', { name: file.name }), error)
-    }
-  }
-
-  if (success > 0) {
-    unifiedStore.messageSuccess(t('media.fileProcessComplete', { success, failed }))
-  } else if (failed > 0) {
-    unifiedStore.messageError(t('media.allFilesProcessFailed'))
-  }
-}
-
-function stopLinkedOperation() {
-  const controller = linkedImportStop ?? linkedRecoveryStop
+function stopLibraryOperation() {
+  const controller = libraryImportStop ?? linkedRecoveryStop
   if (!controller || controller.signal.aborted) return
-  linkedImportStopping.value = true
+  libraryImportStopping.value = true
   controller.abort()
 }
 
@@ -1746,83 +1625,53 @@ function supportsLinkedPicker(kind: ExternalImportKind) {
   return Boolean(kind === 'file' ? window.showOpenFilePicker : window.showDirectoryPicker)
 }
 
-async function triggerLinkedImport(kind: ExternalImportKind) {
-  const dir = currentDir.value
-  if (!dir) return
-  if (
-    linkedRecoveryBusy.value ||
-    linkedImportStarting ||
-    linkedImportStop ||
-    mediaImportAbortController
-  ) {
+async function importIntoLibrary(
+  source: ExternalImportKind | DataTransferItemList,
+  targetDirectoryId = currentDir.value?.id,
+): Promise<void> {
+  if (!targetDirectoryId) {
+    unifiedStore.messageError(t('media.selectDirectoryFirst'))
+    return
+  }
+  if (linkedRecoveryBusy.value || libraryImportStop) {
     unifiedStore.messageWarning(t('media.linked.inProgress'))
     return
   }
-  if (!supportsLinkedPicker(kind)) {
+  if (typeof source === 'string' && !supportsLinkedPicker(source)) {
     unifiedStore.messageWarning(t('media.linked.unsupported'))
     return
   }
 
-  linkedImportStarting = true
-  try {
-    const roots =
-      kind === 'file'
-        ? await window.showOpenFilePicker({ multiple: true })
-        : [await window.showDirectoryPicker({ mode: 'read' })]
-    const session = librarySession.signal
-    const workspaceKey = fileSystemService.workspaceKey
-    if (session.aborted || workspaceKey !== fileSystemService.workspaceKey || !roots.length) return
-    linkedImportStarting = false
-    await runLinkedImport(roots, dir.id)
-  } catch (error) {
-    if (!(error instanceof Error && error.name === 'AbortError')) {
-      showLinkedOperationError(error, t('media.linked.importFailed'))
-    }
-  } finally {
-    linkedImportStarting = false
-  }
-}
-
-async function importCapturedLinkedRoots(
-  rootsPromise: Promise<LinkedHandle[]>,
-  targetDirectoryId: string,
-): Promise<void> {
-  try {
-    const roots = await rootsPromise
-    if (!roots.length) {
-      unifiedStore.messageWarning(t('media.linked.dropUnsupported'))
-      return
-    }
-    await runLinkedImport(roots, targetDirectoryId)
-  } catch (error) {
-    if (!(error instanceof Error && error.name === 'AbortError')) {
-      showLinkedOperationError(error, t('media.linked.importFailed'))
-    }
-  }
-}
-
-async function runLinkedImport(roots: LinkedHandle[], targetDirectoryId: string): Promise<void> {
-  if (
-    linkedRecoveryBusy.value ||
-    linkedImportStarting ||
-    linkedImportStop ||
-    mediaImportAbortController
-  ) {
-    unifiedStore.messageWarning(t('media.linked.inProgress'))
-    return
-  }
-
+  // 在打开选择器或等待拖放句柄之前锁定本次操作所属的工程和目录。
   const session = librarySession.signal
   const workspaceKey = fileSystemService.workspaceKey
   const stop = new AbortController()
-  linkedImportStop = stop
+  libraryImportStop = stop
   try {
-    const summary = await importLinkedMedia(unifiedStore, roots, targetDirectoryId, {
+    let roots: LinkedHandle[]
+    if (source === 'file') {
+      roots = await window.showOpenFilePicker({
+        multiple: true,
+        types: [{ description: t('media.importFileTypes'), accept: manualImportAccept() }],
+        excludeAcceptAllOption: true,
+      })
+    } else if (source === 'directory') {
+      roots = [await window.showDirectoryPicker({ mode: 'read' })]
+    } else {
+      const dropped = await captureDroppedRoots(source)
+      roots = dropped.roots
+      if (session.aborted || workspaceKey !== fileSystemService.workspaceKey) return
+      if (!roots.length || dropped.unreadable)
+        unifiedStore.messageWarning(t('media.linked.dropUnsupported'))
+    }
+    if (session.aborted || workspaceKey !== fileSystemService.workspaceKey || !roots.length) return
+
+    const summary = await importLibraryAssets(unifiedStore, roots, targetDirectoryId, {
       signal: session,
       stop: stop.signal,
       onProgress: (progress) => {
         if (!session.aborted && workspaceKey === fileSystemService.workspaceKey) {
-          linkedImportProgress.value = progress
+          libraryImportProgress.value = progress
         }
       },
     })
@@ -1832,28 +1681,16 @@ async function runLinkedImport(roots: LinkedHandle[], targetDirectoryId: string)
     const message = t('media.linked.summary', {
       succeeded: summary.succeeded,
       failed: count('failed'),
+      skipped: count('unsupported') + count('directory-only-media'),
       invalid: count('invalid') + count('unreadable-file'),
       protected: count('protected'),
       unreadable: count('unreadable-directory'),
       notStarted: summary.notStarted,
     })
     if (summary.problems.length) {
-      console.warn('[LinkedMediaImport] Import problems:', summary.problems)
+      console.warn('[LibraryImport] Import problems:', summary.problems)
       const details = summary.problems.slice(0, 20).map((problem) => {
-        if (problem.reason === 'invalid') {
-          const { validation } = problem
-          const reason = t(
-            `media.linked.validation.${validation.code}`,
-            validation.code === 'tooLarge'
-              ? { size: validation.sizeMB, limit: validation.limitMB }
-              : {},
-          )
-          return `${problem.path} — ${reason}`
-        }
-        const reason =
-          problem.reason === 'protected'
-            ? t('media.linked.issue.protected')
-            : t(`media.linked.importProblem.${problem.reason}`)
+        const reason = t(`media.linked.importProblem.${problem.reason}`)
         return `${problem.path} — ${reason}`
       })
       if (summary.problems.length > details.length)
@@ -1867,9 +1704,9 @@ async function runLinkedImport(roots: LinkedHandle[], targetDirectoryId: string)
       showLinkedOperationError(error, t('media.linked.importFailed'))
     }
   } finally {
-    linkedImportStop = undefined
-    linkedImportStopping.value = false
-    linkedImportProgress.value = undefined
+    libraryImportStop = undefined
+    libraryImportStopping.value = false
+    libraryImportProgress.value = undefined
   }
 }
 
@@ -1939,7 +1776,7 @@ async function recoverLinkedFile(id: string, action?: LinkedRecoveryAction) {
   const item = getMediaItem(id)
   const source = item?.source
   if (!item || source?.type !== 'linked-file' || linkedRecoveryBusy.value) return
-  if (linkedImportStarting || linkedImportStop || mediaImportAbortController) {
+  if (libraryImportStop) {
     unifiedStore.messageWarning(t('media.linked.inProgress'))
     return
   }
@@ -1962,7 +1799,7 @@ async function recoverLinkedFile(id: string, action?: LinkedRecoveryAction) {
   session.addEventListener('abort', abortRecovery, { once: true })
   const onProgress = ({ current, total }: LinkedRecoveryProgress) => {
     if (!session.aborted && !stop.signal.aborted) {
-      linkedImportProgress.value = { phase: 'processing', current, total }
+      libraryImportProgress.value = { phase: 'processing', current, total }
     }
   }
   try {
@@ -1992,138 +1829,18 @@ async function recoverLinkedFile(id: string, action?: LinkedRecoveryAction) {
     session.removeEventListener('abort', abortRecovery)
     if (linkedRecoveryStop === stop) linkedRecoveryStop = undefined
     linkedRecoveryBusy.value = false
-    if (!linkedImportStop) {
-      linkedImportProgress.value = undefined
-      linkedImportStopping.value = false
+    if (!libraryImportStop) {
+      libraryImportProgress.value = undefined
+      libraryImportStopping.value = false
     }
-  }
-}
-
-async function triggerDirectoryImport(): Promise<void> {
-  const targetDirectoryId = currentDir.value?.id
-  if (!targetDirectoryId) {
-    unifiedStore.messageError(t('media.selectDirectoryFirst'))
-    return
-  }
-
-  if (!('showDirectoryPicker' in window)) {
-    unifiedStore.messageError(t('media.directoryImportNotSupported'))
-    return
-  }
-
-  try {
-    const handle = await window.showDirectoryPicker()
-    const managed = await fileSystemService.getManagedProjectsRoot()
-    if (managed && (await managed.resolve(handle)) !== null) {
-      unifiedStore.messageWarning(t('media.importProtected'))
-      return
-    }
-    await importExternalRoots([{ kind: 'directory', handle }], targetDirectoryId, 'directory')
-  } catch (error) {
-    if (error instanceof DOMException && error.name === 'AbortError') return
-
-    console.error('选择导入目录失败:', error)
-    unifiedStore.messageError(
-      t('media.directoryImportFailed', {
-        error: error instanceof Error ? error.message : t('media.unknown'),
-      }),
-    )
-  }
-}
-
-async function importExternalRoots(
-  roots: ExternalImportRoot[],
-  targetDirectoryId: string,
-  kind: ExternalImportKind,
-): Promise<void> {
-  if (mediaImportAbortController) {
-    unifiedStore.messageWarning(t('media.directoryImportInProgress'))
-    return
-  }
-
-  const abortController = new AbortController()
-  mediaImportAbortController = abortController
-
-  try {
-    const summary = await externalMediaImportService.importExternalMedia(roots, targetDirectoryId, {
-      signal: abortController.signal,
-      managed: await fileSystemService.getManagedProjectsRoot(),
-      concurrency: 2,
-    })
-    reportMediaImportSummary(summary, kind)
-  } catch (error) {
-    console.error('导入素材失败:', error)
-    unifiedStore.messageError(
-      t('media.directoryImportFailed', {
-        error: error instanceof Error ? error.message : t('media.unknown'),
-      }),
-    )
-  } finally {
-    if (mediaImportAbortController === abortController) {
-      mediaImportAbortController = null
-    }
-  }
-}
-
-function reportMediaImportSummary(summary: DirectoryImportSummary, kind: ExternalImportKind): void {
-  if (summary.skipped.length) {
-    const count = (reason: string) =>
-      summary.skipped.filter((item) => item.reason === reason).length
-    const failed = count('failed') + count('unreadable')
-    const pending = count('cancelled')
-    const title = t('media.importReport', {
-      added: summary.queued,
-      failed,
-      pending,
-      skipped: summary.skipped.length - failed - pending,
-    })
-    showLinkedReport(
-      title,
-      summary.skipped.map(
-        (item) =>
-          item.relativePath.join('/') +
-          ' — ' +
-          (item.message || t('media.importReason.' + item.reason)),
-      ),
-    )
-    return
-  }
-  if (summary.cancelled) {
-    unifiedStore.messageInfo(t('media.directoryImportCancelled'))
-    return
-  }
-
-  if (summary.queued === 0) {
-    if (summary.started === 0) {
-      unifiedStore.messageWarning(
-        kind === 'directory' ? t('media.directoryImportNoMedia') : t('media.allFilesProcessFailed'),
-      )
-    } else {
-      unifiedStore.messageError(t('media.allFilesProcessFailed'))
-    }
-    return
-  }
-
-  if (kind === 'directory') {
-    unifiedStore.messageSuccess(
-      t('media.directoryImportComplete', {
-        queued: summary.queued,
-        skipped: summary.skipped.length,
-      }),
-    )
-  } else {
-    unifiedStore.messageSuccess(
-      t('media.fileProcessComplete', {
-        success: summary.queued,
-        failed: summary.skipped.length,
-      }),
-    )
   }
 }
 
 // 从系统剪贴板粘贴图片
 async function handlePasteFromClipboard(): Promise<void> {
-  if (!currentDir.value) {
+  const targetDirectoryId = currentDir.value?.id
+  const session = librarySession.signal
+  if (!targetDirectoryId) {
     unifiedStore.messageError(t('media.selectDirectoryFirst'))
     return
   }
@@ -2152,7 +1869,7 @@ async function handlePasteFromClipboard(): Promise<void> {
 
         // 生成文件名
         const timestamp = Date.now()
-        const extension = imageType.split('/')[1] || 'png'
+        const extension = imageType === 'image/svg+xml' ? 'svg' : imageType.split('/')[1] || 'png'
         const fileName = `Clipboard_Image_${timestamp}.${extension}`
 
         // 将 Blob 转换为 File
@@ -2167,37 +1884,36 @@ async function handlePasteFromClipboard(): Promise<void> {
       return
     }
 
-    // 处理图片文件
-    await processFiles(imageFiles)
-    unifiedStore.messageSuccess(t('media.pasteImportSuccess', { count: imageFiles.length }))
+    // 剪贴板没有可持久引用的磁盘原件，图片直接保存到工程。
+    let count = 0
+    for (const file of imageFiles) {
+      if (session.aborted) return
+      try {
+        await mediaFileImportService.importFile(file, targetDirectoryId, {
+          signal: session,
+          onBackgroundError: (error) =>
+            console.error(t('media.fileProcessFailed', { name: file.name }), error),
+        })
+        count++
+      } catch (error) {
+        if (session.aborted) return
+        unifiedStore.messageError(
+          t('media.pasteImportFailed', {
+            error: error instanceof Error ? error.message : String(error),
+          }),
+        )
+      }
+    }
+    if (count && !session.aborted)
+      unifiedStore.messageSuccess(t('media.pasteImportSuccess', { count }))
   } catch (error) {
+    if (session.aborted) return
     console.error('从剪贴板粘贴图片失败:', error)
     unifiedStore.messageError(
       t('media.pasteImportFailed', {
-        error: error instanceof Error ? error.message : '未知错误',
+        error: error instanceof Error ? error.message : String(error),
       }),
     )
-  }
-}
-
-// 添加媒体项
-async function addMediaItem(
-  file: File,
-  targetDirectoryId: string,
-  allocatedName?: string,
-): Promise<void> {
-  try {
-    await mediaFileImportService.importFile(file, targetDirectoryId, {
-      allocatedName,
-      signal: mediaImportAbortController?.signal,
-      onBackgroundError: (error) =>
-        console.error(t('media.fileProcessFailed', { name: file.name }), error),
-    })
-
-    console.log(t('media.fileProcessStarted', { name: file.name }))
-  } catch (error) {
-    console.error(t('media.fileProcessFailed', { name: file.name }), error)
-    throw error
   }
 }
 

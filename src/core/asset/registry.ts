@@ -311,19 +311,6 @@ export class AssetRegistry {
     )
   }
 
-  getImportAccept(options?: { family?: AssetFamily }): string[] {
-    const accepted = new Set<string>()
-    for (const resolved of this.formats.values()) {
-      if (options?.family && resolved.family.family !== options.family) continue
-      for (const extension of resolved.format.extensions) {
-        const normalized = normalizeAssetExtension(extension)
-        if (normalized) accepted.add(normalized)
-      }
-      for (const mimeType of resolved.format.mimeTypes ?? []) accepted.add(mimeType)
-    }
-    return [...accepted]
-  }
-
   async resolveByFile(input: AssetFileInput): Promise<AssetResolveResult> {
     input.signal?.throwIfAborted()
     const extension = extensionOf(input.file)

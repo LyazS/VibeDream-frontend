@@ -35,14 +35,14 @@ async function pick(page: Page, label: string, importLabel = 'Import') {
   await page.getByText(label, { exact: true }).click()
 }
 
-async function linkDirectory(page: Page, path: string) {
+async function importFolder(page: Page, path: string) {
   await call(page, 'chooseDirectory', path)
-  await pick(page, 'Link Folder')
+  await pick(page, 'Import Folder')
 }
 
-async function linkFiles(page: Page, paths: string[]) {
+async function importFiles(page: Page, paths: string[]) {
   await call(page, 'chooseFiles', paths)
-  await pick(page, 'Link Files')
+  await pick(page, 'Import Files')
 }
 
 async function openProject(page: Page, id: string) {
@@ -51,6 +51,127 @@ async function openProject(page: Page, id: string) {
   await expect(page.locator('.loading-overlay')).toBeHidden()
 }
 
+test('imports mixed files, links only media and keeps project copies after source deletion', async ({
+  page,
+}) => {
+  const id = await project(page)
+  await call(page, 'seedMedia', 'take.webm')
+  const font = await call(page, 'seedDependency', 'title.otf')
+  const lut = await call(page, 'seedDependency', 'look.cube')
+  await call(page, 'seedMedia', 'draft.js', 'invalid')
+  await call(page, 'seedMedia', 'broken.cube', 'invalid')
+  await importFiles(page, ['take.webm', 'title.otf', 'look.cube', 'draft.js', 'broken.cube'])
+  await expect(
+    page.getByText('Imported 3 · Failed 0 · Not started 0 · Skipped 1', { exact: false }),
+  ).toBeVisible()
+  await expect(
+    page.getByText('draft.js — This file format is not supported for manual import.', {
+      exact: false,
+    }),
+  ).toBeVisible()
+  await expect(
+    page.getByText('broken.cube — Invalid file or mismatched extension.', { exact: false }),
+  ).toBeVisible()
+  expect(await call(page, 'getBindingIds')).toHaveLength(1)
+  const [media] = await call(page, 'getMedia')
+  expect(media.source.type).toBe('linked-file')
+  expect(await call(page, 'mediaFolderEntries')).not.toContain(media.id + '.webm')
+  await call(page, 'deleteFixture', 'title.otf')
+  await call(page, 'deleteFixture', 'look.cube')
+  await openProject(page, id)
+  expect(await call(page, 'assetNames')).toEqual(['look.cube', 'take.webm', 'title.otf'])
+  expect(await call(page, 'managedDigest', 'title.otf')).toBe(font)
+  expect(await call(page, 'managedDigest', 'look.cube')).toBe(lut)
+})
+
+test('applies the same rules to dropped files and folders, skipping empty or protected trees', async ({
+  page,
+}) => {
+  await project(page)
+  await call(page, 'seedMedia', 'shots/ok/take.webm')
+  await call(page, 'seedMedia', 'shots/.git/private.webm')
+  await call(page, 'seedMedia', 'shots/bad/fake.png', 'invalid')
+  await call(page, 'seedMedia', 'notes.txt', 'invalid')
+  await call(page, 'seedDependency', 'shots/unused/skip.cube')
+  const lut = await call(page, 'seedDependency', 'manual.cube')
+  await call(page, 'dropEntries', ['manual.cube', 'notes.txt'], ['shots'])
+  await expect(
+    page.getByText('Imported 2 · Failed 0 · Not started 0 · Skipped 2', { exact: false }),
+  ).toBeVisible()
+  await expect(
+    page.getByText(
+      'shots/unused/skip.cube — Folder imports only include video, audio, and images.',
+      { exact: false },
+    ),
+  ).toBeVisible()
+  expect(await call(page, 'assetNames')).toEqual(['manual.cube', 'take.webm'])
+  expect(await call(page, 'managedDigest', 'manual.cube')).toBe(lut)
+  expect(await call(page, 'getMedia')).toMatchObject([
+    { directory: 'ok', source: { handleKind: 'directory' } },
+  ])
+  await page.getByRole('button', { name: 'Confirm', exact: true }).click()
+  await page
+    .locator('.directory-item', { hasText: 'shots' })
+    .locator('.item-draggable-area')
+    .dblclick()
+  await expect(page.locator('.media-grid .directory-item')).toHaveCount(1)
+})
+
+test('opens the folder and custom effect dialogs from the New submenu', async ({
+  page,
+}, testInfo) => {
+  await page.addInitScript(() => localStorage.setItem('preferred-language', 'zh-CN'))
+  await project(page)
+  const library = page.locator('.media-grid__scroll-viewport')
+  const menu = page.locator('.mx-context-menu')
+  for (const [label, input] of [
+    ['新建文件夹', '#folder-name'],
+    ['新建自定义效果', '#custom-effect-name'],
+  ] as const) {
+    await library.click({ button: 'right' })
+    const action = menu.getByText(label, { exact: true })
+    await expect(action).toBeHidden()
+    await menu.getByText('新建', { exact: true }).hover()
+    await expect(action).toBeVisible()
+    if (label === '新建文件夹') {
+      await page.screenshot({
+        path: testInfo.outputPath('library-new-menu.png'),
+        animations: 'disabled',
+      })
+    }
+    await action.click()
+    await expect(page.getByRole('heading', { name: label })).toBeVisible()
+    await expect(page.locator(input)).toBeVisible()
+    await page.getByRole('button', { name: '取消', exact: true }).click()
+    await expect(page.locator(input)).toBeHidden()
+  }
+})
+
+test('keeps the import menu concise and stores pasted images without external handles', async ({
+  page,
+}, testInfo) => {
+  await page.addInitScript(() => localStorage.setItem('preferred-language', 'zh-CN'))
+  await project(page)
+  const digest = await call(page, 'setClipboardImage')
+  const library = page.locator('.media-grid__scroll-viewport')
+  await library.click({ button: 'right' })
+  await page.getByText('导入', { exact: true }).hover()
+  await expect(page.getByText('导入文件', { exact: true })).toBeVisible()
+  await expect(page.getByText('导入目录', { exact: true })).toBeVisible()
+  await expect(page.getByText(/^引入(文件|目录)$/)).toHaveCount(0)
+  await page.screenshot({
+    path: testInfo.outputPath('library-import-menu.png'),
+    animations: 'disabled',
+  })
+  await page.getByText('粘贴导入图片', { exact: true }).click()
+  await expect
+    .poll(() => call(page, 'getMedia'))
+    .toMatchObject([{ source: { type: 'user-selected' }, status: 'ready' }])
+  const [name] = await call(page, 'assetNames')
+  expect(await call(page, 'managedDigest', name)).toBe(digest)
+  expect(await call(page, 'getBindingIds')).toEqual([])
+})
+
 test('keeps the clip and reauthorizes a persisted directory after closing the editor', async ({
   page,
   context,
@@ -58,7 +179,7 @@ test('keeps the clip and reauthorizes a persisted directory after closing the ed
   const id = await project(page)
   const a = await call(page, 'seedMedia', 'shoot/card-a/take.webm', 'red')
   const b = await call(page, 'seedMedia', 'shoot/card-b/take.webm', 'green-tone')
-  await linkDirectory(page, 'shoot')
+  await importFolder(page, 'shoot')
   await expect.poll(async () => (await call(page, 'getMedia')).length).toBe(2)
   const assets = await call(page, 'getMedia')
   const first = assets.find((item) => item.directory === 'card-a')!
@@ -152,7 +273,7 @@ test('detects changed originals and protects a relink from a pending save', asyn
   const id = await project(page)
   const a = await call(page, 'seedMedia', 'a.webm')
   await call(page, 'seedMedia', 'b.webm')
-  await linkFiles(page, ['a.webm', 'b.webm'])
+  await importFiles(page, ['a.webm', 'b.webm'])
   await expect.poll(() => call(page, 'getBindingIds')).toHaveLength(2)
   await expect.poll(() => call(page, 'getMedia')).toHaveLength(2)
   const [first, second] = await call(page, 'getMedia')
@@ -184,18 +305,38 @@ test('detects changed originals and protects a relink from a pending save', asyn
   expect(await saving).toBe(false)
   await openProject(page, id)
   expect(await call(page, 'readMedia', first.id)).toBe(a)
-  expect(await call(page, 'getClip')).toEqual(clip)
+  await expect.poll(() => call(page, 'getClip')).toEqual(clip)
 })
 
 test('allocates unique names for concurrent links with the same source name', async ({ page }) => {
   await project(page)
   await call(page, 'seedMedia', 'same.webm')
-  await linkFiles(page, ['same.webm', 'same.webm'])
+  await importFiles(page, ['same.webm', 'same.webm'])
 
   await expect.poll(() => call(page, 'getMedia')).toHaveLength(2)
   expect((await call(page, 'getMedia')).map((item) => item.name).sort()).toEqual([
     'same (2).webm',
     'same.webm',
+  ])
+})
+
+test('keeps only media when a directory is picked again and resolves folder collisions', async ({
+  page,
+}) => {
+  await project(page)
+  await call(page, 'seedMedia', 'shots/take.webm')
+  await call(page, 'seedDependency', 'shots/grade.cube')
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await importFolder(page, 'shots')
+    await expect(
+      page.getByText('Imported 1 · Failed 0 · Not started 0 · Skipped 1', { exact: false }),
+    ).toBeVisible()
+    await page.getByRole('button', { name: 'Confirm', exact: true }).click()
+  }
+  expect(await call(page, 'assetNames')).toEqual(['take.webm', 'take.webm'])
+  expect((await call(page, 'getMedia')).map((item) => item.directory).sort()).toEqual([
+    'shots',
+    'shots (2)',
   ])
 })
 
@@ -206,7 +347,7 @@ test('relinks matching items under a new root and reports missing and changed it
   await call(page, 'seedMedia', 'shoot/one.webm')
   await call(page, 'seedMedia', 'shoot/two.webm')
   await call(page, 'seedMedia', 'shoot/three.webm')
-  await linkDirectory(page, 'shoot')
+  await importFolder(page, 'shoot')
   await expect.poll(() => call(page, 'getMedia')).toHaveLength(3)
   const assets = await call(page, 'getMedia')
   const one = assets.find((item) => item.name === 'one.webm')!
@@ -245,21 +386,21 @@ test('rejects managed entries by handle and skips the protected subtree during e
   await call(page, 'seedMedia', 'disk/workspace/projects/another-project/media/copy.webm')
   const original = await call(page, 'seedMedia', 'disk/projects/original.webm')
   await call(page, 'protectWorkspaceProjects', 'disk/workspace')
-  await linkFiles(page, ['disk/workspace/projects/another-project/media/copy.webm'])
+  await importFiles(page, ['disk/workspace/projects/another-project/media/copy.webm'])
   await expect(
-    page.getByText('Files and folders under managed project storage cannot be linked', {
+    page.getByText('Skipped a protected item or an item in managed project storage.', {
       exact: false,
     }),
   ).toBeVisible()
   await page.getByRole('button', { name: 'Confirm', exact: true }).click()
-  await linkDirectory(page, 'disk/workspace/projects/another-project')
+  await importFolder(page, 'disk/workspace/projects/another-project')
   await expect(
-    page.getByText('Files and folders under managed project storage cannot be linked', {
+    page.getByText('Skipped a protected item or an item in managed project storage.', {
       exact: false,
     }),
   ).toBeVisible()
   await page.getByRole('button', { name: 'Confirm', exact: true }).click()
-  await linkDirectory(page, 'disk')
+  await importFolder(page, 'disk')
   await expect.poll(() => call(page, 'getMedia')).toMatchObject([{ name: 'original.webm' }])
   expect(await call(page, 'originalDigest', 'disk/projects/original.webm')).toBe(original)
 })
@@ -270,10 +411,10 @@ test('does not publish an IndexedDB request that is rolled back after success', 
   await project(page)
   await call(page, 'seedMedia', 'shot.webm')
   await call(page, 'abortBindingCommit')
-  await linkFiles(page, ['shot.webm'])
-  await expect(page.getByText('Linked 0 · Failed 1', { exact: false })).toBeVisible()
+  await importFiles(page, ['shot.webm'])
+  await expect(page.getByText('Imported 0 · Failed 1', { exact: false })).toBeVisible()
   await expect(
-    page.getByText('shot.webm — Could not link this file.', { exact: false }),
+    page.getByText('shot.webm — Could not import this file.', { exact: false }),
   ).toBeVisible()
   expect(await call(page, 'getMedia')).toEqual([])
   expect(await call(page, 'getBindingIds')).toEqual([])
@@ -289,11 +430,11 @@ test('cleans up a failed initial meta write and localizes import details in Chin
   await call(page, 'seedMedia', 'unsupported.txt', 'invalid')
   await call(page, 'failMetadataWrite')
   await call(page, 'chooseFiles', ['shot.webm', 'unsupported.txt'])
-  await pick(page, '引入文件', '导入')
+  await pick(page, '导入文件', '导入')
   await expect(page.getByText('成功 0 · 失败 1', { exact: false })).toBeVisible()
-  await expect(page.getByText('shot.webm — 无法引入此文件。', { exact: false })).toBeVisible()
+  await expect(page.getByText('shot.webm — 无法导入此文件。', { exact: false })).toBeVisible()
   await expect(
-    page.getByText('unsupported.txt — 不支持此文件格式。', { exact: false }),
+    page.getByText('unsupported.txt — 不支持手动导入此文件格式。', { exact: false }),
   ).toBeVisible()
   expect(await call(page, 'getMedia')).toEqual([])
   expect(await call(page, 'getBindingIds')).toEqual([])
@@ -307,11 +448,11 @@ test('collects an orphaned binding on reopen after closing the page during the f
   const id = await project(page)
   await call(page, 'seedMedia', 'good.webm')
   await call(page, 'seedMedia', 'interrupted.webm')
-  await linkFiles(page, ['good.webm'])
+  await importFiles(page, ['good.webm'])
   await expect.poll(() => call(page, 'getMedia')).toHaveLength(1)
   const [good] = await call(page, 'getMedia')
   await call(page, 'holdMetadataWrite')
-  await linkFiles(page, ['interrupted.webm'])
+  await importFiles(page, ['interrupted.webm'])
   await expect.poll(() => call(page, 'waitingForMetadataWrite')).toBe(true)
   expect(await call(page, 'getBindingIds')).toHaveLength(2)
   await page.close()
@@ -333,12 +474,14 @@ test('lets only the two admitted files finish on cancel and refuses writes after
   const paths = ['a.webm', 'b.webm', 'c.webm', 'd.webm']
   for (const path of paths) await call(page, 'seedMedia', path)
   await call(page, 'holdMetadataWrite')
-  await linkFiles(page, paths)
+  await importFiles(page, paths)
   await expect.poll(() => call(page, 'waitingForMetadataWrite')).toBe(true)
-  const progress = page.getByRole('dialog', { name: 'Linking Media', exact: true })
+  const progress = page.getByRole('dialog', { name: 'Importing Assets', exact: true })
   await expect(progress.getByText('Processed 0 / 4', { exact: true })).toBeVisible()
   await expect(progress.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '0')
-  await expect(library.getByRole('dialog', { name: 'Linking Media', exact: true })).toHaveCount(0)
+  await expect(library.getByRole('dialog', { name: 'Importing Assets', exact: true })).toHaveCount(
+    0,
+  )
   await progress.screenshot({ path: testInfo.outputPath('linked-media-progress.png') })
   const cancel = progress.getByRole('button', { name: 'Cancel', exact: true })
   await cancel.click()
@@ -348,10 +491,10 @@ test('lets only the two admitted files finish on cancel and refuses writes after
   await expect(progress).toBeHidden()
   await expect.poll(() => call(page, 'getMedia')).toHaveLength(2)
   await expect(
-    page.getByText('Linked 2 · Failed 0 · Not started 2', { exact: false }),
+    page.getByText('Imported 2 · Failed 0 · Not started 2', { exact: false }),
   ).toBeVisible()
   await call(page, 'holdMetadataWrite')
-  await linkFiles(page, ['c.webm'])
+  await importFiles(page, ['c.webm'])
   await expect.poll(() => call(page, 'waitingForMetadataWrite')).toBe(true)
   const deleted = call(page, 'deleteProjectAndTestLateWrite', id)
   await call(page, 'releaseMetadataWrite')
@@ -371,7 +514,7 @@ test('preserves the clip and its subject tracks when a linked asset loses its SH
 }) => {
   const projectId = await project(page)
   await call(page, 'seedMedia', 'take.webm')
-  await linkFiles(page, ['take.webm'])
+  await importFiles(page, ['take.webm'])
   await expect.poll(() => call(page, 'getMedia')).toHaveLength(1)
   const [media] = await call(page, 'getMedia')
   const clip = await call(page, 'attachTrimmedClip', media.id, 2, 15)
@@ -404,7 +547,7 @@ test('editing a linked SVG keeps the external original and moves the same asset 
   await project(page)
   const path = 'shoot/logo.svg'
   const original = await call(page, 'seedSvg', path)
-  await linkFiles(page, [path])
+  await importFiles(page, [path])
   await expect.poll(async () => (await call(page, 'getMedia')).length).toBe(1)
   const [asset] = await call(page, 'getMedia')
   expect(asset!.source.type).toBe('linked-file')
