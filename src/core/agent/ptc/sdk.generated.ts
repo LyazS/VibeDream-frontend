@@ -490,7 +490,7 @@ export interface VideoWriter {
 export interface Sdk {
   'help'(name?: string): string
   'print'(...values: (JsonValue | NDArrayRef)[]): void
-  'show'(image: DisplayImage, ...more: DisplayImage[]): void
+  'show'(caption: string, image: DisplayImage): void
   'save'(path: Path, value: string | JsonObject | JsonValue[]): SavedText
   'project.get'(): Project
   'project.update'(base: Project, changes: ProjectChanges): Project
@@ -567,9 +567,9 @@ export const signatures = {
     types: ['JsonValue', 'JsonObject', 'NDArrayRef'],
   },
   show: {
-    min: 1,
-    max: null,
-    signatures: ['(image: DisplayImage, ...more: DisplayImage[]): void'],
+    min: 2,
+    max: 2,
+    signatures: ['(caption: string, image: DisplayImage): void'],
     types: ['DisplayImage', 'Frame', 'PositiveInt', 'Int', 'ImageMat'],
   },
   save: {

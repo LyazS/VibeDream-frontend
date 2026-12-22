@@ -1,4 +1,5 @@
 import { expect, it, vi } from 'vitest'
+import { buildModelHistory } from '../src/core/agent/session/modelHistory'
 import { selectImages } from '../src/core/agent/providers/opencode/budget'
 import { getAgentProvider, uploadAgentImage } from '../src/core/agent/services/agentProviderService'
 import { AgentClientError } from '../src/core/agent/transport/AgentClient'
@@ -203,3 +204,89 @@ it.each(['not_accepted', 'accepted', 'unknown'] as const)(
     } else expect(invalidateImageUploads).not.toHaveBeenCalled()
   },
 )
+
+it('replaces omitted and missing PTC previews in place without shifting later captions or exposing IDs', async () => {
+  const text = JSON.stringify({
+    runtime: { state: 'ready', executionCount: 1 },
+    changes: [],
+    shown: [
+      { type: 'text', text: '前\n' },
+      { type: 'image', attachmentIndex: 0 },
+      { type: 'text', text: '中\n' },
+      { type: 'image', attachmentIndex: 1 },
+      { type: 'image', attachmentIndex: 2 },
+      { type: 'image', attachmentIndex: 3 },
+      { type: 'text', text: '后\n' },
+    ],
+  })
+  const session = {
+    messages: [
+      {
+        role: 'assistant',
+        modelCallStatus: 'completed',
+        parts: [{ type: 'tool_call', tool_call_id: 'a', tool_name: 'run_js', args: {} }],
+      },
+      {
+        role: 'tool',
+        toolName: 'run_js',
+        toolCallId: 'a',
+        parts: [
+          ...['omitted', 'missing', 'kept'].map((attachmentId) => ({
+            type: 'image',
+            attachmentId,
+          })),
+          { type: 'text', text },
+        ],
+      },
+      { role: 'user', parts: [{ type: 'text', text: '继续' }] },
+    ],
+  } as AgentSession
+  const db = {
+    readImage: async (_session: AgentSession, id: string) =>
+      id === 'missing'
+        ? undefined
+        : {
+            recordKind: 'tool_image',
+            description: id,
+            blob: { size: id === 'omitted' ? 10000 : 50 },
+          },
+  } as unknown as Pick<AgentSessionStore, 'readImage'>
+  const selection = await selectImages(
+    session,
+    db,
+    signal,
+    { ...opencode, max_json_bytes: 2048 },
+    image_upload,
+    { definitions: [], prompt: '' },
+  )
+  expect(selection.omitted).toBe(1)
+  const upload = { providerId: 'lightcut', reference: 'ref', expiresAt: '' }
+  const history = buildModelHistory(
+    selection.messages,
+    new Map([
+      [
+        'kept',
+        {
+          kind: 'image',
+          recordKind: 'tool_image',
+          source: 'available',
+          description: '第三帧',
+          fileName: 'kept',
+          upload,
+          url: '',
+        },
+      ],
+    ]),
+  )
+  expect(history[1]?.content).toEqual([
+    { type: 'text', text: '前\n' },
+    { type: 'text', text: '[历史预览图，本次未附图]' },
+    { type: 'text', text: '中\n' },
+    { type: 'text', text: '（历史预览图不可用）' },
+    { type: 'image', image: upload },
+    { type: 'text', text: '上图：第三帧' },
+    { type: 'text', text: '（历史预览图不可用）' },
+    { type: 'text', text: '后\n' },
+  ])
+  expect(session.messages[1]?.parts[0]).toEqual({ type: 'image', attachmentId: 'omitted' })
+})

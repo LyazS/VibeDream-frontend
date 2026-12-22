@@ -1,6 +1,7 @@
 import { createRequire } from 'node:module'
 import { it, expect, vi } from 'vitest'
 import { createVm } from '@/core/agent/ptc/vm'
+import { executionSummary } from '@/core/agent/ptc/summary'
 import type { Shown } from '@/core/agent/ptc/sdk.generated'
 import { sdkHelp, type Request } from '@/core/agent/ptc/protocol'
 import { computeMethods, localForms } from '@/core/agent/ptc/computeManifest'
@@ -56,7 +57,8 @@ it('runs real OpenCV and array views across calls, sends only requested outputs 
     expect(vm.usage().mediaBytes).toBeGreaterThanOrEqual(192 ** 2 * 2)
     expect(
       await run(`
- show(state.a,state.gray)
+ show("原图",state.a)
+ show("边缘",state.gray)
  cv.release(state.a)
  fs.write('/array.npy',state.line)
  print(np.size(state.line))
@@ -64,9 +66,14 @@ it('runs real OpenCV and array views across calls, sends only requested outputs 
  delete state.gray
  `),
     ).toEqual({ closed: false })
-    expect(requests[1]?.pixels).toHaveLength(2)
-    expect(requests[2]?.array?.data).toHaveLength(192)
-    expect(await run('show(state.a)')).toMatchObject({ failure: { code: 'invalid_handle' } })
+    expect(requests[1]?.args).toEqual(['原图', null])
+    expect(requests[2]?.args).toEqual(['边缘', null])
+    expect(requests[1]?.pixels).toHaveLength(1)
+    expect(requests[2]?.pixels).toHaveLength(1)
+    expect(requests[3]?.array?.data).toHaveLength(192)
+    expect(await run('show("已释放",state.a)')).toMatchObject({
+      failure: { code: 'invalid_handle' },
+    })
     expect(vm.usage().mediaBytes).toBe(0)
     expect(await run('np.ones([100000,100000])')).toMatchObject({
       failure: { code: 'memory_exceeded' },
@@ -151,7 +158,7 @@ it('counts views once and never sends the shared numerical Wasm heap across the 
  state.arr=np.ones([64,96,4],"uint8")
  state.view=np.slice(state.arr,"1",":",":")
  fs.write('/out.npy',state.view)
- show(cv.asMat(state.arr))
+ show("数组",cv.asMat(state.arr))
  `),
     ).toEqual({ closed: false })
     expect(vm.usage().mediaBytes).toBe(64 * 96 * 4)
@@ -341,3 +348,65 @@ it('names bad parameters and dimensions and keeps array views and image metadata
     vm.dispose()
   }
 }, 30000)
+
+it('summarizes VM errors once and keeps missing constraints and cross-run frames', async () => {
+  const { vm, run } = await harness()
+  let executionCount = 0
+  async function summarize(source: string) {
+    const { failure } = await run(source)
+    return executionSummary({
+      failure,
+      runtime: { state: 'ready', executionCount: ++executionCount },
+      changes: [],
+      shown: [],
+      subcalls: { succeeded: 0, failed: 0 },
+    })
+  }
+  try {
+    expect(await summarize('show("画面")')).toBe(
+      [
+        '## 执行总结',
+        '',
+        '### 执行失败',
+        '- 错误码：invalid_arguments',
+        '- 错误信息：show 需要 2 个参数，收到 1 个',
+        '- 位置：@raw:1:5',
+        '- 源码：show("画面")',
+      ].join('\n'),
+    )
+    const range = await summarize('np.zeros([2,-1])')
+    expect(range).toContain('shape[1] 收到 -1，需要 ')
+    expect(range).not.toMatch(/- (参数|实际值|期望)：/)
+    expect(await summarize('state.read=()=>media.readVisual("/a",undefined)')).toBe('')
+    const trace = await summarize('state.read()')
+    expect(trace).toContain('arguments[1] 无法序列化，收到 undefined')
+    expect(trace).toContain('- 期望：可无损序列化的 JSON 值')
+    expect(trace).not.toMatch(/- (位置|参数|实际值)：/)
+    expect(trace).toContain('第 3 次执行，state.read，@raw:1:')
+    expect(trace).toContain('第 4 次执行，<script>，@raw:1:')
+    expect(trace.match(/@raw:/g)).toHaveLength(2)
+  } finally {
+    vm.dispose()
+  }
+})
+
+it('requires a nonblank caption and exactly one image before dispatching show', async () => {
+  const { vm, run, requests } = await harness()
+  try {
+    await run('state.f=media.readVisual("/a")')
+    for (const source of [
+      'show(state.f)',
+      'show(state.f,state.f)',
+      'show(" ",state.f)',
+      'show("",state.f)',
+      'show(1,state.f)',
+      'show("a",state.f,state.f)',
+    ]) {
+      expect(await run(source), source).toMatchObject({ failure: { code: 'invalid_arguments' } })
+    }
+    expect(await run('show("a",{})')).toMatchObject({ failure: { code: 'invalid_content_type' } })
+    expect(requests.map((r) => r.name)).toEqual(['media.readVisual'])
+  } finally {
+    vm.dispose()
+  }
+})

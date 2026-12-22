@@ -381,7 +381,7 @@ it('persists a frozen observation and requires its successful tool message to re
   }
 })
 
-it('permits ten ordered observations only for a successful run_js result', () => {
+it.each([true, false])('permits ten ordered run_js previews with success=%s', (success) => {
   const scope = {
     userId: 'user',
     projectId: 'project',
@@ -394,10 +394,27 @@ it('permits ten ordered observations only for a successful run_js result', () =>
   legacy.dispose()
   const ptc = createToolImageStaging(scope, 'run_js')
   const attachIds = Array.from({ length: 10 }, () => ptc.stageImage(image()))
-  expect(() => ptc.take({ success: false, output: '', attachIds })).toThrow(
+  expect(() => ptc.take({ success, output: '', attachIds: [...attachIds].reverse() })).toThrow(
     'INVALID_TOOL_IMAGE_REFERENCES',
   )
-  expect(ptc.take({ success: true, output: '', attachIds }).map((x) => x.id)).toEqual(
+  expect(ptc.take({ success, output: '', attachIds }).map((x) => x.id)).toEqual(
     attachIds.map((x) => x.image.id),
   )
+})
+
+it('resolves a committed failed script preview after reloading the session', async () => {
+  const data = session()
+  const message = data.messages[1]!
+  message.toolName = 'run_js'
+  message.toolSuccess = false
+  const observed = image()
+  observed.description = '原始画面'
+  observed.byteSize = observed.blob.size
+  await seedSession(new AgentSessionStore(), data, [observed])
+  const store = new AgentSessionStore()
+  expect(await store.readImage(data, observed.id, { requireToolReference: true })).toMatchObject({
+    description: '原始画面',
+    messageId: message.id,
+  })
+  expect(await store.readImage(data, observed.id, { requireUserReference: true })).toBeUndefined()
 })

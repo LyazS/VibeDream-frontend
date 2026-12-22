@@ -28,10 +28,10 @@ export function memoryMetrics(usage: PtcMemory) {
   })
 }
 
-export function memorySummary(usage: PtcMemory, highOnly = false) {
+export function highMemorySummary(usage: PtcMemory) {
   const labels = { jsHeap: 'JS 堆', imagesAndArrays: '图像与数组' }
   return memoryMetrics(usage)
-    .filter(({ high }) => !highOnly || high)
+    .filter(({ high }) => high)
     .map(({ key, usedMiB, limitMiB }) => `${labels[key]} ${usedMiB}/${limitMiB} MiB`)
     .join('，')
 }

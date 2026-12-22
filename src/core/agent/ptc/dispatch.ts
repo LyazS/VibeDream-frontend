@@ -79,8 +79,9 @@ export function createDispatcher(
       return files.invoke(req)
     switch (name) {
       case 'show':
-        check(req.pixels?.length === args.length, '需要图像', 'invalid_handle')
-        await show(req.pixels, context, assertActive, output, attachments)
+        check(typeof first === 'string' && first.trim(), 'show 需要非空字符串 caption')
+        check(second === null && req.pixels?.length === 1, '需要一张图像', 'invalid_handle')
+        await show(first, req.pixels[0]!, context, assertActive, output, attachments)
         return { value: undefined }
       case 'clip.get':
         return snapshots.get(store, first, second)

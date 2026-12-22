@@ -1,6 +1,6 @@
 import type { RunFailure } from './sdk.generated'
 
-/** 卡片和纯文本错误用同一个位置。模型收到的结构化结果保留原始调用栈。 */
+/** 卡片和纯文本错误用同一个位置。模型消息由执行总结列出完整调用栈。 */
 export function formatFailure(failure: RunFailure) {
   const frame = failure.frames?.[0]
   const line = frame?.line ?? failure.line

@@ -155,11 +155,8 @@ export class PtcTurn {
       if (!this.worker && output.runtime.state === 'ready') output.runtime.state = 'closed'
       if (this.active === controller) this.active = undefined
     }
-    if (output.failure) output.shown = output.shown.filter((item) => item.type !== 'image')
     return {
-      ...(!output.failure && dispatcher?.attachments?.length
-        ? { attachIds: dispatcher.attachments }
-        : {}),
+      ...(dispatcher?.attachments?.length ? { attachIds: dispatcher.attachments } : {}),
       success: !output.failure,
       output: JSON.stringify(output),
       ...(output.failure && { error: formatFailure(output.failure) }),
@@ -202,7 +199,10 @@ export class PtcTurn {
           } else if (data.type === 'release') {
             this.snapshots.release(data.refs)
           } else if (data.type === 'print') {
-            for (const item of data.shown) output.shown.push(item)
+            const text = data.shown
+              .map((item) => (item.type === 'text' ? item.text : JSON.stringify(item.value)))
+              .join(' ')
+            output.shown.push({ type: 'text', text: text + '\n' })
           } else {
             pending = dispatcher
               .call(data.request)

@@ -1,5 +1,6 @@
+import { executionSummary } from '../ptc/summary'
 import type { RunOutput } from '../ptc/sdk.generated'
-import { environmentReset, memorySummary, type PtcMemory } from '../ptc/memory'
+import { environmentReset, highMemorySummary, type PtcMemory } from '../ptc/memory'
 import type { ResolvedAgentImage } from '../services/agentImageService'
 import type { ModelMessage, ImageContentPart, TextContentPart } from '../transport/AgentClient'
 import {
@@ -51,19 +52,28 @@ export function messagesForTools(
   return filtered
 }
 
+/** 已废弃的直接观察工具和评测入口仍通过图片 ID 引用历史画面。 */
 export function toolImageDescription(id: string, description: string) {
   return `imageId=${id}  ${description}`
 }
 
+const missingPreview = '（历史预览图不可用）'
+
 /** 工具图携带观察描述，用户图携带附件标识和原图状态。图片缺失时仅替换对应部件。 */
-function imageContent(id: string, images: Images, role: 'tool' | 'user'): Content {
+function imageContent(id: string, images: Images, source: 'tool' | 'user' | 'run_js'): Content {
   const image = images.get(id) ?? { kind: 'unavailable', reason: 'record_missing' }
-  if (role === 'tool') {
+  if (source !== 'user') {
     if (image.kind === 'unavailable' || image.recordKind !== 'tool_image')
-      return [{ type: 'text', text: `${id}：历史图片不可用，保存的图片记录或 Blob 缺失。` }]
+      return [{ type: 'text', text: missingPreview }]
     return [
       { type: 'image', image: image.upload },
-      { type: 'text', text: toolImageDescription(id, image.description) },
+      {
+        type: 'text',
+        text:
+          source === 'run_js'
+            ? '上图：' + image.description
+            : toolImageDescription(id, image.description),
+      },
     ]
   }
   const identity = `attachmentId=${encodeURIComponent(id)}, name=${encodeURIComponent(image.fileName ?? 'unknown')}`
@@ -77,36 +87,58 @@ function imageContent(id: string, images: Images, role: 'tool' | 'user'): Conten
   ]
 }
 
-// 已提交的工具正文不可变。图片预算和后续请求复用同一份精简结果，原记录留给界面和统计。
-type ScriptResult = { text: string; state?: RunOutput['runtime']['state'] }
-const scriptResults = new WeakMap<TextPart, ScriptResult>()
+// 只缓存已提交的本地结果。图片可用性、预算和内存提醒在每次请求中重新判定。
+const scriptResults = new WeakMap<TextPart, RunOutput>()
 
-function scriptResult(part: TextPart, success: boolean | undefined): ScriptResult {
+function scriptResult(message: AgentMessage) {
+  const part = message.parts.at(-1)
+  if (part?.type !== MessagePartType.TEXT || !part.text.startsWith('{')) return
   const cached = scriptResults.get(part)
-  if (cached !== undefined) return cached
-  if (!part.text.startsWith('{')) return part
+  if (cached) return cached
   try {
-    const { runtime, shown, changes, failure } = JSON.parse(part.text) as RunOutput
+    const output = JSON.parse(part.text) as RunOutput
     if (
-      !runtime?.state ||
-      !Array.isArray(shown) ||
-      !Array.isArray(changes) ||
-      (success === false && !failure)
+      !output.runtime?.state ||
+      !Array.isArray(output.shown) ||
+      !Array.isArray(output.changes) ||
+      (message.toolSuccess === false && !output.failure)
     )
-      return part
-    const text = JSON.stringify({
-      runtime: runtime.state === 'ready' ? undefined : { state: runtime.state },
-      shown: shown.length ? shown : undefined,
-      changes: changes.length ? changes : undefined,
-      failure,
-    })
-    const result = { text, state: runtime.state }
-    scriptResults.set(part, result)
-    return result
+      return
+    scriptResults.set(part, output)
+    return output
   } catch {
     // 旧记录、参数校验错误等可能不符合 RunOutput，原样发送。
-    return part
+    return
   }
+}
+
+function scriptContent(message: AgentMessage, output: RunOutput, images: Images): Content {
+  const content: Content = []
+  // toolResultMessage 按附件顺序存放图片，末项是 RunOutput。预算省略时原位保留提示。
+  const attachments = message.parts.slice(0, -1)
+  let printed = ''
+  function flush() {
+    if (printed) content.push({ type: 'text', text: printed })
+    printed = ''
+  }
+  for (const item of output.shown) {
+    if (item.type !== 'image') {
+      // 旧历史可能按参数分别保存 JSON，新记录每次 print 已带结尾换行。
+      printed += item.type === 'text' ? item.text : JSON.stringify(item.value) + '\n'
+      continue
+    }
+    flush()
+    const part = attachments[item.attachmentIndex]
+    if (part?.type === MessagePartType.IMAGE)
+      content.push(...imageContent(part.attachmentId, images, 'run_js'))
+    else
+      content.push({
+        type: 'text',
+        text: part?.type === MessagePartType.TEXT ? part.text : missingPreview,
+      })
+  }
+  flush()
+  return content
 }
 
 /** 重载后只有历史、没有 Worker。已记入输入或工具结果的重置不重复提示。 */
@@ -119,8 +151,7 @@ export function inputRuntime(
     const message = messages[i]!
     if (message.jsRuntime) return message.jsRuntime === 'reset' ? undefined : 'reset'
     if (message.role !== 'tool' || message.toolName !== 'run_js') continue
-    const part = message.parts.find((p) => p.type === MessagePartType.TEXT)
-    const state = part && scriptResult(part, message.toolSuccess).state
+    const state = scriptResult(message)?.runtime.state
     if (state) return state === 'ready' ? 'reset' : undefined
   }
 }
@@ -135,20 +166,17 @@ function messageContent(message: AgentMessage, images: Images): Content {
     return answer
   }
   return parts.flatMap((part): Content => {
-    if (part.type === MessagePartType.TEXT) {
-      if (role !== 'tool' || message.toolName !== 'run_js')
-        return [{ type: 'text', text: part.text }]
-      const result = scriptResult(part, message.toolSuccess)
-      const content: Content = [{ type: 'text', text: result.text }]
-      if (result.state === 'closed') content.push({ type: 'text', text: environmentReset })
-      return content
-    }
+    if (part.type === MessagePartType.TEXT) return [{ type: 'text', text: part.text }]
     if (
       part.type === MessagePartType.IMAGE &&
       part.attachmentId &&
       role !== AgentMessageRole.ASSISTANT
     )
-      return imageContent(part.attachmentId, images, role)
+      return imageContent(
+        part.attachmentId,
+        images,
+        message.toolName === 'run_js' ? 'run_js' : role,
+      )
     // 使用发送该条消息时的工程快照，避免后续时间轴和选择变化改写历史语境。
     if (
       role === AgentMessageRole.USER &&
@@ -157,7 +185,7 @@ function messageContent(message: AgentMessage, images: Images): Content {
     ) {
       const context = `[BACKGROUND_CONTEXT]\n用户发送时的工程上下文快照：\n${part.text}`
       const runtime =
-        jsRuntime === 'reset' ? environmentReset : jsRuntime && memorySummary(jsRuntime)
+        jsRuntime === 'reset' ? environmentReset : jsRuntime && highMemorySummary(jsRuntime)
       return [{ type: 'text', text: runtime ? context + '\n' + runtime : context }]
     }
     return []
@@ -207,27 +235,27 @@ export function buildModelHistory(
       const id = result.toolCallId
       if (id && result.toolName && !results.has(id)) results.set(id, result)
     }
+    // 失败时批内后续调用会被跳过。将内存提醒合入最后一条实际执行的脚本结果。
     for (const call of calls) {
       const result = results.get(call.tool_call_id)
+      const output = result?.toolName === 'run_js' ? scriptResult(result) : undefined
+      const content: Content = !result
+        ? [{ type: 'text', text: missingToolResultText(call) }]
+        : output
+          ? scriptContent(result, output, images)
+          : messageContent(result, images)
+      const lastScript = result?.toolName === 'run_js' && result === messages.at(-1)
+      const summary = executionSummary(output, lastScript ? memory : undefined)
+      if (summary) content.push({ type: 'text', text: summary })
+      else if (output && !content.length)
+        content.push({ type: 'text', text: '（脚本执行成功，无输出）' })
       history.push({
         role: 'tool',
         tool_call_id: call.tool_call_id,
         name: call.tool_name,
-        content: result
-          ? messageContent(result, images)
-          : [{ type: 'text', text: missingToolResultText(call) }],
+        content,
       })
     }
-  }
-  // 仅在本批全部工具结算后提醒一次，保留各工具原始 JSON 和历史消息不变。
-  const last = history.at(-1)
-  if (memory && last?.role === 'tool' && Array.isArray(last.content)) {
-    const high = memorySummary(memory, true)
-    if (high)
-      last.content.push({
-        type: 'text',
-        text: `内存占用较高（${high}），请及时释放不再需要的资源。`,
-      })
   }
   return history
 }

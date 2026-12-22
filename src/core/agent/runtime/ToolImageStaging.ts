@@ -45,7 +45,8 @@ export function createToolImageStaging(
       const positions = new Map(images.map((image, index) => [image.id, index]))
       let previous = -1
       const selected: AgentToolImage[] = []
-      if (!result.success && refs.length) throw new Error('INVALID_TOOL_IMAGE_REFERENCES')
+      if (!result.success && refs.length && toolName !== 'run_js')
+        throw new Error('INVALID_TOOL_IMAGE_REFERENCES')
       for (const ref of refs) {
         const index = ref?.type === 'image' ? (positions.get(ref.image?.id) ?? -1) : -1
         // 索引必须严格递增，同时拒绝外部图片、重复引用和倒序引用。

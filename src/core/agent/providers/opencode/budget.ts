@@ -4,7 +4,7 @@ import type { PtcMemory } from '../../ptc/memory'
 import type { AgentSessionStore } from '../../runtime/AgentSessionStore'
 import { agentTools } from '../../runtime/toolDefinitions'
 import type { ResolvedAgentImage } from '../../services/agentImageService'
-import { buildModelHistory } from '../../session/modelHistory'
+import { buildModelHistory, toolImageDescription } from '../../session/modelHistory'
 import { MessagePartType, type AgentSession } from '../../types'
 
 export type ModelEntry = { definitions: typeof agentTools; prompt?: string; memory?: PtcMemory }
@@ -127,7 +127,9 @@ export async function selectImages(
         removable.push(() => {
           const label =
             image.recordKind === 'tool_image'
-              ? `imageId=${id}  ${image.description}`
+              ? m.toolName === 'run_js'
+                ? '历史预览图'
+                : toolImageDescription(id, image.description)
               : `attachmentId=${encodeURIComponent(id)}, name=${encodeURIComponent(image.fileName)}`
           m.parts[i] = { type: MessagePartType.TEXT, text: `[${label}，本次未附图]` }
           return length

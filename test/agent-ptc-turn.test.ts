@@ -193,7 +193,7 @@ it('reports a reset without losing completed output when the worker exits during
   expect(result.failure).toBeUndefined()
   expect(result).toMatchObject({
     runtime: { state: 'closed', executionCount: 1 },
-    shown: [{ type: 'text', text: 'done' }],
+    shown: [{ type: 'text', text: 'done\n' }],
     changes: [],
   })
   expect(turn.captureInput()).toBeUndefined()
@@ -267,4 +267,39 @@ it('reports only available encoder formats in this invocation', () => {
   expect(subset.pages['fs.write']).toContain('media.webp')
   expect(subset.pages['fs.write']).not.toContain('media.jpg')
   expect(subset.pages['fs.createVideo']).not.toContain('webm')
+})
+
+it('formats each print once and keeps completed previews when a later statement fails', async () => {
+  const pending = turn.execute({ script: 'print()', description: '测试' }, context)
+  await Promise.resolve()
+  const send = (data: FromWorker) => workers[0]!.onmessage!({ data })
+  send({
+    type: 'print',
+    generation: 1,
+    shown: [
+      { type: 'text', text: '# 分析' },
+      { type: 'json', value: true },
+      { type: 'json', value: null },
+      { type: 'json', value: [1, 2] },
+    ],
+  })
+  send({ type: 'print', generation: 1, shown: [] })
+  const output = vi.mocked(createDispatcher).mock.calls.at(-1)![1]
+  output.shown.push({ type: 'image', attachmentIndex: 0 })
+  dispatcher.attachments.push({ type: 'image', image: { id: 'preview' } })
+  send({ type: 'print', generation: 1, shown: [{ type: 'json', value: { score: 0.95 } }] })
+  send({
+    type: 'done',
+    generation: 1,
+    result: { closed: false, failure: { code: 'js_error', message: '分析失败' } },
+  })
+  const result = await pending
+  expect(result.success).toBe(false)
+  expect(result.attachIds).toEqual(dispatcher.attachments)
+  expect(JSON.parse(result.output).shown).toEqual([
+    { type: 'text', text: '# 分析 true null [1,2]\n' },
+    { type: 'text', text: '\n' },
+    { type: 'image', attachmentIndex: 0 },
+    { type: 'text', text: '{"score":0.95}\n' },
+  ])
 })

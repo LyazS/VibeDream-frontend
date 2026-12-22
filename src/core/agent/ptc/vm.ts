@@ -7,10 +7,11 @@ import { newQuickJSAsyncWASMModuleFromVariant, newVariant, Scope } from 'quickjs
 import RELEASE_ASYNC from '@jitl/quickjs-wasmfile-release-asyncify'
 import wasmUrl from '@jitl/quickjs-wasmfile-release-asyncify/wasm?url'
 import guest from './guest.js?raw'
-import { signatures, type JsonValue, type Shown } from './sdk.generated'
+import { signatures, type JsonValue } from './sdk.generated'
 import {
   sdkDocument,
   sdkHelp,
+  type PrintedValue,
   type Execution,
   type Completion,
   type Request,
@@ -19,7 +20,7 @@ import {
 
 export async function createVm(
   call: (request: Request) => Promise<Response>,
-  print: (items: Shown[]) => void,
+  print: (items: PrintedValue[]) => void,
   release?: (refs: number[]) => void,
 ) {
   const variant = import.meta.env.SSR

@@ -22,7 +22,7 @@ export function end() {
   entry = createPtcEntry(allow)
 }
 
-let staged: { width: number; height: number }[] = []
+let staged: { width: number; height: number; description: string }[] = []
 export function previews() {
   return staged
 }
@@ -44,7 +44,9 @@ export async function run(args: Omit<RunJsArgs, 'description'>) {
       { id, name: 'run_js', args: { description: '测试', ...args } },
       { ...context, stageImage: staging.stageImage },
     )
-    staged = staging.take(result).map(({ width, height }) => ({ width, height }))
+    staged = staging
+      .take(result)
+      .map(({ width, height, description }) => ({ width, height, description }))
     return JSON.parse(result.output) as RunOutput
   } finally {
     staging.dispose()
@@ -217,7 +219,7 @@ export async function interruptWriter(reason: 'cancelled' | 'worker_lost') {
       script: `
     const w=fs.createVideo("/pending.webm",{width:96,height:64,fps:30})
     const frame=cv.asMat(np.ones([64,96,4],"uint8"))
-    w.write(frame);show(frame)
+    w.write(frame);show("首帧",frame)
     save("/"+options.reason+".json",options);while(true){}
    `,
       timeoutMs: 20000,

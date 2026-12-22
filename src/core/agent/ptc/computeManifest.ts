@@ -33,7 +33,9 @@ function joinImages(horizontal: boolean) {
     mat,
     (horizontal ? '横向拼接，所有图像高度必须相同。' : '纵向拼接，所有图像宽度必须相同。') +
       '传一个非空数组，所有元素的像素布局必须一致。尺寸或类型不符抛 invalid_arguments。',
-    horizontal ? 'show(cv.hconcat([gray,gray]))' : 'show(cv.vconcat([gray,gray]))',
+    horizontal
+      ? 'show("水平拼接",cv.hconcat([gray,gray]))'
+      : 'show("垂直拼接",cv.vconcat([gray,gray]))',
   )
 }
 function warp(affine: boolean) {
@@ -44,8 +46,8 @@ function warp(affine: boolean) {
       '输出宽高为正整数，默认与原图相同。' +
       interp,
     affine
-      ? 'show(cv.warpAffine(gray,[[1,0,4],[0,1,2]]))'
-      : 'show(cv.warpPerspective(gray,[[1,0,4],[0,1,2],[0,0,1]]))',
+      ? 'show("仿射变换",cv.warpAffine(gray,[[1,0,4],[0,1,2]]))'
+      : 'show("透视变换",cv.warpPerspective(gray,[[1,0,4],[0,1,2],[0,0,1]]))',
   )
 }
 const cv = {
@@ -53,43 +55,43 @@ const cv = {
     'src: DisplayImage, code: 11 | 9',
     mat,
     '仅支持 RGBA8 → Gray8 的 COLOR_RGBA2GRAY (11)，或 Gray8 → RGBA8 的 COLOR_GRAY2RGBA (9)。方向与输入不符时失败。',
-    'const g=cv.cvtColor(rgba,cv.COLOR_RGBA2GRAY); show(g)',
+    'const g=cv.cvtColor(rgba,cv.COLOR_RGBA2GRAY); show("灰度图",g)',
   ),
   blur: method(
     'src: DisplayImage, k: number',
     mat,
     '方形均值滤波。核边长 k 为整数 1–63。',
-    'show(cv.blur(gray,3))',
+    'show("均值模糊",cv.blur(gray,3))',
   ),
   GaussianBlur: method(
     'src: DisplayImage, k: number, sigma?: number',
     mat,
     '高斯模糊。k 为 1–63 的奇数。sigma ≥ 0，默认 0，按核大小推算。',
-    'show(cv.GaussianBlur(gray,5,1.2))',
+    'show("高斯模糊",cv.GaussianBlur(gray,5,1.2))',
   ),
   Canny: method(
     'gray: Gray8, low: number, high: number',
     'Gray8',
     '灰度边缘检测，低阈值和高阈值均非负。返回单通道边缘图。',
-    'show(cv.Canny(gray,50,150))',
+    'show("边缘检测",cv.Canny(gray,50,150))',
   ),
   crop: method(
     'src: DisplayImage, x: number, y: number, width: number, height: number',
     mat,
     '截取矩形副本。左上角 x、y 为非负整数，宽高为正整数。右、下边界不含，超出原图抛 invalid_range。',
-    'show(cv.crop(gray,0,0,32,32))',
+    'show("裁剪",cv.crop(gray,0,0,32,32))',
   ),
   resize: method(
     'src: DisplayImage, width: number, height: number, interpolation?: number',
     mat,
     '缩放到给定宽高，不自动保持比例。宽高为正整数，总像素最多 4000 万，另受内存限制。' + interp,
-    'show(cv.resize(gray,64,64,cv.INTER_AREA))',
+    'show("缩放",cv.resize(gray,64,64,cv.INTER_AREA))',
   ),
   clone: method(
     'src: DisplayImage',
     mat,
     '复制图像及其像素，返回可独立释放的新句柄。',
-    'const copy=cv.clone(gray); show(copy); cv.release(copy)',
+    'const copy=cv.clone(gray); show("副本",copy); cv.release(copy)',
   ),
   hconcat: joinImages(true),
   vconcat: joinImages(false),
@@ -97,25 +99,25 @@ const cv = {
     'uint8Array: NDArrayRef',
     mat,
     '将 uint8 数组复制为图像。仅支持 [高,宽] 灰度或 [高,宽,4] RGBA，其他形状或类型抛 invalid_content_type。',
-    'show(cv.asMat(np.zeros([64,64],"uint8")))',
+    'show("零矩阵",cv.asMat(np.zeros([64,64],"uint8")))',
   ),
   line: method(
     'src: DisplayImage, p1: Point, p2: Point, color?: Color, thickness?: number',
     mat,
     '在副本上连接两端点。' + draw,
-    'show(cv.line(gray,{x:2,y:4},{x:35,y:22},255,2))',
+    'show("直线",cv.line(gray,{x:2,y:4},{x:35,y:22},255,2))',
   ),
   rectangle: method(
     'src: DisplayImage, p1: Point, p2: Point, color?: Color, thickness?: number',
     mat,
     '按两个对角点画矩形。' + fill,
-    'show(cv.rectangle(gray,{x:5,y:8},{x:24,y:32},255,-1))',
+    'show("矩形",cv.rectangle(gray,{x:5,y:8},{x:24,y:32},255,-1))',
   ),
   circle: method(
     'src: DisplayImage, center: Point, radius: number, color?: Color, thickness?: number',
     mat,
     '以 center 为圆心，radius 为正整数像素。' + fill,
-    'show(cv.circle(rgba,{x:32,y:32},10,[255,0,0,255],2))',
+    'show("圆形",cv.circle(rgba,{x:32,y:32},10,[255,0,0,255],2))',
   ),
   release: method(
     'image: DisplayImage',
@@ -127,7 +129,7 @@ const cv = {
     'gray: Gray8, t: number, maxval?: number, mode?: 0 | 1 | 8',
     'Gray8',
     '阈值 t 和 maxval 均为 0–255，maxval 默认 255。模式默认 THRESH_BINARY (0)，还支持 THRESH_BINARY_INV (1)、THRESH_OTSU (8，自动选阈值)。直接返回二值图。',
-    'const mask=cv.threshold(gray,128); show(mask)',
+    'const mask=cv.threshold(gray,128); show("二值掩码",mask)',
   ),
   findContours: method(
     'binary: Gray8, limit?: number',
@@ -167,44 +169,44 @@ const cv = {
     'src: DisplayImage, k?: number, iterations?: number, shape?: number',
     mat,
     '腐蚀，缩小亮区。' + morph,
-    'show(cv.erode(binary,3))',
+    'show("腐蚀",cv.erode(binary,3))',
   ),
   dilate: method(
     'src: DisplayImage, k?: number, iterations?: number, shape?: number',
     mat,
     '膨胀，扩大亮区。' + morph,
-    'show(cv.dilate(binary,5,1,cv.MORPH_ELLIPSE))',
+    'show("膨胀",cv.dilate(binary,5,1,cv.MORPH_ELLIPSE))',
   ),
   morphologyEx: method(
     'src: DisplayImage, mode: 2 | 3 | 4 | 5 | 6, k?: number, iterations?: number, shape?: number',
     mat,
     '依次支持 MORPH_OPEN (2)、MORPH_CLOSE (3)、MORPH_GRADIENT (4)、MORPH_TOPHAT (5)、MORPH_BLACKHAT (6)。' +
       morph,
-    'show(cv.morphologyEx(gray,cv.MORPH_TOPHAT,15,1,cv.MORPH_ELLIPSE))',
+    'show("顶帽变换",cv.morphologyEx(gray,cv.MORPH_TOPHAT,15,1,cv.MORPH_ELLIPSE))',
   ),
   equalizeHist: method(
     'gray: Gray8',
     'Gray8',
     '对单通道灰度图做直方图均衡化，提升对比度。',
-    'show(cv.equalizeHist(gray))',
+    'show("直方图均衡",cv.equalizeHist(gray))',
   ),
   sharpen: method(
     'src: DisplayImage, amount?: number',
     mat,
     '使用 3×3 高斯模糊做反锐化掩模。强度 0–10，默认 1。',
-    'show(cv.sharpen(gray,1.5))',
+    'show("锐化",cv.sharpen(gray,1.5))',
   ),
   medianBlur: method(
     'src: DisplayImage, k?: number',
     mat,
     '中值滤波。核边长 k 为 3–31 的奇数，默认 3。',
-    'show(cv.medianBlur(gray,5))',
+    'show("中值滤波",cv.medianBlur(gray,5))',
   ),
   rotate: method(
     'src: DisplayImage, degrees: number',
     mat,
     '正角度顺时针。90° 或 270° 交换宽高，非直角绕中心旋转并保留画布尺寸，可能裁边。',
-    'show(cv.rotate(gray,90))',
+    'show("旋转",cv.rotate(gray,90))',
   ),
   warpAffine: warp(true),
   warpPerspective: warp(false),
@@ -212,7 +214,7 @@ const cv = {
     'src: DisplayImage, mapX: NDArrayRef, mapY: NDArrayRef, interpolation?: number',
     mat,
     '两张同形二维坐标表转成 float32，指定输出各像素在原图中的 x、y。输出与表同尺寸。' + interp,
-    'const x=np.array([[0,1],[0,1]]); show(cv.remap(gray,x,np.transpose(x)))',
+    'const x=np.array([[0,1],[0,1]]); show("重映射",cv.remap(gray,x,np.transpose(x)))',
   ),
   cornerHarris: method(
     'gray: Gray8, blockSize?: number, ksize?: number, k?: number',
@@ -241,7 +243,7 @@ const cv = {
     'src: DisplayImage, rect: Rect, iterations?: number',
     'Gray8',
     '矩形框初始化前景分割。矩形须在图内，整数坐标，内外各至少 5 像素。iterations 为整数 1–10，默认 3。返回 0 或 255 掩码。',
-    'show(cv.grabCut(gray,{x:8,y:8,width:40,height:40},1))',
+    'show("前景分割",cv.grabCut(gray,{x:8,y:8,width:40,height:40},1))',
   ),
   HoughLines: method(
     'binary: Gray8, threshold?: number, limit?: number',
@@ -273,13 +275,13 @@ const cv = {
     mat,
     '文字基线起点为 origin，最多 4096 个 UTF-16 码元。scale 范围 0.01–100，默认 1。非 ASCII 文字走画布填充，忽略线宽。' +
       draw,
-    'show(cv.putText(gray,"A",{x:3,y:28},0.8))',
+    'show("文字标注",cv.putText(gray,"A",{x:3,y:28},0.8))',
   ),
   drawContours: method(
     'src: DisplayImage, contours: Contour[], color?: Color, thickness?: number',
     mat,
     '最多 128 条轮廓，各含 1–2048 个点，不接受 pointsTruncated 为真的轮廓。' + fill,
-    'const cs=cv.findContours(binary).contours; show(cv.drawContours(gray,cs.filter(c=>!c.pointsTruncated)))',
+    'const cs=cv.findContours(binary).contours; show("轮廓",cv.drawContours(gray,cs.filter(c=>!c.pointsTruncated)))',
   ),
 }
 
@@ -718,7 +720,7 @@ export const computeSignatures = Object.fromEntries(
 export const computeNotes = {
   debug: '本地同步调试。用 print(debug.inspect(state)) 预览会话状态。断言失败可捕获。',
   cv:
-    '输入为 Frame 或 Mat。灰度图用 cv.cvtColor(frame,cv.COLOR_RGBA2GRAY)。图像处理返回新的 Mat，不改原图。点用 {x,y}，颜色用灰度或 [r,g,b,a]。可用 show(mat) 展示，cv.release(mat) 提前释放。示例中的 rgba、gray、binary、next 分别是 RGBA 图、灰度图、二值图和同尺寸的下一张灰度图。常量 ' +
+    '输入为 Frame 或 Mat。灰度图用 cv.cvtColor(frame,cv.COLOR_RGBA2GRAY)。图像处理返回新的 Mat，不改原图。点用 {x,y}，颜色用灰度或 [r,g,b,a]。可用 show("处理结果",mat) 展示，cv.release(mat) 提前释放。示例中的 rgba、gray、binary、next 分别是 RGBA 图、灰度图、二值图和同尺寸的下一张灰度图。常量 ' +
     Object.keys(cvConstants).join('、'),
   np: '数组类型 uint8、int32、float32、float64、bool。np.asarray(gray,"float32") 取得二维灰度，RGBA 为 [高,宽,4]。切片如 np.slice(a,":",":","1")，轴从 0 开始。print(a) 仅输出元数据。np.tolist 最多 4096 项。np.release(a) 只释放当前句柄。示例 print(np.mean(np.abs(np.subtract(a,b))))',
 }

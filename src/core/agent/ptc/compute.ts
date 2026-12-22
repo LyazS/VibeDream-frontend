@@ -111,9 +111,14 @@ export function createCompute(call: (request: Request) => Promise<Response>) {
       }
       const req: Request = { name: name as Request['name'], args, refs, ...options }
       if (name === 'show') {
-        check(args.length > 0 && args.every(isImage), 'show 仅接受图像', 'invalid_content_type')
-        req.pixels = args
-        req.args = args.map(() => null)
+        const [caption, image] = args
+        check(
+          args.length === 2 && typeof caption === 'string' && caption.trim(),
+          'show 需要非空字符串 caption 和一张图像',
+        )
+        check(isImage(image), 'show 仅接受 Frame 或 Mat', 'invalid_content_type')
+        req.pixels = [image]
+        req.args = [caption, null]
       } else if (inputs.length) {
         const writing = name === 'fs.write'
         check(

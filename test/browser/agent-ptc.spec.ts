@@ -13,6 +13,13 @@ function invoke(page: Page, method: string, args?: unknown) {
 function run(page: Page, script: string, args: Partial<RunJsArgs> = {}): Promise<RunOutput> {
   return invoke(page, 'run', { script, ...args })
 }
+function printed(output: RunOutput, index = 0) {
+  const item = output.shown[index]
+  if (item?.type !== 'text') throw Error('expected print output at ' + index)
+  expect(item.text.endsWith('\n')).toBe(true)
+  return item.text.slice(0, -1)
+}
+
 test.beforeEach(async ({ page }) => {
   await page.goto('/')
   await expect(page.locator('.workspace-name')).toHaveText('automation')
@@ -36,7 +43,7 @@ test('real Worker shares raw and file state, saves only changes and reopens the 
   const file = await run(page, '/script.js', { mode: 'file', options: { n: 9 } })
   expect(file).toMatchObject({
     runtime: { executionCount: 2, scriptPath: '/script.js', revision: expect.any(String) },
-    shown: [{ text: 'undefined' }, { value: 2 }, { value: 9 }],
+    shown: [{ text: 'undefined 2 9\n' }],
     changes: [{ paths: ['/report.json'], undoable: false }],
   })
   const third = await run(
@@ -48,7 +55,7 @@ test('real Worker shares raw and file state, saves only changes and reopens the 
     changes: [{ paths: ['/script.js'] }],
   })
   const revised = await run(page, '/script.js', { mode: 'file' })
-  expect(revised.shown).toEqual([{ type: 'text', text: 'new' }])
+  expect(revised.shown).toEqual([{ type: 'text', text: 'new\n' }])
   expect(revised.runtime.revision).not.toEqual(file.runtime.revision)
   await invoke(page, 'end')
   // 新建工程首次自动保存前也不能丢失根目录的资产归属。
@@ -60,7 +67,7 @@ test('real Worker shares raw and file state, saves only changes and reopens the 
   )
   expect(fresh).toMatchObject({
     runtime: { executionCount: 1 },
-    shown: [{ text: 'undefined' }, { value: { n: 2 } }],
+    shown: [{ text: 'undefined {"n":2}\n' }],
   })
 })
 
@@ -77,7 +84,7 @@ test('maps source cuts to frames 15, 45 and 75 and finds no cut in the first sho
     { options: { id } },
   )
   expect(result).toMatchObject({
-    shown: [{ value: [15, 45, 75] }],
+    shown: [{ text: '[15,45,75]\n' }],
     changes: [
       { tool: 'save', undoable: false },
       { tool: 'clip.split', undoable: true },
@@ -85,7 +92,7 @@ test('maps source cuts to frames 15, 45 and 75 and finds no cut in the first sho
   })
   const shot = await run(page, 'print(ai.detectScenes(clip.get(timeline.clips()[0].id)))')
   expect(shot).toMatchObject({
-    shown: [{ value: { timeBase: 'source', frames: [] } }],
+    shown: [{ text: '{"timeBase":"source","frames":[]}\n' }],
     changes: [],
   })
   await invoke(page, 'end')
@@ -94,7 +101,7 @@ test('maps source cuts to frames 15, 45 and 75 and finds no cut in the first sho
   expect(undo).toHaveLength(1)
   expect(redo).toEqual(after)
   expect(await run(page, `print(JSON.parse(fs.readText('/shots.json').content))`)).toMatchObject({
-    shown: [{ value: { timeBase: 'source', frames: [30, 60] } }],
+    shown: [{ text: '{"timeBase":"source","frames":[30,60]}\n' }],
   })
 })
 
@@ -118,12 +125,7 @@ test('cuts a trimmed retimed local video using scene detection and undoes just t
   expect(result).toMatchObject({
     runtime: { state: 'ready' },
     subcalls: { succeeded: 5, failed: 0 },
-    shown: [
-      { text: id },
-      { value: 9 },
-      { value: 81 },
-      { value: { timeBase: 'source', frames: [30, 60] } },
-    ],
+    shown: [{ text: id + ' 9 81 {"timeBase":"source","frames":[30,60]}\n' }],
     changes: [
       { tool: 'clip.split', undoable: true },
       { tool: 'fs.write', undoable: false },
@@ -147,7 +149,7 @@ test('cuts a trimmed retimed local video using scene detection and undoes just t
   expect(redo).toEqual(after)
   expect(
     (await run(page, `print(JSON.parse(fs.readText('/cuts.json').content).pieces.length)`)).shown,
-  ).toEqual([{ type: 'json', value: 3 }])
+  ).toEqual([{ type: 'text', text: '3\n' }])
 })
 test('cancellation, timeout and pending jobs close the environment without reverting saved text', async ({
   page,
@@ -172,7 +174,7 @@ test('cancellation, timeout and pending jobs close the environment without rever
     runtime: { state: 'closed' },
   })
   expect(await run(page, `print(typeof state.old,fs.readText('/keep.txt').content)`)).toMatchObject(
-    { shown: [{ text: 'undefined' }, { text: 'kept' }] },
+    { shown: [{ text: 'undefined kept\n' }] },
   )
 })
 
@@ -183,7 +185,7 @@ test('filters SDK help, preserves original line endings and refuses unauthorized
     page,
     `
     fs.writeText('/lines.txt',options.text)
-    print(fs.readText('/lines.txt',{offset:2,limit:1}), fs.readText('/lines.txt',{offset:9}))
+    print(fs.readText('/lines.txt',{offset:2,limit:1})); print(fs.readText('/lines.txt',{offset:9}))
     print(fs.readText('/__internal__/sdk/README.md').revision, help('fs'))
     for(const call of [
       ()=>fs.write('/__internal__/sdk/README.md','X'),
@@ -197,19 +199,24 @@ test('filters SDK help, preserves original line endings and refuses unauthorized
   `,
     { options: { text: 'one\r\ntwo\nthree\r\n' } },
   )
-  expect(result.shown).toMatchObject([
-    { value: { content: 'two\n', totalLines: 3, truncated: true } },
-    { value: { content: '', truncated: true } },
-    { value: null },
-    { text: expect.stringContaining('fs.writeText') },
-    { text: 'read_only' },
-    { text: 'invalid_content_type' },
-    { text: 'unsupported_extension' },
-    { text: 'invalid_arguments' },
-    { text: 'invalid_arguments' },
-    { text: 'unavailable' },
-    { text: 'one\r\ntwo\nthree\r\n' },
-  ])
+  expect(JSON.parse(printed(result))).toMatchObject({
+    content: 'two\n',
+    totalLines: 3,
+    truncated: true,
+  })
+  expect(JSON.parse(printed(result, 1))).toMatchObject({ content: '', truncated: true })
+  expect(printed(result, 2)).toMatch(/^null .*fs.writeText/s)
+  expect(result.shown.slice(3)).toEqual(
+    [
+      'read_only',
+      'invalid_content_type',
+      'unsupported_extension',
+      'invalid_arguments',
+      'invalid_arguments',
+      'unavailable',
+      'one\r\ntwo\nthree\r\n',
+    ].map((text) => ({ type: 'text', text: text + '\n' })),
+  )
   expect(result.changes).toHaveLength(1)
   expect(result.subcalls).toEqual({ succeeded: 5, failed: 4 })
 })
@@ -227,13 +234,9 @@ test('publishes the same full SDK help to scripts and the read-only SDK file', a
   )
   expect(output.failure).toBeUndefined()
   expect(output.shown).toMatchObject([
-    { value: true },
-    { value: true },
-    { value: true },
-    { text: expect.stringContaining('np.random.randint(') },
-    { text: expect.stringContaining('state.fn') },
-    { value: true },
-    { value: true },
+    { text: 'true true\n' },
+    { text: expect.stringMatching(/^true .*np.random.randint\(.*state.fn/s) },
+    { text: 'true true\n' },
   ])
   expect(output.subcalls).toEqual({ succeeded: 1, failed: 0 })
 })
@@ -251,12 +254,12 @@ test('refreshes help and refuses a saved SDK function after permission changes',
   )
   expect(refused).toMatchObject({
     runtime: { executionCount: 2 },
-    shown: [{ text: expect.not.stringContaining('fs.writeText') }, { value: false }],
+    shown: [{ text: expect.stringMatching(/^(?!.*fs.writeText).* false\n$/s) }],
     failure: { code: 'unavailable', tool: 'fs.writeText' },
     changes: [],
   })
   expect((await run(page, "print(fs.readText('/old.txt').content)")).shown).toEqual([
-    { type: 'text', text: 'ok' },
+    { type: 'text', text: 'ok\n' },
   ])
 })
 
@@ -282,9 +285,9 @@ test('uses original snapshot identity, rejects stale and copied snapshots before
     failure: { code: 'clip_changed' },
     changes: [],
   })
-  expect(await run(page, 'print(timeline.clips())')).toMatchObject({
-    shown: [{ value: [{ id, start: 101 }] }],
-  })
+  expect(JSON.parse(printed(await run(page, 'print(timeline.clips())')))).toMatchObject([
+    { id, start: 101 },
+  ])
 })
 
 test('rechecks cancellation and clip identity after preparing fragments but before removing the original', async ({
@@ -319,16 +322,15 @@ test('compares real green-tone frames with an independent full-pixel calculation
   )
   expect(result.failure).toBeUndefined()
   expect(result.shown).toHaveLength(1)
-  const item = result.shown[0]
-  if (item?.type !== 'json') throw Error('expected JSON')
-  expect(item.value).toMatchObject({
+  const item = JSON.parse(printed(result))
+  expect(item).toMatchObject({
     meanA: expect.closeTo(37, 0),
     meanB: expect.closeTo(127, 0),
     mad: expect.closeTo(90, 0),
     brighter: 'B',
   })
   for (const [key, value] of Object.entries(expected))
-    expect(item.value).toMatchObject({ [key]: expect.closeTo(value as number, 2) })
+    expect(item).toMatchObject({ [key]: expect.closeTo(value as number, 2) })
   expect(result.changes).toEqual([])
   expect(await invoke(page, 'previews')).toEqual([])
 })
@@ -341,11 +343,12 @@ test('retains full resolution across Canny calls, stages ten ordered previews an
     `
  const f=cv.asMat(np.full([40,2400,4],255,"uint8"))
  state.gray=cv.cvtColor(f,cv.COLOR_RGBA2GRAY)
- show(f,cv.Canny(state.gray,50,150))
- for(let n=1;n<=8;n++)show(cv.resize(f,20*n,20))
+ show("原图",f)
+ show("边缘",cv.Canny(state.gray,50,150))
+ for(let n=1;n<=8;n++)show("缩略图"+n,cv.resize(f,20*n,20))
  fs.write('/wide.png',f)
  fs.write('/data.npy',np.array([[1,2,3],[4,5,6]],"float32"))
- save('/edges.js','show(cv.Canny(state.gray,100,200));cv.release(state.gray)')
+ save('/edges.js','show("边缘",cv.Canny(state.gray,100,200));cv.release(state.gray)')
  `,
   )
   expect(one.failure).toBeUndefined()
@@ -372,20 +375,31 @@ test('retains full resolution across Canny calls, stages ten ordered previews an
  `,
   )
   expect(next.failure).toBeUndefined()
-  expect(next.shown).toMatchObject([
-    { text: 'undefined' },
-    { value: 2400 },
-    { value: 3.5 },
-    { value: { shape: [2, 3], dtype: 'float32' } },
-    { text: 'path_exists' },
-    { text: 'path_exists' },
-    { text: 'invalid_arguments' },
-  ])
-  expect(await run(page, `show(media.readVisual('/wide.png')); throw Error('bad')`)).toMatchObject({
-    failure: { code: 'js_error' },
-    shown: [],
+  expect(printed(next)).toMatch(/^undefined 2400 3\.5 /)
+  expect(JSON.parse(printed(next).slice('undefined 2400 3.5 '.length))).toMatchObject({
+    shape: [2, 3],
+    dtype: 'float32',
   })
-  expect(await invoke(page, 'previews')).toEqual([])
+  expect(next.shown.slice(1)).toMatchObject([
+    { text: 'path_exists\n' },
+    { text: 'path_exists\n' },
+    { text: 'invalid_arguments\n' },
+  ])
+  expect(
+    await run(
+      page,
+      `print("前");print(true,null,[1,2]);show("原始画面",media.readVisual('/wide.png'));print();throw Error('bad')`,
+    ),
+  ).toMatchObject({
+    failure: { code: 'js_error' },
+    shown: [
+      { type: 'text', text: '前\n' },
+      { type: 'text', text: 'true null [1,2]\n' },
+      { type: 'image', attachmentIndex: 0 },
+      { type: 'text', text: '\n' },
+    ],
+  })
+  expect(await invoke(page, 'previews')).toMatchObject([{ width: 2048, description: '原始画面' }])
 })
 
 test('only commits closed video writers, aborts open writers and reopens decoded frames in a new turn', async ({
@@ -407,7 +421,7 @@ test('only commits closed video writers, aborts open writers and reopens decoded
   expect(first).toMatchObject({
     failure: { code: 'js_error', message: 'after commit' },
     changes: [{ paths: ['/out.webm'] }],
-    shown: [{ text: '/out.webm' }],
+    shown: [{ text: '/out.webm\n' }],
   })
   expect(await run(page, 'state.w.close()')).toMatchObject({ failure: { code: 'invalid_handle' } })
   await invoke(page, 'end')
@@ -425,10 +439,10 @@ test('only commits closed video writers, aborts open writers and reopens decoded
   )
   expect(next.failure).toBeUndefined()
   expect(next.shown).toMatchObject([
-    { value: 96 },
-    { text: 'path_exists' },
-    { text: 'path_not_found' },
-    { text: 'time_out_of_range' },
+    { text: '96\n' },
+    { text: 'path_exists\n' },
+    { text: 'path_not_found\n' },
+    { text: 'time_out_of_range\n' },
   ])
 })
 
@@ -454,14 +468,11 @@ test('limits attachment access to current user references, imports original pixe
   )
   expect(output.failure).toBeUndefined()
   expect(output.shown).toMatchObject([
-    { text: 'attachment_not_found' },
-    { text: 'attachment_not_found' },
-    { value: 2400 },
-    { text: '/source.png' },
-    { value: 2400 },
-    { value: 480 },
-    { value: 270 },
-    { value: { width: 480, height: 270 } },
+    { text: 'attachment_not_found\n' },
+    { text: 'attachment_not_found\n' },
+    { text: '2400\n' },
+    { text: '/source.png 2400\n' },
+    { text: '480 270 {"width":480,"height":270,"presetKey":null}\n' },
   ])
 })
 
@@ -500,34 +511,26 @@ test('queries and edits tracks, project and clips with snapshot identity, absolu
  `,
   )
   expect(result.failure).toBeUndefined()
-  expect(result.shown).toMatchObject([
-    { text: 'match_failed' },
-    { value: 45 },
-    { text: '00:00:01+15' },
-    { text: '00:00:01+15' },
-    { value: 1.5 },
-    { value: 45 },
-    { value: 1.5 },
-    { value: { name: 'edited', index: 0, muted: true } },
-    { value: { sourceFrame: 15, timelineFrame: 10 } },
-    { value: 15 },
-    { value: 40 },
-    { value: 35 },
-    { value: 22 },
-    {
-      value: [
-        { at: 15, value: 2 },
-        { at: 30, value: 20 },
-      ],
-    },
-    { text: 'revision_conflict' },
-    { text: 'animated_property_requires_keyframe_tool' },
-    { text: 'invalid_snapshot' },
-    { text: 'match_failed' },
-    { text: 'revision_conflict' },
-    { value: 1 },
-    { value: 0 },
+  expect(printed(result)).toBe('match_failed')
+  expect(printed(result, 1)).toBe('45 00:00:01+15 00:00:01+15 1.5 45 1.5')
+  expect(JSON.parse(printed(result, 2))).toMatchObject({ name: 'edited', index: 0, muted: true })
+  expect(JSON.parse(printed(result, 3))).toMatchObject({ sourceFrame: 15, timelineFrame: 10 })
+  expect(printed(result, 4)).toBe('15 40 35 22')
+  expect(JSON.parse(printed(result, 5))).toMatchObject([
+    { at: 15, value: 2 },
+    { at: 30, value: 20 },
   ])
+  expect(result.shown.slice(6)).toMatchObject(
+    [
+      'revision_conflict',
+      'animated_property_requires_keyframe_tool',
+      'invalid_snapshot',
+      'match_failed',
+      'revision_conflict',
+      '1',
+      '0',
+    ].map((text) => ({ text: text + '\n' })),
+  )
 })
 
 test('searches text, performs ordered moves and previews recursive deletion, builds and edits an effect package', async ({
@@ -557,24 +560,18 @@ test('searches text, performs ordered moves and previews recursive deletion, bui
  `,
   )
   expect(result.failure).toBeUndefined()
-  expect(result.shown).toMatchObject([
-    {
-      value: [
-        { from: '/a.txt', to: '/tests/a.txt' },
-        { from: '/b.txt', to: '/tests/b.txt' },
-      ],
-    },
-    { value: [{ from: '/tests/b.txt', to: '/renamed.txt' }] },
-    { value: 2 },
-    { value: 2 },
-    { value: 4 },
-    { value: 0 },
-    { value: 45 },
-    { value: 1 },
-    { text: 'hello' },
-    { text: 'directory_not_empty' },
-    { text: '/tests' },
+  expect(JSON.parse(printed(result))).toMatchObject([
+    { from: '/a.txt', to: '/tests/a.txt' },
+    { from: '/b.txt', to: '/tests/b.txt' },
   ])
+  expect(JSON.parse(printed(result, 1))).toMatchObject([
+    { from: '/tests/b.txt', to: '/renamed.txt' },
+  ])
+  expect(result.shown.slice(2)).toMatchObject(
+    ['2 2', '4 0', '45', '1 hello', 'directory_not_empty', '/tests'].map((text) => ({
+      text: text + '\n',
+    })),
+  )
 })
 
 test('aborts a live video writer on cancellation and Worker loss, preserving only committed changes', async ({
@@ -586,7 +583,7 @@ test('aborts a live video writer on cancellation and Worker loss, preserving onl
       failure: { code: reason },
       runtime: { state: 'closed' },
       changes: [{ paths: ['/' + reason + '.json'] }],
-      shown: [],
+      shown: [{ type: 'image', attachmentIndex: 0 }],
     })
     await invoke(page, 'end')
     const fresh = await run(
@@ -598,7 +595,7 @@ test('aborts a live video writer on cancellation and Worker loss, preserving onl
       { options: { reason } },
     )
     expect(fresh.failure).toBeUndefined()
-    expect(fresh.shown).toMatchObject([{ value: [] }, { value: { reason } }])
+    expect(printed(fresh)).toBe('[] ' + JSON.stringify({ reason }))
     await invoke(page, 'end')
   }
 })
@@ -630,21 +627,27 @@ test('writes a numbered silent MP4, reloads all image formats, stitches sampled 
  const frames=[15,45,75].map(at=>media.readVisual(movie,at))
  const mean=f=>np.mean(np.asarray(cv.cvtColor(f,cv.COLOR_RGBA2GRAY)))
  print(frames.map(mean),['png','jpg','webp'].map(ext=>mean(media.readVisual('/still.'+ext))))
- show(cv.hconcat(frames))
+ show("采样",cv.hconcat(frames))
  const t=timeline.tracks({type:'video'})[0]
  const r=timeline.insert(movie,{trackId:t.id,start:0})
  print(r.start,r.stop)
  `,
   )
   expect(reopened.failure).toBeUndefined()
-  expect(reopened.shown).toMatchObject([
-    { value: [40, 120, 210].map((v) => expect.closeTo(v, -1)) },
-    { value: [40, 40, 40].map((v) => expect.closeTo(v, -1)) },
+  const means = printed(reopened)
+    .split(' ')
+    .map((value) => JSON.parse(value))
+  expect(means).toEqual(
+    [
+      [40, 120, 210],
+      [40, 40, 40],
+    ].map((row) => row.map((v) => expect.closeTo(v, -1))),
+  )
+  expect(reopened.shown.slice(1)).toMatchObject([
     { type: 'image', attachmentIndex: 0 },
-    { value: 0 },
-    { value: 90 },
+    { text: '0 90\n' },
   ])
-  expect(await invoke(page, 'previews')).toEqual([{ width: 192, height: 48 }])
+  expect(await invoke(page, 'previews')).toEqual([{ width: 192, height: 48, description: '采样' }])
 })
 
 test('recovers a failed file-defined function using the same Worker and cached data', async ({
@@ -685,14 +688,17 @@ state.fn.run(state.rows[0],state.config)`,
   debug.assert(state.original===state.fn.run)
   const scores=state.rows.map(c=>state.fn.run(c,state.config))
   debug.assert(scores.every(Number.isFinite))
-  print(debug.inspect(scores),debug.memory())`,
+  print(debug.inspect(scores));print(debug.memory())`,
   )
+  expect(JSON.parse(printed(fixed))).toMatchObject({ type: 'Array', length: 2, sample: [8, 20] })
+  expect(JSON.parse(printed(fixed, 1))).toMatchObject({
+    arrays: 0,
+    images: 0,
+    mediaBytes: 0,
+    jsBytes: expect.any(Number),
+  })
   expect(fixed).toMatchObject({
     runtime: { state: 'ready', executionCount: 4 },
-    shown: [
-      { value: { type: 'Array', length: 2, sample: [8, 20] } },
-      { value: { arrays: 0, images: 0, mediaBytes: 0, jsBytes: expect.any(Number) } },
-    ],
     subcalls: { succeeded: 0, failed: 0 },
   })
 })

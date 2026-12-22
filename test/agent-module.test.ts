@@ -4448,7 +4448,7 @@ describe('PTC tool selection and session lifetime', () => {
     expect(agent.jsMemory.value).toBeUndefined()
   })
 
-  it('captures memory only with ordinary user input and never overwrites earlier snapshots', async () => {
+  it('omits normal memory from user context and never overwrites earlier snapshots', async () => {
     reportMemory(2 * MiB, 12 * MiB)
     batchReply([script('a')])
     batchReply([ask])
@@ -4472,16 +4472,16 @@ describe('PTC tool selection and session lifetime', () => {
         { type: 'text', text: '清理' },
         {
           type: 'text',
-          text: expect.stringMatching(
-            /^\[BACKGROUND_CONTEXT\][\s\S]*JS 堆 2\/64 MiB，图像与数组 12\/256 MiB$/,
-          ),
+          text: expect.stringMatching(/^\[BACKGROUND_CONTEXT\]/),
         },
       ],
     })
-    expect(lastMessages().at(-1)?.content).toEqual([{ type: 'text', text: '{}' }])
+    expect(lastMessages().at(-1)?.content).toEqual([
+      { type: 'text', text: '（脚本执行成功，无输出）' },
+    ])
     await agent.send('检查')
     expect(lastMessages()).toContainEqual(snapshot)
-    expect(JSON.stringify(lastMessages().at(-1))).toContain('JS 堆 3/64 MiB，图像与数组 0/256 MiB')
+    expect(JSON.stringify(lastMessages())).not.toMatch(/JS 堆|图像与数组|MiB/)
   })
 
   it('checks both raw byte thresholds only at batch end and drops stale pressure warnings', async () => {
@@ -4496,21 +4496,27 @@ describe('PTC tool selection and session lifetime', () => {
     reportMemory(heap - 1, media)
     batchReply([script('heap'), script('media')])
     await agent.send('图像')
-    expect(lastMessages().at(-2)?.content).toEqual([{ type: 'text', text: '{}' }])
+    expect(lastMessages().at(-2)?.content).toEqual([
+      { type: 'text', text: '（脚本执行成功，无输出）' },
+    ])
     expect(lastMessages().at(-1)?.content).toEqual([
-      { type: 'text', text: '{}' },
       {
         type: 'text',
-        text: '内存占用较高（图像与数组 204.8/256 MiB），请及时释放不再需要的资源。',
+        text: '## 执行总结\n\n### 运行环境\n- 内存占用较高（图像与数组 204.8/256 MiB），请及时释放不再需要的资源。',
       },
     ])
     expect(agent.toolResults.value.media.parts).toHaveLength(1)
     reportMemory(heap, 0)
     batchReply([script('heap2')])
     await agent.send('数组已释放')
+    const userContext = JSON.stringify(lastMessages().at(-3))
+    expect(userContext).toContain('图像与数组 204.8/256 MiB')
+    expect(userContext).not.toContain('JS 堆')
     expect(JSON.stringify(lastMessages()).match(/内存占用较高/g)).toHaveLength(1)
     expect(JSON.stringify(lastMessages().at(-1))).toContain('内存占用较高（JS 堆 51.2/64 MiB）')
     await agent.send('只读')
+    expect(JSON.stringify(lastMessages().at(-1))).toContain('JS 堆 51.2/64 MiB')
+    expect(JSON.stringify(lastMessages().at(-1))).not.toContain('图像与数组')
     expect(JSON.stringify(lastMessages())).not.toContain('内存占用较高')
   })
 
@@ -4623,15 +4629,27 @@ describe('PTC tool selection and session lifetime', () => {
       revision: 'r1',
     }
     const base = { runtime, shown: [], changes: [], subcalls: { succeeded: 2, failed: 0 } }
-    const shown = [{ type: 'json', value: { runtime, subcalls: 3 } }]
+    const printed = JSON.stringify({ runtime, subcalls: 3 }) + '\n'
+    const shown = [{ type: 'text', text: printed }]
     const changes = [
       { tool: 'fs.write', summary: '新建 /报告.json', paths: ['/报告.json'], undoable: false },
     ]
     const failure = {
-      code: 'js_error',
-      message: 'not a function',
+      code: 'time_out_of_range',
+      message: '源帧越界',
+      tool: 'media.readVisual',
+      subcallId: 'step3:2',
       line: 8,
-      frames: [{ run: 1, file: '/分析.js', line: 8, column: 5, snippet: 'check()' }],
+      frames: [
+        {
+          run: 1,
+          file: '/分析.js',
+          line: 8,
+          column: 5,
+          functionName: 'readFrame',
+          snippet: 'media.readVisual(path, 193)',
+        },
+      ],
     }
     const outputs = [base, { ...base, shown }, { ...base, changes }, { ...base, changes, failure }]
     for (const output of outputs)
@@ -4643,15 +4661,105 @@ describe('PTC tool selection and session lifetime', () => {
     await agent.send('分析')
     const request = transport.calls.mock.lastCall![0] as StreamParams
     const results = request.messages.filter((m) => m.role === 'tool')
-    expect(results.map((m) => m.content)).toEqual(
-      [{}, { shown }, { changes }, { changes, failure }].map((value) => [
-        { type: 'text', text: JSON.stringify(value) },
-      ]),
-    )
+    expect(results.map((m) => m.content)).toEqual([
+      [{ type: 'text', text: '（脚本执行成功，无输出）' }],
+      [{ type: 'text', text: printed }],
+      [{ type: 'text', text: '## 执行总结\n\n### 工程修改\n- 新建 `/报告.json`（不可撤销）' }],
+      [
+        {
+          type: 'text',
+          text: [
+            '## 执行总结',
+            '',
+            '### 执行失败',
+            '- 错误码：time_out_of_range',
+            '- 错误信息：源帧越界',
+            '- 位置：/分析.js:8:5，readFrame',
+            '- 源码：media.readVisual(path, 193)',
+            '',
+            '### 已提交的工程修改',
+            '- 新建 `/报告.json`（不可撤销）',
+          ].join('\n'),
+        },
+      ],
+    ])
     expect(agent.toolResults.value.step3.parts).toEqual([
       { type: 'text', text: JSON.stringify(outputs[3]) },
     ])
     expect(agent.callStats.value.subcall.total).toBe(8)
+  })
+
+  it('groups consecutive edits in model messages without losing order, warnings or local changes', async () => {
+    const project = { tool: 'project.update', summary: '修改工程信息', undoable: false }
+    const keys = (id: string, property: string) => ({
+      tool: 'keyframes.write',
+      clipIds: [id],
+      summary: '更新 ' + property + ' 关键帧',
+      undoable: true,
+    })
+    const remove = (id: string) => ({
+      tool: 'clip.remove',
+      clipIds: [id],
+      summary: '移除片段',
+      undoable: true,
+    })
+    const track = (id: string) => ({
+      tool: 'timeline.moveTrack',
+      trackIds: [id],
+      summary: '移动轨道',
+      undoable: true,
+    })
+    const changes = [
+      project,
+      project,
+      keys('a', 'visual.position'),
+      keys('a', 'visual.size'),
+      keys('b', 'visual.size'),
+      remove('b'),
+      remove('c'),
+      { ...remove('d'), warning: '请核对' },
+      remove('e'),
+      { ...remove('f'), undoable: false },
+      track('x'),
+      track('x'),
+      track('y'),
+      project,
+      { ...project, warning: '请核对画布' },
+      project,
+    ]
+    const output = JSON.stringify({
+      runtime: { state: 'ready', executionCount: 1 },
+      shown: [],
+      changes,
+      subcalls: { succeeded: 4, failed: 0 },
+    })
+    execute.mockResolvedValueOnce({ success: true, output })
+    batchReply([script('edits')])
+    await agent.send('编辑')
+    expect(lastMessages().at(-1)?.content).toEqual([
+      {
+        type: 'text',
+        text: [
+          '## 执行总结',
+          '',
+          '### 工程修改',
+          '- 修改工程信息 × 2（不可撤销）',
+          '- 更新 visual.position、visual.size 关键帧，片段 ID：`a`（均可撤销）',
+          '- 更新 visual.size 关键帧，片段 ID：`b`（可撤销）',
+          '- 移除片段，片段 ID：`b`、`c`（均可撤销）',
+          '- 移除片段，片段 ID：`d`（可撤销）',
+          '  - 警告：请核对',
+          '- 移除片段，片段 ID：`e`（可撤销）',
+          '- 移除片段，片段 ID：`f`（不可撤销）',
+          '- 移动轨道，轨道 ID：`x` × 2、`y`（均可撤销）',
+          '- 修改工程信息（不可撤销）',
+          '- 修改工程信息（不可撤销）',
+          '  - 警告：请核对画布',
+          '- 修改工程信息（不可撤销）',
+        ].join('\n'),
+      },
+    ])
+    expect(agent.toolResults.value.edits.parts).toEqual([{ type: 'text', text: output }])
   })
 
   it.each(['closed', 'uninitialized'])(
@@ -4670,10 +4778,16 @@ describe('PTC tool selection and session lifetime', () => {
       await agent.send('分析')
       const request = transport.calls.mock.lastCall![0] as StreamParams
       expect(request.messages.at(-1)?.content).toEqual([
-        { type: 'text', text: JSON.stringify({ runtime: { state }, failure }) },
-        ...(state === 'closed'
-          ? [{ type: 'text', text: expect.stringContaining('JS 运行环境已重置') }]
-          : []),
+        {
+          type: 'text',
+          text: expect.stringMatching(
+            new RegExp(
+              '^## 执行总结.*worker_lost.*Worker 不可用.*' +
+                (state === 'closed' ? 'JS 运行环境已重置' : 'JS 运行环境尚未初始化'),
+              's',
+            ),
+          ),
+        },
       ])
       await agent.send('继续')
       expect(JSON.stringify(lastMessages().at(-1))).not.toContain('环境已重置')
@@ -4691,7 +4805,80 @@ describe('PTC tool selection and session lifetime', () => {
     },
   )
 
-  it('includes ten PTC previews, ordered captions and one JSON output in the next model request', async () => {
+  it('preserves interleaved output before failure and sends a single final summary after reload', async () => {
+    batchReply([script('preview-error')])
+    const output = JSON.stringify({
+      runtime: { state: 'closed', executionCount: 1 },
+      shown: [
+        { type: 'text', text: '## 分析\n' },
+        { type: 'text', text: '候选 3\n' },
+        { type: 'image', attachmentIndex: 0 },
+        { type: 'text', text: '\n' },
+        { type: 'image', attachmentIndex: 1 },
+        { type: 'text', text: '{"score":0.95}\n' },
+      ],
+      failure: { code: 'js_error', message: '分析失败', line: 8 },
+      changes: [
+        {
+          tool: 'clip.move',
+          summary: '移动片段',
+          clipIds: ['c1'],
+          trackIds: ['t1'],
+          undoable: true,
+          warning: '片段重叠',
+        },
+      ],
+      subcalls: { succeeded: 3, failed: 0 },
+    })
+    execute.mockImplementationOnce(async (_call, ctx) => ({
+      success: false,
+      output,
+      attachIds: ['原始画面', '边缘检测'].map((description) =>
+        ctx.stageImage({
+          blob: new Blob([description], { type: 'image/webp' }),
+          width: 12,
+          height: 12,
+          description,
+        }),
+      ),
+    }))
+    vi.spyOn(agentProvider, 'uploadAgentImage').mockResolvedValue({
+      providerId: 'dashscope',
+      reference: 'oss://dashscope-instant/test/ptc.webp',
+      expiresAt: new Date(Date.now() + 3600000).toISOString(),
+    })
+    await agent.send('检查')
+    const check = () => {
+      const tool = lastMessages().find((m) => m.role === 'tool')
+      expect(tool?.content).toEqual([
+        { type: 'text', text: '## 分析\n候选 3\n' },
+        { type: 'image', image: expect.any(Object) },
+        { type: 'text', text: '上图：原始画面' },
+        { type: 'text', text: '\n' },
+        { type: 'image', image: expect.any(Object) },
+        { type: 'text', text: '上图：边缘检测' },
+        { type: 'text', text: '{"score":0.95}\n' },
+        {
+          type: 'text',
+          text: expect.stringMatching(
+            /^## 执行总结.*js_error.*分析失败.*@raw:8.*已提交的工程修改.*t1.*c1.*可撤销.*片段重叠.*已重置/s,
+          ),
+        },
+      ])
+      expect(agent.toolResults.value['preview-error']?.toolSuccess).toBe(false)
+    }
+    check()
+    const sessionId = agent.currentSessionId.value
+    await Promise.all(backgroundWrites)
+    scope.stop()
+    mountAgent()
+    await vi.waitFor(() => expect(agent.historyLoading.value).toBe(false))
+    await agent.selectSession(sessionId)
+    await agent.send('继续')
+    check()
+  })
+
+  it('includes ten PTC previews with adjacent captions and no JSON wrapper in the next model request', async () => {
     batchReply([script('previews')])
     const shown = Array.from({ length: 10 }, (_, attachmentIndex) => ({
       type: 'image',
@@ -4727,11 +4914,7 @@ describe('PTC tool selection and session lifetime', () => {
       name: 'run_js',
       tool_call_id: 'previews',
       content: [
-        ...shown.flatMap((_, i) => [
-          { type: 'image' },
-          { type: 'text', text: expect.stringContaining('frame ' + i) },
-        ]),
-        { type: 'text', text: JSON.stringify({ shown }) },
+        ...shown.flatMap((_, i) => [{ type: 'image' }, { type: 'text', text: '上图：frame ' + i }]),
       ],
     })
     expect(upload).toHaveBeenCalledTimes(10)

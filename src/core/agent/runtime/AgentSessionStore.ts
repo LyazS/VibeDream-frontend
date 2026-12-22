@@ -362,7 +362,10 @@ export class AgentSessionStore {
             head.result.data.userId === session.userId &&
             head.result.data.projectId === session.projectId &&
             message?.role === role &&
-            (role !== 'tool' || (message.toolSuccess === true && !!message.toolCallId)) &&
+            (role !== 'tool' ||
+              (!!message.toolCallId &&
+                (message.toolSuccess === true ||
+                  (message.toolName === 'run_js' && message.toolSuccess === false)))) &&
             message.parts.some(
               (part) => part.type === MessagePartType.IMAGE && part.attachmentId === id,
             )

@@ -123,43 +123,37 @@ export async function readVisual(
 }
 
 export async function show(
-  pixels: Pixels[],
+  caption: string,
+  frame: Pixels,
   context: ToolExecutionContext,
   verify: () => void,
   output: RunOutput,
   attachments: ToolAttachmentRef[],
 ) {
-  const staged: ToolAttachmentRef[] = []
   check(context.stageImage, '会话未提供图片暂存', 'unavailable')
-  for (const frame of pixels) {
+  verify()
+  const { width, height } = frame
+  const full = new OffscreenCanvas(width, height)
+  const preview = document.createElement('canvas')
+  try {
+    const scale = Math.min(1, AGENT_MAX_IMAGE_EDGE / Math.max(width, height))
+    preview.width = Math.max(1, Math.round(width * scale))
+    preview.height = Math.max(1, Math.round(height * scale))
+    full
+      .getContext('2d')!
+      .putImageData(new ImageData(rgba(frame, 640 * 1024 ** 2), width, height), 0, 0)
+    preview.getContext('2d')!.drawImage(full, 0, 0, preview.width, preview.height)
+    const { blob } = await encodeAgentCanvas(preview, context.signal)
     verify()
-    const { width, height } = frame
-    const full = new OffscreenCanvas(width, height)
-    const preview = document.createElement('canvas')
-    try {
-      const scale = Math.min(1, AGENT_MAX_IMAGE_EDGE / Math.max(width, height))
-      preview.width = Math.max(1, Math.round(width * scale))
-      preview.height = Math.max(1, Math.round(height * scale))
-      full
-        .getContext('2d')!
-        .putImageData(new ImageData(rgba(frame, 640 * 1024 ** 2), width, height), 0, 0)
-      preview.getContext('2d')!.drawImage(full, 0, 0, preview.width, preview.height)
-      const { blob } = await encodeAgentCanvas(preview, context.signal)
-      verify()
-      staged.push(
-        context.stageImage({
-          blob,
-          width: preview.width,
-          height: preview.height,
-          description: '脚本预览，原图 ' + width + '×' + height,
-        }),
-      )
-    } finally {
-      preview.width = preview.height = full.width = full.height = 0
-    }
-  }
-  for (const id of staged) {
+    const id = context.stageImage({
+      blob,
+      width: preview.width,
+      height: preview.height,
+      description: caption,
+    })
     output.shown.push({ type: 'image', attachmentIndex: attachments.length })
     attachments.push(id)
+  } finally {
+    preview.width = preview.height = full.width = full.height = 0
   }
 }

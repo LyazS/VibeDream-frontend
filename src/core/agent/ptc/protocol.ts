@@ -50,10 +50,11 @@ export type ToWorker =
   | { type: 'run'; generation: number; input: Execution }
   | { type: 'reply'; generation: number; id: number; response: Response }
   | { type: 'close' }
+export type PrintedValue = Exclude<Shown, { type: 'image' }>
 export type FromWorker = { generation: number } & (
   | { type: 'release'; refs: number[] }
   | { type: 'call'; id: number; request: Request }
-  | { type: 'print'; shown: Shown[] }
+  | { type: 'print'; shown: PrintedValue[] }
   | { type: 'done'; result: Completion }
 )
 
@@ -112,9 +113,9 @@ export function record(value: unknown, keys: string[]): asserts value is Record<
 const writing =
   '父目录必须存在。文本或 JSON 新建或整篇覆盖，最多 1 MiB。对象和数组只能写 .json。不检查版本，工程撤销无法找回。错误包括 invalid_content_type、text_too_large、unsupported_extension。'
 const usage: Record<keyof Sdk, string> = {
-  show: '只展示 Frame 或 Mat，按实参顺序加入本次工具结果，预览长边至多 2048。\n示例 show(frame)',
+  show: '每次展示一张 Frame 或 Mat，必须提供非空图注。预览长边至多 2048，图注紧随图片。\n示例 show("原始画面",frame)',
   'media.readVisual':
-    '资产图片和 {attachmentId} 不传帧号。视频须传 30 fps 源帧。时间轴使用 media.TIMELINE 和工程帧。\n示例 const f=media.readVisual("/影片.mp4",15); show(f)',
+    '资产图片和 {attachmentId} 不传帧号。视频须传 30 fps 源帧。时间轴使用 media.TIMELINE 和工程帧。\n示例 const f=media.readVisual("/影片.mp4",15); show("第 15 帧",f)',
   'fs.glob':
     '相对目录匹配 *、?、**、{a,b}，模式最长 200 字符。默认从 / 递归，include 默认 files，limit 为 1–500，默认 100。\n示例 print(fs.glob("**/*"))',
   'fs.grep':
@@ -166,7 +167,7 @@ const usage: Record<keyof Sdk, string> = {
   'effects.compile': '按包根目录编译工程内已有实例。\n示例 print(effects.compile("/柔光"))',
   help: '省略名称返回索引。传模块、成员或类型名称查询详情。list 列出全部成员，types 列出类型，all 返回本轮完整文档，较长。未知名称抛 unavailable。\n示例 print(help("clip.get"))',
   print:
-    '按实参顺序发送文本或 JSON 快照。数组句柄只显示元数据。非法数值、undefined、循环引用或不可无损序列化时抛 not_serializable。\n示例 print("数量", 3)',
+    '参数间加一个空格，末尾换行。print() 输出空行。字符串保留原文，对象和数组输出紧凑 JSON。数组句柄只显示元数据。非法数值、undefined、循环引用或不可无损序列化时抛 not_serializable。\n示例 print("数量", 3)',
   save: writing + '\n示例 print(save("/报告.json", {count: 1}))',
   'fs.write':
     writing +
