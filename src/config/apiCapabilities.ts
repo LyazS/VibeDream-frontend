@@ -5,6 +5,7 @@ export type ApiCapability =
   | 'account'
   | 'media'
   | 'agent'
+  | 'agent.ptc'
   | 'admin'
   | 'item-properties'
   | 'other'
@@ -34,6 +35,7 @@ function readEnabledCapabilities(): ReadonlySet<ApiCapability> {
           'account',
           'media',
           'agent',
+          'agent.ptc',
           'admin',
           'item-properties',
           'other',

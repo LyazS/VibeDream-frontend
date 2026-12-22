@@ -206,6 +206,7 @@ export async function executeGlobFiles(
   }
 }
 
+/** @deprecated 仅供旧模式兼容。PTC 请用 fs.glob。 */
 export const globFilesTool: ToolDefinition = {
   name: 'glob_files',
   execute: executeGlobFiles,

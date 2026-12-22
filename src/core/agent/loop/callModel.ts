@@ -1,6 +1,5 @@
 import { AgentClientError } from '../transport/AgentClient'
 import { buildTextMessages } from '../prompts/textMessages'
-import { agentTools } from '../runtime/ToolRuntime'
 import { getAgentProvider, imageUploaderId } from '../services/agentProviderService'
 import { textMessage } from '../session/messages'
 import { AgentMessageRole, MessagePartType, type AgentModelCall } from '../types'
@@ -18,9 +17,9 @@ async function streamReply(run: AgentRun, services: LoopServices, call: AgentMod
   run.provider ??= await getAgentProvider(projectId, signal)
   if (!isCurrent()) return
   const provider = run.provider
-  const history = await sessions.modelHistory(session, provider, signal, isCurrent, call)
+  const history = await sessions.modelHistory(session, provider, signal, isCurrent, call, run.tools)
   if (!isCurrent()) return
-  const messages = buildTextMessages(history)
+  const messages = buildTextMessages(history, run.tools.prompt)
   // 占位用于识别迟到结算。实际用量统一由 AgentClient.onSettlement 提交。
   session.usageRecords[call.id] = { usage: null, chargedAmount: null }
   const stream = await client.stream(
@@ -29,7 +28,7 @@ async function streamReply(run: AgentRun, services: LoopServices, call: AgentMod
       ...(provider.id === 'opencode' ? { agentSessionId: session.id } : {}),
       provider,
       projectId,
-      tools: agentTools,
+      tools: run.tools.definitions,
       messages,
     },
     { signal },

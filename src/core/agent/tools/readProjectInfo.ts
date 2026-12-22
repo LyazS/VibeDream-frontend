@@ -16,6 +16,7 @@ export async function executeReadProjectInfo(args: Record<string, unknown>) {
   }
 }
 
+/** @deprecated 仅供旧模式兼容。PTC 请用 project.get。 */
 export const readProjectInfoTool: ToolDefinition = {
   name: 'read_project_info',
   execute: executeReadProjectInfo,

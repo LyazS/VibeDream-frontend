@@ -1,6 +1,6 @@
 /**
- * 前端工具注册表
- * ToolRuntime 按需加载执行器，保留工具输出和编辑器撤销行为。
+ * 旧模式的工具注册表，保留原执行器供兼容和回归使用。
+ * 新能力通过 PTC SDK 调用领域服务。
  */
 
 import { addTrackTool } from './addTrack'
@@ -120,9 +120,7 @@ registerTool(compileEffectTool)
 registerTool(insertAssetTool)
 registerTool(importAssetTool)
 
-/**
- * 执行工具
- */
+/** @deprecated 仅供旧 ToolRuntime 执行已废弃的工具。 */
 export function executeTool(
   name: string,
   args: Record<string, unknown>,

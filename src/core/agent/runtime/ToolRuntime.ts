@@ -3,10 +3,10 @@ import { agentTools, deprecatedAgentTools, independentToolNames } from './toolDe
 import type { ToolCall } from '../transport/AgentClient'
 import type { ToolExecutionContext, ToolResult } from '../tools/types'
 
-/** 前端维护的公开工具契约，模型和本地校验共享同一份 schema；独立工具集合标注同批失败互不影响的只读工具。 */
+/** 旧模式的工具契约和同批失败策略。 */
 export { agentTools, independentToolNames }
 
-/** 创建工具运行时，执行器按需加载。 */
+/** @deprecated 保留旧模式执行器用于兼容和回归。新一轮 Agent 使用 createPtcEntry。 */
 export function createToolRuntime() {
   const ajv = new Ajv({ allErrors: true, strict: false })
   // 旧工具的 schema 仍参与校验，保证历史单测能继续验证实现未被误改；

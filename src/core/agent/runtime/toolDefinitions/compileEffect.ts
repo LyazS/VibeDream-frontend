@@ -1,5 +1,6 @@
 import type { ModelTool } from '../../transport/AgentClient'
 
+/** @deprecated 仅供旧模式兼容。PTC 请用 effects.compile。 */
 export const compileEffectDefinition: ModelTool = {
   name: 'compile_effect',
   description: `What It Does

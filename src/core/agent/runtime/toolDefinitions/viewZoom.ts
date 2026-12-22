@@ -1,6 +1,7 @@
 import type { ModelTool } from '../../transport/AgentClient'
 import { box, imageId, timecode } from '../visualParameters'
 
+/** @deprecated 仅供旧模式兼容。PTC 请用 cv.crop、cv.resize 和 show。 */
 export const viewZoomDefinition: ModelTool = {
   name: 'view_zoom',
   description:

@@ -113,10 +113,18 @@
       }
     },
     "usage": {
-      "label": "Token 用量和费用",
+      "label": "会话调用、Token 用量和费用",
       "session": "会话累计",
+      "modelCalls": "模型调用",
+      "scriptCalls": "脚本调用",
+      "subcalls": "编辑器子调用",
+      "failed": "{count} 次失败",
+      "cancelled": "{count} 次取消",
       "context": "上下文占用",
       "contextTokens": "上下文用量",
+      "jsMemory": "JS 运行内存",
+      "jsHeap": "JS 堆",
+      "imagesAndArrays": "图像与数组",
       "unknown": "待统计",
       "input": "输入 Token",
       "output": "输出 Token",
@@ -173,6 +181,9 @@
       "insert_asset": "插入素材",
       "import_asset": "导入图片"
     },
+    "toolGroup": {
+      "calls": "已调用 {count} 次工具"
+    },
     "toolStatus": {
       "queued": "排队中",
       "running": "执行中",
@@ -205,6 +216,7 @@
     },
     "agentStatus": {
       "thinking": "思考中",
+      "thinkingPrefix": "思考中：",
       "running": "运行中",
       "waiting": "等待回答",
       "completed": "已完成"

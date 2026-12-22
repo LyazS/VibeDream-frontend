@@ -69,6 +69,7 @@ export async function executeAddTrack(args: Record<string, unknown>) {
   }
 }
 
+/** @deprecated 仅供旧模式兼容。PTC 请用 timeline.addTrack。 */
 export const addTrackTool: ToolDefinition = {
   name: 'add_track',
   execute: executeAddTrack,

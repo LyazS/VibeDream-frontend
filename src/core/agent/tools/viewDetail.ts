@@ -76,10 +76,12 @@ function detail(
   })
 }
 
+/** @deprecated 仅供旧模式兼容。PTC 请用 cv.crop、cv.resize 和 show。 */
 export const viewZoomTool: ToolDefinition = {
   name: 'view_zoom',
   execute: (args, context) => detail('view_zoom', args, context),
 }
+/** @deprecated 仅供旧模式兼容。PTC 请用 cv.line、cv.circle 和 show。 */
 export const markPointTool: ToolDefinition = {
   name: 'mark_point',
   execute: (args, context) => detail('mark_point', args, context),

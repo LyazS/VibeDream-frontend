@@ -1,5 +1,6 @@
 import type { ModelTool } from '../../transport/AgentClient'
 
+/** @deprecated 仅供旧模式兼容。PTC 请用 fs.grep。 */
 export const grepFilesDefinition: ModelTool = {
   name: 'grep_files',
   description: `What It Does

@@ -334,6 +334,7 @@ export async function executeGrepFiles(
   }
 }
 
+/** @deprecated 仅供旧模式兼容。PTC 请用 fs.grep。 */
 export const grepFilesTool: ToolDefinition = {
   name: 'grep_files',
   execute: executeGrepFiles,

@@ -329,6 +329,7 @@ export async function executeMoveClip(args: Record<string, unknown>) {
   }
 }
 
+/** @deprecated 仅供旧模式兼容。PTC 请用 clip.move。 */
 export const moveClipTool: ToolDefinition = {
   name: 'move_clip',
   execute: executeMoveClip,

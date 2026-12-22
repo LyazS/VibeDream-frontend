@@ -60,6 +60,7 @@ export async function executeListTracks(args: Record<string, unknown>) {
 /**
  * list_tracks 工具定义
  * 供 index.ts 注册使用
+ * @deprecated 仅供旧模式兼容。PTC 请用 timeline.tracks。
  */
 export const listTracksTool: ToolDefinition = {
   name: 'list_tracks',

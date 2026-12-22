@@ -1,5 +1,6 @@
 import type { ModelTool } from '../../transport/AgentClient'
 
+/** @deprecated 仅供旧模式兼容。PTC 请用 ai.detectScenes。 */
 export const detectScenesDefinition: ModelTool = {
   name: 'detect_scenes',
   description: `只读检测一个已就绪的时间轴视频片段内的镜头切换点。用于智能分镜、统计镜头或查找候选切点。不会切分片段。

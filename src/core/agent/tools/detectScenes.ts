@@ -1,6 +1,6 @@
 import { areUnifiedTimeRangesEqual } from '@/core/types/timeRange'
 import { useUnifiedStore } from '@/core/unifiedStore'
-import { resolveClipCut } from '@/core/utils/clipCut'
+import { sourceSceneCuts } from '@/core/utils/clipCut'
 import { detectSceneCuts } from '@/core/utils/sceneDetection'
 import { framesToTimecode } from '@/core/utils/timeUtils'
 import { startSceneDetectionProgress } from './sceneDetectionProgress'
@@ -48,15 +48,7 @@ export async function executeDetectScenes(
     ) {
       return buildToolError(TOOL, 'clip_changed', '检测期间片段已变化，请重新读取后再检测。')
     }
-    // 慢放时若多个时间轴帧对应同一源帧，只保留一个可切分的源切点。
-    const sourceCuts = new Set<number>()
-    for (const frame of cuts) {
-      const { sourceFrame } = resolveClipCut(range, frame, 'timeline')
-      if (sourceFrame > range.clipStartTime && sourceFrame < range.clipEndTime) {
-        sourceCuts.add(sourceFrame)
-      }
-    }
-    const splitTimes = Array.from(sourceCuts, framesToTimecode)
+    const splitTimes = sourceSceneCuts(range, cuts).map((frame) => framesToTimecode(frame))
     return { success: true, output: JSON.stringify({ splitTimes }) }
   } catch (error) {
     if (context.signal.aborted || (error instanceof Error && error.name === 'AbortError')) {
@@ -68,6 +60,7 @@ export async function executeDetectScenes(
   }
 }
 
+/** @deprecated 仅供旧模式兼容。PTC 请用 ai.detectScenes。 */
 export const detectScenesTool: ToolDefinition = {
   name: TOOL,
   execute: executeDetectScenes,

@@ -2,6 +2,7 @@ import { computed, readonly, ref } from 'vue'
 import { AgentSessionStore } from '../runtime/AgentSessionStore'
 import {
   getAgentContextUsage,
+  summarizeAgentCalls,
   summarizeAgentUsage,
   type AgentUsageRecord,
 } from '../runtime/AgentUsage'
@@ -42,8 +43,8 @@ import {
   textMessage,
   toolCalls,
 } from './messages'
-import { selectImages } from '../providers/opencode/budget'
-import { buildModelHistory } from './modelHistory'
+import { selectImages, type ModelEntry } from '../providers/opencode/budget'
+import { buildModelHistory, inputRuntime, messagesForTools } from './modelHistory'
 
 export type AgentSessions = ReturnType<typeof createAgentSessions>
 
@@ -175,9 +176,15 @@ export function createAgentSessions(
   }
 
   /** 输入和回答都要等本地提交完成后再请求模型。只有普通输入需要采集工程上下文。 */
-  async function commitInput(session: AgentSession, input: AgentInput) {
+  async function commitInput(
+    session: AgentSession,
+    input: AgentInput,
+    ptc?: { captureInput: () => AgentMessage['jsRuntime'] },
+  ) {
+    const runtime = ptc && inputRuntime(session.messages, ptc.captureInput())
     if (input.kind === 'answer') {
       const message = textMessage('tool', input.text)
+      if (runtime === 'reset') message.jsRuntime = runtime
       message.toolCallId = input.toolCallId
       message.toolName = 'ask_user'
       message.toolSuccess = true
@@ -187,6 +194,7 @@ export function createAgentSessions(
       return
     }
     const message = userMessage(input, captureContext())
+    if (runtime) message.jsRuntime = runtime
     await commitMessage(session, { message, images: input.images })
     if (input.images.length && owns(session))
       rememberAgentImages(sessionStore, session, input.images)
@@ -260,19 +268,22 @@ export function createAgentSessions(
     signal: AbortSignal,
     isCurrent: () => boolean,
     call?: AgentModelCall,
+    entry?: ModelEntry,
   ) {
+    const history = entry ? messagesForTools(session.messages, entry.definitions) : session.messages
     const selection =
       provider.opencode && provider.image_upload
         ? await selectImages(
-            session,
+            { ...session, messages: history },
             sessionStore,
             signal,
             provider.opencode,
             provider.image_upload,
+            entry,
           )
         : undefined
     if (call && selection) call.omittedImages = selection.omitted
-    const messages = selection?.messages ?? session.messages
+    const messages = selection?.messages ?? history
     const images = await prepareAgentImages(
       session,
       sessionStore,
@@ -286,7 +297,7 @@ export function createAgentSessions(
       if (!image || image.kind === 'unavailable' || image.source === 'missing')
         throw Object.assign(new Error('AGENT_IMAGE_REQUIRED'), { code: 'AGENT_IMAGE_REQUIRED' })
     }
-    return isCurrent() ? buildModelHistory(messages, images) : []
+    return isCurrent() ? buildModelHistory(messages, images, entry?.memory) : []
   }
 
   function invalidateImageUploads(
@@ -446,6 +457,7 @@ export function createAgentSessions(
       }),
     ),
     toolResults,
+    callStats: computed(() => summarizeAgentCalls(messages.value)),
     latestModelCall: readonly(computed(() => summarizeCall(current.value.latestModelCall))),
     usage: readonly(computed(() => summarizeAgentUsage(current.value.usageRecords))),
     contextUsage: readonly(

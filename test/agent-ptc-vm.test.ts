@@ -1,0 +1,231 @@
+import { expect, it, vi } from 'vitest'
+import { createVm } from '@/core/agent/ptc/vm'
+import type { Request } from '@/core/agent/ptc/protocol'
+import type { Shown } from '@/core/agent/ptc/sdk.generated'
+
+it('executes synchronous SDK calls across Asyncify, isolates locals and retains unforgeable references', async () => {
+  const shown: Shown[] = []
+  const host = vi.fn(async (req: Request) => {
+    await new Promise((resolve) => setTimeout(resolve, 2))
+    if (req.name === 'clip.get') return { value: { id: req.args[0] }, ref: 42 }
+    if (!req.refs[0])
+      return { error: { code: 'invalid_snapshot' as const, message: 'expired', tool: req.name } }
+    return { value: { frames: [18] } }
+  })
+  const vm = await createVm(host, (items) => shown.push(...items))
+  const run = (source: string, options = {}) =>
+    vm.run({ source, options, filename: '@raw', deadline: Date.now() + 5000 })
+  try {
+    expect(
+      await run(
+        'const c = clip.get(options.id); state.c=c; state.fn=ai.detectScenes; print(c); c.id="edit"; return 123',
+        { id: 'a' },
+      ),
+    ).toEqual({ closed: false })
+    expect(
+      await run(
+        'print(typeof c,options,state.fn(state.c).frames); try { ai.detectScenes({...state.c}) } catch(e){print(e.code)}',
+      ),
+    ).toEqual({ closed: false })
+    expect(shown).toEqual([
+      { type: 'json', value: { id: 'a' } },
+      { type: 'text', text: 'undefined' },
+      { type: 'json', value: {} },
+      { type: 'json', value: [18] },
+      { type: 'text', text: 'invalid_snapshot' },
+    ])
+    expect(await run('const c=1;\nai.detectScenes({})')).toMatchObject({
+      closed: false,
+      failure: { line: 2, code: 'invalid_snapshot' },
+    })
+    expect(await run('const = ')).toMatchObject({
+      closed: false,
+      failure: { line: 1, code: 'js_syntax' },
+    })
+    expect(await run('throw Error("oops")')).toMatchObject({
+      closed: false,
+      failure: { line: 1, code: 'js_error' },
+    })
+    expect(await run('Promise.resolve().then(()=>clip.get("late"))')).toMatchObject({
+      closed: true,
+      failure: { code: 'js_error' },
+    })
+    expect(host).toHaveBeenCalledTimes(4)
+  } finally {
+    vm.dispose()
+  }
+})
+
+it('protects bindings, rejects lossy JSON, and exposes only implemented help', async () => {
+  const shown: Shown[] = []
+  const vm = await createVm(
+    async () => ({ value: null }),
+    (items) => shown.push(...items),
+  )
+  const run = (source: string) =>
+    vm.run({ source, options: {}, filename: 'agent.js', deadline: Date.now() + 5000 })
+  try {
+    expect(
+      await run(
+        'print(help(), help("fs.write"), typeof fetch,typeof require,typeof window, typeof process,typeof show)',
+      ),
+    ).toEqual({ closed: false })
+    expect(shown[0]).toMatchObject({ text: expect.stringContaining('show') })
+    expect(shown[1]).toMatchObject({ text: expect.stringContaining('type TextWriteResult') })
+    expect(shown.slice(2).map((i) => 'text' in i && i.text)).toEqual([
+      ...Array(4).fill('undefined'),
+      'function',
+    ])
+    for (const v of [
+      'NaN',
+      'Infinity',
+      '-0',
+      '{}[1]',
+      '[,1]',
+      '1n',
+      'Symbol()',
+      'new Map()',
+      'new Uint8Array(1)',
+      '()=>{}',
+      'Object.assign(a,{a})',
+      '{get x(){return 1}}',
+    ]) {
+      expect(await run('const a={};print(' + v + ')'), v).toMatchObject({
+        closed: false,
+        failure: { code: 'not_serializable' },
+      })
+    }
+    expect(await run('fs.write = null')).toMatchObject({ failure: { code: 'js_error' } })
+    expect(
+      await run(
+        'Object.prototype.toJSON=()=>3; JSON.parse=null; JSON.stringify=null; print([],{},null)',
+      ),
+    ).toEqual({ closed: false })
+    expect(shown.slice(-3)).toEqual([[], {}, null].map((value) => ({ type: 'json', value })))
+    expect(await run('return Promise.resolve()')).toMatchObject({
+      closed: true,
+      failure: { code: 'js_error' },
+    })
+  } finally {
+    vm.dispose()
+  }
+})
+
+it('advertises run_js strings without single-character patterns to the model', async () => {
+  const { createPtcEntry } = await import('@/core/agent/ptc/entry')
+  const runJs = createPtcEntry().definitions.find((tool) => tool.name === 'run_js')
+  for (const field of ['description', 'script']) {
+    expect(runJs?.parameters).toHaveProperty(`properties.${field}.minLength`, 1)
+    expect(runJs?.parameters).not.toHaveProperty(`properties.${field}.pattern`)
+  }
+})
+
+it('checks outer arguments and never falls back to the legacy tools', async () => {
+  const { validate } = await import('@/core/agent/ptc/entry')
+  const check = (args: Record<string, unknown>) =>
+    validate({
+      name: 'run_js',
+      id: 'run',
+      args: { description: '操作', script: 'print(1)', ...args },
+    })
+  expect(() => check({})).not.toThrow()
+  const script = '\n  const a = 1\n  print(a)\n'
+  expect(check({ script })?.script).toBe(script)
+  expect(() =>
+    check({ mode: 'file', script: '/脚本/a.js', options: { v: [1, null, {}] } }),
+  ).not.toThrow()
+  for (const extra of [
+    { description: '' },
+    { description: ' ' },
+    { script: '' },
+    { script: ' \n\t' },
+    { mode: 'auto' },
+    { script: 'http://host/a.js', mode: 'file' },
+    { mode: 'file', script: '/../a.js' },
+    { mode: 'file', script: '/__internal__/sdk/main.js' },
+    { timeoutMs: 600001 },
+    { timeoutMs: 1.5 },
+    { options: null },
+    { options: [] },
+    { options: { v: Infinity } },
+    { options: { v: new Uint8Array() } },
+    { options: { v: [,] } },
+    { userId: 'x' },
+    { options: { v: undefined } },
+  ])
+    expect(() => check(extra)).toThrow('TOOL_ARGUMENTS_INVALID')
+  expect(() => validate({ id: 'x', name: 'split_clip', args: {} })).toThrow('TOOL_NOT_FOUND')
+})
+
+it('rejects untyped binary input before dispatch and interrupts synchronous runaway code', async () => {
+  const call = vi.fn()
+  const vm = await createVm(call, vi.fn())
+  try {
+    expect(
+      await vm.run({
+        source: 'save("/bytes.txt",new Uint8Array(3))',
+        options: {},
+        deadline: Date.now() + 1000,
+        filename: 'agent.js',
+      }),
+    ).toMatchObject({ failure: { code: 'invalid_content_type' } })
+    expect(call).not.toHaveBeenCalled()
+    expect(
+      await vm.run({
+        source: 'for(;;){}',
+        options: {},
+        deadline: Date.now() + 50,
+        filename: 'agent.js',
+      }),
+    ).toMatchObject({ closed: true, failure: { code: 'timeout' } })
+  } finally {
+    vm.dispose()
+  }
+})
+
+it('releases temporary handles through 200 strict bodies and discards their return values', async () => {
+  const print = vi.fn()
+  const vm = await createVm(vi.fn(), print)
+  try {
+    for (let i = 1; i <= 200; i++) {
+      const source =
+        'const n=(state.n??0)+1; state.n=n; if(n!==options.n || options!==globalThis.options) throw Error("options"); return n'
+      expect(
+        await vm.run({ source, options: { n: i }, filename: '@raw', deadline: Date.now() + 1000 }),
+      ).toEqual({ closed: false })
+    }
+    expect(print).not.toHaveBeenCalled()
+    await vm.run({
+      source: 'print(state.n,help("ai"))',
+      options: {},
+      deadline: Date.now() + 1000,
+      filename: '@raw',
+    })
+    expect(print).toHaveBeenCalledWith([
+      { type: 'json', value: 200 },
+      { type: 'text', text: 'ai.detectScenes' },
+    ])
+  } finally {
+    vm.dispose()
+  }
+})
+
+it('releases unreachable host snapshots and keeps only still referenced snapshots across scripts', async () => {
+  const released: number[] = []
+  let n = 0
+  const vm = await createVm(
+    async () => ({ value: { id: 'a' }, ref: ++n }),
+    () => {},
+    (refs) => released.push(...refs),
+  )
+  const run = (source: string) =>
+    vm.run({ source, options: {}, filename: '@raw', deadline: Date.now() + 5000 })
+  try {
+    expect(await run('state.keep=clip.get("a");clip.get("b")')).toEqual({ closed: false })
+    expect(released).toEqual([2])
+    expect(await run('delete state.keep')).toEqual({ closed: false })
+    expect(released).toEqual([2, 1])
+  } finally {
+    vm.dispose()
+  }
+})

@@ -55,6 +55,7 @@ export async function executeRemoveTrack(args: Record<string, unknown>) {
   }
 }
 
+/** @deprecated 仅供旧模式兼容。PTC 请用 timeline.removeTrack。 */
 export const removeTrackTool: ToolDefinition = {
   name: 'remove_track',
   execute: executeRemoveTrack,

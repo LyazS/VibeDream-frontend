@@ -1,4 +1,4 @@
-import { resolveClipCut, type ClipCut } from '@/core/utils/clipCut'
+import { resolveSplitCuts } from '@/core/utils/clipCut'
 import { framesToTimecode } from '@/core/utils/timeUtils'
 import type { ToolDefinition } from './types'
 import { buildToolError, buildToolSuccess } from './utils/result'
@@ -61,33 +61,19 @@ export async function executeSplitClip(args: Record<string, unknown>) {
       parsedFrames.push(parsed.frames)
     }
 
-    const uniqueSortedFrames = Array.from(new Set(parsedFrames)).sort((a, b) => a - b)
-
-    const range = clip.timeRange
-    const cuts: ClipCut[] = []
-    let lastTimeline = range.timelineStartTime
-    let lastSource = range.clipStartTime
-    for (const frame of uniqueSortedFrames) {
-      const cut = resolveClipCut(range, frame, timeBase)
-      if (
-        !(cut.timelineFrame > lastTimeline && cut.timelineFrame < range.timelineEndTime) ||
-        (hasSource && !(cut.sourceFrame > lastSource && cut.sourceFrame < range.clipEndTime))
-      ) {
-        return buildToolError(
-          'split_clip',
-          'invalid_split_time',
-          `切点 ${framesToTimecode(frame)} 必须位于片段内部，变速换算后也不能与边界或其他切点重合。`,
-          {
-            clipId,
-            splitTime: framesToTimecode(frame),
-          },
-        )
-      }
-      cuts.push(cut)
-      lastTimeline = cut.timelineFrame
-      lastSource = cut.sourceFrame
+    const { cuts, invalid } = resolveSplitCuts(clip.timeRange, parsedFrames, timeBase, hasSource)
+    if (!cuts) {
+      const frame = invalid
+      return buildToolError(
+        'split_clip',
+        'invalid_split_time',
+        `切点 ${framesToTimecode(frame)} 必须位于片段内部，变速换算后也不能与边界或其他切点重合。`,
+        {
+          clipId,
+          splitTime: framesToTimecode(frame),
+        },
+      )
     }
-
     const command = createSplitTimelineItemCommand(clip, cuts)
     await executeSingleCommand(command)
     const clips = command.splitItemIds.map((id) => {
@@ -109,10 +95,12 @@ export async function executeSplitClip(args: Record<string, unknown>) {
       {
         originalClipId: clipId,
         timeBase,
-        splitTimes: uniqueSortedFrames.map((frame) => framesToTimecode(frame)),
+        splitTimes: cuts.map((cut) =>
+          framesToTimecode(timeBase === 'source' ? cut.sourceFrame : cut.timelineFrame),
+        ),
         newClips: clips,
       },
-      `已将 ${clipId} 按 ${uniqueSortedFrames.length} 个时间点切分。`,
+      `已将 ${clipId} 按 ${cuts.length} 个时间点切分。`,
     )
   } catch (error) {
     return buildToolError(
@@ -123,6 +111,7 @@ export async function executeSplitClip(args: Record<string, unknown>) {
   }
 }
 
+/** @deprecated 仅供旧模式兼容。PTC 请用 clip.split。 */
 export const splitClipTool: ToolDefinition = {
   name: 'split_clip',
   execute: executeSplitClip,

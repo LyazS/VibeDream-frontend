@@ -57,7 +57,10 @@ export const independentToolNames: ReadonlySet<string> = new Set([
   'mark_point',
 ])
 
-/** 模型调用和本地参数校验共享的公开工具契约。 */
+/**
+ * @deprecated 仅供未启用 agent.ptc 的旧模式和历史回归使用。
+ * ask_user 由两种模式共用。其他 36 个工具已废弃，新能力请接入 PTC SDK。
+ */
 export const agentTools: ModelTool[] = [
   askUserDefinition,
   readProjectInfoDefinition,

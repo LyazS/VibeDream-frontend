@@ -168,6 +168,7 @@ export async function executeReadTracks(args: Record<string, unknown>) {
 /**
  * read_tracks 工具定义
  * 供 index.ts 注册使用
+ * @deprecated 仅供旧模式兼容。PTC 请用 timeline.tracks({ includeClips: true }) 或 timeline.clips。
  */
 export const readTracksTool: ToolDefinition = {
   name: 'read_tracks',

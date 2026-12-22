@@ -43,6 +43,7 @@ export async function executeRemoveItem(args: Record<string, unknown>) {
   }
 }
 
+/** @deprecated 仅供旧模式兼容。PTC 请用 clip.remove。 */
 export const removeItemTool: ToolDefinition = {
   name: 'remove_item',
   execute: executeRemoveItem,

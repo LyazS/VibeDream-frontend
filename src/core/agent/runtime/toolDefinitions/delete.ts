@@ -1,5 +1,6 @@
 import type { ModelTool } from '../../transport/AgentClient'
 
+/** @deprecated 仅供旧模式兼容。PTC 请用 fs.delete。 */
 export const deleteDefinition: ModelTool = {
   name: 'delete',
   description: `What It Does

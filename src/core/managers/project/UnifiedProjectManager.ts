@@ -1,3 +1,5 @@
+import { BASE_DIRECTORY_TYPE, type UnifiedDirectoryConfig } from '@/core/directory/types'
+import { generateDirectoryId, generateTabId } from '@/core/utils/idGenerator'
 import { validateCustomEffectRanges } from '@/core/custom-effects/timing'
 import { clearLinkedHandles } from '@/core/datasource/providers/linked-file/LinkedMediaBindings'
 import { fileSystemService } from '@/core/managers/filesystem/fileSystemService'
@@ -148,6 +150,31 @@ export class UnifiedProjectManager {
       // 统一资产目录：内容与 Meta 都保存在 assets/ 下。
       const assetsPath = fileSystemService.paths.getAssetsDirPath(projectId)
       await fileSystemService.createDirectory(assetsPath)
+
+      // 资产 Meta 引用根目录 ID。即使第一次自动保存前重开工程也必须恢复同一个根目录。
+      const rootId = generateDirectoryId()
+      const tabId = generateTabId()
+      const directories: UnifiedDirectoryConfig = {
+        directories: [
+          {
+            id: rootId,
+            type: BASE_DIRECTORY_TYPE,
+            name: 'root',
+            parentId: null,
+            createdAt: now,
+            childDirIds: [],
+          },
+        ],
+        openTabs: [{ id: tabId, dirId: rootId }],
+        activeTabId: tabId,
+        viewMode: 'medium-icon',
+        sortBy: 'date',
+        sortOrder: 'desc',
+      }
+      await fileSystemService.writeFile(
+        fileSystemService.paths.getProjectDirectoriesPath(projectId),
+        JSON.stringify(directories, null, 2),
+      )
 
       // 分别保存项目配置文件和内容文件
       await this.saveProjectConfigFile(projectId, projectConfig)

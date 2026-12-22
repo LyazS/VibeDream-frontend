@@ -20,21 +20,23 @@ export async function executeToolBatch(
   const { session, controller } = run
   const { userId, projectId } = session
   const { signal } = controller
-  const { tools } = services
+  const { tools } = run
   const { modelCallId, calls, pending, commitResult } = batch
   const isCurrent = () => services.isCurrent(run)
   const context = { userId, projectId, signal, isCurrent }
 
   async function executeOne(part: ToolCallPart) {
-    const tool = copyToolCall(part)
-    const { id, name } = tool
+    const { tool_call_id: id, tool_name: name } = part
+    run.scriptRunning = tools.kind === 'ptc' && name === 'run_js'
     pending.set(id, 'running')
-    const staging = createToolImageStaging(context)
+    const staging = createToolImageStaging(context, name)
     const release = registerToolBatchCancellation(name, id, () => services.cancel(run))
     try {
       let result: ToolResult
       let images: AgentToolImage[] = []
       try {
+        // PTC 在复制前检查 JSON，避免 stringify 静默丢失字段或转换非法值。
+        const tool = tools.kind === 'ptc' ? { id, name, args: part.args } : copyToolCall(part)
         result = await tools.execute(tool, {
           ...context,
           toolCallId: id,
@@ -49,6 +51,8 @@ export async function executeToolBatch(
       if (!isCurrent()) return false
       return await commitResult(part, result, images)
     } finally {
+      run.scriptRunning = false
+      if (tools.kind === 'ptc' && tools.stopped) controller.abort()
       release()
       staging.dispose()
     }

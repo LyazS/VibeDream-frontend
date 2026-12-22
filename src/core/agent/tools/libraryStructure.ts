@@ -14,21 +14,25 @@ export async function executeLibraryStructure(
   }
 }
 
+/** @deprecated 仅供旧模式兼容。PTC 请用 fs.mkdir。 */
 export const mkdirTool: ToolDefinition = {
   name: 'mkdir',
   execute: (args, context) => executeLibraryStructure('mkdir', args, context),
 } as ToolDefinition
 
+/** @deprecated 仅供旧模式兼容。PTC 请用 fs.move。 */
 export const renameTool: ToolDefinition = {
   name: 'rename',
   execute: (args, context) => executeLibraryStructure('rename', args, context),
 } as ToolDefinition
 
+/** @deprecated 仅供旧模式兼容。PTC 请用 fs.move。 */
 export const moveTool: ToolDefinition = {
   name: 'move',
   execute: (args, context) => executeLibraryStructure('move', args, context),
 } as ToolDefinition
 
+/** @deprecated 仅供旧模式兼容。PTC 请用 fs.delete。 */
 export const deleteTool: ToolDefinition = {
   name: 'delete',
   execute: (args, context) => executeLibraryStructure('delete', args, context),

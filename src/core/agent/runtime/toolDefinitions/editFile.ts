@@ -64,6 +64,7 @@ const editSchema = {
   ],
 }
 
+/** @deprecated 仅供旧模式兼容。PTC 请用 fs.readText 读取全文，修改后用 fs.writeText 写回。 */
 export const editFileDefinition: ModelTool = {
   name: 'edit_file',
   description: `What It Does

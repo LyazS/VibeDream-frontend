@@ -270,6 +270,7 @@ export async function executeTrimClip(args: Record<string, unknown>) {
   }
 }
 
+/** @deprecated 仅供旧模式兼容。PTC 请用 clip.resize。 */
 export const trimClipTool: ToolDefinition = {
   name: 'trim_clip',
   execute: executeTrimClip,

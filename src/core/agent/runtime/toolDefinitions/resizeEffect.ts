@@ -5,6 +5,7 @@ const boundary = {
   pattern: '^\\d{2}:[0-5]\\d:[0-5]\\d\\+[0-2]\\d$',
 }
 
+/** @deprecated 仅供旧模式兼容。PTC 请用 clip.resize。 */
 export const resizeEffectDefinition: ModelTool = {
   name: 'resize_effect',
   description:

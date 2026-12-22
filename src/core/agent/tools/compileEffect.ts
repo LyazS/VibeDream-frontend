@@ -68,6 +68,7 @@ export async function executeCompileEffect(
   }
 }
 
+/** @deprecated 仅供旧模式兼容。PTC 请用 effects.compile。 */
 export const compileEffectTool: ToolDefinition = {
   name: 'compile_effect',
   execute: executeCompileEffect,

@@ -1,5 +1,6 @@
 import type { ModelTool } from '../../transport/AgentClient'
 
+/** @deprecated 仅供旧模式兼容。PTC 请用 fs.mkdir(path, { type: 'custom-effect' })。 */
 export const createCustomEffectDefinition: ModelTool = {
   name: 'create_custom_effect',
   description: `What It Does

@@ -183,6 +183,7 @@ export async function executeUpdateTrackProperties(args: Record<string, unknown>
   }
 }
 
+/** @deprecated 仅供旧模式兼容。PTC 请用 timeline.updateTrack。 */
 export const updateTrackPropertiesTool: ToolDefinition = {
   name: 'update_track_properties',
   execute: executeUpdateTrackProperties,

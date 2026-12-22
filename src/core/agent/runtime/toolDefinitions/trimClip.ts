@@ -1,5 +1,6 @@
 import type { ModelTool } from '../../transport/AgentClient'
 
+/** @deprecated 仅供旧模式兼容。PTC 请用 clip.resize。 */
 export const trimClipDefinition: ModelTool = {
   name: 'trim_clip',
   description: `What It Does

@@ -1,5 +1,6 @@
 import type { ModelTool } from '../../transport/AgentClient'
 
+/** @deprecated 仅供旧模式兼容。PTC 请用 keyframes.write。 */
 export const writeClipKeyframeDefinition: ModelTool = {
   name: 'write_clip_keyframe',
   description: `What It Does

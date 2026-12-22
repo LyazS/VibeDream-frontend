@@ -86,6 +86,8 @@ export default defineConfig({
       '@': fileURLToPath(new URL('./src', import.meta.url)),
     },
   },
+  // QuickJS Asyncify 在 PTC Worker 内按需加载 FFI 和 Wasm。
+  worker: { format: 'es' },
   build: {
     minify: 'terser', // 使用terser进行代码压缩
     terserOptions: {
@@ -146,6 +148,7 @@ export default defineConfig({
     },
   },
   optimizeDeps: {
+    include: ['@jitl/quickjs-wasmfile-release-asyncify', '@techstark/opencv-js', 'numpy-ts/core'],
     // 这些包用 import.meta.url 定位同目录 wasm，预打包会破坏相对路径。
     exclude: ['worker_threads', 'harfbuzzjs', '@playcanvas/msdfgen-wasm'],
   },

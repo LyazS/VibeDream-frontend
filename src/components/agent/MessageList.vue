@@ -1,10 +1,15 @@
 <template>
   <div class="chat-messages-container" ref="messagesContainer" @scroll.passive="onScroll">
     <AgentMessage :messages="[welcomeMessage]" />
-    <template v-for="message in store.agentMessages" :key="message.id">
-      <UserMessage v-if="message.role === AgentMessageRole.USER" :message="message" />
-      <AgentMessage v-else :messages="[message]" />
-      <InteractionCard v-if="message.interaction" :record="message.interaction" />
+    <template v-for="({ first, messages, interaction }, index) in messageGroups" :key="first.id">
+      <UserMessage v-if="first.role === AgentMessageRole.USER" :message="first" />
+      <AgentMessage
+        v-else
+        :messages="messages"
+        :running="store.agentRunning && index === messageGroups.length - 1 && !interaction"
+        @toggle-tools="nextTick(onScroll)"
+      />
+      <InteractionCard v-if="interaction" :record="interaction" />
     </template>
     <ThinkingIndicator
       v-if="indicatorStatus"
@@ -12,6 +17,7 @@
       :status="indicatorStatus"
       :reasoning="currentReasoning"
       :model-call-id="store.agentModelCall?.id"
+      @toggle="scrollToBottom"
     />
     <div v-if="store.agentModelCall?.omittedImages" role="status">
       {{ t('aiPanel.imagesOmitted', { count: store.agentModelCall.omittedImages }) }}
@@ -26,19 +32,40 @@
 </template>
 
 <script setup lang="ts">
-import { ref, nextTick, watch, provide, computed, onBeforeUnmount } from 'vue'
+import { ref, nextTick, watch, provide, computed, onBeforeUnmount, type DeepReadonly } from 'vue'
 import MarkdownIt from 'markdown-it'
 import UserMessage from './UserMessage.vue'
 import AgentMessage from './AgentMessage.vue'
 import ThinkingIndicator from './ThinkingIndicator.vue'
 import InteractionCard from './InteractionCard.vue'
 import { getAgentErrorKey } from './agentErrorMessage'
-import { AgentMessageRole, MessagePartType } from '@/core/agent/types'
+import { AgentMessageRole, MessagePartType, type DisplayMessage } from '@/core/agent/types'
 import { useUnifiedStore } from '@/core/unifiedStore'
 import { useAppI18n } from '@/core/composables/useI18n'
 
 const store = useUnifiedStore()
 const { t } = useAppI18n()
+type Message = DeepReadonly<DisplayMessage>
+
+// 每次模型请求都会产生一条助手消息。用户发言和提问卡片之间的回复一起排版。
+const messageGroups = computed(() => {
+  const groups: { first: Message; messages: Message[]; interaction?: Message['interaction'] }[] = []
+  for (const message of store.agentMessages) {
+    const previous = groups.at(-1)
+    if (
+      message.role === AgentMessageRole.ASSISTANT &&
+      previous?.first.role === AgentMessageRole.ASSISTANT &&
+      !previous.interaction
+    ) {
+      previous.messages.push(message)
+      previous.interaction = message.interaction
+    } else {
+      groups.push({ first: message, messages: [message], interaction: message.interaction })
+    }
+  }
+  return groups
+})
+
 const indicatorStatus = ref<'thinking' | 'completed' | null>(null)
 const currentReasoning = computed(
   () =>

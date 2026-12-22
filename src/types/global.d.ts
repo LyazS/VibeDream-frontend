@@ -26,6 +26,7 @@ export interface EvalSnapshot {
   agent: {
     sessionId: string | null
     messages: unknown[]
+    toolResults: Record<string, { toolName?: string; parts: { type: string; text?: string }[] }>
     toolExecutions: unknown
     pendingInteraction: unknown
     latestModelCall: unknown

@@ -2,6 +2,7 @@ import type { ModelTool } from '../../transport/AgentClient'
 import { MARK_COLORS, MARK_SHAPES } from '../../constants/visual'
 import { box, imageId, pixels } from '../visualParameters'
 
+/** @deprecated 仅供旧模式兼容。PTC 请用 cv.line、cv.circle 和 show。 */
 export const markPointDefinition: ModelTool = {
   name: 'mark_point',
   description:

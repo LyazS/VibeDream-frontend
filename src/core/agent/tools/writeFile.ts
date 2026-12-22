@@ -44,6 +44,7 @@ export async function executeTextMutation(
 export function executeWriteFile(args: Record<string, unknown>, context: ToolExecutionContext) {
   return executeTextMutation('write_file', args, context)
 }
+/** @deprecated 仅供旧模式兼容。PTC 请用 fs.write。 */
 export const writeFileTool: ToolDefinition = {
   name: 'write_file',
   execute: executeWriteFile,

@@ -1,5 +1,6 @@
 import { computed, shallowReactive, shallowRef, type ComputedRef } from 'vue'
-import { createToolRuntime } from '../runtime/ToolRuntime'
+import { createPtcEntry, isPtcEnabled } from '../ptc/entry'
+import { agentTools, createToolRuntime } from '../runtime/ToolRuntime'
 import type { AgentProviderSnapshot } from '../services/agentProviderService'
 import { createAgentDrafts } from '../session/agentDrafts'
 import { prepareMessage, type AgentInput } from '../session/agentInput'
@@ -16,6 +17,14 @@ interface RunnerOptions {
 
 /** 一轮运行只保留自己的状态。首次保存结束后释放输入，后续模型请求直接读取会话历史。 */
 export interface AgentRun {
+  tools:
+    | ReturnType<typeof createPtcEntry>
+    | (ReturnType<typeof createToolRuntime> & {
+        kind: 'legacy'
+        definitions: typeof agentTools
+        prompt?: undefined
+      })
+  scriptRunning?: boolean
   session: AgentSession
   controller: AbortController
   saving: AgentInput | null
@@ -41,11 +50,31 @@ export function createAgentRunner({ client, sessions, ready }: RunnerOptions) {
     canEdit: computed(() => ready.value && (!busy.value || running.value)),
   })
 
-  // 客户端、工具和会话在各轮之间共享。异步操作必须带回发起它的运行，不能误停下一轮。
+  // 只跨轮保留 PTC 入口。用会话对象区分同 ID 的重载历史，每轮独立创建模型请求和取消信号。
+  const environments = shallowReactive(new Map<AgentSession, ReturnType<typeof createPtcEntry>>())
+  // 统计面板跟随正在查看的会话，只读取存活的环境，不消费重置提示。
+  const jsMemory = computed(() => environments.get(current.value)?.memory)
+  let legacy: ReturnType<typeof createToolRuntime> | undefined
+  function releaseEnvironment(session: AgentSession) {
+    environments.get(session)?.dispose()
+    environments.delete(session)
+  }
+
+  function toolsForRun(session: AgentSession) {
+    if (isPtcEnabled()) {
+      const entry = environments.get(session)
+      if (entry) return entry
+      const tools = createPtcEntry()
+      environments.set(session, tools)
+      return tools
+    }
+    releaseEnvironment(session)
+    legacy ??= createToolRuntime()
+    return { ...legacy, kind: 'legacy' as const, definitions: agentTools }
+  }
   const services: LoopServices = {
     client,
     sessions,
-    tools: createToolRuntime(),
     isCurrent,
     cancel,
   }
@@ -61,6 +90,11 @@ export function createAgentRunner({ client, sessions, ready }: RunnerOptions) {
 
   function cancel(run: AgentRun) {
     if (active.value !== run) return
+    // 用户停止正在执行的脚本时保留会话写入权，直到已提交的修改完成结算。
+    if (run.tools.kind === 'ptc' && run.scriptRunning) {
+      run.tools.stop()
+      return
+    }
     run.controller.abort()
     // 停止模型可以立即释放执行权。首次保存不可撤销，必须等事务完成再交接草稿。
     if (!run.saving) finish(run, 'cancelled')
@@ -68,6 +102,8 @@ export function createAgentRunner({ client, sessions, ready }: RunnerOptions) {
 
   function finish(run: AgentRun, reason: 'completed' | 'cancelled' | 'failed', error?: unknown) {
     if (active.value !== run) return
+    if (run.tools.kind === 'ptc' && (run.tools.stopped || sessions.api.storageError.value))
+      releaseEnvironment(run.session)
     if (run.call && reason !== 'completed')
       sessions.interruptCall(run.session, run.call, reason, error)
     active.value = null
@@ -91,17 +127,22 @@ export function createAgentRunner({ client, sessions, ready }: RunnerOptions) {
     const session = current.value
     const run: AgentRun = shallowReactive({
       session,
+      tools: toolsForRun(session),
       controller: new AbortController(),
       saving: input,
     })
     active.value = run
     try {
-      const write = sessions.commitInput(session, input)
+      const write = sessions.commitInput(
+        session,
+        input,
+        run.tools.kind === 'ptc' ? run.tools : undefined,
+      )
       if (input.kind !== 'answer' && input.images.length) drafts.protectImages(input.images, write)
       await write
     } catch (error) {
       if (active.value !== run) return false
-      active.value = null
+      finish(run, 'failed', error)
       if (input.kind === 'draft') throw error
       return false
     }
@@ -134,18 +175,29 @@ export function createAgentRunner({ client, sessions, ready }: RunnerOptions) {
     if (running.value && active.value) cancel(active.value)
   }
 
+  function discardSession(session: AgentSession) {
+    releaseEnvironment(session)
+    drafts.discard(session)
+  }
+
   function reset() {
     const run = active.value
+    for (const tools of environments.values()) tools.dispose()
+    environments.clear()
     drafts.reset()
-    if (run) cancel(run)
+    if (run) {
+      run.controller.abort()
+      finish(run, 'cancelled')
+    }
     active.value = null
   }
 
   return {
     reset,
-    discardDraft: drafts.discard,
+    discardSession,
     api: {
       ...drafts.api,
+      jsMemory,
       draftSubmitting,
       running,
       busy,

@@ -174,7 +174,10 @@ export function createTimelineCommandHelpers() {
 
   return {
     store,
-    createAddTimelineItemCommand(item: UnifiedTimelineItemData): TimelineCommand {
+    createAddTimelineItemCommand(
+      item: UnifiedTimelineItemData,
+      beforeFirstCommit?: () => void,
+    ): TimelineCommand {
       return new AddTimelineItemCommand(
         item,
         {
@@ -186,6 +189,7 @@ export function createTimelineCommandHelpers() {
           getMediaItem: (id: string | null) => (id ? store.getMediaItem(id) : undefined),
         },
         store.ensureTimelineItemResolved,
+        beforeFirstCommit,
       )
     },
     createMoveTimelineItemCommand(

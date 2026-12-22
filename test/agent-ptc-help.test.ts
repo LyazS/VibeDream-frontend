@@ -1,0 +1,130 @@
+import { expect, it, vi } from 'vitest'
+import { localSignatures, cvConstants } from '@/core/agent/ptc/computeManifest'
+import { sdkDocument, sdkHelp } from '@/core/agent/ptc/protocol'
+import { signatures, type Shown } from '@/core/agent/ptc/sdk.generated'
+import { createVm } from '@/core/agent/ptc/vm'
+
+it('indexes every public method, constant, writer member and referenced type', () => {
+  const help = sdkHelp(() => true)
+  const { pages } = help
+  const full = sdkDocument(help)
+  const exported = [
+    ...Object.keys(signatures),
+    ...Object.keys(localSignatures),
+    ...Object.keys(cvConstants).map((c) => 'cv.' + c),
+    'options',
+    'state',
+    'media.TIMELINE',
+    'VideoWriter.write',
+    'VideoWriter.close',
+    'VideoWriter.abort',
+  ]
+  expect(pages.list!.split('、').sort()).toEqual(exported.sort())
+  for (const name of exported) {
+    expect(pages[name], name).toBeTruthy()
+    expect(full, name).toContain('## ' + name + '\n' + pages[name])
+  }
+  for (const type of pages.types!.split('、')) {
+    expect(pages[type], type).toBeTruthy()
+    expect(full, type).toContain(pages[type])
+  }
+  for (const [name, item] of Object.entries(signatures)) {
+    for (const form of item.signatures) expect(pages[name], name).toContain(name + form)
+    for (const type of item.types) expect(pages[type], type).toBeTruthy()
+    expect(pages[name], name).toMatch(/[\u4e00-\u9fa5]/)
+    const sample = pages[name]!.split('\n示例 ')[1]?.split('\n')[0]
+    expect(sample, name).toContain(name + '(')
+  }
+  for (const name of Object.keys(localSignatures)) {
+    const module = name.slice(0, name.lastIndexOf('.'))
+    expect(pages[module], name).toContain(name + '(')
+    expect(pages[name], name).toContain('示例 ')
+  }
+  for (const key of ['cv', 'np', 'debug']) expect(pages[key]).not.toContain('【其他】')
+  expect(pages.cv).not.toContain('type Component')
+  expect(pages['cv.connectedComponents']).toContain('1–128')
+  expect(pages['cv.connectedComponents']).toContain('默认 32')
+  expect(pages['cv.connectedComponents']).toContain(pages.Component)
+  expect(pages['cv.matchTemplate']).toContain('左上角')
+  expect(pages['np.linalg.lstsq']).toContain('rank: number')
+  expect(pages['np.random.choice']).toContain('replace')
+  expect(pages['VideoWriter.close']).toContain(pages.EncodedWriteResult)
+  expect(localSignatures['np.slice']).toMatchObject({ min: 2, max: 9 })
+  expect(localSignatures['cv.connectedComponents']).toMatchObject({ min: 1, max: 3 })
+  expect(localSignatures['np.random.random']).toMatchObject({ min: 0, max: 1 })
+})
+
+it('retrieves the actual permitted pages in QuickJS without calling the editor or carrying old permissions', async () => {
+  const shown: Shown[] = []
+  const host = vi.fn()
+  const vm = await createVm(host, (items) => shown.push(...items))
+  const run = (source: string, help: ReturnType<typeof sdkHelp>) =>
+    vm.run({
+      source,
+      help: structuredClone(help),
+      options: {},
+      filename: 'help.js',
+      deadline: Date.now() + 5000,
+    })
+  try {
+    const full = sdkHelp(() => true, { image: ['media.webp'], video: ['media.mp4'] })
+    const keys = [
+      'list',
+      'types',
+      'cv',
+      'cv.connectedComponents',
+      'cv.TM_SQDIFF',
+      'Component',
+      'np.linalg',
+      'np.random',
+      'np.random.randint',
+      'state',
+      'options',
+      'VideoWriter',
+      'VideoWriter.close',
+    ]
+    expect(
+      await run(
+        'state.help=help; for(const k of ' +
+          JSON.stringify(keys) +
+          ')print(help(k)); print(help("all"))',
+        full,
+      ),
+    ).toEqual({ closed: false })
+    expect(shown.splice(0)).toEqual(
+      [...keys.map((k) => full.pages[k]), sdkDocument(full)].map((text) => ({
+        type: 'text',
+        text,
+      })),
+    )
+    expect(full.pages.VideoWriter).not.toContain('webm')
+    const limited = sdkHelp((n) => n === 'np.mean' || n === 'fs.write' || n === 'fs.createVideo', {
+      image: [],
+      video: [],
+    })
+    expect(await run('print(state.help("all"))', limited)).toEqual({ closed: false })
+    const doc = sdkDocument(limited)
+    expect(shown.splice(0)).toEqual([{ type: 'text', text: doc }])
+    expect(doc).not.toContain('cv.connectedComponents')
+    expect(doc).not.toContain('VideoWriter')
+    expect(doc).not.toContain('value: DisplayImage')
+    expect(doc).toContain('np.mean(')
+    for (const name of [
+      'cv',
+      'cv.connectedComponents',
+      'Component',
+      'cv.TM_SQDIFF',
+      'np.random',
+      'VideoWriter.close',
+      '__proto__',
+      'constructor',
+    ]) {
+      expect(await run('state.help("' + name + '")', limited), name).toMatchObject({
+        failure: { code: 'unavailable' },
+      })
+    }
+    expect(host).not.toHaveBeenCalled()
+  } finally {
+    vm.dispose()
+  }
+})

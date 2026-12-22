@@ -1,5 +1,6 @@
 import type { ModelTool } from '../../transport/AgentClient'
 
+/** @deprecated 仅供旧模式兼容。PTC 请用 timeline.tracks。 */
 export const listTracksDefinition: ModelTool = {
   name: 'list_tracks',
   description: `What It Does

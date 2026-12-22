@@ -64,4 +64,5 @@ export async function executeResizeEffect(args: Record<string, unknown>) {
   }
 }
 
+/** @deprecated 仅供旧模式兼容。PTC 请用 clip.resize。 */
 export const resizeEffectTool: ToolDefinition = { name: tool, execute: executeResizeEffect }

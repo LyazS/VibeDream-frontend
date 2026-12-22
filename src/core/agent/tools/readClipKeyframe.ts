@@ -35,6 +35,7 @@ export async function executeReadClipKeyframe(args: Record<string, unknown>) {
   }
 }
 
+/** @deprecated 仅供旧模式兼容。PTC 请用 keyframes.read。 */
 export const readClipKeyframeTool: ToolDefinition = {
   name: 'read_clip_keyframe',
   execute: executeReadClipKeyframe,

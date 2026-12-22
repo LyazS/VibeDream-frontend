@@ -102,6 +102,7 @@ export async function executeImportAsset(
   }
 }
 
+/** @deprecated 仅供旧模式兼容。PTC 请用 fs.importAttachment。 */
 export const importAssetTool: ToolDefinition = {
   name: 'import_asset',
   execute: executeImportAsset,

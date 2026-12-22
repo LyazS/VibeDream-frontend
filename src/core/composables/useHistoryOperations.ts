@@ -11,6 +11,7 @@ import type {
   TimelineAnchorSource,
   UnifiedTimelineItemData,
 } from '@/core/timelineitem/model/timelineItem'
+import type { ClipCut } from '@/core/utils/clipCut'
 import type { UnifiedTimeRange } from '@/core/types/timeRange'
 import type { UnifiedTrackType } from '@/core/track/TrackTypes'
 import type {
@@ -435,7 +436,8 @@ export function useHistoryOperations(
    */
   async function splitTimelineItemAtTimeWithHistory(
     timelineItemId: string,
-    splitTimeFrames: number[],
+    splitTimeFrames: number[] | ClipCut[],
+    beforeFirstCommit?: () => void,
   ) {
     const timelineItem = getEditableTimelineItemOrWarn(timelineItemId, '分割')
     if (!timelineItem) {
@@ -449,8 +451,10 @@ export function useHistoryOperations(
       unifiedTimelineModule,
       unifiedMediaModule,
       ensureTimelineItemResolved,
+      beforeFirstCommit,
     )
     await unifiedHistoryModule.executeCommand(command)
+    return command.splitItemIds
   }
 
   async function toggleTimelineItemMarkerWithHistory(

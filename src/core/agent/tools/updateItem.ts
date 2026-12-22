@@ -23,6 +23,7 @@ export async function executeUpdateItem(args: Record<string, unknown>) {
   }
 }
 
+/** @deprecated 仅供旧模式兼容。PTC 请用 clip.update。 */
 export const updateItemTool: ToolDefinition = {
   name: 'update_item',
   execute: executeUpdateItem,

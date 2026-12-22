@@ -181,4 +181,5 @@ export async function readMedia(
   }
 }
 
+/** @deprecated 仅供旧模式兼容。PTC 请用 media.readVisual 和 show。 */
 export const viewMediaTool: ToolDefinition = { name: 'view_media', execute: executeViewMedia }

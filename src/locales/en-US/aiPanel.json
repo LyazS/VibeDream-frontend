@@ -113,10 +113,18 @@
       }
     },
     "usage": {
-      "label": "Token usage and cost",
+      "label": "Session calls, token usage and cost",
       "session": "Session total",
+      "modelCalls": "Model calls",
+      "scriptCalls": "Script calls",
+      "subcalls": "Editor subcalls",
+      "failed": "{count} failed",
+      "cancelled": "{count} cancelled",
       "context": "Context utilization",
       "contextTokens": "Context usage",
+      "jsMemory": "JS runtime memory",
+      "jsHeap": "JS heap",
+      "imagesAndArrays": "Images and arrays",
       "unknown": "Not yet measured",
       "input": "Input tokens",
       "output": "Output tokens",
@@ -173,6 +181,9 @@
       "insert_asset": "Insert Asset",
       "import_asset": "Import Image"
     },
+    "toolGroup": {
+      "calls": "Called tools {count} times"
+    },
     "toolStatus": {
       "queued": "Queued",
       "running": "Running",
@@ -205,6 +216,7 @@
     },
     "agentStatus": {
       "thinking": "Thinking",
+      "thinkingPrefix": "Thinking:\u00a0",
       "running": "Running",
       "waiting": "Awaiting answer",
       "completed": "Completed"

@@ -663,6 +663,7 @@ export const useUnifiedStore = defineStore('unified', () => {
     trackId: string,
     startFrame: number,
     durationFrames: number = CUSTOM_EFFECT_DEFAULT_DURATION_FRAMES,
+    beforeCommit?: () => void,
   ): Promise<CustomEffectTimelineItemData> {
     const directory = unifiedDirectoryModule.getDirectory(effectDirectoryId)
     if (!directory || directory.type !== CUSTOM_EFFECT_DIRECTORY_TYPE) {
@@ -682,6 +683,7 @@ export const useUnifiedStore = defineStore('unified', () => {
       durationFrames,
       effectParams: getCustomEffectParamDefaults(effectPackage.config.params),
     })
+    beforeCommit?.()
     await historyOperations.addCustomEffectItemWithHistory(item)
     unifiedSelectionModule.selectTimelineSelections([buildClipSelectionId(item.id)], 'replace')
     return item
@@ -812,8 +814,10 @@ export const useUnifiedStore = defineStore('unified', () => {
     agentSessionId: unifiedAgentModule.currentSessionId,
     agentMessages: unifiedAgentModule.currentMessages,
     agentModelCall: unifiedAgentModule.latestModelCall,
+    agentCallStats: unifiedAgentModule.callStats,
     agentUsage: unifiedAgentModule.usage,
     agentContextUsage: unifiedAgentModule.contextUsage,
+    agentJsMemory: unifiedAgentModule.jsMemory,
     agentToolExecutions: unifiedAgentModule.toolExecutions,
     agentToolResults: unifiedAgentModule.toolResults,
     agentPendingInteraction: unifiedAgentModule.pendingInteraction,

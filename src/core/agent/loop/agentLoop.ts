@@ -1,4 +1,3 @@
-import type { createToolRuntime } from '../runtime/ToolRuntime'
 import type { AgentSessions } from '../session/agentSessions'
 import type { AgentClient } from '../transport/AgentClient'
 import type { AgentRun } from './agentRun'
@@ -9,14 +8,13 @@ import { executeToolBatch } from './executeToolBatch'
 export interface LoopServices {
   client: AgentClient
   sessions: AgentSessions
-  tools: ReturnType<typeof createToolRuntime>
   isCurrent: (run: AgentRun) => boolean
   cancel: (run: AgentRun) => void
 }
 
 /**
  * 输入已经保存。从模型回复中取出工具调用，按顺序执行，再带着结果请求模型。
- * 无工具调用时结束。遇到有效的 ask_user 时退出，回答会启动新一轮运行。
+ * 无工具调用时结束。有效的 ask_user 让出执行权，回答后由新的 AgentRun 继续本轮任务。
  */
 export async function runLoop(run: AgentRun, services: LoopServices) {
   while (services.isCurrent(run)) {

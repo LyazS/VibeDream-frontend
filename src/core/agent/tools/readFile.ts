@@ -243,6 +243,7 @@ export async function executeReadFile(
   }
 }
 
+/** @deprecated 仅供旧模式兼容。PTC 请用 fs.readText 或 fs.stat。 */
 export const readFileTool: ToolDefinition = {
   name: 'read_file',
   execute: executeReadFile,

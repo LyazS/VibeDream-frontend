@@ -35,6 +35,7 @@ function viewTimelineParameters() {
   }
 }
 
+/** @deprecated 仅供旧模式兼容。PTC 请用 media.readVisual(media.TIMELINE, frame) 和 show。 */
 export const viewTimelineDefinition: ModelTool = {
   name: 'view_timeline',
   description: `What It Does

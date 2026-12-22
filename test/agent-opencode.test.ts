@@ -2,6 +2,7 @@ import { expect, it, vi } from 'vitest'
 import { selectImages } from '../src/core/agent/providers/opencode/budget'
 import { getAgentProvider, uploadAgentImage } from '../src/core/agent/services/agentProviderService'
 import { AgentClientError } from '../src/core/agent/transport/AgentClient'
+import { createPtcEntry } from '../src/core/agent/ptc/entry'
 import { callModel } from '../src/core/agent/loop/callModel'
 import type { AgentSessionStore } from '../src/core/agent/runtime/AgentSessionStore'
 import type { AgentSession, AgentMessage } from '../src/core/agent/types'
@@ -65,6 +66,36 @@ it('uses the configured budget for JSON and the upload copy', async () => {
       })
     ).omitted,
   ).toBe(0)
+})
+
+it('budgets the compact run_js response while still counting printed data', async () => {
+  const budget = { ...opencode, max_json_bytes: 1024 }
+  const entry = { prompt: '', definitions: [] }
+  const large = 'x'.repeat(2048)
+  const select = (shown: unknown[]) => {
+    const text = JSON.stringify({
+      runtime: { state: 'ready', executionCount: 1, scriptPath: '/' + large + '.js' },
+      subcalls: { succeeded: 1, failed: 0 },
+      changes: [],
+      shown,
+    })
+    const session = {
+      messages: [
+        group('latest', 1),
+        {
+          role: 'assistant',
+          modelCallStatus: 'completed',
+          parts: [{ type: 'tool_call', tool_call_id: 'a', tool_name: 'run_js', args: {} }],
+        },
+        { role: 'tool', toolName: 'run_js', toolCallId: 'a', parts: [{ type: 'text', text }] },
+      ],
+    } as AgentSession
+    return selectImages(session, store(100), signal, budget, image_upload, entry)
+  }
+  await expect(select([])).resolves.toMatchObject({ omitted: 0 })
+  await expect(select([{ type: 'text', text: large }])).rejects.toThrow(
+    'AGENT_IMAGE_BUDGET_EXCEEDED',
+  )
 })
 
 it('counts repeated occurrences, preserves IDs and excludes the oldest images before upload', async () => {
@@ -134,7 +165,13 @@ it.each(['not_accepted', 'accepted', 'unknown'] as const)(
       messages: [{ id: 'input' }],
       usageRecords: {},
     } as AgentSession
-    const run = { session, provider, controller: new AbortController(), saving: null }
+    const run = {
+      session,
+      provider,
+      tools: createPtcEntry(),
+      controller: new AbortController(),
+      saving: null,
+    }
     const error = new AgentClientError(
       'AGENT_IMAGE_REFERENCE_INVALID',
       'call',

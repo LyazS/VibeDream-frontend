@@ -1,5 +1,6 @@
 import type { ModelTool } from '../../transport/AgentClient'
 
+/** @deprecated 仅供旧模式兼容。PTC 请用 project.get。 */
 export const readProjectInfoDefinition: ModelTool = {
   name: 'read_project_info',
   description: `What It Does

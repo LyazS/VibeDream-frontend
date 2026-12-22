@@ -1,5 +1,6 @@
 import type { ModelTool } from '../../transport/AgentClient'
 
+/** @deprecated 仅供旧模式兼容。PTC 请用 keyframes.read 读取曲线，修改后用 keyframes.write 写回。 */
 export const patchClipKeyframeDefinition: ModelTool = {
   name: 'patch_clip_keyframe',
   description: `What It Does

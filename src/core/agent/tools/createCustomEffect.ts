@@ -13,6 +13,7 @@ export async function executeCreateCustomEffect(
   }
 }
 
+/** @deprecated 仅供旧模式兼容。PTC 请用 fs.mkdir(path, { type: 'custom-effect' })。 */
 export const createCustomEffectTool: ToolDefinition = {
   name: 'create_custom_effect',
   execute: executeCreateCustomEffect,

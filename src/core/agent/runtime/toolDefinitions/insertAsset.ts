@@ -1,5 +1,6 @@
 import type { ModelTool } from '../../transport/AgentClient'
 
+/** @deprecated 仅供旧模式兼容。PTC 请用 timeline.insert。 */
 export const insertAssetDefinition: ModelTool = {
   name: 'insert_asset',
   description: `What It Does

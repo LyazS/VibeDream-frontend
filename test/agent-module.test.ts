@@ -3227,6 +3227,8 @@ describe('text Agent orchestration', () => {
     { name: 'search_media', outcome: 'error' },
     { name: 'import_attachment', outcome: 'success' },
     { name: 'import_attachment', outcome: 'error' },
+    { name: 'view_media', outcome: 'success' },
+    { name: 'view_media', outcome: 'error' },
   ])('cancels $name on Agent stop and discards its late $outcome', async ({ name, outcome }) => {
     transport.calls.mockImplementationOnce(async (request: StreamParams) =>
       output(
@@ -3246,7 +3248,9 @@ describe('text Agent orchestration', () => {
                     ? { mediaIds: ['m1'] }
                     : name === 'import_attachment'
                       ? { attachmentId: 'image' }
-                      : { query: 'city' },
+                      : name === 'view_media'
+                        ? { source: { kind: 'asset', path: '/city.jpg' } }
+                        : { query: 'city' },
               },
             ],
           },
@@ -3299,7 +3303,18 @@ describe('text Agent orchestration', () => {
     expect(agent.toolExecutions.value).toEqual({})
     await agent.send('继续')
     const history = (transport.calls.mock.calls[1][0] as StreamParams).messages.slice(1)
-    expect(history.map((message) => message.role)).toEqual(['user', 'assistant', 'tool', 'user'])
+    if (name === 'view_media') {
+      expect(history.map((message) => message.role)).toEqual(['user', 'assistant', 'tool', 'user'])
+      expect(history[2]).toMatchObject({ name, tool_call_id: 'cancelled-media' })
+    } else {
+      // 旧 ID 工具不在当前模型工具表内。原记录可在界面查看，不能再作为调用发送。
+      expect(history.map((message) => message.role)).toEqual(['user', 'assistant', 'user'])
+      expect(history[1]).not.toHaveProperty('tool_calls')
+      expect(JSON.stringify(history[1])).toContain('操作可能已提交')
+      expect(agent.currentMessages.value[1].parts).toContainEqual(
+        expect.objectContaining({ type: 'tool_call', tool_name: name, status: 'unknown' }),
+      )
+    }
     expect(toolExecution).toHaveBeenCalledOnce()
   })
   it('clears a stopped media call even when stopping during its pending save', async () => {
@@ -4272,4 +4287,543 @@ it('records provider preparation failures and releases the run before sending a 
   expect(transport.calls).not.toHaveBeenCalled()
   await agent.send('try again')
   expect(transport.calls).toHaveBeenCalledOnce()
+})
+
+describe('PTC tool selection and session lifetime', () => {
+  const script = (id: string) => ({
+    id,
+    name: 'run_js',
+    args: { description: '读取片段', script: 'print(1)' },
+  })
+  const ask = {
+    id: 'question',
+    name: 'ask_user',
+    args: { question: '下一步？', suggested_options: [] },
+  }
+  const created = vi.fn()
+  const disposed = vi.fn()
+  const execute = vi.fn()
+  const MiB = 1024 ** 2
+  function reportMemory(jsBytes: number, mediaBytes: number) {
+    execute.mockImplementationOnce(async function (this: { usage: { value: unknown } }) {
+      this.usage.value = { jsBytes, mediaBytes }
+      return {
+        success: true,
+        output: JSON.stringify({
+          runtime: { state: 'ready', executionCount: 1, jsBytes, mediaBytes },
+          shown: [],
+          changes: [],
+        }),
+      }
+    })
+  }
+  const lastMessages = () => (transport.calls.mock.lastCall![0] as StreamParams).messages
+
+  beforeEach(() => {
+    vi.spyOn(enabledApiCapabilities, 'has').mockImplementation(
+      (name) => name === 'agent' || name === 'agent.ptc',
+    )
+    vi.doMock('@/core/agent/ptc/turn', () => ({
+      PtcTurn: class {
+        usage = ref<{ jsBytes: number; mediaBytes: number }>()
+        get memory() {
+          return this.usage.value
+        }
+        captureInput() {
+          return this.memory
+        }
+        constructor() {
+          created()
+        }
+        dispose = disposed
+        execute = execute
+      },
+    }))
+    execute.mockResolvedValue({ success: true, output: '{"shown":[]}' })
+  })
+  afterEach(() => vi.doUnmock('@/core/agent/ptc/turn'))
+
+  it('lazily shares the environment across questions, final replies and new inputs', async () => {
+    const legacy = await import('../src/core/agent/runtime/ToolRuntime')
+    const rejectLegacy = () => {
+      throw Error('PTC 不应初始化或执行旧工具')
+    }
+    const create = vi.spyOn(legacy, 'createToolRuntime').mockImplementation(rejectLegacy)
+    toolExecution.mockImplementation(rejectLegacy)
+    await agent.send('聊天')
+    const first = transport.calls.mock.calls[0][0] as StreamParams
+    expect(first.tools?.map((t) => t.name)).toEqual(['ask_user', 'run_js'])
+    expect(first.messages[0].content).toContain('run_js')
+    expect(first.messages[0].content).not.toContain('read_tracks')
+    expect(created).not.toHaveBeenCalled()
+    batchReply([script('a'), script('b')])
+    batchReply([ask])
+    await agent.send('提问前读取')
+    expect(created).toHaveBeenCalledOnce()
+    expect(disposed).not.toHaveBeenCalled()
+    expect(agent.busy.value).toBe(false)
+    expect(execute).toHaveBeenCalledTimes(2)
+    expect(toolExecution).not.toHaveBeenCalled()
+    expect(Object.keys(agent.toolResults.value)).toEqual(['a', 'b'])
+    batchReply([script('c')])
+    await agent.answerQuestion('继续')
+    expect(created).toHaveBeenCalledOnce()
+    expect(disposed).not.toHaveBeenCalled()
+    expect(execute).toHaveBeenCalledTimes(3)
+    expect(execute.mock.contexts[2]).toBe(execute.mock.contexts[0])
+    expect(execute.mock.calls[2][1].signal).not.toBe(execute.mock.calls[0][1].signal)
+    batchReply([script('d')])
+    await agent.send('下一轮')
+    expect(execute.mock.contexts[3]).toBe(execute.mock.contexts[0])
+    expect(disposed).not.toHaveBeenCalled()
+    expect(create).not.toHaveBeenCalled()
+    expect(toolExecution).not.toHaveBeenCalled()
+  })
+
+  it('isolates paused turns by session even with identical question ids and repeated questions', async () => {
+    const a = agent.currentSessionId.value
+    batchReply([script('a')])
+    batchReply([ask])
+    await agent.send('A')
+    agent.newChat()
+    const b = agent.currentSessionId.value
+    batchReply([script('b')])
+    batchReply([ask])
+    await agent.send('B')
+    const [turnA, turnB] = execute.mock.contexts
+    expect(turnA).not.toBe(turnB)
+    await agent.selectSession(a)
+    batchReply([{ ...ask, id: 'follow-up' }])
+    await agent.answerQuestion('继续')
+    expect(disposed).not.toHaveBeenCalled()
+    batchReply([script('a2')])
+    await agent.answerQuestion('确认')
+    expect(execute.mock.contexts[2]).toBe(turnA)
+    await agent.selectSession(b)
+    batchReply([script('b2')])
+    await agent.answerQuestion('继续')
+    expect(execute.mock.contexts[3]).toBe(turnB)
+    expect(disposed).not.toHaveBeenCalled()
+    expect(created).toHaveBeenCalledTimes(2)
+  })
+
+  it('releases completed and waiting environments on session deletion and project reset', async () => {
+    const a = agent.currentSessionId.value
+    batchReply([script('a')])
+    await agent.send('A')
+    agent.newChat()
+    batchReply([script('b')])
+    batchReply([ask])
+    await agent.send('B')
+    await agent.deleteSession(a)
+    expect(disposed).toHaveBeenCalledOnce()
+    expect(disposed.mock.contexts[0]).toBe(execute.mock.contexts[0])
+    config.projectId.value = 'p2'
+    expect(disposed).toHaveBeenCalledTimes(2)
+    expect(disposed.mock.contexts[1]).toBe(execute.mock.contexts[1])
+  })
+
+  it('shows only the selected session’s live memory as scripts allocate and release resources', async () => {
+    const a = agent.currentSessionId.value
+    expect(agent.jsMemory.value).toBeUndefined()
+    reportMemory(MiB, 104 * MiB)
+    batchReply([script('allocate')])
+    await agent.send('A')
+    expect(agent.jsMemory.value).toEqual({ jsBytes: MiB, mediaBytes: 104 * MiB })
+
+    agent.newChat()
+    expect(agent.jsMemory.value).toBeUndefined()
+    reportMemory(2 * MiB, 12 * MiB)
+    batchReply([script('other')])
+    await agent.send('B')
+    expect(agent.jsMemory.value).toEqual({ jsBytes: 2 * MiB, mediaBytes: 12 * MiB })
+    await agent.selectSession(a)
+    expect(agent.jsMemory.value).toEqual({ jsBytes: MiB, mediaBytes: 104 * MiB })
+
+    reportMemory(MiB, 0)
+    batchReply([script('release')])
+    await agent.send('释放数组')
+    expect(agent.jsMemory.value).toEqual({ jsBytes: MiB, mediaBytes: 0 })
+    agent.leaveProject()
+    expect(agent.jsMemory.value).toBeUndefined()
+  })
+
+  it('captures memory only with ordinary user input and never overwrites earlier snapshots', async () => {
+    reportMemory(2 * MiB, 12 * MiB)
+    batchReply([script('a')])
+    batchReply([ask])
+    await agent.send('分析')
+    expect(JSON.stringify(lastMessages().slice(1))).not.toMatch(/JS 堆|图像与数组|环境已重置/)
+    await agent.answerQuestion('继续')
+    expect(lastMessages().at(-1)?.content).toEqual([{ type: 'text', text: '[ASK_RESULT]\n继续' }])
+    const a = agent.currentSessionId.value
+    agent.newChat()
+    await agent.send('新会话')
+    expect(JSON.stringify(lastMessages().at(-1))).not.toMatch(/JS 堆|环境已重置/)
+    await agent.selectSession(a)
+    reportMemory(3 * MiB, 0)
+    batchReply([script('b')])
+    agent.setDraftText('清理')
+    await agent.sendDraft()
+    const snapshot = lastMessages().at(-3)
+    expect(snapshot).toEqual({
+      role: 'user',
+      content: [
+        { type: 'text', text: '清理' },
+        {
+          type: 'text',
+          text: expect.stringMatching(
+            /^\[BACKGROUND_CONTEXT\][\s\S]*JS 堆 2\/64 MiB，图像与数组 12\/256 MiB$/,
+          ),
+        },
+      ],
+    })
+    expect(lastMessages().at(-1)?.content).toEqual([{ type: 'text', text: '{}' }])
+    await agent.send('检查')
+    expect(lastMessages()).toContainEqual(snapshot)
+    expect(JSON.stringify(lastMessages().at(-1))).toContain('JS 堆 3/64 MiB，图像与数组 0/256 MiB')
+  })
+
+  it('checks both raw byte thresholds only at batch end and drops stale pressure warnings', async () => {
+    const heap = Math.ceil(64 * MiB * 0.8)
+    const media = Math.ceil(256 * MiB * 0.8)
+    reportMemory(heap, media)
+    reportMemory(heap - 1, media - 1)
+    batchReply([script('peak'), script('release')])
+    await agent.send('临时峰值')
+    expect(JSON.stringify(lastMessages())).not.toContain('内存占用较高')
+    reportMemory(heap, media - 1)
+    reportMemory(heap - 1, media)
+    batchReply([script('heap'), script('media')])
+    await agent.send('图像')
+    expect(lastMessages().at(-2)?.content).toEqual([{ type: 'text', text: '{}' }])
+    expect(lastMessages().at(-1)?.content).toEqual([
+      { type: 'text', text: '{}' },
+      {
+        type: 'text',
+        text: '内存占用较高（图像与数组 204.8/256 MiB），请及时释放不再需要的资源。',
+      },
+    ])
+    expect(agent.toolResults.value.media.parts).toHaveLength(1)
+    reportMemory(heap, 0)
+    batchReply([script('heap2')])
+    await agent.send('数组已释放')
+    expect(JSON.stringify(lastMessages()).match(/内存占用较高/g)).toHaveLength(1)
+    expect(JSON.stringify(lastMessages().at(-1))).toContain('内存占用较高（JS 堆 51.2/64 MiB）')
+    await agent.send('只读')
+    expect(JSON.stringify(lastMessages())).not.toContain('内存占用较高')
+  })
+
+  it('reports a lost environment once across reloads, including a failed first input save', async () => {
+    const id = agent.currentSessionId.value
+    async function reload() {
+      await Promise.allSettled(backgroundWrites)
+      scope.stop()
+      mountAgent()
+      await vi.waitFor(() => expect(agent.ready.value).toBe(true))
+      expect(await agent.selectSession(id)).toBe(true)
+    }
+    await agent.send('没有执行脚本')
+    await reload()
+    reportMemory(2 * MiB, 16 * MiB)
+    batchReply([script('a')])
+    await agent.send('初次运行')
+    expect(JSON.stringify(lastMessages())).not.toContain('环境已重置')
+    expect(agent.jsMemory.value?.mediaBytes).toBe(16 * MiB)
+    await reload()
+    expect(agent.jsMemory.value).toBeUndefined()
+    vi.mocked(AgentSessionStore.prototype.append).mockRejectedValueOnce(new Error('SAVE_FAILED'))
+    expect(await agent.send('保存失败')).toBe(false)
+    await agent.send('恢复')
+    expect(JSON.stringify(lastMessages().at(-1))).toContain('JS 运行环境已重置')
+    expect(JSON.stringify(lastMessages().at(-1))).not.toContain('JS 堆')
+    await agent.send('再次发送')
+    await reload()
+    await agent.send('再刷新')
+    expect(JSON.stringify(lastMessages()).match(/环境已重置/g)).toHaveLength(1)
+    expect(created).toHaveBeenCalledOnce()
+  })
+
+  it('preserves state when stopping model generation or recovering from a transport error', async () => {
+    reportMemory(2 * MiB, 0)
+    batchReply([script('init')])
+    await agent.send('分析')
+    const idle = deferred()
+    transport.idle.mockReturnValueOnce(idle.promise)
+    const pending = agent.send('等待')
+    await vi.waitFor(() => expect(transport.idle).toHaveBeenCalledTimes(3))
+    agent.stop()
+    idle.resolve()
+    await pending
+    transport.calls.mockRejectedValueOnce(new Error('DISCONNECTED'))
+    await agent.send('连接失败')
+    batchReply([script('reuse')])
+    await agent.send('继续')
+    expect(execute.mock.contexts[1]).toBe(execute.mock.contexts[0])
+    expect(disposed).not.toHaveBeenCalled()
+  })
+
+  it('disposes the resumed environment if the answer cannot be saved', async () => {
+    batchReply([script('a')])
+    batchReply([ask])
+    await agent.send('提问')
+    vi.mocked(AgentSessionStore.prototype.append).mockRejectedValueOnce(new Error('SAVE_FAILED'))
+    expect(await agent.answerQuestion('继续')).toBe(false)
+    expect(disposed).toHaveBeenCalledOnce()
+    expect(agent.busy.value).toBe(false)
+    expect(transport.calls).toHaveBeenCalledTimes(2)
+  })
+
+  it('counts saved calls across turns and restores them on the selected session only', async () => {
+    const sessionId = agent.currentSessionId.value
+    const result = (executionCount: number, succeeded: number, failed: number) =>
+      JSON.stringify({ runtime: { executionCount }, subcalls: { succeeded, failed }, shown: [] })
+    execute
+      .mockResolvedValueOnce({ success: true, output: result(1, 3, 1) })
+      .mockResolvedValueOnce({ success: false, output: result(2, 1, 1) })
+      .mockResolvedValueOnce({ success: true, output: result(3, 2, 0) })
+    batchReply([script('a'), script('b'), script('skipped')])
+    batchReply([ask])
+    await agent.send('分析')
+    expect(agent.callStats.value).toMatchObject({
+      model: { total: 2 },
+      script: { total: 2, failed: 1 },
+      subcall: { total: 6, failed: 2 },
+    })
+    batchReply([script('c')])
+    await agent.answerQuestion('继续')
+    const totals = {
+      model: { total: 4, failed: 0, cancelled: 0 },
+      script: { total: 3, failed: 1, cancelled: 0 },
+      subcall: { total: 8, failed: 2, cancelled: 0 },
+    }
+    expect(agent.callStats.value).toEqual(totals)
+    agent.newChat()
+    expect(Object.values(agent.callStats.value).map((stats) => stats.total)).toEqual([0, 0, 0])
+    await agent.send('新对话')
+    expect(agent.callStats.value.model.total).toBe(1)
+    await agent.selectSession(sessionId)
+    expect(agent.callStats.value).toEqual(totals)
+    await Promise.all(backgroundWrites)
+    scope.stop()
+    mountAgent()
+    await vi.waitFor(() => expect(agent.historyLoading.value).toBe(false))
+    await agent.selectSession(sessionId)
+    expect(agent.callStats.value).toEqual(totals)
+  })
+
+  it('sends only meaningful script output and keeps the full result for history and statistics', async () => {
+    const runtime = {
+      state: 'ready',
+      executionCount: 1,
+      modules: ['cv'],
+      jsBytes: 512,
+      mediaBytes: 2048,
+      scriptPath: '/分析.js',
+      revision: 'r1',
+    }
+    const base = { runtime, shown: [], changes: [], subcalls: { succeeded: 2, failed: 0 } }
+    const shown = [{ type: 'json', value: { runtime, subcalls: 3 } }]
+    const changes = [
+      { tool: 'fs.write', summary: '新建 /报告.json', paths: ['/报告.json'], undoable: false },
+    ]
+    const failure = {
+      code: 'js_error',
+      message: 'not a function',
+      line: 8,
+      frames: [{ run: 1, file: '/分析.js', line: 8, column: 5, snippet: 'check()' }],
+    }
+    const outputs = [base, { ...base, shown }, { ...base, changes }, { ...base, changes, failure }]
+    for (const output of outputs)
+      execute.mockResolvedValueOnce({
+        success: !('failure' in output),
+        output: JSON.stringify(output),
+      })
+    batchReply(outputs.map((_, i) => script('step' + i)))
+    await agent.send('分析')
+    const request = transport.calls.mock.lastCall![0] as StreamParams
+    const results = request.messages.filter((m) => m.role === 'tool')
+    expect(results.map((m) => m.content)).toEqual(
+      [{}, { shown }, { changes }, { changes, failure }].map((value) => [
+        { type: 'text', text: JSON.stringify(value) },
+      ]),
+    )
+    expect(agent.toolResults.value.step3.parts).toEqual([
+      { type: 'text', text: JSON.stringify(outputs[3]) },
+    ])
+    expect(agent.callStats.value.subcall.total).toBe(8)
+  })
+
+  it.each(['closed', 'uninitialized'])(
+    'reports the %s environment with the original failure',
+    async (state) => {
+      const failure = { code: 'worker_lost', message: 'Worker 不可用' }
+      const output = JSON.stringify({
+        runtime: { state, executionCount: 4 },
+        shown: [],
+        changes: [],
+        subcalls: { succeeded: 0, failed: 1 },
+        failure,
+      })
+      execute.mockResolvedValueOnce({ success: false, output })
+      batchReply([script('lost')])
+      await agent.send('分析')
+      const request = transport.calls.mock.lastCall![0] as StreamParams
+      expect(request.messages.at(-1)?.content).toEqual([
+        { type: 'text', text: JSON.stringify({ runtime: { state }, failure }) },
+        ...(state === 'closed'
+          ? [{ type: 'text', text: expect.stringContaining('JS 运行环境已重置') }]
+          : []),
+      ])
+      await agent.send('继续')
+      expect(JSON.stringify(lastMessages().at(-1))).not.toContain('环境已重置')
+    },
+  )
+
+  it.each(['TOOL_ARGUMENTS_INVALID', '{"error":"旧记录"}'])(
+    'preserves unstructured PTC errors (%s)',
+    async (output) => {
+      execute.mockResolvedValueOnce({ success: false, output })
+      batchReply([script('error')])
+      await agent.send('分析')
+      const request = transport.calls.mock.lastCall![0] as StreamParams
+      expect(request.messages.at(-1)?.content).toEqual([{ type: 'text', text: output }])
+    },
+  )
+
+  it('includes ten PTC previews, ordered captions and one JSON output in the next model request', async () => {
+    batchReply([script('previews')])
+    const shown = Array.from({ length: 10 }, (_, attachmentIndex) => ({
+      type: 'image',
+      attachmentIndex,
+    }))
+    execute.mockImplementationOnce(async (_call, ctx) => ({
+      success: true,
+      output: JSON.stringify({
+        runtime: { state: 'ready', executionCount: 1 },
+        shown,
+        changes: [],
+        subcalls: { succeeded: 1, failed: 0 },
+      }),
+      attachIds: shown.map((_, i) =>
+        ctx.stageImage({
+          blob: new Blob([String(i)], { type: 'image/webp' }),
+          width: 12,
+          height: 12,
+          description: 'frame ' + i,
+        }),
+      ),
+    }))
+    const upload = vi.spyOn(agentProvider, 'uploadAgentImage').mockResolvedValue({
+      providerId: 'dashscope',
+      reference: 'oss://dashscope-instant/test/ptc.webp',
+      expiresAt: new Date(Date.now() + 3600000).toISOString(),
+    })
+    await agent.send('检查多帧')
+    const request = transport.calls.mock.lastCall![0] as StreamParams
+    const results = request.messages.filter((m) => m.role === 'tool')
+    expect(results).toHaveLength(1)
+    expect(results[0]).toMatchObject({
+      name: 'run_js',
+      tool_call_id: 'previews',
+      content: [
+        ...shown.flatMap((_, i) => [
+          { type: 'image' },
+          { type: 'text', text: expect.stringContaining('frame ' + i) },
+        ]),
+        { type: 'text', text: JSON.stringify({ shown }) },
+      ],
+    })
+    expect(upload).toHaveBeenCalledTimes(10)
+  })
+  it('keeps the original history while sending only tool pairs valid for the selected entry', async () => {
+    const has = vi.mocked(enabledApiCapabilities.has)
+    has.mockImplementation((name) => name === 'agent')
+    batchReply([{ id: 'previous', name: 'read_project_info', args: {} }])
+    await agent.send('读取工程')
+    has.mockImplementation((name) => name === 'agent' || name === 'agent.ptc')
+    batchReply([script('next')])
+    await agent.send('运行脚本')
+    expect(
+      lastMessages()
+        .filter((m) => m.role === 'tool')
+        .map((m) => m.name),
+    ).toEqual(['run_js'])
+    expect(JSON.stringify(lastMessages())).not.toContain('read_project_info')
+    has.mockImplementation((name) => name === 'agent')
+    await agent.send('继续')
+    expect(
+      lastMessages()
+        .filter((m) => m.role === 'tool')
+        .map((m) => m.name),
+    ).toEqual(['read_project_info'])
+    expect(JSON.stringify(lastMessages())).not.toContain('run_js')
+    expect(Object.keys(agent.toolResults.value)).toEqual(['previous', 'next'])
+  })
+  it('rejects legacy, invalid and mixed calls before creating the environment', async () => {
+    batchReply([{ id: 'old', name: 'read_project_info', args: {} }])
+    batchReply([
+      { ...script('bad'), args: { description: 'a', script: 'print(1)', sessionId: 'forged' } },
+    ])
+    batchReply([script('skip'), ask])
+    await agent.send('无效调用')
+    expect(created).not.toHaveBeenCalled()
+    expect(toolExecution).not.toHaveBeenCalled()
+    expect(Object.keys(agent.toolResults.value)).toEqual(['old', 'bad', 'question'])
+    expect(agent.callStats.value.script).toEqual({ total: 1, failed: 1, cancelled: 0 })
+  })
+  it('settles a cancelled script with committed changes before releasing the run', async () => {
+    const entered = deferred()
+    const release = deferred()
+    execute.mockImplementationOnce(async (_args, { signal }) => {
+      entered.resolve()
+      await release.promise
+      expect(signal.aborted).toBe(true)
+      return {
+        success: false,
+        output: '{"failure":{"code":"cancelled"},"changes":[{"paths":["/saved.txt"]}]}',
+      }
+    })
+    batchReply([script('a'), script('never')])
+    const task = agent.send('取消')
+    await entered.promise
+    expect(agent.callStats.value.script.total).toBe(0)
+    agent.stop()
+    expect(agent.busy.value).toBe(true)
+    release.resolve()
+    await task
+    expect(transport.calls).toHaveBeenCalledOnce()
+    expect(disposed).toHaveBeenCalledOnce()
+    expect(Object.keys(agent.toolResults.value)).toEqual(['a'])
+    expect(agent.callStats.value.script).toEqual({ total: 1, failed: 0, cancelled: 1 })
+    expect(agent.toolResults.value.a.parts[0]).toMatchObject({
+      text: expect.stringContaining('saved.txt'),
+    })
+    expect(agent.busy.value).toBe(false)
+  })
+  it('drops late results on owner loss and refuses run_js when only agent is enabled', async () => {
+    const entered = deferred()
+    const release = deferred()
+    execute.mockImplementationOnce(async () => {
+      entered.resolve()
+      await release.promise
+      return { success: true, output: 'late' }
+    })
+    batchReply([script('lost')])
+    const running = agent.send('切换工程')
+    await entered.promise
+    config.projectId.value = 'p2'
+    release.resolve()
+    await running
+    await vi.waitFor(() => expect(agent.ready.value).toBe(true))
+    expect(disposed).toHaveBeenCalledOnce()
+    expect(agent.toolResults.value).toEqual({})
+    vi.mocked(enabledApiCapabilities.has).mockImplementation((name) => name === 'agent')
+    batchReply([script('disabled')])
+    await agent.send('关闭 PTC')
+    expect(created).toHaveBeenCalledOnce()
+    expect(agent.toolResults.value.disabled.parts[0]).toMatchObject({
+      text: expect.stringContaining('TOOL_NOT_FOUND'),
+    })
+  })
 })

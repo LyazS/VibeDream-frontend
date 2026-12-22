@@ -1,10 +1,13 @@
 import type { OpenCodeBudget, LightCutImageUpload } from '../../services/agentProviderService'
 import { buildTextMessages } from '../../prompts/textMessages'
+import type { PtcMemory } from '../../ptc/memory'
 import type { AgentSessionStore } from '../../runtime/AgentSessionStore'
 import { agentTools } from '../../runtime/toolDefinitions'
 import type { ResolvedAgentImage } from '../../services/agentImageService'
 import { buildModelHistory } from '../../session/modelHistory'
 import { MessagePartType, type AgentSession } from '../../types'
+
+export type ModelEntry = { definitions: typeof agentTools; prompt?: string; memory?: PtcMemory }
 
 const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length
 const imageBlock = { type: 'image_url', image_url: { url: 'data:image/webp;base64,' } }
@@ -14,13 +17,17 @@ function staticBytes(
   model: string,
   messages: AgentSession['messages'],
   images: Map<string, ResolvedAgentImage>,
+  entry?: ModelEntry,
 ) {
-  const history = buildTextMessages(buildModelHistory(messages, images))
+  const history = buildTextMessages(
+    buildModelHistory(messages, images, entry?.memory),
+    entry?.prompt,
+  )
   return bytes({
     model,
     stream: true,
     stream_options: { include_usage: true },
-    tools: agentTools.map((tool) => ({ type: 'function', function: tool })),
+    tools: (entry?.definitions ?? agentTools).map((tool) => ({ type: 'function', function: tool })),
     messages: history.map((m) => {
       if (m.role === 'assistant' || m.role === 'system') {
         const content =
@@ -56,6 +63,7 @@ export async function selectImages(
   signal: AbortSignal,
   budget: OpenCodeBudget,
   upload: LightCutImageUpload,
+  entry?: ModelEntry,
 ) {
   const { model, max_json_bytes: maxBytes } = budget
   const { max_image_bytes: maxImageBytes } = upload
@@ -126,13 +134,13 @@ export async function selectImages(
         })
     }
   }
-  let total = staticBytes(model, messages, images) + encoded
+  let total = staticBytes(model, messages, images, entry) + encoded
   for (const remove of removable) {
     if (total <= maxBytes) break
     encoded -= remove()
     omitted++
     // Resolve the exact marker overhead only once the remaining images could fit.
-    if (encoded <= maxBytes) total = staticBytes(model, messages, images) + encoded
+    if (encoded <= maxBytes) total = staticBytes(model, messages, images, entry) + encoded
   }
   if (total > maxBytes)
     throw Object.assign(new Error('AGENT_IMAGE_BUDGET_EXCEEDED'), {

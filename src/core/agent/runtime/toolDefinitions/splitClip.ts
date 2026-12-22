@@ -1,5 +1,6 @@
 import type { ModelTool } from '../../transport/AgentClient'
 
+/** @deprecated 仅供旧模式兼容。PTC 请用 clip.split。 */
 export const splitClipDefinition: ModelTool = {
   name: 'split_clip',
   description: `把一个时间轴媒体片段按一个或多个切点分割。先用 read_item 的 timeline 组确认片段和时间范围。裁掉首尾用 trim_clip。

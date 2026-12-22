@@ -380,3 +380,24 @@ it('persists a frozen observation and requires its successful tool message to re
     expect(await store.readImage(data, id)).toBeDefined()
   }
 })
+
+it('permits ten ordered observations only for a successful run_js result', () => {
+  const scope = {
+    userId: 'user',
+    projectId: 'project',
+    signal: new AbortController().signal,
+    isCurrent: () => true,
+  }
+  const legacy = createToolImageStaging(scope, 'view_image')
+  for (let i = 0; i < 9; i++) legacy.stageImage(image())
+  expect(() => legacy.stageImage(image())).toThrow('INVALID_TOOL_IMAGE')
+  legacy.dispose()
+  const ptc = createToolImageStaging(scope, 'run_js')
+  const attachIds = Array.from({ length: 10 }, () => ptc.stageImage(image()))
+  expect(() => ptc.take({ success: false, output: '', attachIds })).toThrow(
+    'INVALID_TOOL_IMAGE_REFERENCES',
+  )
+  expect(ptc.take({ success: true, output: '', attachIds }).map((x) => x.id)).toEqual(
+    attachIds.map((x) => x.image.id),
+  )
+})

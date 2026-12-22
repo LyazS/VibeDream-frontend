@@ -36,6 +36,20 @@
           @mouseleave="scheduleClose"
         >
           <div class="usage-heading">{{ t('aiPanel.usage.session') }}</div>
+          <dl class="usage-calls">
+            <template v-for="{ label, stats } in calls" :key="label">
+              <dt>{{ label }}</dt>
+              <dd class="usage-call-count">
+                <span v-if="stats.failed" class="usage-failed">
+                  {{ t('aiPanel.usage.failed', { count: formatCount(stats.failed) }) }}
+                </span>
+                <span v-if="stats.cancelled" class="usage-muted">
+                  {{ t('aiPanel.usage.cancelled', { count: formatCount(stats.cancelled) }) }}
+                </span>
+                <span>{{ formatCount(stats.total) }}</span>
+              </dd>
+            </template>
+          </dl>
           <dl>
             <dt>{{ t('aiPanel.usage.input') }}</dt>
             <dd>{{ formatTokens(store.agentUsage.inputTokens) }}</dd>
@@ -50,9 +64,7 @@
               {{ context.usedTokens === null ? '--' : formatCount(context.usedTokens) }}
               <span class="usage-muted"
                 >/
-                {{
-                  context.limitTokens === null ? '--' : formatCount(context.limitTokens)
-                }}
+                {{ context.limitTokens === null ? '--' : formatCount(context.limitTokens) }}
                 Token</span
               >
             </dd>
@@ -61,6 +73,22 @@
           </dl>
           <div v-if="incomplete" class="usage-note usage-incomplete">
             {{ t('aiPanel.usage.incomplete') }}
+          </div>
+          <div v-if="memory.length" class="usage-memory">
+            <div class="usage-heading">{{ t('aiPanel.usage.jsMemory') }}</div>
+            <dl>
+              <div v-for="item in memory" :key="item.key" :class="{ 'memory-high': item.high }">
+                <dt>{{ t(`aiPanel.usage.${item.key}`) }}</dt>
+                <dd>
+                  {{ item.usedMiB === 0 && item.ratio > 0 ? '<0.1' : formatCount(item.usedMiB) }}
+                  <span class="usage-muted">/ {{ item.limitMiB }} MiB</span>
+                </dd>
+                <dd class="memory-percent">{{ formatPercent(item.ratio) }}</dd>
+                <dd class="memory-track" aria-hidden="true">
+                  <div :style="{ width: `${Math.min(item.ratio, 1) * 100}%` }" />
+                </dd>
+              </div>
+            </dl>
           </div>
         </div>
       </Transition>
@@ -73,6 +101,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } fro
 import { useUnifiedStore } from '@/core/unifiedStore'
 import { useAppI18n } from '@/core/composables/useI18n'
 import type { UsageTotal } from '@/core/agent/runtime/AgentUsage'
+import { memoryMetrics } from '@/core/agent/ptc/memory'
 
 const store = useUnifiedStore()
 const { t, locale } = useAppI18n()
@@ -83,13 +112,29 @@ const tooltip = ref<HTMLDivElement>()
 const position = ref({ left: '0px', top: '0px', visibility: 'hidden' as 'hidden' | 'visible' })
 let closeTimer: ReturnType<typeof setTimeout> | undefined
 const context = computed(() => store.agentContextUsage)
+const memory = computed(() =>
+  show.value && store.agentJsMemory ? memoryMetrics(store.agentJsMemory) : [],
+)
+const calls = computed(() => {
+  if (!show.value) return []
+  const { model, script, subcall } = store.agentCallStats
+  return [
+    { label: t('aiPanel.usage.modelCalls'), stats: model },
+    { label: t('aiPanel.usage.scriptCalls'), stats: script },
+    { label: t('aiPanel.usage.subcalls'), stats: subcall },
+  ]
+})
+const percentFormat = computed(
+  () => new Intl.NumberFormat(locale.value, { style: 'percent', maximumFractionDigits: 1 }),
+)
 const percentage = computed(() =>
   context.value.ratio === null
     ? t('aiPanel.usage.unknown')
-    : new Intl.NumberFormat(locale.value, { style: 'percent', maximumFractionDigits: 1 }).format(
-        context.value.ratio,
-      ),
+    : percentFormat.value.format(context.value.ratio),
 )
+function formatPercent(ratio: number) {
+  return ratio > 0 && ratio < 0.001 ? '<0.1%' : percentFormat.value.format(ratio)
+}
 const incomplete = computed(() => Object.values(store.agentUsage).some((total) => !total.complete))
 const cost = computed(() => {
   const total = store.agentUsage.chargedAmount
@@ -144,7 +189,7 @@ function handleKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape') close()
 }
 watch(
-  [show, () => store.agentUsage, context],
+  [show, () => store.agentUsage, context, calls, memory],
   async () => {
     await nextTick()
     updatePosition()
@@ -167,13 +212,6 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.agent-usage-anchor {
-  position: absolute;
-  right: 10px;
-  top: 2px;
-  width: 40px;
-  height: 40px;
-}
 .agent-usage-button {
   width: 40px;
   height: 40px;
@@ -186,19 +224,27 @@ onBeforeUnmount(() => {
   background: transparent;
   color: var(--color-text-muted);
   cursor: pointer;
-  transition:
-    background-color var(--transition-fast),
-    color var(--transition-fast);
+  transition: color var(--transition-fast);
 }
 .agent-usage-button:hover {
-  background: rgba(255, 255, 255, 0.04);
   color: var(--color-text-secondary);
 }
+.agent-usage-button:focus-visible {
+  outline: 2px solid var(--color-accent-secondary);
+  outline-offset: -5px;
+}
 .usage-ring {
-  width: 22px;
-  height: 22px;
+  box-sizing: content-box;
+  width: 18px;
+  height: 18px;
+  padding: 5px;
+  border-radius: 50%;
   fill: none;
   stroke-width: 3;
+  transition: background-color var(--transition-fast);
+}
+.agent-usage-button:hover .usage-ring {
+  background: rgba(255, 255, 255, 0.04);
 }
 .usage-ring-track {
   stroke: rgba(255, 255, 255, 0.12);
@@ -242,6 +288,8 @@ dt,
 }
 .usage-heading {
   margin-bottom: 8px;
+  color: var(--color-text-primary);
+  font-weight: 600;
 }
 dl {
   display: grid;
@@ -255,6 +303,26 @@ dd {
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
+.usage-calls {
+  grid-template-columns: max-content minmax(0, 1fr);
+  margin-bottom: 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+.usage-call-count {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 0 10px;
+}
+.usage-call-count > :last-child {
+  min-width: 2ch;
+  font-weight: 600;
+}
+.usage-failed {
+  color: #fca5a5;
+}
 .usage-fee {
   margin-top: 4px;
   padding-top: 8px;
@@ -262,6 +330,42 @@ dd {
 }
 .usage-incomplete {
   margin-top: 8px;
+}
+.usage-memory {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+.usage-memory dl {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+.usage-memory dl > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 3.5em;
+  gap: 4px 8px;
+  --memory-color: var(--color-accent-secondary);
+}
+.usage-memory .memory-high {
+  --memory-color: var(--color-warning);
+}
+.memory-percent {
+  font-weight: 600;
+}
+.memory-track {
+  grid-column: 1 / -1;
+  height: 3px;
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 2px;
+  overflow: hidden;
+}
+.memory-track > div {
+  height: 100%;
+  background: var(--memory-color);
+  border-radius: inherit;
+}
+.memory-high .memory-percent {
+  color: var(--memory-color);
 }
 .usage-tooltip-enter-active,
 .usage-tooltip-leave-active {

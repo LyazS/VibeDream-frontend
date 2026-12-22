@@ -5,6 +5,7 @@ export default defineConfig({
   testMatch: [
     'opfs.spec.ts',
     'asset-files.spec.ts',
+    'agent-ptc.spec.ts',
     'linked-media.spec.ts',
     'segmentation.spec.ts',
   ],

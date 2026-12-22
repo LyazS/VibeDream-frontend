@@ -266,6 +266,7 @@ export async function executeInsertAsset(
   }
 }
 
+/** @deprecated 仅供旧模式兼容。PTC 请用 timeline.insert。 */
 export const insertAssetTool: ToolDefinition = {
   name: 'insert_asset',
   execute: executeInsertAsset,

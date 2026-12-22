@@ -1,5 +1,6 @@
 import type { ModelTool } from '../../transport/AgentClient'
 
+/** @deprecated 仅供旧模式兼容。PTC 请用 fs.move。 */
 export const renameDefinition: ModelTool = {
   name: 'rename',
   description: `What It Does

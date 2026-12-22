@@ -133,6 +133,8 @@ function createSnapshot(store: ReturnType<typeof useUnifiedStore>): EvalSnapshot
     agent: {
       sessionId: store.agentSessionId ?? null,
       messages: stable(store.agentMessages) as unknown[],
+      // 界面消息只包含工具调用，已提交的结果按调用 ID 单独保存。
+      toolResults: stable(store.agentToolResults) as EvalSnapshot['agent']['toolResults'],
       toolExecutions: stable(store.agentToolExecutions),
       pendingInteraction: stable(store.agentPendingInteraction),
       latestModelCall: stable(store.agentModelCall),

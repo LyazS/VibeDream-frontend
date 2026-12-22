@@ -35,6 +35,7 @@ export async function executeWriteClipKeyframe(args: Record<string, unknown>) {
   }
 }
 
+/** @deprecated 仅供旧模式兼容。PTC 请用 keyframes.write。 */
 export const writeClipKeyframeTool: ToolDefinition = {
   name: 'write_clip_keyframe',
   execute: executeWriteClipKeyframe,

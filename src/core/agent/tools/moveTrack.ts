@@ -118,6 +118,7 @@ export async function executeMoveTrack(args: Record<string, unknown>) {
   }
 }
 
+/** @deprecated 仅供旧模式兼容。PTC 请用 timeline.moveTrack。 */
 export const moveTrackTool: ToolDefinition = {
   name: 'move_track',
   execute: executeMoveTrack,

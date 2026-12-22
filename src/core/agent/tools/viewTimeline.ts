@@ -97,6 +97,7 @@ export async function readTimeline(
   }
 }
 
+/** @deprecated 仅供旧模式兼容。PTC 请用 media.readVisual(media.TIMELINE, frame) 和 show。 */
 export const viewTimelineTool: ToolDefinition = {
   name: 'view_timeline',
   execute: executeViewTimeline,

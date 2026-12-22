@@ -1,5 +1,6 @@
 import type { ModelTool } from '../../transport/AgentClient'
 
+/** @deprecated 仅供旧模式兼容。PTC 请用 clip.move。 */
 export const moveClipDefinition: ModelTool = {
   name: 'move_clip',
   description: `What It Does

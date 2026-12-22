@@ -71,6 +71,7 @@ function viewMediaParameters() {
   }
 }
 
+/** @deprecated 仅供旧模式兼容。PTC 请用 media.readVisual 和 show。 */
 export const viewMediaDefinition: ModelTool = {
   name: 'view_media',
   description: `What It Does

@@ -9,6 +9,7 @@ import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timeline
 import type { UnifiedMediaItemData, MediaType } from '@/core/mediaitem/types'
 
 // ==================== 新架构工具导入 ====================
+import { cleanupTimelineItemBunny } from '@/core/bunnyUtils/timelineItemSetup'
 import { TimelineItemFactory } from '@/core/timelineitem/runtime/factory'
 import { TimelineItemQueries } from '@/core/timelineitem/queries'
 // ==================== 旧架构类型工具导入 ====================
@@ -37,6 +38,7 @@ export class AddTimelineItemCommand implements SimpleCommand {
       getMediaItem: (id: string | null) => UnifiedMediaItemData | undefined
     },
     private ensureTimelineItemResolved: (timelineItemId: string) => Promise<unknown>,
+    private beforeFirstCommit?: () => void,
   ) {
     this.id = generateCommandId()
 
@@ -66,6 +68,16 @@ export class AddTimelineItemCommand implements SimpleCommand {
       }
 
       const newTimelineItem = rebuildResult.timelineItem
+
+      // 准备解码器期间可能取消或切换工程。重做不再依赖原调用。
+      const guard = this.beforeFirstCommit
+      this.beforeFirstCommit = undefined
+      try {
+        guard?.()
+      } catch (error) {
+        await cleanupTimelineItemBunny(newTimelineItem)
+        throw error
+      }
 
       // 1. 添加到时间轴
       await this.timelineModule.addTimelineItem(newTimelineItem)

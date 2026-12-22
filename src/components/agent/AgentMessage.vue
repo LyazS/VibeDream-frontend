@@ -1,29 +1,21 @@
 <template>
-  <div v-if="visibleMessages.length" class="chat-message ai">
-    <div class="message-bubble">
-      <div v-for="message in visibleMessages" :key="message.id" class="message-section">
-        <div class="message-content">
-          <template v-for="(item, index) in message.parts" :key="index">
-            <div
-              v-if="item.type === MessagePartType.TEXT && item.text.trim()"
-              class="markdown-body"
-              v-html="renderMarkdown(item.text)"
-            ></div>
-            <ToolCallDisplay v-else-if="item.type === MessagePartType.TOOL_CALL" :item="item" />
-          </template>
-          <div
-            v-if="message.modelCallStatus === 'cancelled' || message.modelCallStatus === 'failed'"
-            class="message-status"
-          >
-            {{
-              t(
-                message.modelCallStatus === 'cancelled'
-                  ? 'common.chat.replyCancelled'
-                  : 'common.chat.replyFailed',
-              )
-            }}
-          </div>
-        </div>
+  <div v-for="block in blocks" :key="block.key" class="chat-message ai">
+    <div class="message-bubble" :class="{ 'message-bubble--tools': block.kind === 'tools' }">
+      <ToolCallGroup
+        v-if="block.kind === 'tools'"
+        :calls="block.calls"
+        :running="running && block === blocks.at(-1)"
+        @toggle="emit('toggleTools')"
+      />
+      <div
+        v-else-if="block.kind === 'text'"
+        class="markdown-body"
+        v-html="renderMarkdown(block.text)"
+      ></div>
+      <div v-else class="message-status">
+        {{
+          t(block.status === 'cancelled' ? 'common.chat.replyCancelled' : 'common.chat.replyFailed')
+        }}
       </div>
     </div>
   </div>
@@ -32,9 +24,8 @@
 <script setup lang="ts">
 import { computed, inject, type DeepReadonly } from 'vue'
 import 'github-markdown-css/github-markdown.css'
-import type { DisplayMessage } from '@/core/agent/types'
-import { MessagePartType } from '@/core/agent/types'
-import ToolCallDisplay from './ToolCallDisplay.vue'
+import { MessagePartType, type DisplayMessage, type ToolCallView } from '@/core/agent/types'
+import ToolCallGroup from './ToolCallGroup.vue'
 import { useAppI18n } from '@/core/composables/useI18n'
 
 const { t } = useAppI18n()
@@ -46,20 +37,35 @@ const renderMarkdown = inject<(content: string) => string>('renderMarkdown', (co
 
 const props = defineProps<{
   messages: readonly DeepReadonly<DisplayMessage>[]
+  running?: boolean
 }>()
+const emit = defineEmits<{ toggleTools: [] }>()
 
-const visibleMessages = computed(() =>
-  props.messages.filter(
-    (message) =>
-      message.parts.some(
-        (part) =>
-          part.type === MessagePartType.TOOL_CALL ||
-          (part.type === MessagePartType.TEXT && part.text.trim()),
-      ) ||
-      message.modelCallStatus === 'cancelled' ||
-      message.modelCallStatus === 'failed',
-  ),
-)
+type Block =
+  | { kind: 'text'; key: string; text: string }
+  | { kind: 'tools'; key: string; calls: DeepReadonly<ToolCallView>[] }
+  | { kind: 'status'; key: string; status: 'cancelled' | 'failed' }
+
+// 只以实际显示的内容分隔工具，空白正文和隐藏的推理内容不打断连续调用。
+const blocks = computed(() => {
+  const result: Block[] = []
+  for (const message of props.messages) {
+    for (const [index, part] of message.parts.entries()) {
+      if (part.type === MessagePartType.TOOL_CALL) {
+        const last = result.at(-1)
+        if (last?.kind === 'tools') last.calls.push(part)
+        else result.push({ kind: 'tools', key: `tools:${part.tool_call_id}`, calls: [part] })
+      } else if (part.type === MessagePartType.TEXT && part.text.trim()) {
+        result.push({ kind: 'text', key: `text:${message.id}:${index}`, text: part.text })
+      }
+    }
+    const status = message.modelCallStatus
+    if (status === 'cancelled' || status === 'failed') {
+      result.push({ kind: 'status', key: `status:${message.id}`, status })
+    }
+  }
+  return result
+})
 </script>
 
 <style scoped>
@@ -73,24 +79,19 @@ const visibleMessages = computed(() =>
 }
 
 .message-bubble {
+  min-width: 0;
   max-width: 95%;
   padding: 0 var(--spacing-md);
   border-radius: var(--border-radius-large);
   position: relative;
   word-wrap: break-word;
-}
-
-.message-content {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-sm);
   font-size: var(--font-size-base);
   line-height: 1.4;
-  width: 100%;
 }
 
-.message-section + .message-section {
-  margin-top: var(--spacing-md);
+.message-bubble--tools {
+  width: 100%;
+  max-width: none;
 }
 
 .markdown-body {

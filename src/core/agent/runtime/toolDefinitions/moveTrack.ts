@@ -1,5 +1,6 @@
 import type { ModelTool } from '../../transport/AgentClient'
 
+/** @deprecated 仅供旧模式兼容。PTC 请用 timeline.moveTrack。 */
 export const moveTrackDefinition: ModelTool = {
   name: 'move_track',
   description: `What It Does

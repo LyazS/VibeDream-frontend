@@ -4,6 +4,7 @@
  * 遵循"从源头重建"原则：保存完整的重建元数据，撤销时从原始素材重新创建
  */
 
+import { cleanupTimelineItemBunny } from '@/core/bunnyUtils/timelineItemSetup'
 import { generateCommandId, generateTimelineItemId } from '@/core/utils/idGenerator'
 import { resolveClipCut, type ClipCut } from '@/core/utils/clipCut'
 import { framesToTimecode } from '@/core/utils/timeUtils'
@@ -68,6 +69,7 @@ export class SplitTimelineItemCommand implements SimpleCommand {
       getMediaItem: (id: string | null) => UnifiedMediaItemData | undefined
     },
     private ensureTimelineItemResolved: (timelineItemId: string) => Promise<unknown>,
+    private beforeFirstCommit?: () => void,
   ) {
     this.id = generateCommandId()
 
@@ -293,12 +295,23 @@ export class SplitTimelineItemCommand implements SimpleCommand {
       // 检查原始项目是否存在
       const originalItem = this.timelineModule.getTimelineItem(this.originalTimelineItemId)
       if (!originalItem) {
+        this.beforeFirstCommit?.()
         console.warn(`⚠️ 原始时间轴项目不存在，无法分割: ${this.originalTimelineItemId}`)
         return
       }
 
       // 从原始素材重新创建分割后的多个项目
       const splitItems = await this.rebuildSplitItems()
+
+      // 异步重建后再核对首次提交。历史记录不能保留或再次调用已结束的运行。
+      const guard = this.beforeFirstCommit
+      this.beforeFirstCommit = undefined
+      try {
+        guard?.()
+      } catch (error) {
+        await Promise.allSettled(splitItems.map((item) => cleanupTimelineItemBunny(item)))
+        throw error
+      }
 
       // 1. 删除原始项目
       await this.timelineModule.removeTimelineItem(this.originalTimelineItemId)

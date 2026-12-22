@@ -14,7 +14,8 @@ import type {
 } from '@/core/custom-effects/types'
 import { isBlendMode, type BlendMode } from '@/core/timelineitem/model/blendMode'
 import { framesToTimecode } from '@/core/utils/timeUtils'
-import { getCurrentGroupValue, hasAnimation } from '@/core/animation/engine'
+import { sampleClipGroup, resolveEffectParams } from '@/core/property-system/clipSnapshot'
+import { hasAnimation } from '@/core/animation/engine'
 import type { DirectPropertyBatchPlanEntry } from '@/core/property-system/mutation'
 import { propertyMutationCommitter } from '@/core/property-system/commit/PropertyMutationCommitter'
 import { historyLabels } from '@/core/modules/historyLabel'
@@ -48,6 +49,7 @@ type ReadClipPropertiesArgs = {
 }
 
 type UpdateClipPropertiesArgs = {
+  beforeCommit?: () => void
   clipId: string
   match: Record<string, unknown>
   apply: Record<string, unknown>
@@ -172,6 +174,7 @@ export class ClipPropertyEditService {
     const plan = this.buildPlan(item, resultKeys, normalizedPatchValues, currentValues)
     const after = { ...before, ...pickValues(normalizedPatchValues, resultKeys) }
 
+    args.beforeCommit?.()
     await useUnifiedStore().applyChangePlanWithHistory(plan)
 
     return {
@@ -356,6 +359,7 @@ export class ClipPropertyEditService {
       if (!isEqual(resolveEffectParams(definitions, item.effectParams), currentParams)) {
         throw toolError('match_failed', '校验期间效果参数已修改，请重新读取')
       }
+      args.beforeCommit?.()
       await store.setCustomEffectParams(item.id, next, {
         ...(item.effectParams ?? {}),
       })
@@ -438,58 +442,8 @@ export class ClipPropertyEditService {
     groupId: ClipPropertyGroupId,
     frame?: number,
   ) {
-    if (groupId === 'visual') {
-      const resolved = TimelineItemQueries.getResolvedRenderConfig(item)
-      if (!('visual' in resolved)) {
-        throw toolError('group_not_supported', `该 clip 不支持属性组 ${groupId}`, {
-          clipId: item.id,
-          mediaType: item.mediaType,
-          groupId,
-        })
-      }
-      const animatedPosition =
-        frame !== undefined ? getCurrentGroupValue(item, frame, 'visual.position') : null
-      const animatedSize =
-        frame !== undefined ? getCurrentGroupValue(item, frame, 'visual.size') : null
-      const animatedRotation =
-        frame !== undefined ? getCurrentGroupValue(item, frame, 'visual.rotation') : null
-      const animatedBlendIntensity =
-        frame !== undefined ? getCurrentGroupValue(item, frame, 'visual.blendIntensity') : null
-      return {
-        position: {
-          x: roundNumeric(animatedPosition?.x ?? resolved.visual.x),
-          y: roundNumeric(animatedPosition?.y ?? resolved.visual.y),
-        },
-        size: {
-          width: roundNumeric(animatedSize?.width ?? resolved.visual.width),
-          height: roundNumeric(animatedSize?.height ?? resolved.visual.height),
-        },
-        rotation: roundNumeric(animatedRotation?.rotation ?? resolved.visual.rotation),
-        blendIntensity: roundNumeric(
-          animatedBlendIntensity?.blendIntensity ?? resolved.visual.blendIntensity,
-        ),
-        blendMode: resolved.visual.blendMode,
-        proportionalScale: resolved.visual.proportionalScale,
-      }
-    }
-
-    if (groupId === 'audio') {
-      const resolved = TimelineItemQueries.getResolvedRenderConfig(item)
-      if (!('audio' in resolved)) {
-        throw toolError('group_not_supported', `该 clip 不支持属性组 ${groupId}`, {
-          clipId: item.id,
-          mediaType: item.mediaType,
-          groupId,
-        })
-      }
-      const animatedVolume =
-        frame !== undefined ? getCurrentGroupValue(item, frame, 'audio.volume') : null
-      return {
-        volume: roundNumeric(animatedVolume?.volume ?? resolved.audio.volume),
-        isMuted: resolved.audio.isMuted,
-      }
-    }
-
+    const result = sampleClipGroup(item, groupId, frame)
+    if (result) return result
     throw toolError('group_not_supported', `该 clip 不支持属性组 ${groupId}`, {
       clipId: item.id,
       mediaType: item.mediaType,
@@ -884,31 +838,6 @@ function buildEffectTimelineGroup(item: CustomEffectTimelineItemData) {
     end: framesToTimecode(timelineEnd),
     duration: framesToTimecode(timelineEnd - timelineStart),
   }
-}
-
-/**
- * 按效果包 config.json 的定义解析一份完整的效果参数。
- *
- * 存储值先按定义纠偏（范围、精度、枚举），缺失时回落到定义默认值；
- * config.json 已删除但片段上仍有存储值的参数原样保留，避免整份回写时静默丢数据。
- */
-function resolveEffectParams(
-  definitions: Record<string, CustomEffectParamDefinition>,
-  raw: Record<string, unknown> | undefined,
-): Record<string, unknown> {
-  const resolved: Record<string, unknown> = {}
-
-  for (const [key, definition] of Object.entries(definitions)) {
-    const coerced = coerceCustomEffectParamValue(definition, raw?.[key])
-    resolved[key] =
-      coerced ?? (definition.type === 'subjectTrack' ? null : (definition.default ?? ''))
-  }
-
-  for (const [key, value] of Object.entries(raw ?? {})) {
-    if (!(key in resolved)) resolved[key] = value
-  }
-
-  return resolved
 }
 
 /**

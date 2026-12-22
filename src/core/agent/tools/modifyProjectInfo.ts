@@ -280,6 +280,7 @@ export async function executeModifyProjectInfo(args: Record<string, unknown>) {
   }
 }
 
+/** @deprecated 仅供旧模式兼容。PTC 请用 project.update。 */
 export const modifyProjectInfoTool: ToolDefinition = {
   name: 'modify_project_info',
   execute: executeModifyProjectInfo,

@@ -119,7 +119,7 @@ export function createUnifiedAgentModule(registry: ModuleRegistry) {
     ...runner.api,
     sessionHistory: readonly(computed(() => sessions.history(activeSessionId.value))),
     deleteSession: (id: string) =>
-      sessions.deleteSession(id, activeSessionId.value, runner.discardDraft),
+      sessions.deleteSession(id, activeSessionId.value, runner.discardSession),
     leaveProject,
   }
 }

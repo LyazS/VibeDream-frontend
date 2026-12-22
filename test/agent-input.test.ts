@@ -7,6 +7,7 @@ import InteractionCard from '../src/components/agent/InteractionCard.vue'
 import AgentMessageDisplay from '../src/components/agent/AgentMessage.vue'
 import AgentInput from '../src/components/agent/AgentInput.vue'
 import ToolCallDisplay from '../src/components/agent/ToolCallDisplay.vue'
+import { startPtcProgress } from '@/core/agent/ptc/progress'
 import { startSceneDetectionProgress } from '@/core/agent/tools/sceneDetectionProgress'
 import AgentImagePreview from '../src/components/agent/AgentImage.vue'
 import type { AgentDraft, AgentImage, AgentMessage } from '../src/core/agent/types'
@@ -63,6 +64,8 @@ vi.mock('@/constants/iconComponents', () => ({
     STOP: 'span',
     SEND: 'span',
     TOOLS_FILL: 'span',
+    NEXT_KEYFRAME: 'span',
+    DROPDOWN: 'span',
     WARNING: 'span',
     LOADING: 'span',
     REFRESH: 'span',
@@ -655,6 +658,7 @@ it('loads ordered tool result previews only while expanded and releases their UR
   await nextTick()
   expect(mocks.store.getAgentImage.mock.calls.map(([id]) => id)).toEqual(['first', 'second'])
   const expanded = findNode((node) => node.props.class === 'tool-params-expanded')
+  expect(findNode((node) => node.type === 'pre', expanded).value).toBe('{}')
   const images = findNode((node) => node.props.class === 'tool-result-images', expanded)
   expect(findNode((node) => node.props.title === '说明 first', images)).toBeDefined()
   expect(findNode((node) => node.props.title === '说明 second', images)).toBeDefined()
@@ -727,6 +731,18 @@ it('does not add a preview region to a text-only paired tool result', async () =
   expect(findOptional((node) => node.props.class === 'tool-result-images', root)).toBeUndefined()
   expect(mocks.store.getAgentImage).not.toHaveBeenCalled()
 })
+
+async function toggleToolCard() {
+  const header = findNode((node) => node.props.class === 'tool-header tool-header--interactive')
+  ;(header.props.onClick as () => void)()
+  await nextTick()
+}
+
+function expectDescriptionOnly(description: string) {
+  const card = findNode((node) => node.props.class === 'tool-call-display')
+  const text = (node: HostNode): string => node.value + node.children.map(text).join('')
+  expect(text(card)).toBe(description)
+}
 
 it('shows live scene detection progress on the collapsed tool and clears it on stop', async () => {
   i18n.global.locale.value = 'zh-CN'
@@ -808,6 +824,128 @@ it.each(['read_media', 'search_indexing', 'search_media'])(
   },
 )
 
+it('replaces the waiting dots with a single-line preview of the latest reasoning', async () => {
+  app.unmount()
+  const props = reactive({ status: 'thinking' as const, reasoning: ' \n ' })
+  app = renderer.createApp({ setup: () => () => h(ThinkingIndicator, props) })
+  app.mount(root)
+  const label = () => findNode((node) => node.props.class === 'thinking-indicator__label')
+  const dots = () =>
+    findOptional((node) => node.props.class === 'thinking-indicator__ellipsis', root)
+  const preview = () =>
+    findOptional((node) => node.props.class === 'thinking-indicator__text', root)
+  expect(label().value).toBe('Thinking')
+  expect(dots()).toBeDefined()
+  expect(preview()).toBeUndefined()
+
+  props.reasoning = '  Checking\n\n the   frames  '
+  await nextTick()
+  expect(label().value).toBe('Thinking:\u00a0')
+  expect(dots()).toBeUndefined()
+  expect(preview()?.value).toBe('Checking the frames')
+
+  i18n.global.locale.value = 'zh-CN'
+  props.reasoning += '逐帧检查'.repeat(200) + '\n确认转向'
+  await nextTick()
+  expect(label().value).toBe('思考中：')
+  expect(preview()?.value).not.toContain('Checking')
+  expect(preview()?.value).toMatch(/逐帧检查 确认转向$/)
+  props.reasoning += '和落点'
+  await nextTick()
+  expect(preview()?.value).toMatch(/确认转向和落点$/)
+})
+
+it('drops whole wrapped lines when the streaming thinking preview reaches its limit', async () => {
+  app.unmount()
+  const earlier = '旧'.repeat(510)
+  const props = reactive({ status: 'thinking' as const, reasoning: earlier + '检查' })
+  app = renderer.createApp({ setup: () => () => h(ThinkingIndicator, props) })
+  app.mount(root)
+  const preview = findNode((node) => node.props.class === 'thinking-indicator__text')
+
+  // 宿主渲染器没有排版引擎，模拟最后一行从“检查”开始。
+  Object.assign(preview, {
+    firstChild: {},
+    parentElement: { getBoundingClientRect: () => ({ top: 20, height: 20 }) },
+  })
+  let start = 0
+  vi.stubGlobal('document', {
+    createRange: () => ({
+      selectNodeContents() {},
+      endOffset: preview.value.length,
+      setStart(_node: unknown, offset: number) {
+        start = offset
+      },
+      getBoundingClientRect: () => ({ top: start < earlier.length ? 0 : 20 }),
+    }),
+  })
+
+  props.reasoning += '片'
+  await nextTick()
+  expect(preview.value).toBe('检查片')
+  props.reasoning += '段'
+  await nextTick()
+  expect(preview.value).toBe('检查片段')
+})
+
+it('moves the previous thought up and fades in the new line only when streaming wraps', async () => {
+  app.unmount()
+  let resize!: (width: number, height: number) => void
+  const disconnect = vi.fn()
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(
+        callback: (entries: { contentRect: { width: number; height: number } }[]) => void,
+      ) {
+        resize = (width, height) => callback([{ contentRect: { width, height } }])
+      }
+      observe() {}
+      disconnect = disconnect
+    },
+  )
+  const motion = { matches: false }
+  vi.stubGlobal('window', { matchMedia: () => motion })
+  const props = reactive({ status: 'thinking' as const, reasoning: '检查', modelCallId: 'one' })
+  app = renderer.createApp({ setup: () => () => h(ThinkingIndicator, props) })
+  app.mount(root)
+  await nextTick()
+  const leave = vi.fn(() => ({ cancel: vi.fn() }))
+  const enter = vi.fn(() => ({ cancel: vi.fn() }))
+  const old = findNode((node) => node.props.class === 'thinking-indicator__outgoing')
+  const current = findNode((node) => node.props.class === 'thinking-indicator__text')
+  Object.assign(old, { animate: leave })
+  Object.assign(current, { animate: enter })
+  resize(120, 20)
+  props.reasoning += '时间线'
+  await nextTick()
+  resize(120, 20)
+  resize(80, 40)
+  expect(enter).not.toHaveBeenCalled()
+
+  props.reasoning += '与轨道'
+  await nextTick()
+  resize(80, 60)
+  expect(old).toMatchObject({ textContent: '检查时间线' })
+  expect(leave).toHaveBeenCalledWith(
+    [expect.anything(), expect.objectContaining({ transform: 'translateY(-1lh)', opacity: 0 })],
+    expect.anything(),
+  )
+  expect(enter).toHaveBeenCalledWith([{ opacity: 0 }, { opacity: 1 }], expect.anything())
+  motion.matches = true
+  props.reasoning += '上的片段'
+  await nextTick()
+  resize(80, 80)
+  expect(enter).toHaveBeenCalledOnce()
+  expect(leave).toHaveBeenCalledOnce()
+
+  props.modelCallId = 'two'
+  await nextTick()
+  expect(disconnect).toHaveBeenCalledOnce()
+  expect(enter.mock.results[0].value.cancel).toHaveBeenCalledOnce()
+  expect(old).toMatchObject({ textContent: '' })
+})
+
 it('opens the bottom thinking indicator only on click and keeps streaming content open', async () => {
   app.unmount()
   const props = reactive({
@@ -822,9 +960,12 @@ it('opens the bottom thinking indicator only on click and keeps streaming conten
   expect(toggle().props['aria-controls']).toBeTruthy()
   expect(toggle().props.type).toBe('button')
   ;(toggle().props.onClick as () => void)()
-  props.reasoning += ' second thought'
+  props.reasoning += '\n\nsecond thought'
   await nextTick()
   expect(toggle().props['aria-expanded']).toBe(true)
+  expect(
+    findOptional((node) => node.props.class === 'thinking-indicator__preview', root),
+  ).toBeUndefined()
   const content = findNode((node) => node.props.class === 'thinking-indicator__content')
   expect(content.value).toBe(props.reasoning)
   expect(content.props['aria-live']).toBe('off')
@@ -832,6 +973,9 @@ it('opens the bottom thinking indicator only on click and keeps streaming conten
   props.reasoning += ' more'
   await nextTick()
   expect(toggle().props['aria-expanded']).toBe(false)
+  expect(findNode((node) => node.props.class === 'thinking-indicator__text').value).toBe(
+    'first thought second thought more',
+  )
 })
 
 it('shows an unanswered historical question without options or an answer form', async () => {
@@ -943,3 +1087,321 @@ it.each(['', 'saved reasoning'])(
     expect(findOptional((node) => node.value === 'saved reasoning', root)).toBeUndefined()
   },
 )
+
+function toolPart(id: number, status = 'completed') {
+  return {
+    type: 'tool_call',
+    tool_call_id: String(id),
+    tool_name: 'run_js',
+    args: { description: `Step ${id}` },
+    status,
+  }
+}
+
+function mountChat(agentMessages: object[]) {
+  app.unmount()
+  const store = reactive({ ...mocks.store, agentMessages })
+  mocks.listStore = store
+  app = renderer.createApp(MessageList)
+  app.mount(root)
+  return store
+}
+
+const groupToggle = () => findNode((node) => node.props.class === 'tool-group__toggle')
+const nodeText = (node: HostNode): string => node.value + node.children.map(nodeText).join('')
+
+it('collapses adjacent calls across replies to a count only and keeps the group open as calls arrive', async () => {
+  i18n.global.locale.value = 'zh-CN'
+  const messages = reactive(
+    Array.from({ length: 11 }, (_, i) => ({
+      id: String(i),
+      role: 'assistant',
+      parts: [{ type: 'text', text: ' \n' }, toolPart(i, i === 5 ? 'failed' : 'completed')],
+    })),
+  )
+  mountChat(messages)
+  const toggle = groupToggle()
+  expect(toggle.props['aria-expanded']).toBe(false)
+  expect(nodeText(toggle)).toBe('已调用 11 次工具')
+  expect(findOptional((node) => node.props.class === 'tool-title', root)).toBeUndefined()
+  ;(toggle.props.onClick as () => void)()
+  await nextTick()
+  expect(findNode((node) => node.props['data-status'] === 'failed')).toBeDefined()
+  await toggleToolCard()
+  messages.push({ id: '11', role: 'assistant', parts: [toolPart(11)] })
+  await nextTick()
+  expect(groupToggle()).toBe(toggle)
+  expect(toggle.props['aria-expanded']).toBe(true)
+  expect(nodeText(toggle)).toBe('已调用 12 次工具')
+  expect(findNode((node) => node.value === 'Step 11')).toBeDefined()
+  expect(findNode((node) => node.props.class === 'tool-params-expanded')).toBeDefined()
+  ;(toggle.props.onClick as () => void)()
+  await nextTick()
+  expect(findOptional((node) => node.props.class === 'tool-title', root)).toBeUndefined()
+})
+
+it('shows the first queued description instead of briefly showing the count', async () => {
+  vi.useFakeTimers()
+  const parts = reactive([toolPart(1, 'queued'), toolPart(2, 'queued'), toolPart(3, 'queued')])
+  mocks.store.agentRunning = true
+  mountChat([{ id: 'a', role: 'assistant', parts }])
+  const toggle = groupToggle()
+  expect(nodeText(toggle)).toBe('Step 1')
+  parts[0]!.status = 'running'
+  await nextTick()
+  expect(nodeText(toggle)).toBe('Step 1')
+  parts[0]!.status = 'completed'
+  await nextTick()
+  expect(nodeText(toggle)).toBe('Step 1')
+  await vi.advanceTimersByTimeAsync(300)
+  expect(nodeText(toggle)).toBe('Step 2')
+})
+
+it('merges rapid group titles into the latest description without adding rows or replaying stale titles', async () => {
+  vi.useFakeTimers()
+  const parts = reactive([toolPart(1), toolPart(2), toolPart(3)])
+  const store = mountChat([{ id: 'a', role: 'assistant', parts }])
+  store.agentRunning = true
+  const toggle = groupToggle()
+  const header = findNode((node) => node.props.class === 'tool-group__header')
+  const list = findNode((node) => node.props.id === toggle.props['aria-controls'])
+  for (const id of [4, 5, 6]) {
+    parts.push(toolPart(id, 'running'))
+    await nextTick()
+    expect(groupToggle()).toBe(toggle)
+    expect(nodeText(header)).toBe('Step 4')
+    expect(nodeText(list)).toBe('')
+    expect(findOptional((node) => node.props.class === 'tool-title', root)).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(50)
+    parts[id - 1]!.status = id === 5 ? 'failed' : 'completed'
+    await nextTick()
+    expect(nodeText(header)).toBe('Step 4')
+  }
+  await vi.advanceTimersByTimeAsync(150)
+  expect(nodeText(header)).toBe('Step 6')
+  parts.push(toolPart(7))
+  await nextTick()
+  expect(nodeText(header)).toBe('Step 6')
+  store.agentRunning = false
+  await nextTick()
+  expect(nodeText(header)).toBe('Called tools 7 times')
+  await vi.advanceTimersByTimeAsync(500)
+  expect(nodeText(header)).toBe('Called tools 7 times')
+})
+
+it('restores the count as soon as visible text ends the tool group', async () => {
+  const parts = [toolPart(1), toolPart(2), toolPart(3)]
+  const store = mountChat([{ id: 'a', role: 'assistant', parts }])
+  store.agentRunning = true
+  store.agentMessages.push({ id: 'b', role: 'assistant', parts: [{ type: 'text', text: ' ' }] })
+  await nextTick()
+  expect(nodeText(groupToggle())).toBe('Step 3')
+  store.agentMessages.push({ id: 'c', role: 'assistant', parts: [{ type: 'text', text: 'Done' }] })
+  await nextTick()
+  expect(nodeText(groupToggle())).toBe('Called tools 3 times')
+})
+
+it('keeps the active title when expanding and collapsing the group', async () => {
+  const parts = reactive([toolPart(1), toolPart(2), toolPart(3, 'running')])
+  mountChat([{ id: 'a', role: 'assistant', parts }])
+  const toggle = groupToggle()
+  const header = findNode((node) => node.props.class === 'tool-group__header')
+  expect(nodeText(header)).toContain('Step 3')
+  ;(toggle.props.onClick as () => void)()
+  await nextTick()
+  expect(nodeText(header)).toBe('Step 3')
+  expect(
+    findNode((node) => node.props.class === 'tool-title' && node.value === 'Step 3'),
+  ).toBeDefined()
+  ;(toggle.props.onClick as () => void)()
+  await nextTick()
+  expect(nodeText(header)).toContain('Step 3')
+  expect(findOptional((node) => node.props.class === 'tool-title', root)).toBeUndefined()
+})
+
+it('keeps short runs separate across text, reply statuses, questions and user messages', () => {
+  const pair = (id: number) => [toolPart(id), toolPart(id + 1)]
+  mountChat([
+    {
+      id: 'a',
+      role: 'assistant',
+      parts: [...pair(1), { type: 'text', text: 'Update' }, ...pair(3)],
+      modelCallStatus: 'cancelled',
+    },
+    { id: 'b', role: 'assistant', parts: pair(5), modelCallStatus: 'failed' },
+    { id: 'c', role: 'assistant', parts: pair(7) },
+    {
+      id: 'question',
+      role: 'assistant',
+      parts: [],
+      interaction: { interrupt: { interaction_id: 'q', prompt: 'Choose', options: [] } },
+    },
+    { id: 'd', role: 'assistant', parts: pair(9) },
+    { id: 'user', role: 'user', parts: [{ type: 'text', text: 'Continue' }] },
+    { id: 'e', role: 'assistant', parts: pair(11) },
+  ])
+  expect(findOptional((node) => node.props.class === 'tool-group__toggle', root)).toBeUndefined()
+  expect(findNode((node) => node.value === 'Choose')).toBeDefined()
+  expect(findNode((node) => node.value === 'Continue')).toBeDefined()
+  expect(findNode((node) => node.value === 'Step 12')).toBeDefined()
+})
+
+it('keeps a detail open when the third call arrives and shows live controls when collapsed', async () => {
+  const parts = reactive([toolPart(1), toolPart(2)])
+  mountChat([{ id: 'a', role: 'assistant', parts }])
+  await toggleToolCard()
+  mocks.readMediaState.mockReturnValue(
+    ref({ active: true, canCancel: true, completedCount: 1, failedCount: 0, totalCount: 2 }),
+  )
+  parts.push({ ...toolPart(3, 'running'), tool_name: 'read_media' }, toolPart(4, 'queued'))
+  await nextTick()
+  expect(groupToggle().props['aria-expanded']).toBe(true)
+  expect(findNode((node) => node.props.class === 'tool-params-expanded')).toBeDefined()
+  ;(groupToggle().props.onClick as () => void)()
+  await nextTick()
+  expect(nodeText(groupToggle())).toBe(enAi.aiPanel.tools.read_media)
+  expect(findOptional((node) => node.value === 'Step 4', root)).toBeUndefined()
+  const header = findNode((node) => node.props.class === 'tool-group__header')
+  expect(findNode((node) => node.props.role === 'progressbar', header).props['aria-valuenow']).toBe(
+    50,
+  )
+  expect(findNode((node) => node.props.class === 'tool-stop-button', header)).toBeDefined()
+  expect(nodeText(header)).toContain(enAi.aiPanel.tools.read_media)
+  expect(findOptional((node) => node.props.class === 'tool-title', root)).toBeUndefined()
+  parts[2]!.status = 'completed'
+  await nextTick()
+  expect(nodeText(header)).toBe('Called tools 4 times')
+  expect(findOptional((node) => node.props.role === 'progressbar', root)).toBeUndefined()
+  expect(findOptional((node) => node.props.class === 'tool-stop-button', root)).toBeUndefined()
+})
+
+it('hides transient progress in the group header without delaying individual tool details', async () => {
+  vi.useFakeTimers()
+  const parts = reactive([toolPart(1), toolPart(2), toolPart(3, 'running')])
+  mountChat([{ id: 'a', role: 'assistant', parts }])
+  const bar = () => findOptional((node) => node.props.role === 'progressbar', root)
+  for (const duration of [50, 300]) {
+    const id = `3:${duration}`
+    const release = startPtcProgress('3', id)
+    const progress = startSceneDetectionProgress(id, new AbortController().signal)
+    progress.callbacks.onFallbackProgress(3, 4)
+    await nextTick()
+    await vi.advanceTimersByTimeAsync(duration)
+    expect(bar()?.props['aria-valuenow']).toBe(duration === 50 ? undefined : 75)
+    release()
+    progress.dispose()
+    await nextTick()
+    await vi.advanceTimersByTimeAsync(300)
+    expect(bar()).toBeUndefined()
+  }
+})
+
+it('keeps script progress visible across toggles without extra text under the title', async () => {
+  const item = reactive({
+    type: 'tool_call',
+    tool_call_id: 'ptc',
+    tool_name: 'run_js',
+    args: { description: '查找切点' },
+    status: 'running',
+  })
+  app.unmount()
+  app = renderer.createApp(ToolCallDisplay, { item })
+  app.mount(root)
+  expectDescriptionOnly('查找切点')
+  for (const id of ['ptc:9', 'ptc:10']) {
+    const finish = startPtcProgress('ptc', id)
+    const progress = startSceneDetectionProgress(id, new AbortController().signal)
+    progress.callbacks.onFallbackProgress(3, 4)
+    await nextTick()
+    expectDescriptionOnly('查找切点')
+    const bar = findNode((node) => node.props.role === 'progressbar')
+    expect(bar.props['aria-valuenow']).toBe(75)
+    await toggleToolCard()
+    expect(findNode((node) => node.props.role === 'progressbar')).toBe(bar)
+    await toggleToolCard()
+    expect(findNode((node) => node.props.role === 'progressbar')).toBe(bar)
+    finish()
+    progress.dispose()
+  }
+  mocks.store.agentToolResults = {
+    ptc: {
+      parts: [
+        {
+          type: 'text',
+          text: JSON.stringify({
+            runtime: { state: 'ready', executionCount: 16 },
+            changes: [{ summary: '覆盖 /main.js' }],
+          }),
+        },
+      ],
+    },
+  } as never
+  item.status = 'completed'
+  await nextTick()
+  expectDescriptionOnly('查找切点')
+  expect(findOptional((node) => node.props.role === 'progressbar', root)).toBeUndefined()
+  expect(findNode((node) => node.props.class === 'status-dot').props['data-status']).toBe(
+    'completed',
+  )
+})
+
+it('shows highlighted, formatted JavaScript only when expanded and treats file paths as text', async () => {
+  app.unmount()
+  const script = "function sm(x){return x+1}\nprint('<img>')"
+  const item = reactive({
+    type: 'tool_call',
+    tool_call_id: 'preview',
+    tool_name: 'run_js',
+    args: { description: '测试平滑函数', mode: 'raw', script },
+    status: 'completed',
+  })
+  app = renderer.createApp(ToolCallDisplay, { item })
+  app.mount(root)
+  expect(findOptional((node) => node.type === 'code', root)).toBeUndefined()
+  await toggleToolCard()
+  const code = findNode((node) => node.type === 'code')
+  await vi.waitFor(() => {
+    const html = String(code.props.innerHTML)
+    expect(html).toContain('hljs-keyword')
+    expect(html).toContain('&lt;img&gt;')
+    expect(html.replace(/<[^>]+>/g, '')).toMatch(/^function sm\(x\) \{\n  return x \+ 1\n\}\nprint/)
+  })
+  expect(item.args.script).toBe(script)
+  item.args = { ...item.args, mode: 'file', script: '/平滑.js' }
+  await nextTick()
+  expect(findOptional((node) => node.type === 'code', root)).toBeUndefined()
+  expect(findNode((node) => node.type === 'pre').value).toBe('/平滑.js')
+})
+
+it('keeps failed cards description-only and preserves original script lines on expansion', async () => {
+  app.unmount()
+  mocks.store.agentToolResults = {
+    ptc: {
+      parts: [
+        {
+          type: 'text',
+          text: JSON.stringify({
+            runtime: { state: 'ready', executionCount: 16 },
+            changes: [{ summary: '新建 /report.json' }],
+            failure: { message: '切分失败', line: 2 },
+          }),
+        },
+      ],
+    },
+  } as never
+  app = renderer.createApp(ToolCallDisplay, {
+    item: {
+      type: 'tool_call',
+      tool_call_id: 'ptc',
+      tool_name: 'run_js',
+      args: { description: '保存报告并切分', script: 'const x=1;\nsplit(x)' },
+      status: 'failed',
+    },
+  })
+  app.mount(root)
+  expectDescriptionOnly('保存报告并切分')
+  expect(findNode((node) => node.props.class === 'status-dot').props['data-status']).toBe('failed')
+  await toggleToolCard()
+  const html = String(findNode((node) => node.type === 'code').props.innerHTML)
+  expect(html.replace(/<[^>]+>/g, '')).toBe('const x=1;\nsplit(x)')
+})

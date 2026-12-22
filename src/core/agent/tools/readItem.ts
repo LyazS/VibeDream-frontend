@@ -19,6 +19,7 @@ export async function executeReadItem(args: Record<string, unknown>) {
   }
 }
 
+/** @deprecated 仅供旧模式兼容。PTC 请用 clip.get。 */
 export const readItemTool: ToolDefinition = {
   name: 'read_item',
   execute: executeReadItem,

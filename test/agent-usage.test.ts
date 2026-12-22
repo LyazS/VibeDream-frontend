@@ -1,7 +1,57 @@
 import { describe, expect, it } from 'vitest'
-import { getAgentContextUsage, summarizeAgentUsage } from '../src/core/agent/runtime/AgentUsage'
+import {
+  getAgentContextUsage,
+  summarizeAgentCalls,
+  summarizeAgentUsage,
+} from '../src/core/agent/runtime/AgentUsage'
+import { AgentMessageRole, MessagePartType } from '../src/core/agent/types'
+import { textMessage } from '../src/core/agent/session/messages'
+import { memoryMetrics } from '../src/core/agent/ptc/memory'
 
 describe('Agent session usage', () => {
+  it('displays the two memory limits independently and distinguishes zero from missing data', () => {
+    const MiB = 1024 ** 2
+    expect(memoryMetrics({})).toEqual([])
+    expect(memoryMetrics({ jsBytes: 0, mediaBytes: 104 * MiB })).toEqual([
+      { key: 'jsHeap', usedMiB: 0, limitMiB: 64, ratio: 0, high: false },
+      { key: 'imagesAndArrays', usedMiB: 104, limitMiB: 256, ratio: 0.40625, high: false },
+    ])
+    expect(memoryMetrics({ mediaBytes: 208 * MiB })).toEqual([
+      { key: 'imagesAndArrays', usedMiB: 208, limitMiB: 256, ratio: 0.8125, high: true },
+    ])
+    const threshold = Math.ceil(0.8 * 64 * MiB)
+    expect(memoryMetrics({ jsBytes: threshold - 1 })).toMatchObject([
+      { usedMiB: 51.2, high: false },
+    ])
+    expect(memoryMetrics({ jsBytes: threshold })).toMatchObject([{ usedMiB: 51.2, high: true }])
+  })
+
+  it('separates model errors and cancellations and ignores unrelated or invalid counts', () => {
+    const assistant = textMessage(AgentMessageRole.ASSISTANT, '')
+    const result = textMessage('tool', '{"subcalls":{"succeeded":3,"failed":1}}')
+    result.parts.unshift({ type: MessagePartType.IMAGE, attachmentId: 'preview' })
+    expect(
+      summarizeAgentCalls([
+        { ...assistant, modelCallStatus: 'completed' },
+        { ...assistant, modelCallStatus: 'running' },
+        { ...assistant, modelCallStatus: 'cancelled' },
+        { ...assistant, modelCallStatus: 'failed' },
+        { ...result, toolName: 'ask_user' },
+        { ...result, toolName: 'view_media' },
+        { ...result, toolName: 'run_js', toolSuccess: true },
+        {
+          ...textMessage('tool', '{"subcalls":{"succeeded":-10,"failed":"2"}}'),
+          toolName: 'run_js',
+          toolSuccess: false,
+        },
+      ]),
+    ).toEqual({
+      model: { total: 3, failed: 1, cancelled: 1 },
+      script: { total: 2, failed: 1, cancelled: 0 },
+      subcall: { total: 4, failed: 1, cancelled: 0 },
+    })
+  })
+
   it('uses the latest measured call for context rather than cumulative consumption', () => {
     const records = {
       first: {

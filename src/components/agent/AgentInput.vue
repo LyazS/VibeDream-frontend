@@ -76,23 +76,25 @@
           multiple
           @change="handleFileSelection"
         />
-        <button
-          type="button"
-          class="attach-image"
-          :title="t('common.chat.attachImage')"
-          :aria-label="t('common.chat.attachImage')"
-          :disabled="!store.agentDraftEditable || draftImages.length >= AGENT_MAX_IMAGE_COUNT"
-          @click="fileInput?.click()"
-        >
-          <component :is="IconComponents.IMAGE_SMALL" size="18px" />
-        </button>
-        <AgentUsageIndicator />
-        <ChatSendButton
-          :disabled="!hasProcessingMessage && !store.agentDraftSendable"
-          :title="hasProcessingMessage ? t('common.chat.stop') : t('common.chat.send')"
-          :icon="hasProcessingMessage ? IconComponents.STOP : IconComponents.SEND"
-          @click="hasProcessingMessage ? handleStop() : handleSend()"
-        />
+        <div class="chat-input-actions">
+          <button
+            type="button"
+            class="attach-image"
+            :title="t('common.chat.attachImage')"
+            :aria-label="t('common.chat.attachImage')"
+            :disabled="!store.agentDraftEditable || draftImages.length >= AGENT_MAX_IMAGE_COUNT"
+            @click="fileInput?.click()"
+          >
+            <component :is="IconComponents.IMAGE_SMALL" size="18px" aria-hidden="true" />
+          </button>
+          <AgentUsageIndicator />
+          <ChatSendButton
+            :disabled="!hasProcessingMessage && !store.agentDraftSendable"
+            :title="hasProcessingMessage ? t('common.chat.stop') : t('common.chat.send')"
+            :icon="hasProcessingMessage ? IconComponents.STOP : IconComponents.SEND"
+            @click="hasProcessingMessage ? handleStop() : handleSend()"
+          />
+        </div>
       </div>
     </div>
     <MediaPreview
@@ -310,11 +312,10 @@ const handleStop = () => {
 }
 
 .chat-input-main {
-  position: relative;
   display: flex;
-  align-items: stretch;
-  min-height: 88px;
-  padding: 10px 12px 54px;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  padding: 10px 0 var(--spacing-xxs);
   border-radius: 10px;
   background: linear-gradient(
     180deg,
@@ -354,8 +355,7 @@ const handleStop = () => {
 }
 
 .chat-textarea {
-  flex: 1;
-  width: 100%;
+  margin: 0 12px;
   border: none;
   outline: none;
   background: transparent;
@@ -442,6 +442,9 @@ const handleStop = () => {
   border: 0;
   border-radius: 6px;
   cursor: pointer;
+}
+.remove-image,
+.retry-image {
   color: var(--color-text-primary);
   background: var(--color-bg-secondary);
   transition:
@@ -461,15 +464,34 @@ const handleStop = () => {
   border-radius: 4px;
   background: rgba(0, 0, 0, 0.75);
 }
-.attach-image {
-  position: absolute;
-  left: 10px;
-  bottom: 10px;
+.chat-input-actions {
+  display: flex;
+  align-items: center;
+  padding-right: var(--spacing-xxs);
 }
-.chat-input-main :deep(.agent-usage-anchor) {
-  top: auto;
-  right: 58px;
-  bottom: 10px;
+.attach-image {
+  margin-right: auto;
+  padding: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--color-text-tertiary);
+  transition: color 120ms ease-out;
+}
+.attach-image:hover:not(:disabled),
+.attach-image:focus-visible {
+  color: var(--color-text-primary);
+}
+.attach-image:focus-visible {
+  outline: 2px solid var(--color-accent-secondary);
+  outline-offset: -5px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .attach-image :deep(svg) {
+    transition: transform 120ms ease-out;
+  }
+  .attach-image:active:not(:disabled) :deep(svg) {
+    transform: scale(0.96);
+  }
 }
 .attach-image:disabled,
 .remove-image:disabled,
@@ -477,7 +499,6 @@ const handleStop = () => {
   opacity: 0.5;
   cursor: not-allowed;
 }
-.attach-image:active:not(:disabled),
 .remove-image:active:not(:disabled),
 .retry-image:active:not(:disabled) {
   transform: scale(0.96);
