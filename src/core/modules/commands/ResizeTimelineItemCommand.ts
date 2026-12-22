@@ -1,8 +1,6 @@
 import { generateCommandId } from '@/core/utils/idGenerator'
 import { framesToTimecode } from '@/core/utils/timeUtils'
 import type { SimpleCommand } from '@/core/modules/commands/types'
-import { adjustKeyframesForDurationChange } from '@/core/utils/unifiedKeyframeUtils'
-import { hasAnimation } from '@/core/utils/unifiedKeyframeUtils'
 import {
   cloneAIMarks,
   cloneTimelineMarkers,
@@ -33,7 +31,6 @@ export class ResizeTimelineItemCommand implements SimpleCommand {
   private newTimeRange: UnifiedTimeRange
   private oldDurationFrames: number
   private newDurationFrames: number
-  private hasAnimation: boolean = false
   private originalMarkers: TimelineMarker[]
   private newMarkers: TimelineMarker[]
   private originalAIMarks: AIMarks | undefined
@@ -75,9 +72,6 @@ export class ResizeTimelineItemCommand implements SimpleCommand {
     if (timelineItem) {
       const mediaItem = this.mediaModule.getMediaItem(timelineItem.mediaItemId)
       itemName = mediaItem?.name
-
-      // 检查是否有动画
-      this.hasAnimation = hasAnimation(timelineItem)
     }
 
     const originalStartFrames = this.originalTimeRange.timelineStartTime
@@ -90,7 +84,6 @@ export class ResizeTimelineItemCommand implements SimpleCommand {
       新时长: framesToTimecode(this.newDurationFrames),
       原始位置: framesToTimecode(originalStartFrames),
       新位置: framesToTimecode(newStartFrames),
-      hasAnimation: this.hasAnimation,
     })
   }
 
@@ -101,7 +94,6 @@ export class ResizeTimelineItemCommand implements SimpleCommand {
     timeRange: UnifiedTimeRange,
     markers: TimelineMarker[],
     aiMarks: AIMarks | undefined,
-    isUndo: boolean = false,
   ): Promise<void> {
     const timelineItem = this.timelineModule.getTimelineItem(this.timelineItemId)
     if (!timelineItem) {
@@ -112,37 +104,6 @@ export class ResizeTimelineItemCommand implements SimpleCommand {
     this.timelineModule.setTimelineItemTimeRangeForCmd(this.timelineItemId, timeRange)
     timelineItem.markers = cloneTimelineMarkers(markers)
     timelineItem.aiMarks = cloneAIMarks(aiMarks)
-
-    // 如果时长有变化且有关键帧，调整关键帧位置
-    if (this.hasAnimation && this.oldDurationFrames !== this.newDurationFrames) {
-      // 根据是执行还是撤销操作，确定参数顺序
-      if (isUndo) {
-        // 撤销操作：从新时长恢复到原时长
-        adjustKeyframesForDurationChange(
-          timelineItem,
-          this.newDurationFrames,
-          this.oldDurationFrames,
-        )
-      } else {
-        // 执行操作：从原时长调整到新时长
-        adjustKeyframesForDurationChange(
-          timelineItem,
-          this.oldDurationFrames,
-          this.newDurationFrames,
-        )
-      }
-      console.log(
-        `🎬 [ResizeTimelineItemCommand] Keyframes adjusted for duration change (${isUndo ? 'undo' : 'execute'})`,
-      )
-    }
-
-    // 如果有动画，更新动画时长
-    if (this.hasAnimation) {
-      // 动画时长更新已迁移到 Bunny 组件，无需手动更新
-      console.log(
-        `🎬 [ResizeTimelineItemCommand] Animation duration updated after clip resize (${isUndo ? 'undo' : 'execute'})`,
-      )
-    }
   }
 
   /**
@@ -152,7 +113,7 @@ export class ResizeTimelineItemCommand implements SimpleCommand {
     try {
       console.log(`🔄 执行调整时间范围操作: ${this.timelineItemId}...`)
 
-      await this.applyTimeRange(this.newTimeRange, this.newMarkers, this.newAIMarks, false)
+      await this.applyTimeRange(this.newTimeRange, this.newMarkers, this.newAIMarks)
 
       const timelineItem = this.timelineModule.getTimelineItem(this.timelineItemId)
       const mediaItem = timelineItem
@@ -179,12 +140,7 @@ export class ResizeTimelineItemCommand implements SimpleCommand {
     try {
       console.log(`🔄 撤销调整时间范围操作：恢复 ${this.timelineItemId} 的原始时间范围...`)
 
-      await this.applyTimeRange(
-        this.originalTimeRange,
-        this.originalMarkers,
-        this.originalAIMarks,
-        true,
-      )
+      await this.applyTimeRange(this.originalTimeRange, this.originalMarkers, this.originalAIMarks)
 
       const timelineItem = this.timelineModule.getTimelineItem(this.timelineItemId)
       const mediaItem = timelineItem

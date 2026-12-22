@@ -14,21 +14,15 @@ import type {
 } from '@/core/custom-effects/types'
 import { isBlendMode, type BlendMode } from '@/core/timelineitem/model/blendMode'
 import { framesToTimecode } from '@/core/utils/timeUtils'
-import { sampleClipGroup, resolveEffectParams } from '@/core/property-system/clipSnapshot'
-import { hasAnimation } from '@/core/animation/engine'
-import type { DirectPropertyBatchPlanEntry } from '@/core/property-system/mutation'
-import { propertyMutationCommitter } from '@/core/property-system/commit/PropertyMutationCommitter'
+import { readClipGroup, resolveEffectParams } from '@/core/property-system/clipSnapshot'
 import { historyLabels } from '@/core/modules/historyLabel'
 import {
-  AGENT_TOOL_STATIC_PROPERTY_TO_ANIMATION_GROUP_MAP,
-  CLIP_PROPERTY_PATH_DEFINITIONS,
+  CLIP_PROPERTY_FIELDS,
   getSupportedClipPropertyGroups,
-  type ChangePlan,
-  type ChangeOperation,
+  type ClipPropertyChange,
   type ClipPropertyGroupId,
   type ClipPropertyPath,
 } from '@/core/property-system'
-import { isValidAgentToolTimecode, parseAgentToolTimecode } from '../utils/timecode'
 import { formatDirectoryPath } from '../libraryFileView'
 
 const NUMERIC_MATCH_EPSILON = 0.01
@@ -45,7 +39,6 @@ type ReadGroupId = ClipPropertyGroupId | 'timeline' | 'effect'
 type ReadClipPropertiesArgs = {
   clipId: string
   propertyGroups: unknown
-  sampleTime?: unknown
 }
 
 type UpdateClipPropertiesArgs = {
@@ -55,22 +48,13 @@ type UpdateClipPropertiesArgs = {
   apply: Record<string, unknown>
 }
 
-type ReadSampleContext = {
-  requestedSampleFrame: number
-  requestedSampleTimecode: string
-  effectiveSampleFrame: number
-}
+type PathValidator = (
+  value: unknown,
+) =>
+  | { ok: true; value: unknown }
+  | { ok: false; code: string; message: string; details?: Record<string, unknown> }
 
-type PathDefinition = {
-  groupId: ClipPropertyGroupId
-  validate: (
-    value: unknown,
-  ) =>
-    | { ok: true; value: unknown }
-    | { ok: false; code: string; message: string; details?: Record<string, unknown> }
-}
-
-const PATH_VALIDATORS = {
+const PATH_VALIDATORS: Record<ClipPropertyPath, PathValidator> = {
   'visual.position.x': validateFiniteNumber('visual.position.x'),
   'visual.position.y': validateFiniteNumber('visual.position.y'),
   'visual.size.width': validatePositiveNumber('visual.size.width'),
@@ -81,17 +65,7 @@ const PATH_VALIDATORS = {
   'visual.proportionalScale': validateBoolean('visual.proportionalScale'),
   'audio.volume': validateRangeNumber('audio.volume', 0, 1),
   'audio.isMuted': validateBoolean('audio.isMuted'),
-} as const satisfies Record<ClipPropertyPath, PathDefinition['validate']>
-
-const PATH_DEFINITIONS = Object.fromEntries(
-  CLIP_PROPERTY_PATH_DEFINITIONS.map((definition) => [
-    definition.path,
-    {
-      groupId: definition.groupId,
-      validate: PATH_VALIDATORS[definition.path],
-    },
-  ]),
-) as Record<ClipPropertyPath, PathDefinition>
+}
 
 export class ClipPropertyEditService {
   async readClipProperties(args: ReadClipPropertiesArgs) {
@@ -102,16 +76,11 @@ export class ClipPropertyEditService {
 
     const item = target.item
     const groupIds = normalizeReadGroupIds(args.propertyGroups)
-    const sampleContext = this.resolveReadSampleContext(item, args.sampleTime)
     const groups: Partial<Record<ReadGroupId, Record<string, unknown>>> = {}
 
     for (const groupId of groupIds) {
       this.ensureReadGroupSupported(item, groupId)
-      groups[groupId] = this.buildReadGroupProperties(
-        item,
-        groupId,
-        sampleContext.effectiveSampleFrame,
-      )
+      groups[groupId] = this.buildReadGroupProperties(item, groupId)
     }
 
     if (groups.timeline && item.mediaType === 'video') {
@@ -131,7 +100,6 @@ export class ClipPropertyEditService {
       clipId: item.id,
       itemType: 'clip' as const,
       mediaType: item.mediaType,
-      sampleTime: sampleContext.requestedSampleTimecode,
       groups,
     }
   }
@@ -145,23 +113,20 @@ export class ClipPropertyEditService {
     const item = target.item
     validateApplyPayload(args.match, args.apply)
 
-    const keys = Object.keys(args.apply) as ClipPropertyPath[]
     const currentValues = this.buildCurrentPathValues(item)
     const normalizedPatchValues = normalizePatchValues(args.apply, currentValues)
-    const resultKeys = getResultKeys(keys, normalizedPatchValues)
+    const resultKeys = Object.keys(normalizedPatchValues) as ClipPropertyPath[]
 
-    for (const key of keys) {
-      const definition = PATH_DEFINITIONS[key]
-      if (!definition) {
+    for (const key of resultKeys) {
+      if (!Object.hasOwn(CLIP_PROPERTY_FIELDS, key)) {
         throw toolError('invalid_patch_path', `不支持的属性路径: ${key}`, { path: key })
       }
-      this.ensureGroupSupported(item, definition.groupId)
-      this.ensureStaticPropertyWritable(item, key)
-      const validated = definition.validate(normalizedPatchValues[key])
+      this.ensureGroupSupported(item, CLIP_PROPERTY_FIELDS[key].groupId)
+      const validated = PATH_VALIDATORS[key](normalizedPatchValues[key])
       if (!validated.ok) {
         throw toolError(validated.code, validated.message, validated.details)
       }
-      if (!isEqualValue(currentValues[key], args.match[key])) {
+      if (Object.hasOwn(args.apply, key) && !isEqualValue(currentValues[key], args.match[key])) {
         throw toolError('match_failed', `属性匹配失败: ${key}`, {
           path: key,
           expected: args.match[key],
@@ -171,58 +136,24 @@ export class ClipPropertyEditService {
     }
 
     const before = pickValues(currentValues, resultKeys)
-    const plan = this.buildPlan(item, resultKeys, normalizedPatchValues, currentValues)
-    const after = { ...before, ...pickValues(normalizedPatchValues, resultKeys) }
+    const change: ClipPropertyChange = {
+      timelineItemId: item.id,
+      historyLabel: historyLabels.updateClipProperties(),
+    }
+    for (const key of resultKeys) {
+      const { groupId, field } = CLIP_PROPERTY_FIELDS[key]
+      Object.assign((change[groupId] ??= {}), { [field]: normalizedPatchValues[key] })
+    }
 
     args.beforeCommit?.()
-    await useUnifiedStore().applyChangePlanWithHistory(plan)
+    await useUnifiedStore().updateClipPropertiesWithHistory(change)
 
     return {
       clipId: item.id,
       itemType: 'clip' as const,
       before,
-      after,
+      after: normalizedPatchValues,
     }
-  }
-
-  private resolveReadSampleContext(
-    item: UnifiedTimelineItemData,
-    sampleTime?: unknown,
-  ): ReadSampleContext {
-    const requestedSampleFrame =
-      sampleTime !== undefined ? normalizeSampleTime(sampleTime) : useUnifiedStore().currentFrame
-    const requestedSampleTimecode =
-      typeof sampleTime === 'string' ? sampleTime : framesToTimecode(requestedSampleFrame)
-
-    return {
-      requestedSampleFrame,
-      requestedSampleTimecode,
-      effectiveSampleFrame: clampFrame(
-        requestedSampleFrame,
-        item.timeRange.timelineStartTime,
-        item.timeRange.timelineEndTime,
-      ),
-    }
-  }
-
-  private ensureStaticPropertyWritable(item: UnifiedTimelineItemData, key: ClipPropertyPath) {
-    const animationGroupId =
-      AGENT_TOOL_STATIC_PROPERTY_TO_ANIMATION_GROUP_MAP[
-        key as keyof typeof AGENT_TOOL_STATIC_PROPERTY_TO_ANIMATION_GROUP_MAP
-      ]
-    if (!animationGroupId || !hasAnimation(item, animationGroupId)) {
-      return
-    }
-
-    throw toolError(
-      'animated_property_requires_keyframe_tool',
-      `属性 ${key} 当前由关键帧动画控制，不能通过 update_item 修改静态值。请改用 write_clip_keyframe 或 patch_clip_keyframe。`,
-      {
-        clipId: item.id,
-        path: key,
-        animationGroupId,
-      },
-    )
   }
 
   /** 按 id 解析时间轴项：媒体片段或自定义效果片段。 */
@@ -250,14 +181,6 @@ export class ClipPropertyEditService {
     item: CustomEffectTimelineItemData,
     args: ReadClipPropertiesArgs,
   ) {
-    if (args.sampleTime !== undefined) {
-      throw toolError(
-        'invalid_arguments',
-        'sampleTime 只用于媒体片段：自定义效果片段没有可采样的关键帧属性。',
-        { clipId: item.id, itemType: 'custom-effect' },
-      )
-    }
-
     const groupIds = normalizeReadGroupIds(args.propertyGroups)
     const store = useUnifiedStore()
     const definitions: Record<string, CustomEffectParamDefinition> = groupIds.includes('effect')
@@ -404,11 +327,7 @@ export class ClipPropertyEditService {
     this.ensureGroupSupported(item, groupId)
   }
 
-  private buildReadGroupProperties(
-    item: UnifiedTimelineItemData,
-    groupId: ReadGroupId,
-    frame?: number,
-  ) {
+  private buildReadGroupProperties(item: UnifiedTimelineItemData, groupId: ReadGroupId) {
     if (groupId === 'timeline') {
       const timelineStart = item.timeRange.timelineStartTime
       const timelineEnd = item.timeRange.timelineEndTime
@@ -434,15 +353,11 @@ export class ClipPropertyEditService {
       })
     }
 
-    return this.buildGroupProperties(item, groupId, frame)
+    return this.buildGroupProperties(item, groupId)
   }
 
-  private buildGroupProperties(
-    item: UnifiedTimelineItemData,
-    groupId: ClipPropertyGroupId,
-    frame?: number,
-  ) {
-    const result = sampleClipGroup(item, groupId, frame)
+  private buildGroupProperties(item: UnifiedTimelineItemData, groupId: ClipPropertyGroupId) {
+    const result = readClipGroup(item, groupId)
     if (result) return result
     throw toolError('group_not_supported', `该 clip 不支持属性组 ${groupId}`, {
       clipId: item.id,
@@ -474,109 +389,6 @@ export class ClipPropertyEditService {
 
     return result as Record<ClipPropertyPath, unknown>
   }
-
-  private buildPlan(
-    item: UnifiedTimelineItemData,
-    keys: ClipPropertyPath[],
-    patch: Record<string, unknown>,
-    currentValues: Record<ClipPropertyPath, unknown>,
-  ): ChangePlan {
-    const frame = getCommitFrame(item)
-    const context = {
-      item,
-      frame,
-      applyChangePlan: useUnifiedStore().applyChangePlanWithHistory,
-    }
-
-    const directEntries: DirectPropertyBatchPlanEntry[] = []
-    const visualConfigPatch: Record<string, unknown> = {}
-    const audioConfigPatch: Record<string, unknown> = {}
-    const nextPosition = {
-      x: (patch['visual.position.x'] ?? currentValues['visual.position.x']) as number,
-      y: (patch['visual.position.y'] ?? currentValues['visual.position.y']) as number,
-    }
-    const nextSize = {
-      width: (patch['visual.size.width'] ?? currentValues['visual.size.width']) as number,
-      height: (patch['visual.size.height'] ?? currentValues['visual.size.height']) as number,
-    }
-
-    for (const key of keys) {
-      const value = patch[key]
-      switch (key) {
-        case 'visual.position.x':
-        case 'visual.position.y':
-          break
-        case 'visual.size.width':
-        case 'visual.size.height':
-          break
-        case 'visual.rotation':
-          directEntries.push({ propertyId: 'visual.rotation', value })
-          break
-        case 'visual.blendIntensity':
-          directEntries.push({ propertyId: 'visual.blendIntensity', value })
-          break
-        case 'audio.volume':
-          directEntries.push({ propertyId: 'audio.volume', value })
-          break
-        case 'visual.blendMode':
-          visualConfigPatch.blendMode = value
-          break
-        case 'visual.proportionalScale':
-          visualConfigPatch.proportionalScale = value
-          break
-        case 'audio.isMuted':
-          audioConfigPatch.isMuted = value
-          break
-      }
-    }
-
-    if (keys.includes('visual.position.x') || keys.includes('visual.position.y')) {
-      directEntries.push({ propertyId: 'visual.position', value: nextPosition })
-    }
-
-    if (keys.includes('visual.size.width') || keys.includes('visual.size.height')) {
-      directEntries.push({ propertyId: 'visual.size', value: nextSize })
-    }
-
-    const operations: ChangeOperation[] = []
-
-    if (Object.keys(visualConfigPatch).length > 0) {
-      operations.push({
-        kind: 'visual-config-patch',
-        timelineItemId: item.id,
-        frame,
-        patch: visualConfigPatch,
-      } as ChangeOperation)
-    }
-
-    if (Object.keys(audioConfigPatch).length > 0) {
-      operations.push({
-        kind: 'audio-config-patch',
-        timelineItemId: item.id,
-        frame,
-        patch: audioConfigPatch,
-      } as ChangeOperation)
-    }
-
-    if (directEntries.length > 0) {
-      const mergedEntries = mergeDirectEntries(directEntries)
-      for (const entry of mergedEntries) {
-        operations.push(
-          ...propertyMutationCommitter.createDirectPlan(
-            context,
-            entry.propertyId as never,
-            entry.value,
-          ).operations,
-        )
-      }
-    }
-
-    return {
-      propertyId: getPlanPropertyId(keys),
-      historyLabel: historyLabels.updateClipProperties(),
-      operations,
-    }
-  }
 }
 
 function normalizeReadGroupIds(groupIds: unknown): ReadGroupId[] {
@@ -591,34 +403,6 @@ function normalizeReadGroupIds(groupIds: unknown): ReadGroupId[] {
   }
 
   return Array.from(new Set(groupIds)) as ReadGroupId[]
-}
-
-function normalizeSampleTime(sampleTime: unknown): number {
-  if (typeof sampleTime !== 'string' || !isValidAgentToolTimecode(sampleTime)) {
-    throw toolError('invalid_arguments', 'sampleTime 必须是格式为 HH:MM:SS+FF 的时间码')
-  }
-  return parseAgentToolTimecode(sampleTime)
-}
-
-function clampFrame(frame: number, min: number, max: number) {
-  return Math.min(Math.max(frame, min), max)
-}
-
-function mergeDirectEntries(
-  entries: DirectPropertyBatchPlanEntry[],
-): DirectPropertyBatchPlanEntry[] {
-  const grouped = new Map<string, DirectPropertyBatchPlanEntry>()
-
-  for (const entry of entries) {
-    grouped.set(entry.propertyId, entry)
-  }
-
-  return Array.from(grouped.values())
-}
-
-function getPlanPropertyId(keys: ClipPropertyPath[]): ChangePlan['propertyId'] {
-  if (keys.some((key) => key.startsWith('audio.'))) return 'audio.volume'
-  return 'visual.position'
 }
 
 function getSupportedGroups(
@@ -676,40 +460,6 @@ function normalizePatchValues(
   }
 
   return normalized
-}
-
-function getResultKeys(
-  keys: ClipPropertyPath[],
-  normalizedPatchValues: Record<ClipPropertyPath, unknown>,
-): ClipPropertyPath[] {
-  const resultKeys = new Set(keys)
-
-  if (
-    Object.prototype.hasOwnProperty.call(normalizedPatchValues, 'visual.size.width') &&
-    !resultKeys.has('visual.size.width')
-  ) {
-    resultKeys.add('visual.size.width')
-  }
-
-  if (
-    Object.prototype.hasOwnProperty.call(normalizedPatchValues, 'visual.size.height') &&
-    !resultKeys.has('visual.size.height')
-  ) {
-    resultKeys.add('visual.size.height')
-  }
-
-  return Array.from(resultKeys)
-}
-
-function getCommitFrame(item: UnifiedTimelineItemData): number {
-  const currentFrame = useUnifiedStore().currentFrame
-  if (
-    currentFrame >= item.timeRange.timelineStartTime &&
-    currentFrame < item.timeRange.timelineEndTime
-  ) {
-    return currentFrame
-  }
-  return item.timeRange.timelineStartTime
 }
 
 function validateApplyPayload(match: Record<string, unknown>, apply: Record<string, unknown>) {

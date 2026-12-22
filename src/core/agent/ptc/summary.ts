@@ -78,10 +78,6 @@ function changeGroup(change: Change) {
   if (change.trackIds?.length === 1 && !change.clipIds?.length) return 'trackIds'
 }
 
-function channel(change: Change) {
-  if (change.tool === 'keyframes.write') return /^更新 (.+) 关键帧$/.exec(change.summary)?.[1]
-}
-
 // 只合并相邻的同类记录。保持提交顺序，不改写本地变更和撤销记录。
 function changeLines(changes: Change[]) {
   const lines: string[] = []
@@ -89,30 +85,21 @@ function changeLines(changes: Change[]) {
     const start = i
     const first = changes[i++]!
     const group = changeGroup(first)
-    const firstChannel = group === 'clipIds' && channel(first)
-    const channels = firstChannel ? [firstChannel] : []
     while (group && i < changes.length) {
       const next = changes[i]!
       if (
         next.tool !== first.tool ||
         next.undoable !== first.undoable ||
+        next.summary !== first.summary ||
         changeGroup(next) !== group
       )
         break
-      if (firstChannel) {
-        const property = channel(next)
-        if (!property || next.clipIds![0] !== first.clipIds![0]) break
-        channels.push(property)
-      } else if (next.summary !== first.summary) break
       i++
     }
     const count = i - start
     if (!group || count === 1) lines.push(changeText(first))
     else if (group === 'summary') {
       lines.push(changeText({ ...first, summary: first.summary + ' × ' + count }))
-    } else if (firstChannel) {
-      const summary = '更新 ' + joinConsecutive(channels) + ' 关键帧'
-      lines.push(changeText({ ...first, summary }, count))
     } else {
       const ids = changes.slice(start, i).map((change) => change[group]![0]!)
       lines.push(changeText({ ...first, [group]: ids }, count))

@@ -1,6 +1,10 @@
 # JavaScript v3 自定义效果包
 
-在 LightCut 中，效果包是类型为 `custom-effect` 的资产目录。先用 `create_custom_effect` 建包，再用 `insert_asset` 把包根目录插入 `effect` 轨道。默认 `blank` 原样输出上游画面。示例预设有 `parameter-demo`、`crossfade-transition`、`subject-spotlight`。
+在 LightCut 中，效果包是类型为 `custom-effect` 的资产目录。在 `run_js` 中先查 `print(help("effect-js"))`，用 `fs.mkdir(root, { type: "custom-effect" })` 建包，再用 `timeline.insert` 把包根目录插入 `effect` 轨道。默认 `blank` 原样输出上游画面。示例预设有 `parameter-demo`、`crossfade-transition`、`subject-spotlight`。
+
+[效果包 JavaScript · Effect Runtime]
+
+`run_js` 编辑工程，效果包入口由独立渲染器调用。两者不共享 API 或状态。不要在 `run_js` 直接调用 `rg` 或执行包内模块。可查 `help("effect-js/rg")`、`help("effect-js/Context")`、`help("effect-js/DrawCell")`。
 
 ## 1. 清单和文件
 
@@ -112,7 +116,7 @@ draw.setUniform('u_light', { type: 'vec3', value: light })
 | `rg.program(name, {vertex, fragment, vertexInputs})` | 注册 GLSL ES 3.00 着色器，返回程序名。`vertexInputs` 可省略 |
 | `rg.font(name, {family, source, features, atlas})` | 返回字体名。省略 `source` 用内置字体，自定义字体须为清单内的 TTF 或 OTF |
 | `rg.glyphRun(name, {font, text, size})` | 独立字形布局，绘制时可直接用 pass 的 `addGlyphRun` |
-| `rg.svg(name, {source: 'assets/icon.svg'})` | 用 `write_file` 写入可解码的 SVG 图片，或改传 `{data: '<svg ...>...</svg>'}`。内部图片和字体也须在清单中 |
+| `rg.svg(name, {source: 'assets/icon.svg'})` | 引用已声明的包内 SVG 图片，或改传 `{data: '<svg ...>...</svg>'}`。内部图片和字体也须在清单中 |
 | `rg.path({d: 'M0 0L100 100', stroke: '#fff'})` | 矢量路径，可设 `fill`、`strokeWidth` 和 `fillRule` |
 
 ## 5. 绘制与更新
@@ -192,7 +196,7 @@ void main() {
 
 画布左下为 UV 原点，X 向右、Y 向上。片段位置以画布中心为原点，单位为像素。用 `vec2(0.5) + positionPx / canvasSize` 转为 UV。平移整张输入画面时从采样坐标减去位移。
 
-1. 用 `read_file` 读取现有清单、入口和着色器。整篇覆盖无法通过工程撤销恢复，用 `write_file` 或 `edit_file` 修改。新建依赖时同步更新 `files`。
-2. 对包根路径调用 `compile_effect`。只有 `compiledItemCount > 0`、`failures` 为空且 `compileSkipped` 为空才有已成功编译的实例。零实例或渲染器未就绪时明确说明尚未验证。
+1. 用 `fs.readText` 读取现有清单、入口和着色器。整篇覆盖无法通过工程撤销恢复，用 `fs.writeText` 修改。新建依赖时同步更新 `files`。
+2. 对包根路径调用 `effects.compile`。只有 `compiledItemCount > 0`、`failures` 为空且 `compileSkipped` 为空才有已成功编译的实例。零实例或渲染器未就绪时明确说明尚未验证。
 3. 缺命名导出时检查入口和 `export`。资源未声明时核对路径、大小写与清单。提示结构已封存时把资源创建移到 `setup`。脚本异常按阶段和文件行列定位。修复后显式重编译。
-4. 编译成功后用 `view_timeline` 查看首、中、尾帧，验证实际输出。逐帧异常会使预览透传，并阻止受影响的截帧或视频导出。
+4. 编译成功后用 `show("效果预览", media.readVisual(media.TIMELINE, frame))` 查看首、中、尾帧，验证实际输出。逐帧异常会使预览透传，并阻止受影响的截帧或视频导出。

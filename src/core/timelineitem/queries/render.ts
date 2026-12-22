@@ -41,16 +41,10 @@ export function getBaseAudioConfig(
   return getTypedAudioRenderConfig(item)
 }
 
-export function getMergedRenderConfig<T extends MediaType>(
-  item: UnifiedTimelineItemData<T>,
-): TimelineBaseRenderConfig<T> {
-  return item.runtime.renderConfig || item.baseRenderConfig
-}
-
 export function getResolvedRenderConfig<T extends MediaType>(
   item: UnifiedTimelineItemData<T>,
 ): TimelineBaseRenderConfig<T> {
-  const config = getMergedRenderConfig(item)
+  const config = item.baseRenderConfig
   const overlay = item.runtime.overlay
   if (!overlay) return config
 

@@ -4,7 +4,7 @@
  * 负责处理时间轴的吸附计算逻辑，包括：
  * - 头部吸附：片段起始位置吸附到目标点
  * - 尾部吸附：片段结束位置吸附到目标点
- * - 吸附目标收集：播放头、片段边界、关键帧等
+ * - 吸附目标收集：播放头、片段边界、标记等
  * - 吸附结果计算：选择最优吸附位置
  */
 
@@ -72,7 +72,6 @@ export function useTimelineSnap() {
       includeClipBoundaries: unifiedStore.snapConfig.clipBoundaries,
       includePlayhead: unifiedStore.snapConfig.playhead,
       includeTimelineStart: unifiedStore.snapConfig.timelineStart,
-      includeKeyframes: unifiedStore.snapConfig.keyframes,
       includeMarkers: unifiedStore.snapConfig.markers,
     })
 

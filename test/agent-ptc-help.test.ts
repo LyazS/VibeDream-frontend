@@ -128,3 +128,65 @@ it('retrieves the actual permitted pages in QuickJS without calling the editor o
     vm.dispose()
   }
 })
+
+it('keeps effect documentation separate from callable PTC members and refreshes access each run', async () => {
+  const shown: Shown[] = []
+  const host = vi.fn()
+  const vm = await createVm(host, (items) => shown.push(...items))
+  const run = (source: string, enabled = true) =>
+    vm.run({
+      source,
+      help: sdkHelp((name) => enabled || name !== 'effects.compile'),
+      options: {},
+      filename: 'effect-help.js',
+      deadline: Date.now() + 5000,
+    })
+  try {
+    expect(
+      await run(`
+      state.lookup = help
+      print([help().includes('help("effect-js")'), typeof rg, typeof ctx].join(" "))
+      for (const k of ["list", "types", "all"]) {
+        if (help(k).includes("rg.renderTarget")) throw Error(k)
+      }
+      for (const k of ["list", "types"]) {
+        for (const name of help("effect-js/" + k).split("\\n")[1].split("、")) {
+          const page = help("effect-js/" + name)
+          if (!page.startsWith("[效果包 JavaScript · Effect Runtime]\\n") || !page.includes(name)) throw Error(name)
+        }
+      }
+      for (const k of ["effect-js", "effect-js/rg", "effect-js/rg.renderTarget",
+        "effect-js/DrawCell", "effect-js/Context", "effect-js/ctx.progress",
+        "effect-js/DrawCell.setUniform", "effect-js/example"]) print(help(k))
+    `),
+    ).toEqual({ closed: false })
+    const texts = shown.map((item) => (item.type === 'text' ? item.text : ''))
+    expect(texts[0]).toBe('true undefined undefined')
+    for (const page of texts.slice(1)) {
+      expect(page.split('[效果包 JavaScript · Effect Runtime]')).toHaveLength(2)
+    }
+    expect(texts[1]).toContain('不共享')
+    expect(texts[2]).toContain('outputTarget()')
+    expect(texts[3]).toContain('sampled?: boolean')
+    expect(texts[3]).toContain('width?:')
+    expect(texts[4]).toContain('setUniform(')
+    expect(texts[5]).toContain('timelineFrame')
+    expect(texts[6]).toContain('durationFrames - 1')
+    expect(texts[7]).toContain("type: 'sampler2D'")
+    expect(texts[8]).toContain('export function render')
+    for (const name of [
+      'effect-js/__proto__',
+      'effect-js/constructor',
+      'effect-js/missing',
+      'rg.renderTarget',
+    ]) {
+      expect(await run('help("' + name + '")')).toMatchObject({ failure: { code: 'unavailable' } })
+    }
+    expect(await run('state.lookup("effect-js/rg")', false)).toMatchObject({
+      failure: { code: 'unavailable' },
+    })
+    expect(host).not.toHaveBeenCalled()
+  } finally {
+    vm.dispose()
+  }
+})

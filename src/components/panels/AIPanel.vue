@@ -11,12 +11,6 @@
       </template>
       <n-tab v-if="showAgent" name="agent" :tab="t('aiPanel.agent')"> </n-tab>
       <n-tab
-        v-if="showItemPropertyTest"
-        name="item-property-test"
-        :tab="t('aiPanel.devtools.property.title')"
-      >
-      </n-tab>
-      <n-tab
         v-if="showMediaSearchTest"
         name="media-search-test"
         :tab="t('aiPanel.devtools.mediaSearch.title')"
@@ -58,13 +52,6 @@
     >
       <MediaSearchTestPanel />
     </div>
-    <div
-      v-if="showItemPropertyTest"
-      v-show="unifiedStore.aiPanelActiveTab === 'item-property-test'"
-      style="flex: 1; display: flex; flex-direction: column; overflow: hidden; min-height: 0"
-    >
-      <ItemPropertyTestPanel />
-    </div>
   </div>
 </template>
 
@@ -75,14 +62,10 @@ import { IconComponents } from '@/constants/iconComponents'
 import HoverButton from '@/components/base/HoverButton.vue'
 import AgentPanel from '../agent/AgentPanel.vue'
 import MediaSearchTestPanel from '../devtools/MediaSearchTestPanel.vue'
-import ItemPropertyTestPanel from '../devtools/ItemPropertyTestPanel.vue'
 import { useAppI18n } from '@/core/composables/useI18n'
 import { useUnifiedStore } from '@/core/unifiedStore'
-import {
-  SHOW_MEDIA_SEARCH_TEST,
-  SHOW_ITEM_PROPERTY_TEST,
-} from '@/config/runtimeConfig'
 import { enabledApiCapabilities } from '@/config/apiCapabilities'
+import { SHOW_MEDIA_SEARCH_TEST } from '@/config/runtimeConfig'
 
 const { t } = useAppI18n()
 const unifiedStore = useUnifiedStore()
@@ -94,8 +77,6 @@ const showMediaSearchTest =
   enabledApiCapabilities.has('media.retrieval') &&
   enabledApiCapabilities.has('media.rerank') &&
   enabledApiCapabilities.has('media.validate')
-const showItemPropertyTest =
-  SHOW_ITEM_PROPERTY_TEST && enabledApiCapabilities.has('item-properties')
 
 // 定义事件
 defineEmits<{

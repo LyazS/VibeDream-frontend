@@ -6,14 +6,11 @@ import type {
   SnapCalculationOptions,
   SnapPointCollectionOptions,
   ClipBoundarySnapPoint,
-  KeyframeSnapPoint,
   MarkerSnapPoint,
   PlayheadSnapPoint,
   TimelineStartSnapPoint,
 } from '@/types/snap'
 import { DEFAULT_SNAP_CONFIG } from '@/types/snap'
-import { relativeFrameToAbsoluteFrame } from '@/core/utils/unifiedKeyframeUtils'
-import { getVisibleKeyframesForTimeline } from '@/core/utils/unifiedKeyframeUtils'
 import {
   getSnapTimelineMarkerOffsets,
   timelineMarkerToAbsoluteFrame,
@@ -93,7 +90,6 @@ export function createUnifiedSnapModule(registry: ModuleRegistry) {
   function collectSnapTargets(options: SnapPointCollectionOptions = {}): SnapPoint[] {
     const {
       includeClipBoundaries = true,
-      includeKeyframes = true, // 启用关键帧吸附
       includeMarkers = true,
       includePlayhead = true, // 启用播放头吸附
       includeTimelineStart = true,
@@ -183,45 +179,6 @@ export function createUnifiedSnapModule(registry: ModuleRegistry) {
             clipId: item.id,
             clipName,
           })
-        })
-      }
-
-      // 收集关键帧吸附点
-      if (includeKeyframes) {
-        timelineItems.value.forEach((item) => {
-          // 跳过被排除的片段
-          if (excludeClipIds.includes(item.id)) {
-            return
-          }
-
-          // 检查是否在指定帧范围内
-          if (frameRange) {
-            const itemStart = item.timeRange.timelineStartTime
-            const itemEnd = item.timeRange.timelineEndTime
-            if (itemEnd < frameRange.start || itemStart > frameRange.end) {
-              return
-            }
-          }
-
-          // 收集片段的关键帧
-          const keyframes = getVisibleKeyframesForTimeline(item)
-          if (keyframes.length > 0) {
-            keyframes.forEach((keyframe) => {
-              // ✅ 使用缓存的帧位置计算绝对帧数
-              const absoluteFrame = relativeFrameToAbsoluteFrame(
-                keyframe.cachedFrame,
-                item.timeRange,
-              )
-              const keyframePoint: KeyframeSnapPoint = {
-                type: 'keyframe',
-                frame: absoluteFrame,
-                priority: 2,
-                clipId: item.id,
-                keyframeId: `keyframe-${keyframe.cachedFrame}`,
-              }
-              targets.push(keyframePoint)
-            })
-          }
         })
       }
 
@@ -422,7 +379,6 @@ export function createUnifiedSnapModule(registry: ModuleRegistry) {
       // 收集所有吸附目标（简化实现，不限制范围）
       collectSnapTargets({
         includeClipBoundaries: snapConfig.value.clipBoundaries,
-        includeKeyframes: snapConfig.value.keyframes,
         includeMarkers: snapConfig.value.markers,
         includePlayhead: snapConfig.value.playhead,
         includeTimelineStart: snapConfig.value.timelineStart,

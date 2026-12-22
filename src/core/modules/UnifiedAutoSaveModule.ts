@@ -424,8 +424,6 @@ export function createUnifiedAutoSaveModule(
           subjectMask: item.subjectMask,
           motionFollow: item.motionFollow,
           baseRenderConfig: item.baseRenderConfig, // ✅ 监听
-          animation: item.animation, // ✅ 监听
-          // ❌ 不监听 runtime（包括 runtime.renderConfig）
         })),
       () => {
         if (autoSaveState.value.isEnabled) {

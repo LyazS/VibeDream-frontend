@@ -38,6 +38,10 @@ it('executes synchronous SDK calls across Asyncify, isolates locals and retains 
       closed: false,
       failure: { line: 2, code: 'invalid_snapshot' },
     })
+    expect(await run('const f = await media.readVisual("/video.mp4", 0)')).toMatchObject({
+      closed: false,
+      failure: { line: 1, code: 'js_syntax' },
+    })
     expect(await run('const = ')).toMatchObject({
       closed: false,
       failure: { line: 1, code: 'js_syntax' },
@@ -113,7 +117,14 @@ it('protects bindings, rejects lossy JSON, and exposes only implemented help', a
 
 it('advertises run_js strings without single-character patterns to the model', async () => {
   const { createPtcEntry } = await import('@/core/agent/ptc/entry')
-  const runJs = createPtcEntry().definitions.find((tool) => tool.name === 'run_js')
+  const entry = createPtcEntry()
+  const runJs = entry.definitions.find((tool) => tool.name === 'run_js')
+  expect(entry.prompt).toContain('不要使用 await')
+  expect(runJs?.description).toContain('顶层 await')
+  expect(runJs?.parameters).toHaveProperty(
+    'properties.script.description',
+    expect.stringContaining('不要使用 await'),
+  )
   for (const field of ['description', 'script']) {
     expect(runJs?.parameters).toHaveProperty(`properties.${field}.minLength`, 1)
     expect(runJs?.parameters).not.toHaveProperty(`properties.${field}.pattern`)

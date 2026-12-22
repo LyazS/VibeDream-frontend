@@ -64,12 +64,10 @@ import { ModuleRegistry, MODULE_NAMES } from '@/core/modules/ModuleRegistry'
 import { useHistoryOperations } from '@/core/composables/useHistoryOperations'
 import { useUnifiedDrag } from '@/core/composables/useUnifiedDrag'
 import { revealMediaInLibrary as coordinateMediaReveal } from '@/core/directory/LibraryReveal'
-import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
 import type { UnifiedMediaIndexMetadata } from '@/core/mediaitem/types'
 import { frameToPixel, pixelToFrame } from '@/core/utils/timelineScaleUtils'
 import {
   getTimelineItemsByTrack,
-  isPlayheadInTimelineItem,
   findOverlappingTimelineItems,
 } from '@/core/utils/timelineSearchUtils'
 import type {
@@ -870,8 +868,7 @@ export const useUnifiedStore = defineStore('unified', () => {
     toggleTrackVisibilityWithHistory: historyOperations.toggleTrackVisibilityWithHistory,
     toggleTrackMuteWithHistory: historyOperations.toggleTrackMuteWithHistory,
     selectTimelineSelectionsWithHistory: historyOperations.selectTimelineSelectionsWithHistory,
-    applyChangePlanWithHistory: historyOperations.applyChangePlanWithHistory,
-    clearAllKeyframesWithHistory: historyOperations.clearAllKeyframesWithHistory,
+    updateClipPropertiesWithHistory: historyOperations.updateClipPropertiesWithHistory,
     // 素材库历史记录方法
     createDirectoryWithHistory: historyOperations.createDirectoryWithHistory,
     renameDirectoryWithHistory: historyOperations.renameDirectoryWithHistory,
@@ -1210,8 +1207,6 @@ export const useUnifiedStore = defineStore('unified', () => {
     // ==================== 时间轴搜索工具函数 ====================
     getTimelineItemsByTrack: (trackId: string) =>
       getTimelineItemsByTrack(trackId, unifiedTimelineModule.timelineItems.value),
-    isPlayheadInTimelineItem: (item: UnifiedTimelineItemData, currentFrame: number) =>
-      isPlayheadInTimelineItem(item, currentFrame),
     findOverlappingTimelineItems: (startTime: number, endTime: number, excludeItemId?: string) =>
       findOverlappingTimelineItems(
         startTime,

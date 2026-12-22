@@ -4,7 +4,6 @@
  */
 
 import { addTrackTool } from './addTrack'
-import { patchClipKeyframeTool } from './patchClipKeyframe'
 import { listTracksTool } from './listTracks'
 import { modifyProjectInfoTool } from './modifyProjectInfo'
 import { viewZoomTool, markPointTool } from './viewDetail'
@@ -13,7 +12,6 @@ import { viewTimelineTool } from './viewTimeline'
 import { moveClipTool } from './moveClip'
 import { moveTrackTool } from './moveTrack'
 import { updateTrackPropertiesTool } from './updateTrackProperties'
-import { readClipKeyframeTool } from './readClipKeyframe'
 import { readProjectInfoTool } from './readProjectInfo'
 import { readTracksTool } from './readTracks'
 import { readItemTool } from './readItem'
@@ -24,7 +22,6 @@ import { detectScenesTool } from './detectScenes'
 import { splitClipTool } from './splitClip'
 import { trimClipTool } from './trimClip'
 import { resizeEffectTool } from './resizeEffect'
-import { writeClipKeyframeTool } from './writeClipKeyframe'
 import { readFileTool } from './readFile'
 import { writeFileTool } from './writeFile'
 import { editFileTool } from './editFile'
@@ -84,7 +81,6 @@ function registerTool(tool: ToolDefinition): void {
 
 // 注册内置工具
 registerTool(addTrackTool)
-registerTool(patchClipKeyframeTool)
 registerTool(listTracksTool)
 registerTool(readProjectInfoTool)
 registerTool(modifyProjectInfoTool)
@@ -95,7 +91,6 @@ registerTool(markPointTool)
 registerTool(moveClipTool)
 registerTool(moveTrackTool)
 registerTool(updateTrackPropertiesTool)
-registerTool(readClipKeyframeTool)
 registerTool(readTracksTool)
 registerTool(readItemTool)
 registerTool(updateItemTool)
@@ -105,7 +100,6 @@ registerTool(detectScenesTool)
 registerTool(splitClipTool)
 registerTool(trimClipTool)
 registerTool(resizeEffectTool)
-registerTool(writeClipKeyframeTool)
 registerTool(readFileTool)
 registerTool(writeFileTool)
 registerTool(editFileTool)

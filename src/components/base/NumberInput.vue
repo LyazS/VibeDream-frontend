@@ -149,6 +149,7 @@ const handleInput = (event: Event) => {
 
 // 处理确认（失焦）
 const handleConfirm = (event: Event) => {
+  if (!isEditing.value) return
   const input = event.target as HTMLInputElement
   const value = parseFloat(input.value)
 
@@ -162,10 +163,9 @@ const handleConfirm = (event: Event) => {
   }
 }
 
-// 处理回车键
+// 统一由失焦提交，避免回车和失焦各生成一次撤销记录。
 const handleEnter = (event: Event) => {
   const input = event.target as HTMLInputElement
-  handleConfirm(event)
   input.blur()
 }
 

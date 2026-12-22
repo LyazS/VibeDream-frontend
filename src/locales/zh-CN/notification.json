@@ -38,7 +38,6 @@
         "generateAIMarks": "生成 AI 节拍标记",
         "updateAIMarksMode": "修改 AI 节拍显示",
         "clearAIMarks": "清除 AI 节拍标记",
-        "clearAllKeyframes": "清除所有关键帧",
         "selectItems": "选择 {count} 个项目",
         "clearSelection": "取消选择所有项目",
         "addSelection": "添加 {count} 个项目到选择",
@@ -57,7 +56,6 @@
         "deleteClips": "删除 {count} 个片段",
         "deleteTimelineItems": "删除 {count} 个时间轴项目",
         "updateClipProperties": "更新片段属性",
-        "updateKeyframes": "更新关键帧",
         "deleteTextAsset": "删除文本：{name}",
         "createCustomEffect": "创建效果包：{name}"
       }

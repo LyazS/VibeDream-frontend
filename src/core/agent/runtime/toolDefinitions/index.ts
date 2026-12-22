@@ -20,9 +20,6 @@ import { resizeEffectDefinition } from './resizeEffect'
 import { removeItemDefinition } from './removeItem'
 import { readItemDefinition } from './readItem'
 import { updateItemDefinition } from './updateItem'
-import { readClipKeyframeDefinition } from './readClipKeyframe'
-import { writeClipKeyframeDefinition } from './writeClipKeyframe'
-import { patchClipKeyframeDefinition } from './patchClipKeyframe'
 import { readFileDefinition } from './readFile'
 import { writeFileDefinition } from './writeFile'
 import { editFileDefinition } from './editFile'
@@ -59,7 +56,7 @@ export const independentToolNames: ReadonlySet<string> = new Set([
 
 /**
  * @deprecated 仅供未启用 agent.ptc 的旧模式和历史回归使用。
- * ask_user 由两种模式共用。其他 36 个工具已废弃，新能力请接入 PTC SDK。
+ * ask_user 由两种模式共用。其他工具已废弃，新能力请接入 PTC SDK。
  */
 export const agentTools: ModelTool[] = [
   askUserDefinition,
@@ -96,9 +93,6 @@ export const agentTools: ModelTool[] = [
   removeItemDefinition,
   readItemDefinition,
   updateItemDefinition,
-  readClipKeyframeDefinition,
-  writeClipKeyframeDefinition,
-  patchClipKeyframeDefinition,
 ]
 
 /**

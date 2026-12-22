@@ -1,5 +1,6 @@
 // 在主仓库更新契约时运行。编辑器独立构建只依赖生成物。
 import ts from 'typescript'
+import { generateEffectSdk } from './generate-effect-sdk.mjs'
 import { createServer } from 'vite'
 import { readFile, writeFile } from 'node:fs/promises'
 import { format, resolveConfig } from 'prettier'
@@ -67,6 +68,7 @@ const content = [
 ].join('\n')
 const formatted = await format(content, { ...(await resolveConfig(file)), filepath: file })
 await generate(file, formatted)
+await generateEffectSdk(generate)
 
 async function generate(path, content) {
   if (process.argv.includes('--check')) {

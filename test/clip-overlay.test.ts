@@ -69,14 +69,14 @@ it('isolates live edits from same-ID copies made before and during editing witho
   expect(getResolvedRenderConfig(original).visual.x).toBe(100)
 })
 
-it('composes partial reactive edits over animation and clears only the committed group', () => {
+it('composes partial reactive edits over static properties and clears only the committed group', () => {
   const item = video()
-  item.runtime.renderConfig = {
+  item.baseRenderConfig = {
     visual: { ...item.baseRenderConfig.visual, x: 7, y: 9, width: 200 },
     audio: { volume: 0.5, isMuted: true },
   }
   const resolved = computed(() => getResolvedRenderConfig(item))
-  expect(resolved.value).toBe(item.runtime.renderConfig)
+  expect(resolved.value).toBe(item.baseRenderConfig)
   setVisualPositionOverlay(item, { x: 1 })
   expect(resolved.value.visual).toMatchObject({ x: 1, y: 9 })
   setVisualPositionOverlay(item, { y: 2 })
@@ -103,9 +103,9 @@ it('composes partial reactive edits over animation and clears only the committed
   expect(item.runtime.overlay).toEqual({ audio: { volume: 0 } })
   clearAudioVolumeOverlay(item)
   expect(item.runtime.overlay).toBeUndefined()
-  expect(resolved.value).toBe(item.runtime.renderConfig)
+  expect(resolved.value).toBe(item.baseRenderConfig)
   expect(resolved.value.audio.volume).toBe(0.5)
-  expect(item.baseRenderConfig.audio.volume).toBe(0.7)
+  expect(item.baseRenderConfig.visual).toMatchObject({ x: 7, y: 9, rotation: 45 })
 })
 
 it('isolates volume edits on audio-only clones', () => {

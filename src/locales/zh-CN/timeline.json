@@ -1,13 +1,11 @@
 {
   "timeline": {
     "clip": {
-      "keyframeTooltip": "关键帧 - 帧 {frame} (点击跳转)",
       "multiSelectDragWarning": "多选状态下禁止拖拽操作",
       "dragStartReason": "时间轴项目拖拽",
       "resizeStartReason": "片段大小调整",
       "resizeSuccess": "时间范围调整成功",
-      "resizeFailed": "时间范围调整失败",
-      "keyframeJumpReason": "关键帧跳转"
+      "resizeFailed": "时间范围调整失败"
     },
     "status": {
       "pending": "等待处理中",

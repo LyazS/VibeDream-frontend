@@ -1,6 +1,6 @@
 <template>
   <div class="property-item">
-    <label :class="labelClass">{{ label }}</label>
+    <label>{{ label }}</label>
     <div class="rotation-number-controls">
       <button
         ref="knobRef"
@@ -29,17 +29,6 @@
         input-class="rotation-input"
         @change="(nextValue) => $emit('number-change', nextValue)"
       />
-      <KeyframeNavButtons
-        v-if="showKeyframeControls"
-        :state="state"
-        :tooltip="tooltip"
-        :disabled="disabled"
-        :has-previous="hasPrevious"
-        :has-next="hasNext"
-        @previous="$emit('previous')"
-        @toggle="$emit('toggle')"
-        @next="$emit('next')"
-      />
     </div>
   </div>
 </template>
@@ -47,32 +36,21 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import NumberInput from '@/components/base/NumberInput.vue'
-import KeyframeNavButtons from '@/components/properties/common/KeyframeNavButtons.vue'
 import { useAppI18n } from '@/core/composables'
 
 const props = withDefaults(
   defineProps<{
     label: string
-    state?: string
-    tooltip?: string
     disabled?: boolean
-    hasPrevious?: boolean
-    hasNext?: boolean
     value: number
     step: number
     precision: number
-    showKeyframeControls?: boolean
     resetValue?: number
     numberMin?: number
     numberMax?: number
   }>(),
   {
-    state: 'none',
-    tooltip: '',
     disabled: false,
-    hasPrevious: false,
-    hasNext: false,
-    showKeyframeControls: true,
     resetValue: 0,
     numberMin: undefined,
     numberMax: undefined,
@@ -83,9 +61,6 @@ const emit = defineEmits<{
   (e: 'rotation-input', value: number): void
   (e: 'rotation-change', value: number): void
   (e: 'number-change', value: number): void
-  (e: 'previous'): void
-  (e: 'toggle'): void
-  (e: 'next'): void
 }>()
 
 const { t } = useAppI18n()
@@ -101,12 +76,6 @@ watch(
     if (!isDragging.value) dragValue.value = value
   },
 )
-
-const labelClass = computed(() => ({
-  'animated-property-label': props.state !== 'none',
-  'animated-property-label--on-keyframe': props.state === 'on-keyframe',
-  'animated-property-label--between-keyframes': props.state === 'between-keyframes',
-}))
 
 const formattedValue = computed(() => dragValue.value.toFixed(props.precision))
 // Keep the unwrapped value so 180 -> 181 never becomes 180 -> -179 for CSS interpolation.
@@ -286,14 +255,6 @@ function handleKeyDown(event: KeyboardEvent) {
   border-radius: 1px;
   background: currentColor;
   transform-origin: 1px 9px;
-}
-
-.animated-property-label--on-keyframe {
-  color: #5ba6ff;
-}
-
-.animated-property-label--between-keyframes {
-  color: #d9a441;
 }
 
 :deep(.rotation-input) {

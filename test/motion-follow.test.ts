@@ -130,14 +130,11 @@ describe('motion follow', () => {
     }
   })
 
-  it('uses the source instance selected by ID and adds the origin after animated and live position changes', async () => {
+  it('uses the source instance selected by ID and adds the origin after static and live position changes', async () => {
     const { item, source, media, track, render } = fixture()
     const other = { ...source, id: 'other' }
-    source.runtime.renderConfig = {
-      visual: { ...source.baseRenderConfig.visual, x: 88 },
-      audio: { volume: 1, isMuted: false },
-    }
-    item.runtime.renderConfig = { visual: { ...item.baseRenderConfig.visual, y: 10 } }
+    source.baseRenderConfig.visual.x = 88
+    item.baseRenderConfig.visual.y = 10
     await waitTrackingIndex(media, track)
     other.baseRenderConfig = { visual: { ...source.baseRenderConfig.visual, x: -400 } }
     other.runtime = { isInitialized: true }
@@ -148,11 +145,9 @@ describe('motion follow', () => {
       expect(getCanvasVisual(item)).toMatchObject({ x: 93, y: 80 })
       render(120, [item, other, source])
       expect(getCanvasVisual(item)).toMatchObject({ x: 93, y: 80 })
-      // 离屏渲染在克隆片段上重新计算动画；预览拖动保持进行中。
+      // 离屏渲染使用基础属性，预览拖动保持进行中。
       const targetCopy = cloneTimelineItem(item)
       const sourceCopy = cloneTimelineItem(source)
-      targetCopy.runtime.renderConfig = structuredClone(item.runtime.renderConfig)
-      sourceCopy.runtime.renderConfig = structuredClone(source.runtime.renderConfig)
       const exact = await prepareMotionFollow(
         orderedMotionClips([targetCopy, sourceCopy], () => true),
         () => media,

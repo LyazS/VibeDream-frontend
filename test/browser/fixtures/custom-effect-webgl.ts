@@ -1,3 +1,5 @@
+import { effectHelp } from '@/core/agent/ptc/effectHelp'
+import { getCustomEffectParamDefaults, parseCustomEffectConfig } from '@/core/custom-effects/config'
 import { computeCustomEffectTiming } from '@/core/custom-effects/timing'
 import { JsRenderRuntime } from '@/core/custom-effects/runtime/js/JsRenderRuntime'
 import {
@@ -28,6 +30,7 @@ interface SmokeResult {
   ok: boolean
   error?: string
   blankDiff?: number
+  guidePixels?: number[][]
   diffs: Record<string, number>
   corners?: Record<string, number[]>
   imageCorners?: Record<string, number[]>
@@ -131,6 +134,7 @@ function averageRgbDiff(left: Uint8Array, right: Uint8Array): number {
 }
 
 interface RunPresetOptions {
+  files?: Record<string, string>
   frame?: number
   /** 覆盖默认参数；槽位值由宿主注入的 hostTextures 决定。 */
   params?: Record<string, unknown>
@@ -152,6 +156,7 @@ async function runPreset(
   if (!preset) throw new Error(`unknown preset: ${presetId}`)
   const files: Record<string, string | Uint8Array> = {
     ...createCustomEffectPresetFiles(preset),
+    ...options.files,
   }
   for (const asset of createCustomEffectPresetImageAssets(preset)) {
     files[asset.path] = asset.bytes
@@ -696,6 +701,25 @@ async function main(): Promise<SmokeResult> {
     stateRestored &&= result.stateRestored
   }
 
+  // 直接使用 Agent 查询到的源码，检查示例与空白模板、WebGL 的兼容性。
+  const guide = effectHelp('effect-js/example')!
+  const [config, main, fragment] = Array.from(
+    guide.matchAll(/```(?:json|js|glsl)\n([\s\S]+?)```/g),
+    (m) => m[1]!,
+  )
+  const manifest = parseCustomEffectConfig(config!)
+  const files = {
+    'config.json': config!,
+    [manifest.entry]: main!,
+    'shaders/effect.frag': fragment!,
+  }
+  const params = getCustomEffectParamDefaults(manifest.params)
+  const guidePixels = []
+  for (const frame of [0, 15, 30]) {
+    const result = await runPreset(gl, inputTexture, output, 'blank', { frame, files, params })
+    guidePixels.push(pixelAt(result.pixels, 8, 8))
+  }
+
   const slotTransition = await testSlotTransition(gl, inputTexture, output)
   const imageCorners = await testImageTexture(gl)
   const svgAssetPixel = await testSvgAsset(gl)
@@ -715,6 +739,7 @@ async function main(): Promise<SmokeResult> {
 
   return {
     ok: true,
+    guidePixels,
     blankDiff: averageRgbDiff(blankPixels, blankPixels),
     diffs,
     corners,

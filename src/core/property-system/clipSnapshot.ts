@@ -1,5 +1,3 @@
-import { getCurrentGroupValue } from '@/core/animation/engine'
-import { TimelineItemQueries } from '@/core/timelineitem/queries'
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
 import type { CustomEffectParamDefinition } from '@/core/custom-effects/types'
 import { coerceCustomEffectParamValue } from '@/core/custom-effects/config'
@@ -8,49 +6,23 @@ function roundNumeric(value: number) {
   return Number(value.toFixed(2))
 }
 
-export function sampleClipGroup(
-  item: UnifiedTimelineItemData,
-  groupId: 'visual' | 'audio',
-  frame?: number,
-) {
-  if (groupId === 'visual') {
-    const resolved = TimelineItemQueries.getResolvedRenderConfig(item)
-    if (!('visual' in resolved)) return
-    const animatedPosition =
-      frame !== undefined ? getCurrentGroupValue(item, frame, 'visual.position') : null
-    const animatedSize =
-      frame !== undefined ? getCurrentGroupValue(item, frame, 'visual.size') : null
-    const animatedRotation =
-      frame !== undefined ? getCurrentGroupValue(item, frame, 'visual.rotation') : null
-    const animatedBlendIntensity =
-      frame !== undefined ? getCurrentGroupValue(item, frame, 'visual.blendIntensity') : null
+export function readClipGroup(item: UnifiedTimelineItemData, groupId: 'visual' | 'audio') {
+  const config = item.baseRenderConfig
+  if (groupId === 'visual' && 'visual' in config) {
+    const { x, y, width, height, rotation, blendIntensity, blendMode, proportionalScale } =
+      config.visual
     return {
-      position: {
-        x: roundNumeric(animatedPosition?.x ?? resolved.visual.x),
-        y: roundNumeric(animatedPosition?.y ?? resolved.visual.y),
-      },
-      size: {
-        width: roundNumeric(animatedSize?.width ?? resolved.visual.width),
-        height: roundNumeric(animatedSize?.height ?? resolved.visual.height),
-      },
-      rotation: roundNumeric(animatedRotation?.rotation ?? resolved.visual.rotation),
-      blendIntensity: roundNumeric(
-        animatedBlendIntensity?.blendIntensity ?? resolved.visual.blendIntensity,
-      ),
-      blendMode: resolved.visual.blendMode,
-      proportionalScale: resolved.visual.proportionalScale,
+      position: { x: roundNumeric(x), y: roundNumeric(y) },
+      size: { width: roundNumeric(width), height: roundNumeric(height) },
+      rotation: roundNumeric(rotation),
+      blendIntensity: roundNumeric(blendIntensity),
+      blendMode,
+      proportionalScale,
     }
   }
 
-  if (groupId === 'audio') {
-    const resolved = TimelineItemQueries.getResolvedRenderConfig(item)
-    if (!('audio' in resolved)) return
-    const animatedVolume =
-      frame !== undefined ? getCurrentGroupValue(item, frame, 'audio.volume') : null
-    return {
-      volume: roundNumeric(animatedVolume?.volume ?? resolved.audio.volume),
-      isMuted: resolved.audio.isMuted,
-    }
+  if (groupId === 'audio' && 'audio' in config) {
+    return { volume: roundNumeric(config.audio.volume), isMuted: config.audio.isMuted }
   }
 }
 

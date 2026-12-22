@@ -43,13 +43,10 @@ import {
   RiDraggable,
   RiCropLine,
   RiExpandWidthLine,
-
-  // 关键帧控制
-  RiCheckboxBlankCircleLine,
-  RiCheckboxBlankLine,
-  RiCheckboxMultipleLine,
   RiArrowLeftSLine,
   RiArrowRightSLine,
+  RiCheckboxBlankLine,
+  RiCheckboxMultipleLine,
 
   // 对齐图标
   RiAlignLeft,
@@ -189,12 +186,10 @@ export const IconComponents = {
   TRIM: RiCropLine,
   RESIZE_WIDTH: RiExpandWidthLine,
 
-  // 关键帧
-  KEYFRAME: RiCheckboxBlankCircleLine,
+  ARROW_LEFT: RiArrowLeftSLine,
+  ARROW_RIGHT: RiArrowRightSLine,
   CHECKBOX_BLANK: RiCheckboxBlankLine,
   CHECKBOX_MULTIPLE: RiCheckboxMultipleLine,
-  PREV_KEYFRAME: RiArrowLeftSLine,
-  NEXT_KEYFRAME: RiArrowRightSLine,
 
   // 对齐
   ALIGN_LEFT: RiAlignLeft,

@@ -2,17 +2,17 @@ import { computed, type Ref } from 'vue'
 import { useUnifiedStore } from '@/core/unifiedStore'
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
 import { TimelineItemQueries } from '@/core/timelineitem/queries'
-import type { AnimationChannelKey } from '@/core/timelineitem/model/render'
-import {
-  getKeyframeButtonState,
-  getKeyframeUIState,
-  getPreviousKeyframeFrame,
-  getNextKeyframeFrame,
-} from '@/core/utils/unifiedKeyframeUtils'
-import { isPlayheadInTimelineItem } from '@/core/utils/timelineSearchUtils'
 import type { BlendMode } from '@/core/timelineitem/model/blendMode'
 import { isBlendMode } from '@/core/timelineitem/model/blendMode'
-import { propertyMutationCommitter, type ChangeOperation } from '@/core/property-system'
+import type { ClipPropertyChange } from '@/core/property-system'
+import {
+  audioVolumeSchema,
+  visualBlendIntensitySchema,
+  visualPositionSchema,
+  visualRotationSchema,
+  visualSizeSchema,
+  type PropertySchema,
+} from '@/core/property-system/fields'
 import { historyLabels } from '@/core/modules/historyLabel'
 import {
   clearAudioVolumeOverlay,
@@ -31,38 +31,27 @@ import {
   setVisualSizeOverlay,
 } from '@/core/property-system/render-state'
 
-interface UnifiedKeyframeVisualControlsOptions {
-  selectedTimelineItem: Ref<UnifiedTimelineItemData | null>
-  currentFrame: Ref<number>
-}
-
-type VisualKeyframeChannel =
-  | 'audio.volume'
-  | 'visual.blendIntensity'
-  | 'visual.size'
-  | 'visual.position'
-  | 'visual.rotation'
-
 function isFiniteNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value)
 }
 
-export function useUnifiedKeyframeVisualControls(options: UnifiedKeyframeVisualControlsOptions) {
-  const { selectedTimelineItem, currentFrame } = options
+export function useTransformControls(selectedTimelineItem: Ref<UnifiedTimelineItemData | null>) {
   const unifiedStore = useUnifiedStore()
 
-  function getCommitContext(item: UnifiedTimelineItemData) {
-    return {
-      item,
-      frame: currentFrame.value,
-      applyChangePlan: unifiedStore.applyChangePlanWithHistory,
-    }
+  function commit(
+    item: UnifiedTimelineItemData,
+    patch: Pick<ClipPropertyChange, 'visual' | 'audio'>,
+  ) {
+    return unifiedStore.updateClipPropertiesWithHistory({
+      timelineItemId: item.id,
+      historyLabel: historyLabels.updateProperties(),
+      ...patch,
+    })
   }
 
-  const canOperateVisualChannels = computed(() => {
-    if (!selectedTimelineItem.value) return false
-    return isPlayheadInTimelineItem(selectedTimelineItem.value, currentFrame.value)
-  })
+  function commitField(item: UnifiedTimelineItemData, schema: PropertySchema, value: unknown) {
+    return commit(item, { [schema.target]: schema.normalize(value) })
+  }
 
   const visualRenderConfig = computed(() => {
     const item = selectedTimelineItem.value
@@ -134,118 +123,17 @@ export function useUnifiedKeyframeVisualControls(options: UnifiedKeyframeVisualC
     }
   }
 
-  const getChannelButtonState = (groupId: AnimationChannelKey) => {
-    const item = selectedTimelineItem.value
-    if (!item) return 'none'
-    return getKeyframeButtonState(item, currentFrame.value, groupId)
-  }
-
-  const getChannelKeyframeUIState = (groupId: AnimationChannelKey) => {
-    const item = selectedTimelineItem.value
-    if (!item) return { hasAnimation: false, isOnKeyframe: false }
-    return getKeyframeUIState(item, currentFrame.value, groupId)
-  }
-
-  const hasPreviousChannelKeyframe = (groupId: AnimationChannelKey) => {
-    const item = selectedTimelineItem.value
-    if (!item) return false
-    return getPreviousKeyframeFrame(item, currentFrame.value, groupId) !== null
-  }
-
-  const hasNextChannelKeyframe = (groupId: AnimationChannelKey) => {
-    const item = selectedTimelineItem.value
-    if (!item) return false
-    return getNextKeyframeFrame(item, currentFrame.value, groupId) !== null
-  }
-
-  const goToPreviousChannelKeyframe = (groupId: AnimationChannelKey) => {
-    const item = selectedTimelineItem.value
-    if (!item) return
-    const frame = getPreviousKeyframeFrame(item, currentFrame.value, groupId)
-    if (frame !== null) unifiedStore.seekToFrame(frame)
-  }
-
-  const goToNextChannelKeyframe = (groupId: AnimationChannelKey) => {
-    const item = selectedTimelineItem.value
-    if (!item) return
-    const frame = getNextKeyframeFrame(item, currentFrame.value, groupId)
-    if (frame !== null) unifiedStore.seekToFrame(frame)
-  }
-
-  const toggleChannelKeyframe = async (groupId: VisualKeyframeChannel) => {
-    switch (groupId) {
-      case 'audio.volume': {
-        const item = selectedTimelineItem.value
-        if (!item || !canOperateVisualChannels.value) return
-        await propertyMutationCommitter.toggleKeyframe(getCommitContext(item), 'audio.volume')
-        return
-      }
-      case 'visual.blendIntensity': {
-        const item = selectedTimelineItem.value
-        if (!item || !canOperateVisualChannels.value) return
-        await propertyMutationCommitter.toggleKeyframe(
-          getCommitContext(item),
-          'visual.blendIntensity',
-        )
-        return
-      }
-      case 'visual.size': {
-        const item = selectedTimelineItem.value
-        if (!item || !canOperateVisualChannels.value) return
-        await propertyMutationCommitter.toggleKeyframe(getCommitContext(item), 'visual.size')
-        return
-      }
-      case 'visual.position': {
-        const item = selectedTimelineItem.value
-        if (!item || !canOperateVisualChannels.value) return
-        await propertyMutationCommitter.toggleKeyframe(getCommitContext(item), 'visual.position')
-        return
-      }
-      case 'visual.rotation': {
-        const item = selectedTimelineItem.value
-        if (!item || !canOperateVisualChannels.value) return
-        clearVisualRotationOverlay(item)
-        await propertyMutationCommitter.toggleKeyframe(getCommitContext(item), 'visual.rotation')
-        return
-      }
-      default: {
-        const unreachableGroupId: never = groupId
-        return unreachableGroupId
-      }
-    }
-  }
-
-  const getChannelKeyframeTooltip = (groupId: AnimationChannelKey) => {
-    if (!canOperateVisualChannels.value) {
-      return '播放头不在当前clip时间范围内，无法操作关键帧'
-    }
-    switch (getChannelButtonState(groupId)) {
-      case 'none':
-        return '点击创建关键帧动画'
-      case 'on-keyframe':
-        return '当前在关键帧位置，点击删除关键帧'
-      case 'between-keyframes':
-        return '点击在当前位置创建关键帧'
-      default:
-        return '关键帧控制'
-    }
-  }
-
   async function commitRotationDeferredUpdate(nextValue?: number) {
     const item = selectedTimelineItem.value
-    if (!item || !canOperateVisualChannels.value) return
+    if (!item) return
     const nextRotation = typeof nextValue === 'number' ? nextValue : rotation.value
-    await propertyMutationCommitter.commitDirect(
-      getCommitContext(item),
-      'visual.rotation',
-      nextRotation,
-    )
+    await commitField(item, visualRotationSchema, nextRotation)
     clearVisualRotationOverlay(item)
   }
 
   async function commitPositionDeferredUpdate(axis: 'x' | 'y', nextValue?: number) {
     const item = selectedTimelineItem.value
-    if (!item || !canOperateVisualChannels.value) return
+    if (!item) return
 
     const positionOverlay = getVisualPositionOverlay(item)
     const currentRenderConfig = visualRenderConfig.value
@@ -258,7 +146,7 @@ export function useUnifiedKeyframeVisualControls(options: UnifiedKeyframeVisualC
       return
     }
 
-    await propertyMutationCommitter.commitDirect(getCommitContext(item), 'visual.position', {
+    await commitField(item, visualPositionSchema, {
       [axis]: resolvedValue,
     })
     clearVisualPositionOverlay(item)
@@ -266,7 +154,7 @@ export function useUnifiedKeyframeVisualControls(options: UnifiedKeyframeVisualC
 
   async function commitVisualPositionDeferredUpdate() {
     const item = selectedTimelineItem.value
-    if (!item || !canOperateVisualChannels.value) return
+    if (!item) return
 
     const positionOverlay = getVisualPositionOverlay(item)
     if (!positionOverlay) return
@@ -276,7 +164,7 @@ export function useUnifiedKeyframeVisualControls(options: UnifiedKeyframeVisualC
     const y = positionOverlay.y ?? currentRenderConfig?.y
     if (!isFiniteNumber(x) || !isFiniteNumber(y)) return
 
-    await propertyMutationCommitter.commitDirect(getCommitContext(item), 'visual.position', {
+    await commitField(item, visualPositionSchema, {
       x,
       y,
     })
@@ -285,7 +173,7 @@ export function useUnifiedKeyframeVisualControls(options: UnifiedKeyframeVisualC
 
   async function commitSizeDeferredUpdate(axis: 'width' | 'height', nextValue?: number) {
     const item = selectedTimelineItem.value
-    if (!item || !canOperateVisualChannels.value) return
+    if (!item) return
 
     const sizeOverlay = getVisualSizeOverlay(item)
     const currentRenderConfig = visualRenderConfig.value
@@ -307,13 +195,13 @@ export function useUnifiedKeyframeVisualControls(options: UnifiedKeyframeVisualC
           ? getScaledSizeFromHeight(resolvedValue)
           : { height: resolvedValue }
 
-    await propertyMutationCommitter.commitDirect(getCommitContext(item), 'visual.size', patch)
+    await commitField(item, visualSizeSchema, patch)
     clearVisualSizeOverlay(item)
   }
 
   async function commitBlendIntensityDeferredUpdate(nextValue?: number) {
     const item = selectedTimelineItem.value
-    if (!item || !canOperateVisualChannels.value) return
+    if (!item) return
 
     const blendIntensityOverlay = getVisualBlendIntensityOverlay(item)
     const currentRenderConfig = visualRenderConfig.value
@@ -324,17 +212,13 @@ export function useUnifiedKeyframeVisualControls(options: UnifiedKeyframeVisualC
 
     if (!isFiniteNumber(nextBlendIntensity)) return
 
-    await propertyMutationCommitter.commitDirect(
-      getCommitContext(item),
-      'visual.blendIntensity',
-      nextBlendIntensity,
-    )
+    await commitField(item, visualBlendIntensitySchema, nextBlendIntensity)
     clearVisualBlendIntensityOverlay(item)
   }
 
   async function commitVolumeDeferredUpdate(nextValue?: number) {
     const item = selectedTimelineItem.value
-    if (!item || !canOperateVisualChannels.value) return
+    if (!item) return
 
     const volumeOverlay = getAudioVolumeOverlay(item)
     const currentRenderConfig = audioRenderConfig.value
@@ -345,53 +229,26 @@ export function useUnifiedKeyframeVisualControls(options: UnifiedKeyframeVisualC
 
     if (!isFiniteNumber(nextVolume)) return
 
-    await propertyMutationCommitter.commitDirect(getCommitContext(item), 'audio.volume', nextVolume)
+    await commitField(item, audioVolumeSchema, nextVolume)
     clearAudioVolumeOverlay(item)
   }
 
   async function commitVisualGeometryDeferredUpdate() {
     const item = selectedTimelineItem.value
-    if (!item || !canOperateVisualChannels.value) return
+    if (!item) return
 
     const sizeOverlay = getVisualSizeOverlay(item)
     const positionOverlay = getVisualPositionOverlay(item)
     if (!sizeOverlay && !positionOverlay) return
 
     const currentRenderConfig = visualRenderConfig.value
-    const operations: ChangeOperation[] = []
-
-    if (sizeOverlay) {
-      const width = sizeOverlay.width ?? currentRenderConfig?.width
-      const height = sizeOverlay.height ?? currentRenderConfig?.height
-      if (isFiniteNumber(width) && isFiniteNumber(height)) {
-        const sizePlan = propertyMutationCommitter.createDirectPlan(
-          getCommitContext(item),
-          'visual.size',
-          { width, height },
-        )
-        operations.push(...sizePlan.operations)
-      }
-    }
-
-    if (positionOverlay) {
-      const x = positionOverlay.x ?? currentRenderConfig?.x
-      const y = positionOverlay.y ?? currentRenderConfig?.y
-      if (isFiniteNumber(x) && isFiniteNumber(y)) {
-        const positionPlan = propertyMutationCommitter.createDirectPlan(
-          getCommitContext(item),
-          'visual.position',
-          { x, y },
-        )
-        operations.push(...positionPlan.operations)
-      }
-    }
-
-    if (operations.length === 0) return
-
-    await propertyMutationCommitter.commitChangePlan(getCommitContext(item), {
-      propertyId: 'visual.size',
-      historyLabel: historyLabels.updateProperties(),
-      operations,
+    if (!currentRenderConfig) return
+    const { width, height, x, y } = currentRenderConfig
+    await commit(item, {
+      visual: {
+        ...(sizeOverlay && visualSizeSchema.normalize({ width, height })),
+        ...(positionOverlay && visualPositionSchema.normalize({ x, y })),
+      },
     })
     clearVisualSizeOverlay(item)
     clearVisualPositionOverlay(item)
@@ -399,31 +256,31 @@ export function useUnifiedKeyframeVisualControls(options: UnifiedKeyframeVisualC
 
   async function setPositionPatchDirectly(value: Record<string, number>) {
     const item = selectedTimelineItem.value
-    if (!item || !canOperateVisualChannels.value) return
-    await propertyMutationCommitter.commitDirect(getCommitContext(item), 'visual.position', value)
+    if (!item) return
+    await commitField(item, visualPositionSchema, value)
   }
 
   const setVisualPositionDeferred = (x: number, y: number) => {
     const item = selectedTimelineItem.value
-    if (!item || !canOperateVisualChannels.value) return
+    if (!item) return
     setVisualPositionOverlay(item, { x, y })
   }
 
   const setVisualXDeferred = (x: number) => {
     const item = selectedTimelineItem.value
-    if (!item || !canOperateVisualChannels.value) return
+    if (!item) return
     setVisualPositionOverlay(item, { x })
   }
 
   const setVisualYDeferred = (y: number) => {
     const item = selectedTimelineItem.value
-    if (!item || !canOperateVisualChannels.value) return
+    if (!item) return
     setVisualPositionOverlay(item, { y })
   }
 
   const setVisualSizeDeferred = (width: number, height: number, x?: number, y?: number) => {
     const item = selectedTimelineItem.value
-    if (!item || !canOperateVisualChannels.value) return
+    if (!item) return
     setVisualSizeOverlay(item, { width, height })
     if (typeof x === 'number' || typeof y === 'number') {
       const positionPatch: Record<string, number> = {}
@@ -435,12 +292,8 @@ export function useUnifiedKeyframeVisualControls(options: UnifiedKeyframeVisualC
 
   const setVisualRotationDeferred = (nextRotation: number) => {
     const item = selectedTimelineItem.value
-    if (!item || !canOperateVisualChannels.value) return
+    if (!item) return
     setVisualRotationOverlay(item, nextRotation)
-  }
-
-  const setRotationDeferred = (nextRotation: number) => {
-    setVisualRotationDeferred(nextRotation)
   }
 
   const commitVisualXDeferredUpdate = async (x: number) => {
@@ -453,7 +306,7 @@ export function useUnifiedKeyframeVisualControls(options: UnifiedKeyframeVisualC
 
   const setWidthDeferred = (width: number) => {
     const item = selectedTimelineItem.value
-    if (!item || !canOperateVisualChannels.value) return
+    if (!item) return
     if (proportionalScale.value) {
       setVisualSizeOverlay(item, getScaledSizeFromWidth(width))
       return
@@ -463,7 +316,7 @@ export function useUnifiedKeyframeVisualControls(options: UnifiedKeyframeVisualC
 
   const setHeightDeferred = (height: number) => {
     const item = selectedTimelineItem.value
-    if (!item || !canOperateVisualChannels.value) return
+    if (!item) return
     if (proportionalScale.value) {
       setVisualSizeOverlay(item, getScaledSizeFromHeight(height))
       return
@@ -481,53 +334,23 @@ export function useUnifiedKeyframeVisualControls(options: UnifiedKeyframeVisualC
 
   const setBlendIntensityDeferred = (nextBlendIntensity: number) => {
     const item = selectedTimelineItem.value
-    if (!item || !canOperateVisualChannels.value) return
+    if (!item) return
     setVisualBlendIntensityOverlay(item, nextBlendIntensity)
   }
 
   const updateVolumeDeferred = (nextVolume: number) => {
     const item = selectedTimelineItem.value
-    if (!item || !canOperateVisualChannels.value) return
+    if (!item) return
     setAudioVolumeOverlay(item, nextVolume)
-  }
-
-  const setVisualXDirectly = async (x: number) => {
-    await setPositionPatchDirectly({ x })
-  }
-
-  const setVisualYDirectly = async (y: number) => {
-    await setPositionPatchDirectly({ y })
   }
 
   const setSizeDirectly = async (width: number, height: number) => {
     const item = selectedTimelineItem.value
-    if (!item || !canOperateVisualChannels.value) return
-    await propertyMutationCommitter.commitDirect(getCommitContext(item), 'visual.size', {
+    if (!item) return
+    await commitField(item, visualSizeSchema, {
       width,
       height,
     })
-  }
-
-  const setSizePatchDirectly = async (value: Record<string, number>) => {
-    const item = selectedTimelineItem.value
-    if (!item || !canOperateVisualChannels.value) return
-    await propertyMutationCommitter.commitDirect(getCommitContext(item), 'visual.size', value)
-  }
-
-  const setWidthDirectly = async (width: number) => {
-    if (proportionalScale.value) {
-      await setSizePatchDirectly(getScaledSizeFromWidth(width))
-      return
-    }
-    await setSizePatchDirectly({ width })
-  }
-
-  const setHeightDirectly = async (height: number) => {
-    if (proportionalScale.value) {
-      await setSizePatchDirectly(getScaledSizeFromHeight(height))
-      return
-    }
-    await setSizePatchDirectly({ height })
   }
 
   const applyScalePreset = async (mode: 'fit' | 'fill') => {
@@ -556,110 +379,56 @@ export function useUnifiedKeyframeVisualControls(options: UnifiedKeyframeVisualC
 
   const setRotationDirectly = async (nextRotation: number) => {
     const item = selectedTimelineItem.value
-    if (!item || !canOperateVisualChannels.value) return
+    if (!item) return
     clearVisualRotationOverlay(item)
-    await propertyMutationCommitter.commitDirect(
-      getCommitContext(item),
-      'visual.rotation',
-      nextRotation,
-    )
+    await commitField(item, visualRotationSchema, nextRotation)
   }
 
   const setBlendIntensityDirectly = async (nextBlendIntensity: number) => {
     const item = selectedTimelineItem.value
-    if (!item || !canOperateVisualChannels.value) return
-    await propertyMutationCommitter.commitDirect(
-      getCommitContext(item),
-      'visual.blendIntensity',
-      nextBlendIntensity,
-    )
+    if (!item) return
+    await commitField(item, visualBlendIntensitySchema, nextBlendIntensity)
   }
 
   const setBlendModeDirectly = async (nextBlendMode: BlendMode) => {
     const item = selectedTimelineItem.value
-    if (!item || !canOperateVisualChannels.value || !TimelineItemQueries.hasVisualProperties(item))
-      return
+    if (!item || !TimelineItemQueries.hasVisualProperties(item)) return
     if (!isBlendMode(nextBlendMode)) return
 
-    await propertyMutationCommitter.commitConfigPatch(getCommitContext(item), {
-      propertyId: 'visual.blendMode',
-      historyLabel: historyLabels.updateProperties(),
-      operations: [
-        {
-          kind: 'visual-config-patch',
-          timelineItemId: item.id,
-          frame: currentFrame.value,
-          patch: { blendMode: nextBlendMode },
-        },
-      ],
-    })
+    await commit(item, { visual: { blendMode: nextBlendMode } })
   }
 
   const setVolume = async (nextVolume: number) => {
     const item = selectedTimelineItem.value
-    if (!item || !canOperateVisualChannels.value) return
-    await propertyMutationCommitter.commitDirect(getCommitContext(item), 'audio.volume', nextVolume)
+    if (!item) return
+    await commitField(item, audioVolumeSchema, nextVolume)
   }
 
   const setMutedDirectly = async (nextMuted: boolean) => {
     const item = selectedTimelineItem.value
-    if (!item || !canOperateVisualChannels.value || !TimelineItemQueries.hasAudioProperties(item))
-      return
+    if (!item || !TimelineItemQueries.hasAudioProperties(item)) return
 
-    await propertyMutationCommitter.commitConfigPatch(getCommitContext(item), {
-      propertyId: 'audio.isMuted',
-      historyLabel: historyLabels.updateProperties(),
-      operations: [
-        {
-          kind: 'audio-config-patch',
-          timelineItemId: item.id,
-          frame: currentFrame.value,
-          patch: { isMuted: nextMuted },
-        },
-      ],
-    })
+    await commit(item, { audio: { isMuted: nextMuted } })
   }
 
   const toggleProportionalScale = async () => {
     const item = selectedTimelineItem.value
-    if (!item || !canOperateVisualChannels.value || !TimelineItemQueries.hasVisualProperties(item))
-      return
+    if (!item || !TimelineItemQueries.hasVisualProperties(item)) return
 
-    const nextProportionalScale =
-      !TimelineItemQueries.getResolvedRenderConfig(item).visual.proportionalScale
-    const operations: ChangeOperation[] = [
-      {
-        kind: 'visual-config-patch' as const,
-        timelineItemId: item.id,
-        frame: currentFrame.value,
-        patch: { proportionalScale: nextProportionalScale },
+    const proportionalScale = !item.baseRenderConfig.visual.proportionalScale
+    const size = proportionalScale ? getScaledSizeFromWidth(displayWidth.value) : undefined
+    await commit(item, {
+      visual: {
+        proportionalScale,
+        ...(size?.height !== undefined && visualSizeSchema.normalize(size)),
       },
-    ]
-
-    if (nextProportionalScale) {
-      const currentWidth = displayWidth.value
-      const sizePatch = getScaledSizeFromWidth(currentWidth)
-      if (typeof sizePatch.height === 'number') {
-        const sizePlan = propertyMutationCommitter.createDirectPlan(
-          getCommitContext(item),
-          'visual.size',
-          sizePatch,
-        )
-        operations.push(...sizePlan.operations)
-      }
-    }
-
-    await propertyMutationCommitter.commitConfigPatch(getCommitContext(item), {
-      propertyId: 'visual.proportionalScale',
-      historyLabel: historyLabels.updateProperties(),
-      operations,
     })
   }
 
   const alignHorizontal = async (mode: 'left' | 'center' | 'right') => {
     const item = selectedTimelineItem.value
     const currentRenderConfig = visualRenderConfig.value
-    if (!item || !canOperateVisualChannels.value || !currentRenderConfig) return
+    if (!item || !currentRenderConfig) return
 
     const canvasWidth = unifiedStore.videoResolution.width
     const itemWidth = (currentRenderConfig.width ?? 0) * (item.runtime.motion?.scale ?? 1)
@@ -676,7 +445,7 @@ export function useUnifiedKeyframeVisualControls(options: UnifiedKeyframeVisualC
   const alignVertical = async (mode: 'top' | 'middle' | 'bottom') => {
     const item = selectedTimelineItem.value
     const currentRenderConfig = visualRenderConfig.value
-    if (!item || !canOperateVisualChannels.value || !currentRenderConfig) return
+    if (!item || !currentRenderConfig) return
 
     const canvasHeight = unifiedStore.videoResolution.height
     const itemHeight = (currentRenderConfig.height ?? 0) * (item.runtime.motion?.scale ?? 1)
@@ -691,7 +460,6 @@ export function useUnifiedKeyframeVisualControls(options: UnifiedKeyframeVisualC
   }
 
   return {
-    canOperateVisualChannels,
     visualX,
     visualY,
     displayWidth,
@@ -701,8 +469,6 @@ export function useUnifiedKeyframeVisualControls(options: UnifiedKeyframeVisualC
     blendMode,
     volume,
     proportionalScale,
-    elementWidth,
-    elementHeight,
     setVisualPositionDeferred,
     setVisualXDeferred,
     setVisualYDeferred,
@@ -710,7 +476,6 @@ export function useUnifiedKeyframeVisualControls(options: UnifiedKeyframeVisualC
     setVisualRotationDeferred,
     setWidthDeferred,
     setHeightDeferred,
-    setRotationDeferred,
     setBlendIntensityDeferred,
     updateVolumeDeferred,
     commitVisualXDeferredUpdate,
@@ -722,11 +487,6 @@ export function useUnifiedKeyframeVisualControls(options: UnifiedKeyframeVisualC
     commitRotationDeferredUpdate,
     commitBlendIntensityDeferredUpdate,
     commitVolumeDeferredUpdate,
-    setVisualXDirectly,
-    setVisualYDirectly,
-    setWidthDirectly,
-    setHeightDirectly,
-    setSizeDirectly,
     fitToCanvas,
     fillCanvas,
     setRotationDirectly,
@@ -737,15 +497,5 @@ export function useUnifiedKeyframeVisualControls(options: UnifiedKeyframeVisualC
     toggleProportionalScale,
     alignHorizontal,
     alignVertical,
-    getChannelButtonState,
-    getChannelKeyframeUIState,
-    hasPreviousChannelKeyframe,
-    hasNextChannelKeyframe,
-    goToPreviousChannelKeyframe,
-    goToNextChannelKeyframe,
-    toggleChannelKeyframe,
-    getChannelKeyframeTooltip,
   }
 }
-
-export const useUnifiedKeyframeTransformControls = useUnifiedKeyframeVisualControls

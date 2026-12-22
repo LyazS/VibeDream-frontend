@@ -31,7 +31,6 @@ import type {
   CustomEffectTimelineItemData,
 } from '@/core/custom-effects/types'
 import type { WrappedAudioBuffer } from 'mediabunny'
-import { applyAnimationToConfig } from '@/core/utils/animationInterpolation'
 import { TimelineItemQueries } from '@/core/timelineitem/queries'
 import { TimelineItemsBufferManager } from '@/core/mediabunny/TimelineItemsBufferManager'
 import type {
@@ -436,7 +435,7 @@ export function createUnifiedMediaBunnyModule(
       })
   }
 
-  /** 调度当前播放帧的缓冲、动画配置和音频请求。 */
+  /** 调度当前播放帧的缓冲和音频请求。 */
   function scheduleFrameWork(
     timelineItems: UnifiedTimelineItemData<MediaType>[],
     currentTimeN: number,
@@ -470,7 +469,6 @@ export function createUnifiedMediaBunnyModule(
       for (const item of itemsToProcess) {
         const runtime = item.runtime.clipRuntime
         if (!runtime) {
-          if (item.mediaType === 'video') applyAnimationToConfig(item, currentTimeN)
           continue
         }
 
@@ -481,8 +479,6 @@ export function createUnifiedMediaBunnyModule(
         if (isPlaying && currentTimeN < item.timeRange.timelineStartTime) {
           continue
         }
-
-        applyAnimationToConfig(item, currentTimeN)
 
         const track = trackModule.getTrack(item.trackId)
         const isTrackMuted = track?.isMuted ?? false

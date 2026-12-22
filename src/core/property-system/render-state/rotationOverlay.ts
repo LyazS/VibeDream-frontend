@@ -1,5 +1,5 @@
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
-import { visualRotationSchema } from '../schema/animatablePropertySchemas'
+import { visualRotationSchema } from '../fields'
 import { clearOverlay, setOverlay } from './overlay'
 
 interface RotationOverlayEntry {

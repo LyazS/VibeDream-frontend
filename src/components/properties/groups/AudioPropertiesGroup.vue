@@ -4,7 +4,7 @@
 
     <!-- 音量控制 -->
     <div class="property-item">
-      <label :class="getAnimatedLabelClass(audioButtonState)">
+      <label>
         {{ t('properties.playback.volume') }}
       </label>
       <div class="volume-controls">
@@ -12,7 +12,6 @@
           :model-value="volume"
           @input="updateVolumeDeferred"
           @change="commitVolumeDeferredUpdate"
-          :disabled="!canOperateVisualChannels"
           :min="0"
           :max="1"
           :step="0.01"
@@ -21,7 +20,6 @@
         <NumberInput
           :model-value="volume"
           @change="setVolume"
-          :disabled="!canOperateVisualChannels"
           :min="0"
           :max="1"
           :step="0.01"
@@ -31,25 +29,18 @@
         />
         <button
           @click="toggleMute"
-          :disabled="!canOperateVisualChannels"
           class="mute-btn"
           :class="{ 'is-muted': isMuted }"
-          :title="isMuted ? t('properties.playback.unmuteTitle') : t('properties.playback.muteTitle')"
-          :aria-label="isMuted ? t('properties.playback.unmuteTitle') : t('properties.playback.muteTitle')"
+          :title="
+            isMuted ? t('properties.playback.unmuteTitle') : t('properties.playback.muteTitle')
+          "
+          :aria-label="
+            isMuted ? t('properties.playback.unmuteTitle') : t('properties.playback.muteTitle')
+          "
           :aria-pressed="isMuted"
         >
           <component :is="getMuteIcon(isMuted)" size="14px" />
         </button>
-        <KeyframeNavButtons
-          :state="audioButtonState"
-          :tooltip="getChannelKeyframeTooltip('audio.volume')"
-          :disabled="!canOperateVisualChannels"
-          :has-previous="hasPreviousChannelKeyframe('audio.volume')"
-          :has-next="hasNextChannelKeyframe('audio.volume')"
-          @previous="goToPreviousChannelKeyframe('audio.volume')"
-          @toggle="toggleChannelKeyframe('audio.volume')"
-          @next="goToNextChannelKeyframe('audio.volume')"
-        />
       </div>
     </div>
   </div>
@@ -59,50 +50,22 @@
 import { computed } from 'vue'
 import { useAppI18n } from '@/core/composables/useI18n'
 import { TimelineItemQueries, hasAudioProperties } from '@/core/timelineitem/queries'
-import { useUnifiedKeyframeVisualControls } from '@/core/composables'
+import { useTransformControls } from '@/core/composables'
 import { getMuteIcon } from '@/constants/iconComponents'
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
 import NumberInput from '@/components/base/NumberInput.vue'
 import SliderInput from '@/components/base/SliderInput.vue'
-import KeyframeNavButtons from '@/components/properties/common/KeyframeNavButtons.vue'
 
 interface Props {
   selectedTimelineItem: UnifiedTimelineItemData | null
-  currentFrame: number
 }
 
 const props = defineProps<Props>()
 const { t } = useAppI18n()
 
-// 使用关键帧控制器获取音量（支持关键帧动画）和可操作状态
-const {
-  volume,
-  setVolume,
-  setMutedDirectly,
-  updateVolumeDeferred,
-  canOperateVisualChannels,
-  getChannelButtonState,
-  hasPreviousChannelKeyframe,
-  hasNextChannelKeyframe,
-  goToPreviousChannelKeyframe,
-  goToNextChannelKeyframe,
-  toggleChannelKeyframe,
-  getChannelKeyframeTooltip,
-  commitVolumeDeferredUpdate,
-} = useUnifiedKeyframeVisualControls({
-  selectedTimelineItem: computed(() => props.selectedTimelineItem),
-  currentFrame: computed(() => props.currentFrame),
-})
+const { volume, setVolume, setMutedDirectly, updateVolumeDeferred, commitVolumeDeferredUpdate } =
+  useTransformControls(computed(() => props.selectedTimelineItem))
 
-const audioButtonState = computed(() => getChannelButtonState('audio.volume'))
-
-const getAnimatedLabelClass = (state: string) => ({
-  'animated-property-label': state !== 'none',
-  'animated-property-label--on-keyframe': state === 'on-keyframe',
-  'animated-property-label--between-keyframes': state === 'between-keyframes',
-})
-
-// isMuted 不使用关键帧系统，直接从基础音频配置读取
 const isMuted = computed(() => {
   if (!props.selectedTimelineItem || !hasAudioProperties(props.selectedTimelineItem)) {
     return false
@@ -110,7 +73,6 @@ const isMuted = computed(() => {
   return TimelineItemQueries.getBaseAudioConfig(props.selectedTimelineItem)?.isMuted ?? false
 })
 
-// 切换静音（不使用关键帧系统）
 const toggleMute = async () => {
   await setMutedDirectly(!isMuted.value)
 }
@@ -179,13 +141,5 @@ const toggleMute = async () => {
   opacity: 0.4;
   cursor: not-allowed;
   color: var(--color-text-muted);
-}
-
-.animated-property-label--on-keyframe {
-  color: #5ba6ff;
-}
-
-.animated-property-label--between-keyframes {
-  color: #d9a441;
 }
 </style>

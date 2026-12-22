@@ -17,13 +17,6 @@ import type { UnifiedMediaItemData, MediaType } from '@/core/mediaitem/types'
 
 import type { UnifiedTimeRange } from '@/core/types/timeRange'
 
-import type {
-  AnimateKeyframe,
-  AnimationGroupId,
-  AnimationGroupTrack,
-  GetAnimation,
-} from '@/core/timelineitem/model/render'
-import { sliceKeyframesToSegment } from '@/core/utils/keyframePositionUtils'
 import { cloneAIMarks, cloneTimelineMarkers } from '@/core/utils/timelineMarkerUtils'
 import { historyLabels } from '@/core/modules/historyLabel'
 
@@ -31,17 +24,6 @@ import { historyLabels } from '@/core/modules/historyLabel'
 
 import { TimelineItemFactory } from '@/core/timelineitem/runtime/factory'
 import { TimelineItemQueries } from '@/core/timelineitem/queries'
-
-type SplitKeyframe = AnimateKeyframe<MediaType, AnimationGroupId>
-type SplitChannelEntry = AnimationGroupTrack<MediaType, AnimationGroupId>
-type SplitChannelMap = Partial<Record<AnimationGroupId, SplitChannelEntry>>
-const sliceChannelKeyframes = sliceKeyframesToSegment as <T extends SplitKeyframe>(
-  keyframes: T[],
-  startRatio: number,
-  endRatio: number,
-  originalDuration: number,
-  segmentDuration: number,
-) => T[]
 
 /**
  * 分割时间轴项目命令
@@ -112,11 +94,9 @@ export class SplitTimelineItemCommand implements SimpleCommand {
     const originalTimeRange = this.originalTimelineItemData.timeRange
     const timelineStartTimeFrames = originalTimeRange.timelineStartTime
     const timelineEndTimeFrames = originalTimeRange.timelineEndTime
-    const timelineDurationFrames = timelineEndTimeFrames - timelineStartTimeFrames
 
     const clipStartTimeFrames = originalTimeRange.clipStartTime || 0
     const clipEndTimeFrames = originalTimeRange.clipEndTime || 0
-    const clipDurationFrames = clipEndTimeFrames - clipStartTimeFrames
 
     // 构建所有分割点（包括起点和终点）
     const sortedSplitPoints = this.cuts.map((cut) => cut.timelineFrame)
@@ -131,78 +111,6 @@ export class SplitTimelineItemCommand implements SimpleCommand {
     })
 
     const splitItems: UnifiedTimelineItemData<MediaType>[] = []
-
-    // 处理关键帧动画
-    const animations: Array<GetAnimation<MediaType> | undefined> = []
-    if (
-      this.originalTimelineItemData.animation?.groups &&
-      Object.keys(this.originalTimelineItemData.animation.groups).length > 0
-    ) {
-      console.log('🎬 [Split] 检测到关键帧动画，开始处理...')
-
-      // 为每个片段计算关键帧
-      for (let i = 0; i < allSplitPoints.length - 1; i++) {
-        const fragmentStartTime = allSplitPoints[i]
-        const fragmentEndTime = allSplitPoints[i + 1]
-
-        const fragmentStartRatio =
-          timelineDurationFrames === 0
-            ? 0
-            : (fragmentStartTime - timelineStartTimeFrames) / timelineDurationFrames
-        const fragmentEndRatio =
-          timelineDurationFrames === 0
-            ? 1
-            : (fragmentEndTime - timelineStartTimeFrames) / timelineDurationFrames
-
-        // 计算片段时长
-        const fragmentDurationFrames = fragmentEndTime - fragmentStartTime
-
-        console.log(`🎬 [Split] 片段 ${i + 1} 关键帧切割参数:`, {
-          fragmentStartTime,
-          fragmentEndTime,
-          fragmentDurationFrames,
-          fragmentClipStartTime: sourceBounds[i],
-          fragmentClipEndTime: sourceBounds[i + 1],
-          fragmentStartRatio,
-          fragmentEndRatio,
-        })
-
-        const nextChannels: SplitChannelMap = {}
-        const originalChannels = this.originalTimelineItemData.animation.groups as Partial<
-          Record<AnimationGroupId, SplitChannelEntry>
-        >
-
-        for (const [channel, channelConfig] of Object.entries(originalChannels) as Array<
-          [AnimationGroupId, SplitChannelEntry]
-        >) {
-          const segmentKeyframes = sliceChannelKeyframes(
-            channelConfig.keyframes,
-            fragmentStartRatio,
-            fragmentEndRatio,
-            clipDurationFrames,
-            fragmentDurationFrames,
-          )
-
-          if (segmentKeyframes.length > 0) {
-            nextChannels[channel] = {
-              groupId: channel,
-              strategyKey: channel,
-              keyframes: segmentKeyframes,
-            }
-          }
-        }
-
-        console.log(`🎬 [Split] 片段 ${i + 1} 关键帧切割结果:`, {
-          channelCount: Object.keys(nextChannels).length,
-        })
-
-        animations.push(
-          Object.keys(nextChannels).length > 0
-            ? ({ groups: nextChannels } as GetAnimation<MediaType>)
-            : undefined,
-        )
-      }
-    }
 
     // 为每个片段创建时间轴项目
     for (let i = 0; i < allSplitPoints.length - 1; i++) {
@@ -229,7 +137,6 @@ export class SplitTimelineItemCommand implements SimpleCommand {
           timeRange: fragmentTimeRange,
           markers: cloneTimelineMarkers(this.originalTimelineItemData.markers),
           aiMarks: cloneAIMarks(this.originalTimelineItemData.aiMarks),
-          animation: animations[i] || undefined,
         },
         getMediaItem: this.mediaModule.getMediaItem,
         logIdentifier: `SplitTimelineItemCommand rebuildSplitItems fragment ${i + 1}`,

@@ -12,13 +12,11 @@ Use When
 - 修改片段前，需要读取当前值作为 update_item 的 match 条件
 - 媒体片段：读取 visual、audio 或 timeline 属性组
 - 自定义效果片段：读取 timeline 或 effect 属性组，拿到效果包路径、当前参数值以及每个参数的类型约束
-- 需要在当前播放头或指定时间点读取受关键帧动画影响后的片段实际属性值
 - 需要确认片段所在轨道、时间范围或源区间，再进行 move_clip、resize_effect、trim_clip 或 split_clip
 
 Do Not Use When
 ---------------
 - 需要先在轨道中定位片段时，应使用 read_tracks
-- 需要读取关键帧动画时，应使用 read_clip_keyframe
 - 需要按路径读取资产库文件的正文或元数据时，应使用 read_file
 - 查询属性组、字段含义或可编辑范围时，用 read_file 读取 /__internal__/skills/clip-properties/SKILL.md
 
@@ -30,7 +28,6 @@ Returns
   "itemId": "<clipId>",
   "itemType": "clip",
   "mediaType": "<mediaType>",
-  "sampleTime": "<timecode>",
   "groups": {
     "visual": { "...": "..." },
     "audio": { "...": "..." },
@@ -59,7 +56,7 @@ Returns
 
 Limitations
 -----------
-媒体片段支持 visual、audio、timeline；自定义效果片段只支持 timeline、effect。读取多个 group 时，只要任一 group 无效或不受支持则整次失败。未传 sampleTime 时，媒体片段默认使用当前播放头时间；自定义效果片段不接受 sampleTime，因为它没有可采样的关键帧属性。`,
+读取多个属性组时，只要任一组无效或不受支持，整次读取就会失败。`,
   parameters: {
     type: 'object',
     properties: {
@@ -76,10 +73,6 @@ Limitations
         minItems: 1,
         description:
           '要读取的属性组。媒体片段用 visual、audio、timeline；自定义效果片段用 timeline、effect。',
-      },
-      sampleTime: {
-        type: 'string',
-        description: '可选采样时间，格式为 HH:MM:SS+FF。',
       },
     },
     required: ['itemId', 'propertyGroups'],

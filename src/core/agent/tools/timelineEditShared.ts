@@ -353,7 +353,6 @@ export function buildTimelineItemFromMedia(params: {
       clipEndTime: clipEnd,
     },
     baseRenderConfig: createDefaultTimelineItemConfig(mediaItem.mediaType, originalResolution),
-    animation: undefined,
     timelineStatus: 'loading' as const,
     runtime: {
       isInitialized: false,

@@ -12,8 +12,7 @@ const start = '00:00:00+00'
 const end = '00:00:02+00'
 const clipId = 'clip_1'
 const trackId = 'track_1'
-const propertyId = 'visual.opacity'
-const keyframe = { time: start, value: 1 }
+const propertyId = 'visual.blendIntensity'
 const timeRange = { start, end }
 const revision = 'a'.repeat(64)
 const asset = { kind: 'asset', path: '/素材/开场.mp4' }
@@ -87,18 +86,9 @@ const fixtures: Record<string, Fixture> = {
   remove_item: { required: { itemIds: [clipId] } },
   read_item: {
     required: { itemId: clipId, propertyGroups: ['visual'] },
-    optional: { sampleTime: start },
   },
   update_item: {
     required: { itemId: clipId, match: { [propertyId]: 1 }, apply: { [propertyId]: 0.5 } },
-  },
-  read_clip_keyframe: { required: { clipId, propertyId } },
-  write_clip_keyframe: {
-    required: { clipId, propertyId, keyframes: [keyframe] },
-    optional: { options: { atomic: true } },
-  },
-  patch_clip_keyframe: {
-    required: { clipId, propertyId, match: [keyframe], apply: [{ ...keyframe, value: 0.5 }] },
   },
 }
 

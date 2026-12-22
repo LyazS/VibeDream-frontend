@@ -1,5 +1,5 @@
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
-import { visualSizeSchema } from '../schema/animatablePropertySchemas'
+import { visualSizeSchema } from '../fields'
 import { clearOverlay, setOverlay } from './overlay'
 
 interface SizeOverlayEntry {

@@ -795,7 +795,7 @@ it('rejects a changed user attachment even if the same ID, dimensions and file n
   expect(staged).toHaveLength(1)
 })
 
-it('versions animation and effect parameters, ignoring package file edits, playhead and selection', async () => {
+it('versions clip properties and effect parameters, ignoring package file edits, playhead and selection', async () => {
   const { timelineVersion } = await import('@/core/agent/tools/viewVersion')
   const asset = { id: 'photo', mediaType: 'image', runtime: { bunny: { imageClip: bitmap } } }
   const clip = {
@@ -803,10 +803,9 @@ it('versions animation and effect parameters, ignoring package file edits, playh
     mediaItemId: 'photo',
     trackId: 'v',
     mediaType: 'image',
-    runtime: { renderConfig: { x: 0 } },
+    runtime: { overlay: { visual: { x: 0 } } },
     timeRange: { timelineStartTime: 0, timelineEndTime: 30 },
     baseRenderConfig: { visual: { x: 10 } },
-    animation: { groups: [{ keyframes: [{ value: 15 }] }] },
     motionFollow: {
       enabled: true,
       positionSmoothing: 60,
@@ -843,7 +842,7 @@ it('versions animation and effect parameters, ignoring package file edits, playh
   let previous = version()
   store.currentFrame = 10
   store.selectedClipTimelineItemId = 'clip'
-  clip.runtime.renderConfig.x = 4
+  clip.runtime.overlay.visual.x = 4
   file.content.contentSha256 = 'replaced'
   expect(version()).toEqual(previous)
   expect(store.getDirectoryContent).not.toHaveBeenCalled()
@@ -852,7 +851,6 @@ it('versions animation and effect parameters, ignoring package file edits, playh
     () => store.tracks.reverse(),
     () => clip.timeRange.timelineStartTime++,
     () => clip.baseRenderConfig.visual.x++,
-    () => clip.animation.groups[0]!.keyframes[0]!.value++,
     () => clip.motionFollow.positionSmoothing++,
     () => clip.motionFollow.sizeSmoothing++,
     () => clip.motionFollow.sizeReferenceFrame++,

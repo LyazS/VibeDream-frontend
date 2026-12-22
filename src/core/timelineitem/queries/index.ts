@@ -24,7 +24,6 @@ import {
   getBaseVisualConfig,
   getBaseAudioConfig,
   getCanvasVisual,
-  getMergedRenderConfig,
   getResolvedRenderConfig,
 } from './render'
 
@@ -46,6 +45,5 @@ export const TimelineItemQueries = {
   getBaseVisualConfig,
   getBaseAudioConfig,
   getCanvasVisual,
-  getMergedRenderConfig,
   getResolvedRenderConfig,
 }

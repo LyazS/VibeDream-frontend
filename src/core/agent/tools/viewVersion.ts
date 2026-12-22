@@ -52,7 +52,7 @@ function staleTimeline(imageId: string | undefined, reason: string) {
   )
 }
 
-/** 与离屏快照在同一个同步调用栈读取。播放头、选择及插值后的 runtime 均不参与。 */
+/** 与离屏快照在同一个同步调用栈读取。播放头、选择以及未提交的预览值均不参与。 */
 export function timelineVersion(store: Store) {
   const tracks = store.tracks.map(({ id, isVisible }) => [id, isVisible])
   const hidden = new Set(store.tracks.filter((t) => !t.isVisible).map((t) => t.id))
@@ -70,7 +70,7 @@ export function timelineVersion(store: Store) {
   const items = store.timelineItems
     .filter((item) => item.mediaType !== 'audio')
     .map((item) => {
-      const { id, trackId, mediaType, mediaItemId, timeRange, baseRenderConfig, animation } = item
+      const { id, trackId, mediaType, mediaItemId, timeRange, baseRenderConfig } = item
       if (!hidden.has(trackId) && !media.has(mediaItemId)) {
         const asset = store.getMediaItem(mediaItemId)
         if (!asset) throw viewError('file_missing', '时间轴引用的素材不存在。')
@@ -84,7 +84,6 @@ export function timelineVersion(store: Store) {
         mediaItemId,
         timeRange,
         baseRenderConfig,
-        animation,
         motion: item.motionFollow,
         trackVersion: trackVersion(motion),
       }

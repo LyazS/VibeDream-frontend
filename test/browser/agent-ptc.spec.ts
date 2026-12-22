@@ -476,7 +476,7 @@ test('limits attachment access to current user references, imports original pixe
   ])
 })
 
-test('queries and edits tracks, project and clips with snapshot identity, absolute time and keyframe conflicts', async ({
+test('queries and edits tracks, project and clips with snapshot identity, absolute time and static properties', async ({
   page,
 }) => {
   await invoke(page, 'importVideo', 'green-tone.webm')
@@ -499,12 +499,10 @@ test('queries and edits tracks, project and clips with snapshot identity, absolu
  c=clip.resize(c,{stop:40})
  c=clip.update(c,{"visual.rotation":22})
  print(c.start,c.stop,c.sourceStop,c.visual.rotation)
- const curve=keyframes.read(c.id,"visual.rotation")
- const next=keyframes.write(curve,[{at:30,value:10},{at:15,value:2},{at:30,value:20}])
- print(next.keys)
- for(const fn of [()=>keyframes.write(curve,[]),()=>clip.update(c,{"visual.rotation":3}),()=>clip.remove([{...c}]),()=>timeline.removeTrack(old)])try{fn()}catch(e){print(e.code)}
- keyframes.write(next,[])
- try{keyframes.write(curve,[])}catch(e){print(e.code)}
+ const stale=c
+ c=clip.update(c,{"visual.rotation":3,"audio.volume":0.25})
+ print(c.visual.rotation,c.audio.volume,typeof keyframes)
+ for(const fn of [()=>clip.update(stale,{"visual.rotation":4}),()=>clip.get(c.id,{at:20}),()=>clip.remove([{...c}]),()=>timeline.removeTrack(old)])try{fn()}catch(e){print(e.code)}
  const full=timeline.tracks({trackIds:[t.id],includeClips:true})[0]
  print(clip.remove([full.clips[0],c]).removedIds.length)
  print(timeline.removeTrack(t).removedClipCount)
@@ -516,20 +514,11 @@ test('queries and edits tracks, project and clips with snapshot identity, absolu
   expect(JSON.parse(printed(result, 2))).toMatchObject({ name: 'edited', index: 0, muted: true })
   expect(JSON.parse(printed(result, 3))).toMatchObject({ sourceFrame: 15, timelineFrame: 10 })
   expect(printed(result, 4)).toBe('15 40 35 22')
-  expect(JSON.parse(printed(result, 5))).toMatchObject([
-    { at: 15, value: 2 },
-    { at: 30, value: 20 },
-  ])
+  expect(printed(result, 5)).toBe('3 0.25 undefined')
   expect(result.shown.slice(6)).toMatchObject(
-    [
-      'revision_conflict',
-      'animated_property_requires_keyframe_tool',
-      'invalid_snapshot',
-      'match_failed',
-      'revision_conflict',
-      '1',
-      '0',
-    ].map((text) => ({ text: text + '\n' })),
+    ['match_failed', 'invalid_arguments', 'invalid_snapshot', 'match_failed', '1', '0'].map(
+      (text) => ({ text: text + '\n' }),
+    ),
   )
 })
 

@@ -1,5 +1,5 @@
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
-import { audioVolumeSchema } from '../schema/animatablePropertySchemas'
+import { audioVolumeSchema } from '../fields'
 import { clearOverlay, setOverlay } from './overlay'
 
 interface VolumeOverlayEntry {

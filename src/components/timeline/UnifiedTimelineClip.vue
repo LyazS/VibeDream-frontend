@@ -36,20 +36,6 @@
       @mousedown.stop="handleResizeStart('right', $event)"
     ></div>
 
-    <!-- 关键帧标记容器 -->
-    <div v-if="hasKeyframes" class="keyframes-container">
-      <div
-        v-for="keyframe in visibleKeyframes"
-        :key="keyframe.cachedFrame"
-        class="keyframe-marker"
-        :style="getKeyframeMarkerStyles(keyframe.pixelPosition)"
-        :title="t('timeline.clip.keyframeTooltip', { frame: keyframe.absoluteFrame })"
-        @click.stop="jumpToKeyframe(keyframe.absoluteFrame)"
-      >
-        <div class="keyframe-diamond"></div>
-      </div>
-    </div>
-
     <div v-if="visibleMarkers.length > 0" class="timeline-markers-container">
       <button
         v-for="marker in visibleMarkers"
@@ -65,7 +51,6 @@
         <span class="timeline-marker__flag"></span>
       </button>
     </div>
-
   </div>
 </template>
 
@@ -83,10 +68,6 @@ import type { SnapResultState } from '@/core/composables/useTimelineSnap'
 import { useUnifiedStore } from '@/core/unifiedStore'
 import { useAppI18n } from '@/core/composables/useI18n'
 import { alignFramesToFrame } from '@/core/utils/timeUtils'
-import {
-  getVisibleKeyframesForTimeline,
-  relativeFrameToAbsoluteFrame,
-} from '@/core/utils/unifiedKeyframeUtils'
 import { DEFAULT_TRACK_PADDING } from '@/constants/TrackConstants'
 import { getDefaultTrackHeight, mapMediaTypeToTrackType } from '@/core/track/TrackUtils'
 import { DragSourceType, type TimelineItemDragParams } from '@/core/types/drag'
@@ -252,55 +233,6 @@ const clipRenderWidthPixels = computed(() => {
 const clipRenderFrame = computed(() =>
   createClipRenderFrame(previewTimeRange.value, clipRenderWidthPixels.value),
 )
-
-// ==================== 关键帧标记相关计算属性 ====================
-
-/**
- * 检查是否有关键帧
- */
-const hasKeyframes = computed(() => {
-  return getVisibleKeyframesForTimeline(props.data).length > 0
-})
-
-/**
- * 计算可见的关键帧
- */
-const visibleKeyframes = computed(() => {
-  if (!hasKeyframes.value) return []
-
-  const keyframes = getVisibleKeyframesForTimeline(props.data)
-  const renderFrame = clipRenderFrame.value
-  const clipWidth = renderFrame.widthPixels
-
-  return keyframes
-    .map((keyframe) => {
-      // ✅ 直接使用 cachedFrame
-      const absoluteFrame = relativeFrameToAbsoluteFrame(keyframe.cachedFrame, props.data.timeRange)
-
-      // 关键帧标记应该使用原绝对帧到当前 renderFrame 的局部坐标。
-      const relativePixelPosition = renderFrame.frameToLocalPixel(absoluteFrame)
-
-      return {
-        cachedFrame: keyframe.cachedFrame,
-        absoluteFrame,
-        pixelPosition: relativePixelPosition,
-        percentage: keyframe.position, // 可用于显示百分比信息
-        isVisible: relativePixelPosition >= 0 && relativePixelPosition <= clipWidth,
-      }
-    })
-    .filter((kf) => kf.isVisible)
-})
-
-/**
- * 获取关键帧标记样式
- */
-function getKeyframeMarkerStyles(pixelPosition: number): Record<string, string> {
-  const offset = -6.5
-
-  return {
-    left: `${pixelPosition + offset}px`,
-  }
-}
 
 const visibleMarkers = computed(() => {
   const renderFrame = clipRenderFrame.value
@@ -689,26 +621,6 @@ function cleanupResize() {
   }
 }
 
-/**
- * 跳转到指定关键帧
- */
-function jumpToKeyframe(absoluteFrame: number) {
-  console.log('🎯 [CleanTimelineClip] 关键帧跳转:', {
-    itemId: props.data.id,
-    targetFrame: absoluteFrame,
-  })
-
-  // 暂停播放以便进行时间跳转
-  unifiedStore.pause()
-
-  // 使用统一接口进行时间跳转
-  try {
-    unifiedStore.seekToFrame(absoluteFrame)
-  } catch (error) {
-    console.error('❌ [CleanTimelineClip] 关键帧跳转失败:', error)
-  }
-}
-
 function jumpToMarker(absoluteFrame: number) {
   unifiedStore.pause()
   unifiedStore.seekToFrame(absoluteFrame)
@@ -721,5 +633,4 @@ onUnmounted(() => {
 })
 </script>
 
-<style scoped>
-</style>
+<style scoped></style>

@@ -33,11 +33,8 @@ export { createTimelineClipRuntime } from './runtime/createTimelineClipRuntime'
 export { MediaBunnyTimelineClipRuntime } from './runtime/MediaBunnyTimelineClipRuntime'
 export { StaticTimelineClipRuntime } from './runtime/StaticTimelineClipRuntime'
 
-export type { KeyframeButtonState, KeyframeUIState } from './model/keyframeUi'
-
 export * as TimelineItemModel from './model/timelineItem'
 export * as TimelineItemRenderModel from './model/render'
-export * as TimelineItemAnimationModel from './model/keyframeUi'
 export * as TimelineItemRuntimeFactory from './runtime/factory'
 export * as TimelineItemUiStatus from './ui/statusDisplay'
 

@@ -1,5 +1,5 @@
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
-import { visualPositionSchema } from '../schema/animatablePropertySchemas'
+import { visualPositionSchema } from '../fields'
 import { clearOverlay, setOverlay } from './overlay'
 
 interface PositionOverlayEntry {

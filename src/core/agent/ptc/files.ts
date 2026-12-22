@@ -72,18 +72,9 @@ export function asFailure(error: unknown): RunFailure {
       effect_track_invalid: 'invalid_binding',
       effect_track_source_invalid: 'invalid_binding',
       time_out_of_range: 'time_out_of_range',
-      invalid_easing: 'invalid_easing',
       invalid_arguments: 'invalid_arguments',
-      animated_property_requires_keyframe_tool: 'animated_property_requires_keyframe_tool',
     }
-    const code = serviceCodes[error.toolCode] ?? 'invalid_value'
-    return {
-      code,
-      message:
-        code === 'animated_property_requires_keyframe_tool'
-          ? '该属性由动画控制，请使用 keyframes.write'
-          : error.message,
-    }
+    return { code: serviceCodes[error.toolCode] ?? 'invalid_value', message: error.message }
   }
   if (error instanceof AssetFileError)
     return { code: codes[error.code] ?? 'internal_error', message: error.message }

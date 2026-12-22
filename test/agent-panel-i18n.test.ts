@@ -10,7 +10,6 @@ import { getAgentErrorKey } from '../src/components/agent/agentErrorMessage'
 import { AgentClientError } from '../src/core/agent/transport/AgentClient'
 import MessageList from '../src/components/agent/MessageList.vue'
 import SessionHistoryPanel from '../src/components/agent/SessionHistoryPanel.vue'
-import ItemPropertyTestPanel from '../src/components/devtools/ItemPropertyTestPanel.vue'
 import MediaSearchTestPanel from '../src/components/devtools/MediaSearchTestPanel.vue'
 
 const mocks = vi.hoisted(() => ({
@@ -49,7 +48,6 @@ vi.mock('@/components/agent/AgentMessage.vue', () => ({ default: { render: () =>
 vi.mock('@/components/agent/UserMessage.vue', () => ({ default: { render: () => null } }))
 vi.mock('@/components/agent/ThinkingIndicator.vue', () => ({ default: { render: () => null } }))
 vi.mock('@/components/agent/InteractionCard.vue', () => ({ default: { render: () => null } }))
-vi.mock('@/core/agent/services/itemPropertyService', () => ({ describeItemProperties: vi.fn() }))
 vi.mock('@/core/agent/services/mediaIndexService', () => ({ searchMedia: vi.fn() }))
 vi.mock('naive-ui', async () => {
   const { defineComponent, h } = await import('vue')
@@ -143,18 +141,14 @@ it('formats older history dates using the selected locale', async () => {
   expect(await render(SessionHistoryPanel)).toContain(date.toLocaleDateString('zh-CN'))
 })
 
-it('renders test panel labels, presets, placeholders and notices in both languages', async () => {
+it('renders media search placeholders and notices in both languages', async () => {
   for (const language of ['en-US', 'zh-CN'] as const) {
     i18n.global.locale.value = language
     const messages = language === 'en-US' ? en.aiPanel.devtools : zh.aiPanel.devtools
-    const property = await render(ItemPropertyTestPanel)
-    expect(property).toContain(messages.property.title)
-    expect(property).toContain(messages.property.presets.staticBasic)
-    expect(property).toContain(messages.property.query)
     const media = await render(MediaSearchTestPanel)
     expect(media).toContain(messages.mediaSearch.placeholder)
     expect(media).toContain(messages.mediaSearch.openProject)
-    if (language === 'en-US') expect(property + media).not.toMatch(/\p{Script=Han}/u)
+    if (language === 'en-US') expect(media).not.toMatch(/\p{Script=Han}/u)
   }
 })
 

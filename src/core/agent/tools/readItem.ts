@@ -8,7 +8,6 @@ export async function executeReadItem(args: Record<string, unknown>) {
     const data = await new ClipPropertyEditService().readClipProperties({
       clipId: args.itemId,
       propertyGroups: args.propertyGroups,
-      sampleTime: args.sampleTime,
     })
     return buildToolSuccess('read_item', {
       ...data,

@@ -162,7 +162,7 @@ export async function selectTrackingClip(
       frames: (await readSubjectTrack(context, asset.id, track)).frames,
     })),
   )
-  return { tracks, animation: item.animation }
+  return { tracks, baseRenderConfig: item.baseRenderConfig }
 }
 
 export async function copyAndTrimTrack() {

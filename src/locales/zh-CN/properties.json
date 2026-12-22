@@ -271,23 +271,6 @@
       "fitToCanvas": "适应画布",
       "fillCanvas": "填满画布"
     },
-    "keyframes": {
-      "keyframeAnimation": "关键帧动画",
-      "keyframes": "关键帧",
-      "previousKeyframe": "上一关键帧",
-      "nextKeyframe": "下一关键帧",
-      "addKeyframe": "添加关键帧",
-      "deleteKeyframe": "删除关键帧",
-      "toggleKeyframe": "切换关键帧",
-      "outOfClipRange": "播放头不在当前片段时间范围内，无法操作关键帧",
-      "createAnimation": "点击创建关键帧动画",
-      "deleteCurrent": "当前在关键帧位置，点击删除关键帧",
-      "createAtCurrent": "点击在当前位置创建关键帧",
-      "control": "关键帧控制",
-      "goToPrevious": "向前",
-      "goToNext": "向后",
-      "debugKeyframes": "调试关键帧"
-    },
     "fonts": {
       "fontFamilyArial": "Arial",
       "fontFamilyMicrosoftYaHei": "微软雅黑",

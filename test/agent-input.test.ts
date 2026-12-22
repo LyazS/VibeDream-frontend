@@ -64,7 +64,7 @@ vi.mock('@/constants/iconComponents', () => ({
     STOP: 'span',
     SEND: 'span',
     TOOLS_FILL: 'span',
-    NEXT_KEYFRAME: 'span',
+    ARROW_RIGHT: 'span',
     DROPDOWN: 'span',
     WARNING: 'span',
     LOADING: 'span',

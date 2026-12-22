@@ -39,7 +39,6 @@ import { AudioSegmentRenderer } from '@/core/mediabunny/audio-segment-renderer'
 import { RENDERER_FPS, AUDIO_DEFAULT_SAMPLE_RATE } from '@/core/mediabunny/constant'
 import { orderedMotionClips, prepareMotionFollow } from '@/core/tracking/motionFollow'
 import { abortable } from './abortable'
-import { applyAnimationToConfig } from '@/core/utils/animationInterpolation'
 import { calculateExportTotalFrames } from '@/core/utils/exportDuration'
 import { setupTimelineItemBunny } from '@/core/bunnyUtils/timelineItemSetup'
 import { WebGLExportRenderer } from '@/core/utils/WebGLExportRenderer'
@@ -339,7 +338,6 @@ export class ExportManager {
 
     await Promise.all(
       this.clonedTimelineItems.map(async (item) => {
-        applyAnimationToConfig(item, frameIn30fps)
         const runtime = item.runtime.clipRuntime
         if (!runtime) return
         if (
@@ -410,7 +408,6 @@ export class ExportManager {
 
     await Promise.all(
       this.clonedTimelineItems.map(async (item) => {
-        applyAnimationToConfig(item, frameIn30fps)
         const runtime = item.runtime.clipRuntime
         if (!runtime?.capabilities.audio) return
         if (

@@ -38,7 +38,6 @@
         "generateAIMarks": "Generate AI beat markers",
         "updateAIMarksMode": "Change AI beat display",
         "clearAIMarks": "Clear AI beat markers",
-        "clearAllKeyframes": "Clear all keyframes",
         "selectItems": "Select {count} items",
         "clearSelection": "Clear selection",
         "addSelection": "Add {count} items to selection",
@@ -57,7 +56,6 @@
         "deleteClips": "Delete {count} clips",
         "deleteTimelineItems": "Delete {count} timeline items",
         "updateClipProperties": "Update clip properties",
-        "updateKeyframes": "Update keyframes",
         "deleteTextAsset": "Delete text: {name}",
         "createCustomEffect": "Create effect package: {name}"
       }

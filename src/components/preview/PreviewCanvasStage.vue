@@ -58,21 +58,14 @@ import { IconComponents } from '@/constants/iconComponents'
 import { useUnifiedStore } from '@/core/unifiedStore'
 import { CustomEffectCompilationError } from '@/core/custom-effects/compilationError'
 import { useAppI18n } from '@/core/composables/useI18n'
-import {
-  ContextMenu,
-  ContextMenuItem,
-  ContextMenuSeparator,
-} from '@imengyu/vue3-context-menu'
-import {
-  domToCanvasCoordinates,
-  isPointInRotatedBoundingBox,
-} from '@/core/utils/canvasClickUtils'
+import { ContextMenu, ContextMenuItem, ContextMenuSeparator } from '@imengyu/vue3-context-menu'
+import { domToCanvasCoordinates, isPointInRotatedBoundingBox } from '@/core/utils/canvasClickUtils'
 import {
   getVisibleTimelineItems,
   sortTimelineItemsByTrackIndex,
 } from '@/core/utils/timelineVisibilityUtils'
 import { TimelineItemQueries } from '@/core/timelineitem/queries'
-import { useUnifiedKeyframeVisualControls } from '@/core/composables/useKeyframeTransformControls'
+import { useTransformControls } from '@/core/composables/useTransformControls'
 import { buildClipSelectionId } from '@/core/types/timelineSelection'
 import {
   clamp,
@@ -139,10 +132,7 @@ const {
   commitVisualPositionDeferredUpdate,
   commitVisualGeometryDeferredUpdate,
   commitRotationDeferredUpdate,
-} = useUnifiedKeyframeVisualControls({
-  selectedTimelineItem: selectedItem,
-  currentFrame,
-})
+} = useTransformControls(selectedItem)
 
 const dragState = ref<TransformDragSession>({
   isDragging: false,
@@ -254,7 +244,12 @@ function getPinchScaleFactor(deltaY: number): number {
 }
 
 function zoomPreviewAroundPointer(mouseX: number, mouseY: number, scaleFactor: number) {
-  const stagePoint = screenPointToStagePoint(mouseX, mouseY, stageCenter.value, previewTransform.value)
+  const stagePoint = screenPointToStagePoint(
+    mouseX,
+    mouseY,
+    stageCenter.value,
+    previewTransform.value,
+  )
   const nextZoom = clamp(previewZoom.value * scaleFactor, MIN_PREVIEW_ZOOM, MAX_PREVIEW_ZOOM)
 
   previewZoom.value = nextZoom
@@ -302,7 +297,8 @@ function handlePreviewWheel(event: WheelEvent) {
 
 function handleStageMouseDown(event: MouseEvent) {
   if (event.button !== 1) return
-  if (dragState.value.isDragging || scaleState.value.isScaling || rotationState.value.isRotating) return
+  if (dragState.value.isDragging || scaleState.value.isScaling || rotationState.value.isRotating)
+    return
 
   event.preventDefault()
 
@@ -517,7 +513,6 @@ function clearSuppressCanvasClickTimer() {
   window.clearTimeout(suppressNextCanvasClickTimer)
   suppressNextCanvasClickTimer = null
 }
-
 
 function handleCanvasClick(event: MouseEvent): void {
   if (suppressNextCanvasClick.value) {

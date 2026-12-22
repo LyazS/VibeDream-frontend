@@ -4,6 +4,7 @@ interface SmokeResult {
   ok: boolean
   error?: string
   blankDiff?: number
+  guidePixels?: number[][]
   diffs: Record<string, number>
   corners?: Record<string, number[]>
   imageCorners?: Record<string, number[]>
@@ -48,6 +49,13 @@ test('all presets execute through QuickJS + WebGL and restore host state', async
   expect(pageErrors).toEqual([])
   if (!result.ok) throw new Error(result.error ?? 'custom effect smoke failed')
   expect(result.blankDiff).toBe(0)
+  expect(result.guidePixels?.[0]).toEqual([0, 0, 255, 255])
+  expect(result.guidePixels?.[1]?.slice(0, 3)).toEqual([
+    expect.closeTo(127.5, -1),
+    expect.closeTo(127.5, -1),
+    expect.closeTo(127.5, -1),
+  ])
+  expect(result.guidePixels?.[2]).toEqual([255, 255, 0, 255])
   expect(result.stateRestored).toBe(true)
   expect(result.halfFloatError).toBe(0)
 

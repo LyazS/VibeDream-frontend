@@ -908,7 +908,7 @@ describe('QuickJS module and callback contract', () => {
   it('exposes only the rendering capability and immutable frame data', async () => {
     const runtime = createRuntime()
     const source = `export function setup() {
-      for (const name of ['fs','save','options','timeline','window','document','gl','fetch','require','process','setTimeout']) {
+      for (const name of ['fs','save','options','timeline','print','help','state','effects','window','document','gl','fetch','require','process','setTimeout']) {
         if (name in globalThis) throw Error("unexpected global " + name)
       }
       const output = rg.outputTarget()

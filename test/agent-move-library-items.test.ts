@@ -48,7 +48,6 @@ vi.mock('../src/core', async () => ({
   UnifiedMediaItemActions: {},
 }))
 vi.mock('../src/core/datasource/registry', () => ({ getDataSourceRegistry: vi.fn() }))
-vi.mock('../src/core/utils/unifiedKeyframeUtils', () => ({ clearChannelKeyframes: vi.fn() }))
 vi.mock('../src/core/timelineitem/queries', () => ({ TimelineItemQueries: {} }))
 vi.mock('../src/core/unifiedStore', () => ({ useUnifiedStore: () => store }))
 vi.mock('../src/core/agent/tools', () => ({

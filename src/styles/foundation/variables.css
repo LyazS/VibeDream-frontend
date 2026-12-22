@@ -60,11 +60,6 @@
   --color-clip-hidden-selected: #cc5529;
   --color-clip-hidden-selected-dark: #c4741a;
 
-  /* 关键帧颜色 */
-  --color-keyframe-primary: #00ff88;
-  --color-keyframe-hover: #00cc6a;
-  --color-keyframe-active: #00aa55;
-
   /* 特殊颜色 */
   --color-speed-indicator: #ffd700;
 

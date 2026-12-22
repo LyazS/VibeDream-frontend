@@ -134,7 +134,7 @@ describe('read_item on custom effect clips', () => {
     expect(data.groups?.effect.definitions).toHaveProperty('strength')
   })
 
-  it('rejects visual groups and sampleTime because effect clips have no animatable properties', async () => {
+  it('rejects visual groups on effect clips', async () => {
     const { effectItem } = setupStore()
 
     const visual = payload(
@@ -142,15 +142,6 @@ describe('read_item on custom effect clips', () => {
     )
     expect(visual.code).toBe('group_not_supported')
     expect(visual.groups).toBeUndefined()
-
-    const sampled = payload(
-      await executeReadItem({
-        itemId: effectItem.id,
-        propertyGroups: ['timeline'],
-        sampleTime: '00:00:02+00',
-      }),
-    )
-    expect(sampled.code).toBe('invalid_arguments')
   })
 
   it('keeps media clips out of the effect group', async () => {

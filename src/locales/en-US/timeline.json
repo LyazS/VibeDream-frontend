@@ -1,13 +1,11 @@
 {
   "timeline": {
     "clip": {
-      "keyframeTooltip": "Keyframe - Frame {frame} (Click to jump)",
       "multiSelectDragWarning": "Drag operation disabled in multi-select mode",
       "dragStartReason": "Timeline item drag",
       "resizeStartReason": "Clip resize",
       "resizeSuccess": "Time range adjustment successful",
-      "resizeFailed": "Time range adjustment failed",
-      "keyframeJumpReason": "Keyframe jump"
+      "resizeFailed": "Time range adjustment failed"
     },
     "status": {
       "pending": "Pending",

@@ -54,7 +54,7 @@ import {
   SetCustomEffectParamsCommand,
   areCustomEffectParamsEqual,
 } from '@/core/modules/commands/timelineCommands'
-import { ApplyChangePlanCommand } from '@/core/modules/commands/ApplyChangePlanCommand'
+import { UpdateClipPropertiesCommand } from '@/core/modules/commands/UpdateClipPropertiesCommand'
 import {
   DeleteTextAssetCommand,
   type TextContentOperations,
@@ -66,10 +66,8 @@ import {
 import { MoveTrackCommand } from '@/core/modules/commands/MoveTrackCommand'
 import { TimelineItemQueries } from '@/core/timelineitem/queries'
 import { duplicateTimelineItem } from '@/core/timelineitem/runtime/factory'
-import { ClearAllKeyframesCommand } from '@/core/modules/commands/keyframeCommands'
 import type { TimelineSelectionId } from '@/core/types/timelineSelection'
-import type { ChangePlan } from '@/core/property-system'
-import type { AnimationChannelKey } from '@/core/timelineitem/model/render'
+import type { ClipPropertyChange } from '@/core/property-system'
 import type { TrimTimelineItemSide } from '@/core/modules/commands/timelineCommands'
 import {
   cloneAIMarks,
@@ -973,58 +971,11 @@ export function useHistoryOperations(
     return true
   }
 
-  async function applyChangePlanWithHistory(plan: ChangePlan) {
-    const targetItemIds = new Set(plan.operations.map((operation) => operation.timelineItemId))
-    for (const timelineItemId of targetItemIds) {
-      if (!getEditableTimelineItemOrWarn(timelineItemId, '应用属性修改计划')) {
-        return
-      }
-    }
-
-    try {
-      const command = new ApplyChangePlanCommand(plan, unifiedTimelineModule, {
-        seekTo: (nextFrame: number) => {
-          console.log('🔍 属性修改计划播放头控制:', nextFrame)
-        },
-      })
-
-      await unifiedHistoryModule.executeCommand(command)
-    } catch (error) {
-      console.error('❌ [useHistoryOperations] 属性修改计划执行失败:', error)
-      throw error
-    }
-  }
-
-  /**
-   * 带历史记录的清除所有关键帧方法
-   * @param timelineItemId 时间轴项目ID
-   */
-  async function clearAllKeyframesWithHistory(
-    timelineItemId: string,
-    channel?: AnimationChannelKey,
-  ) {
-    if (!getEditableTimelineItemOrWarn(timelineItemId, '清除关键帧')) {
-      return
-    }
-
-    try {
-      console.log('🎬 [useHistoryOperations] 清除所有关键帧:', { timelineItemId })
-
-      // 创建清除所有关键帧命令
-      const command = new ClearAllKeyframesCommand(timelineItemId, channel, unifiedTimelineModule, {
-        seekTo: (frame: number) => {
-          console.log('🔍 关键帧操作播放头控制:', frame)
-        },
-      })
-
-      // 执行命令（带历史记录）
-      await unifiedHistoryModule.executeCommand(command)
-
-      console.log('✅ [useHistoryOperations] 所有关键帧清除成功')
-    } catch (error) {
-      console.error('❌ [useHistoryOperations] 清除所有关键帧失败:', error)
-      throw error
-    }
+  async function updateClipPropertiesWithHistory(change: ClipPropertyChange) {
+    if (!getEditableTimelineItemOrWarn(change.timelineItemId, '修改片段属性')) return
+    await unifiedHistoryModule.executeCommand(
+      new UpdateClipPropertiesCommand(change, unifiedTimelineModule),
+    )
   }
 
   return {
@@ -1064,7 +1015,6 @@ export function useHistoryOperations(
     toggleTrackMuteWithHistory,
     moveTrackWithHistory,
     selectTimelineSelectionsWithHistory,
-    clearAllKeyframesWithHistory,
-    applyChangePlanWithHistory,
+    updateClipPropertiesWithHistory,
   }
 }

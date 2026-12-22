@@ -271,23 +271,6 @@
       "fitToCanvas": "Fit to Canvas",
       "fillCanvas": "Fill Canvas"
     },
-    "keyframes": {
-      "keyframeAnimation": "Keyframe Animation",
-      "keyframes": "Keyframes",
-      "previousKeyframe": "Previous Keyframe",
-      "nextKeyframe": "Next Keyframe",
-      "addKeyframe": "Add Keyframe",
-      "deleteKeyframe": "Delete Keyframe",
-      "toggleKeyframe": "Toggle Keyframe",
-      "outOfClipRange": "The playhead is outside the current clip range, so keyframes cannot be edited",
-      "createAnimation": "Click to create keyframe animation",
-      "deleteCurrent": "You are on a keyframe. Click to delete it",
-      "createAtCurrent": "Click to create a keyframe at the current position",
-      "control": "Keyframe Control",
-      "goToPrevious": "Previous",
-      "goToNext": "Next",
-      "debugKeyframes": "Debug Keyframes"
-    },
     "fonts": {
       "fontFamilyArial": "Arial",
       "fontFamilyMicrosoftYaHei": "Microsoft YaHei",

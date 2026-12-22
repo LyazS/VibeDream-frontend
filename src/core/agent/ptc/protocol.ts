@@ -153,8 +153,6 @@ const usage: Record<keyof Sdk, string> = {
   'clip.move': '保持时长，可同时换到兼容轨道。\n示例 print(clip.move(state.c,{start:30}))',
   'clip.remove':
     '传非空原始快照数组，按 ID 去重。保留资产文件。\n示例 print(clip.remove([state.c]))',
-  'keyframes.read':
-    '读取完整曲线。无动画时 keys 为空，仍可用快照写入。\n示例 state.curve=keyframes.read(options.id,"audio.volume")',
   'project.update':
     '传 project.get() 原始快照，校验变更前的字段，尺寸上限 7680×4320。\n示例 print(project.update(project.get(),{name:"新工程"}))',
   'timeline.tracks': '按从底层到顶层的顺序查询。\n示例 print(timeline.tracks({includeClips:true}))',
@@ -162,9 +160,8 @@ const usage: Record<keyof Sdk, string> = {
     '传资产绝对路径、轨道和工程起始帧。效果包默认 90 帧。\n示例 print(timeline.insert("/a.png",{trackId:options.trackId,start:0}))',
   'clip.update': '传原始快照和叶子路径。\n示例 print(clip.update(state.c,{"visual.rotation":15}))',
   'clip.resize': '媒体只能调整一侧边界。\n示例 print(clip.resize(state.c,{stop:120}))',
-  'keyframes.write':
-    '传原始曲线和整条新曲线。相同帧以最后一项为准。\n示例 keyframes.write(keyframes.read(options.id,"visual.rotation"),[{at:0,value:45}])',
-  'effects.compile': '按包根目录编译工程内已有实例。\n示例 print(effects.compile("/柔光"))',
+  'effects.compile':
+    '按包根目录编译工程内已有实例。编写效果模块先查 help("effect-js")。\n示例 print(effects.compile("/柔光"))',
   help: '省略名称返回索引。传模块、成员或类型名称查询详情。list 列出全部成员，types 列出类型，all 返回本轮完整文档，较长。未知名称抛 unavailable。\n示例 print(help("clip.get"))',
   print:
     '参数间加一个空格，末尾换行。print() 输出空行。字符串保留原文，对象和数组输出紧凑 JSON。数组句柄只显示元数据。非法数值、undefined、循环引用或不可无损序列化时抛 not_serializable。\n示例 print("数量", 3)',
@@ -178,7 +175,7 @@ const usage: Record<keyof Sdk, string> = {
   'timeline.clips':
     '默认按轨道及起点列出所有片段。时间筛选为与 [start, stop) 相交，默认从 0 至末尾。错误包括 invalid_range、track_not_found。\n示例 print(timeline.clips({mediaType:"video"}))',
   'clip.get':
-    '默认读取所有适用属性，at 默认为播放头，groups: [] 只取基础字段。片段缺失抛 clip_not_found。请保留原对象作为快照。\n示例 state.c = clip.get(options.clipId)',
+    '默认读取片段的全部适用属性，groups: [] 只取基础字段。片段缺失抛 clip_not_found。请保留原对象作为快照。\n示例 state.c = clip.get(options.clipId)',
   'clip.split':
     '使用原始快照。切点为源或工程绝对帧，非空，去重排序，换算后两侧均须在片段内部且严格递增。可一次撤销。错误包括 invalid_snapshot、clip_changed、invalid_split_time。\n示例 print(clip.split(state.c, {timeBase:"timeline", frames:[60]}))',
   'ai.detectScenes':
@@ -277,7 +274,8 @@ export function sdkHelp(allow: Authorize, codecs?: Codecs) {
   return {
     index:
       index +
-      '。help("list") 列所有成员，help("types") 列类型，传具体名称查详情，help("all") 返回完整文档。',
+      '。help("list") 列所有成员，help("types") 列类型，传具体名称查详情，help("all") 返回完整文档。' +
+      (pages['effects.compile'] ? '独立渲染环境的文档查 help("effect-js")。' : ''),
     pages,
   }
 }

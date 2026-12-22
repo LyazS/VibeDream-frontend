@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createUnifiedUserModule } from '../src/core/modules/UnifiedUserModule'
 import { ModuleRegistry, MODULE_NAMES } from '../src/core/modules/ModuleRegistry'
 import { fetchClient } from '../src/utils/fetchClient'
-import { describeItemProperties } from '../src/core/agent/services/itemPropertyService'
 
 vi.mock('../src/core/composables/useI18n', () => ({
   useAppI18n: () => ({ t: (key: string) => key }),
@@ -30,27 +29,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe('migrated property API access', () => {
-  it('sends property queries with the existing same-origin session', async () => {
-    const payload = { tool: 'describe_item_property', propertyDescriptions: [] }
-    const request = vi.fn(async () => Response.json(payload))
-    vi.stubGlobal('fetch', request)
-    const body = {
-      usage: 'static_edit' as const,
-      propertyIds: ['visual.position.x'],
-    }
-    const result = await describeItemProperties(body)
-    expect(result.data).toEqual(payload)
-    expect(request).toHaveBeenCalledWith(
-      '/api/agent/tools/describe-item-property',
-      expect.objectContaining({
-        method: 'POST',
-        credentials: 'include',
-        body: JSON.stringify(body),
-      }),
-    )
-  })
-
+describe('API capability checks', () => {
   it('continues to reject unmigrated agent routes before fetch', async () => {
     const request = vi.fn()
     vi.stubGlobal('fetch', request)

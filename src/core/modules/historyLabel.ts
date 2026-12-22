@@ -24,7 +24,6 @@ export type HistoryLabelKey =
   | 'notification.history.command.generateAIMarks'
   | 'notification.history.command.updateAIMarksMode'
   | 'notification.history.command.clearAIMarks'
-  | 'notification.history.command.clearAllKeyframes'
   | 'notification.history.command.selectItems'
   | 'notification.history.command.clearSelection'
   | 'notification.history.command.addSelection'
@@ -43,7 +42,6 @@ export type HistoryLabelKey =
   | 'notification.history.command.deleteClips'
   | 'notification.history.command.deleteTimelineItems'
   | 'notification.history.command.updateClipProperties'
-  | 'notification.history.command.updateKeyframes'
   | 'notification.history.command.deleteTextAsset'
   | 'notification.history.command.createCustomEffect'
 
@@ -90,7 +88,6 @@ export const historyLabels = {
   generateAIMarks: () => label('notification.history.command.generateAIMarks'),
   updateAIMarksMode: () => label('notification.history.command.updateAIMarksMode'),
   clearAIMarks: () => label('notification.history.command.clearAIMarks'),
-  clearAllKeyframes: () => label('notification.history.command.clearAllKeyframes'),
   selectItems: (count: number) => label('notification.history.command.selectItems', { count }),
   clearSelection: () => label('notification.history.command.clearSelection'),
   addSelection: (count: number) => label('notification.history.command.addSelection', { count }),
@@ -121,7 +118,6 @@ export const historyLabels = {
   deleteTimelineItems: (count: number) =>
     label('notification.history.command.deleteTimelineItems', { count }),
   updateClipProperties: () => label('notification.history.command.updateClipProperties'),
-  updateKeyframes: () => label('notification.history.command.updateKeyframes'),
   deleteTextAsset: (name: string) =>
     label('notification.history.command.deleteTextAsset', { name }),
   createCustomEffect: (name: string) =>

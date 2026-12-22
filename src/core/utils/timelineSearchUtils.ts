@@ -56,8 +56,6 @@ export function findOrphanedTimelineItems(
   )
 }
 
-
-
 /**
  * 根据时间查找所有重叠的时间轴项目（帧数版本）
  * @param frames 时间（帧数）
@@ -96,24 +94,6 @@ export function getTimelineItemAtTrackAndFrames(
       const endFrames = timeRange.timelineEndTime
       return frames >= startFrames && frames < endFrames
     }) || null
-  )
-}
-
-/**
- * 检测播放头是否在TimelineItem的时间范围内
- * @param item 时间轴项目
- * @param currentFrame 当前播放帧数
- * @returns 是否在时间范围内
- */
-export function isPlayheadInTimelineItem(
-  item: UnifiedTimelineItemData,
-  currentFrame: number,
-): boolean {
-  // 允许播放头在clip结束位置进行关键帧操作，这样用户可以在第4帧位置操作3帧的视频
-  // 这主要是为了配合播放头吸附功能，用户习惯在clip结束后的位置进行操作
-  return (
-    currentFrame >= item.timeRange.timelineStartTime &&
-    currentFrame <= item.timeRange.timelineEndTime
   )
 }
 

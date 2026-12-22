@@ -2853,7 +2853,7 @@ describe('text Agent orchestration', () => {
         status: 'running',
         result: null,
       })
-      return { success: true, output: '[KEYFRAMES]\n...省略，并非 JSON' }
+      return { success: true, output: '[CLIPS]\n...省略，并非 JSON' }
     })
     await agent.send('read and edit')
     expect(toolExecution).toHaveBeenCalledTimes(2)
@@ -2873,7 +2873,7 @@ describe('text Agent orchestration', () => {
       role: 'tool',
       tool_call_id: 'call1',
       name: 'read_project_info',
-      content: [{ type: 'text', text: '[KEYFRAMES]\n...省略，并非 JSON' }],
+      content: [{ type: 'text', text: '[CLIPS]\n...省略，并非 JSON' }],
     })
     expect(agent.toolExecutions.value).toEqual({})
     for (const message of agent.currentMessages.value.slice(1, 3)) {
@@ -3195,7 +3195,7 @@ describe('text Agent orchestration', () => {
   })
   it('shares full original schemas and rejects type coercion before executing', () => {
     const runtime = createToolRuntime()
-    expect(agentTools).toHaveLength(37)
+    expect(agentTools).toHaveLength(34)
     expect(agentTools.some((tool) => tool.name === 'inspect_timeline_frames')).toBe(false)
     expect(() =>
       runtime.validate({
@@ -4691,10 +4691,10 @@ describe('PTC tool selection and session lifetime', () => {
 
   it('groups consecutive edits in model messages without losing order, warnings or local changes', async () => {
     const project = { tool: 'project.update', summary: '修改工程信息', undoable: false }
-    const keys = (id: string, property: string) => ({
-      tool: 'keyframes.write',
+    const update = (id: string, property: string) => ({
+      tool: 'clip.update',
       clipIds: [id],
-      summary: '更新 ' + property + ' 关键帧',
+      summary: '更新 ' + property,
       undoable: true,
     })
     const remove = (id: string) => ({
@@ -4712,9 +4712,9 @@ describe('PTC tool selection and session lifetime', () => {
     const changes = [
       project,
       project,
-      keys('a', 'visual.position'),
-      keys('a', 'visual.size'),
-      keys('b', 'visual.size'),
+      update('a', 'visual.position'),
+      update('a', 'visual.size'),
+      update('b', 'visual.size'),
       remove('b'),
       remove('c'),
       { ...remove('d'), warning: '请核对' },
@@ -4744,8 +4744,8 @@ describe('PTC tool selection and session lifetime', () => {
           '',
           '### 工程修改',
           '- 修改工程信息 × 2（不可撤销）',
-          '- 更新 visual.position、visual.size 关键帧，片段 ID：`a`（均可撤销）',
-          '- 更新 visual.size 关键帧，片段 ID：`b`（可撤销）',
+          '- 更新 visual.position，片段 ID：`a`（可撤销）',
+          '- 更新 visual.size，片段 ID：`a`、`b`（均可撤销）',
           '- 移除片段，片段 ID：`b`、`c`（均可撤销）',
           '- 移除片段，片段 ID：`d`（可撤销）',
           '  - 警告：请核对',

@@ -137,7 +137,9 @@ it('reads internal documents through read_file with pagination and no revision',
   const skill = await executeReadFile({ path: CUSTOM_EFFECT_JS_SKILL, limit: 2000 }, context())
   const content = readAllLines(skill)
   expect(content).toContain('## 4. `rg` 资源 API')
-  expect(content).toContain('compile_effect')
+  expect(content).toContain('effects.compile')
+  expect(content).toContain('help("effect-js")')
+  expect(content).not.toMatch(/compile_effect|create_custom_effect|insert_asset/)
 
   const clipSkill = await executeReadFile({ path: CLIP_PROPERTIES_SKILL }, context())
   expect(clipSkill.success).toBe(true)
@@ -147,7 +149,7 @@ it('reads internal documents through read_file with pagination and no revision',
     revision: null,
   })
   expect(readAllLines(clipSkill)).toContain('`visual.position.x`')
-  expect(readAllLines(clipSkill)).toContain('`visual.position`')
+  expect(readAllLines(clipSkill)).toContain('`visual.position.y`')
   expect(readAllLines(clipSkill)).toContain('`audio.volume`')
   expect(readAllLines(await executeReadFile({ path: README }, context()))).toContain(
     CLIP_PROPERTIES_SKILL,

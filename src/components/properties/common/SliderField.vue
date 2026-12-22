@@ -1,6 +1,6 @@
 <template>
   <div class="property-item">
-    <label :class="labelClass">{{ label }}</label>
+    <label>{{ label }}</label>
     <div class="slider-number-controls">
       <SliderInput
         :model-value="value"
@@ -24,35 +24,18 @@
         input-class="scale-input"
         @change="(nextValue) => $emit('number-change', nextValue)"
       />
-      <KeyframeNavButtons
-        v-if="showKeyframeControls"
-        :state="state"
-        :tooltip="tooltip"
-        :disabled="disabled"
-        :has-previous="hasPrevious"
-        :has-next="hasNext"
-        @previous="$emit('previous')"
-        @toggle="$emit('toggle')"
-        @next="$emit('next')"
-      />
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
 import NumberInput from '@/components/base/NumberInput.vue'
 import SliderInput from '@/components/base/SliderInput.vue'
-import KeyframeNavButtons from '@/components/properties/common/KeyframeNavButtons.vue'
 
-const props = withDefaults(
+withDefaults(
   defineProps<{
     label: string
-    state?: string
-    tooltip?: string
     disabled?: boolean
-    hasPrevious?: boolean
-    hasNext?: boolean
     value: number
     min: number
     max: number
@@ -62,19 +45,13 @@ const props = withDefaults(
     placeholder?: string
     numberMin?: number | null
     numberMax?: number | null
-    showKeyframeControls?: boolean
   }>(),
   {
-    state: 'none',
-    tooltip: '',
     disabled: false,
-    hasPrevious: false,
-    hasNext: false,
     sliderClass: undefined,
     placeholder: undefined,
     numberMin: undefined,
     numberMax: undefined,
-    showKeyframeControls: true,
   },
 )
 
@@ -82,16 +59,7 @@ defineEmits<{
   (e: 'slider-input', value: number): void
   (e: 'slider-change'): void
   (e: 'number-change', value: number): void
-  (e: 'previous'): void
-  (e: 'toggle'): void
-  (e: 'next'): void
 }>()
-
-const labelClass = computed(() => ({
-  'animated-property-label': props.state !== 'none',
-  'animated-property-label--on-keyframe': props.state === 'on-keyframe',
-  'animated-property-label--between-keyframes': props.state === 'between-keyframes',
-}))
 </script>
 
 <style scoped>
@@ -108,14 +76,6 @@ const labelClass = computed(() => ({
   .slider-number-controls :deep(.slider-container) {
     display: none;
   }
-}
-
-.animated-property-label--on-keyframe {
-  color: #5ba6ff;
-}
-
-.animated-property-label--between-keyframes {
-  color: #d9a441;
 }
 
 :deep(.scale-input) {

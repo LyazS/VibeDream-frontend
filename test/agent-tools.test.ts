@@ -27,31 +27,32 @@ describe('tool runtime', () => {
       name: 'read_tracks',
       args: { trackIds: ['a', 'b'], start: '00:00:00+00' },
     }
-    const result = { success: true, output: '原样输出\n...省略部分关键帧' }
+    const result = { success: true, output: '原样输出\n...省略部分片段' }
     mocks.execute.mockResolvedValueOnce(result)
     const ctx = context()
     expect(await runtime.execute(call, ctx)).toBe(result)
     expect(mocks.execute).toHaveBeenCalledWith(call.name, call.args, ctx)
   })
-  it('directs clip property tools to the internal skill and rejects the retired tool', async () => {
+  it('directs clip property tools to the internal skill and rejects retired tools', async () => {
     const runtime = createToolRuntime()
     const skillPath = '/__internal__/skills/clip-properties/SKILL.md'
-    const toolNames = [
-      'read_item',
-      'update_item',
-      'read_clip_keyframe',
-      'write_clip_keyframe',
-      'patch_clip_keyframe',
-    ]
+    const toolNames = ['read_item', 'update_item']
     for (const name of toolNames) {
       const tool = agentTools.find((item) => item.name === name)
       expect(tool?.description).toContain(skillPath)
     }
     expect(systemPrompt).toContain(skillPath)
-    expect(agentTools.some((tool) => tool.name === 'describe_item_property')).toBe(false)
-    await expect(
-      runtime.execute({ id: 'c2', name: 'describe_item_property', args: {} }, context('c2')),
-    ).rejects.toThrow('TOOL_NOT_FOUND: describe_item_property')
+    for (const name of [
+      'describe_item_property',
+      'read_clip_keyframe',
+      'write_clip_keyframe',
+      'patch_clip_keyframe',
+    ]) {
+      expect(agentTools.some((tool) => tool.name === name)).toBe(false)
+      await expect(runtime.execute({ id: 'c2', name, args: {} }, context('c2'))).rejects.toThrow(
+        'TOOL_NOT_FOUND: ' + name,
+      )
+    }
     expect(mocks.execute).not.toHaveBeenCalled()
   })
   it('accepts an effect track in the add_track schema', () => {
@@ -60,7 +61,11 @@ describe('tool runtime', () => {
       runtime.validate({ id: 'add-effect', name: 'add_track', args: { trackType: 'effect' } }),
     ).not.toThrow()
     expect(() =>
-      runtime.validate({ id: 'add-unknown', name: 'add_track', args: { trackType: 'unsupported' } }),
+      runtime.validate({
+        id: 'add-unknown',
+        name: 'add_track',
+        args: { trackType: 'unsupported' },
+      }),
     ).toThrow('TOOL_ARGUMENTS_INVALID')
   })
   it('does not coerce nested JSON strings or execute unknown tools', async () => {
@@ -101,9 +106,9 @@ describe('tool runtime', () => {
     expect(mocks.execute).not.toHaveBeenCalled()
   })
 
-  it('exposes all 37 path-first definitions including complete nested move arguments', () => {
-    expect(agentTools).toHaveLength(37)
-    expect(new Set(agentTools.map((tool) => tool.name)).size).toBe(37)
+  it('exposes all 34 path-first definitions including complete nested move arguments', () => {
+    expect(agentTools).toHaveLength(34)
+    expect(new Set(agentTools.map((tool) => tool.name)).size).toBe(34)
     const move = agentTools.find((tool) => tool.name === 'move_clip')!
     expect(move.parameters).toMatchObject({
       properties: {

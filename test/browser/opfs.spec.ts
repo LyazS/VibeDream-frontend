@@ -164,6 +164,40 @@ async function checkTrackingFiles(page: Page, count: number) {
   return files
 }
 
+test('edits static clip properties in the panel and keeps them after reload', async ({ page }) => {
+  await openWorkspace(page)
+  await callHarness(page, 'createProject')
+  await expect.poll(() => callHarness(page, 'projectReady')).toBe(true)
+  const { mediaId } = await callHarness<{ mediaId: string }>(page, 'importVideo')
+  await callHarness(page, 'selectTrackingClip', [mediaId, 14])
+  const panel = page.locator('.unified-clip-properties')
+  const x = panel.locator('.position-input-group input').first()
+  const volume = panel.locator('.volume-controls input[type=number]')
+  await expect(x).toHaveValue('0')
+  await x.fill('42')
+  await x.press('Enter')
+  await expect(x).toHaveValue('42')
+  const action = (value: number | 'undo' | 'redo') =>
+    callHarness(page, 'motionAction', ['tracking', value])
+  await action('undo')
+  await expect(x).toHaveValue('0')
+  await action('redo')
+  await action(8)
+  await expect(x).toHaveValue('42')
+  await volume.fill('0.35')
+  await volume.blur()
+  await action(0)
+  await expect(volume).toHaveValue('0.35')
+  await callHarness(page, 'saveTrackingProject')
+  await page.reload()
+  await expect.poll(() => callHarness(page, 'projectReady')).toBe(true)
+  const restored = await callHarness<{ baseRenderConfig: unknown }>(page, 'selectTrackingClip')
+  expect(restored.baseRenderConfig).toMatchObject({
+    visual: { x: 42, rotation: 30 },
+    audio: { volume: 0.35 },
+  })
+})
+
 test('editing trimmed subject tracks keeps hidden frames and updates the shared asset', async ({
   page,
 }) => {
@@ -625,9 +659,9 @@ test('keeps subject tracks editable after OPFS reload without downloading models
       name: string
       frames: Record<number, { confirmed: boolean; box: number[] }>
     }[]
-    animation?: unknown
+    baseRenderConfig: { visual: { rotation: number } }
   }>(page, 'selectTrackingClip')
-  expect(restored.animation).toBeUndefined()
+  expect(restored.baseRenderConfig.visual.rotation).toBe(30)
   expect(restored.tracks.map((track) => track.name)).toEqual(['Walker', 'Track 2'])
   expect(restored.tracks[0].id).not.toBe(restored.tracks[1].id)
   for (const track of restored.tracks) {

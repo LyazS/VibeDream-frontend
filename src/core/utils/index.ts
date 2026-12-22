@@ -90,50 +90,7 @@ export {
 
   // 根据轨道和时间查找时间轴项目
   getTimelineItemAtTrackAndFrames,
-
-  // 检测播放头是否在时间轴项目的时间范围内
-  isPlayheadInTimelineItem,
 } from './timelineSearchUtils'
-
-// ==================== 统一关键帧工具 ====================
-export {
-  // 关键帧位置转换工具函数
-  absoluteFrameToRelativeFrame,
-  relativeFrameToAbsoluteFrame,
-
-  // 关键帧基础操作
-  initializeAnimation,
-  createChannelKeyframe,
-  hasAnimation,
-  isCurrentFrameOnKeyframe,
-  getKeyframeButtonState,
-  getKeyframeUIState,
-
-  // 关键帧操作
-  enableAnimation,
-  disableAnimation,
-  removeKeyframeAtFrame,
-
-  // 关键帧时长变化处理
-  adjustKeyframesForDurationChange,
-  sortKeyframes,
-
-  // 统一关键帧交互逻辑
-  toggleKeyframe,
-
-  // 关键帧导航
-  getPreviousKeyframeFrame,
-  getNextKeyframeFrame,
-
-  // 清理和重置
-  clearAllKeyframes,
-  getKeyframeCount,
-  getAllKeyframeFrames,
-
-  // 调试和验证
-  validateKeyframes,
-  debugKeyframes,
-} from './unifiedKeyframeUtils'
 
 // ==================== 项目文件操作工具 ====================
 export * as ProjectFileOps from './projectFileOperations'

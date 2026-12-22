@@ -12,7 +12,6 @@ import {
 import { strengths, type SmoothingSettings } from '@/core/tracking/smoothingConfig'
 import type { Box, SubjectTrack } from '@/core/tracking/track'
 import { peekTrackSample, waitTrackSampler } from '@/core/tracking/trackCache'
-import { resolveRenderConfigAtFrame } from '@/core/utils/animationInterpolation'
 import { timelineFrameToSourceFrame } from '@/core/utils/timelineMarkerUtils'
 import { normalizeSubjectTrackBinding } from './config'
 import type {
@@ -212,11 +211,11 @@ function project(
       if (!sample || !parent.width || !parent.height) break
       parents.push({ parent, ...sample })
     }
-    visual = resolveRenderConfigAtFrame(layers[parents.length].clip, frame).visual
+    visual = layers[parents.length].clip.baseRenderConfig.visual
     for (let i = parents.length - 1; i >= 0; i--) {
       const { parent, box: anchor, scale } = parents[i]
       const origin = projectTrackCenter(anchor, parent.width, parent.height, visual)
-      const local = resolveRenderConfigAtFrame(layers[i].clip, frame).visual
+      const local = layers[i].clip.baseRenderConfig.visual
       visual = {
         ...local,
         x: local.x + origin.x,

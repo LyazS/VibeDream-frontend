@@ -35,7 +35,7 @@
       </button>
       <component
         v-if="!controlsOnly"
-        :is="isExpanded ? IconComponents.DROPDOWN : IconComponents.NEXT_KEYFRAME"
+        :is="isExpanded ? IconComponents.DROPDOWN : IconComponents.ARROW_RIGHT"
         size="14px"
         class="expand-icon"
       />

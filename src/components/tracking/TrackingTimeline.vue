@@ -6,7 +6,7 @@
         :title="t('prevFrame')"
         :disabled="locked || index === clip.start"
         @click="emit('seek', index - 1)"
-        ><component :is="IconComponents.PREV_KEYFRAME" size="18px"
+        ><component :is="IconComponents.ARROW_LEFT" size="18px"
       /></HoverButton>
       <HoverButton :title="t(playing ? 'pause' : 'play')" :disabled="locked" @click="emit('play')"
         ><component :is="playing ? IconComponents.PAUSE : IconComponents.PLAY" size="18px"
@@ -15,7 +15,7 @@
         :title="t('nextFrame')"
         :disabled="locked || index === clip.end - 1"
         @click="emit('seek', index + 1)"
-        ><component :is="IconComponents.NEXT_KEYFRAME" size="18px"
+        ><component :is="IconComponents.ARROW_RIGHT" size="18px"
       /></HoverButton>
     </div>
   </div>

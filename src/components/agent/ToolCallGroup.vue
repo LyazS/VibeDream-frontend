@@ -19,7 +19,7 @@
         controls-only
       />
       <component
-        :is="IconComponents.NEXT_KEYFRAME"
+        :is="IconComponents.ARROW_RIGHT"
         size="14px"
         class="tool-group__arrow"
         aria-hidden="true"

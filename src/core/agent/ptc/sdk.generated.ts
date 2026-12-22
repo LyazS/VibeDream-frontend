@@ -232,7 +232,7 @@ export type EffectInsert = InsertAt & {
   sourceStop?: never
 }
 export type ClipGroup = 'visual' | 'audio' | 'effect'
-export type GetClipOptions = { groups?: ClipGroup[]; at?: FrameNo }
+export type GetClipOptions = { groups?: ClipGroup[] }
 export type SubjectTrackRef = { id: string; name: string; reviewCount: Nat }
 export type ClipBase = ClipRange & Overlap & { duration: PositiveInt; path: Path | null }
 export type TimedRange = { sourceStart: FrameNo; sourceStop: FrameNo }
@@ -323,22 +323,6 @@ export type OneBoundary = { start: FrameNo; stop?: never } | { stop: FrameNo; st
 export type EffectBounds = OneBoundary | { start: FrameNo; stop: FrameNo }
 export type Cuts = { timeBase: TimeBase; frames: NonEmpty<FrameNo> }
 export type RemovedClips = { removedIds: ClipId[] }
-export type ChannelValues = {
-  'visual.position': Point
-  'visual.size': Size
-  'visual.rotation': number
-  'visual.blendIntensity': number
-  'audio.volume': number
-}
-export type Channel = keyof ChannelValues
-export type Easing = { type: 'linear' }
-export type Key<C extends Channel> = { at: FrameNo; value: ChannelValues[C]; easing?: Easing }
-export type Curve<C extends Channel> = {
-  clipId: ClipId
-  channel: C
-  revision: Revision
-  keys: Key<C>[]
-}
 export type CompileFailure = { message: string }
 export type CompileResult = {
   compiledItemCount: Nat
@@ -377,7 +361,6 @@ export type SdkErrorCode =
   | 'invalid_content_type'
   | 'unsupported_encoding'
   | 'text_too_large'
-  | 'revision_conflict'
   | 'read_failed'
   | 'persistence_failed'
   | 'attachment_not_found'
@@ -394,9 +377,7 @@ export type SdkErrorCode =
   | 'group_not_supported'
   | 'missing_group'
   | 'invalid_property'
-  | 'animated_property_requires_keyframe_tool'
   | 'time_out_of_range'
-  | 'invalid_easing'
   | 'effect_package_invalid'
   | 'not_an_effect_package'
   | 'invalid_binding'
@@ -411,7 +392,6 @@ export type ErrorDetails = {
   clipId?: ClipId
   property?: string
   frame?: FrameNo
-  currentRevision?: Revision | null
 }
 export type ArgumentIssue = {
   parameter?: string
@@ -536,7 +516,7 @@ export interface Sdk {
   'timeline.moveTrack'(track: Track, toIndex: Nat): Track
   'timeline.removeTrack'(track: Track): RemovedTrack
   'timeline.insert'(path: Path, opts: MediaInsert | EffectInsert): ClipRef
-  'clip.get'(id: ClipId, opts?: { at?: FrameNo }): FullClip
+  'clip.get'(id: ClipId): FullClip
   'clip.get'(id: ClipId, opts: GetClipOptions): Clip
   'clip.update'<C extends VideoClip | AudioClip | ImageClip>(base: C, changes: MediaChanges): C
   'clip.update'(base: EffectClip, changes: EffectChanges): EffectClip
@@ -549,8 +529,6 @@ export interface Sdk {
     cuts: { timeBase: 'timeline'; frames: NonEmpty<FrameNo> },
   ): NonEmpty<ClipRef>
   'clip.remove'(clips: NonEmpty<ClipRef>): RemovedClips
-  'keyframes.read'<C extends Channel>(clipId: ClipId, channel: C): Curve<C>
-  'keyframes.write'<C extends Channel>(curve: Curve<C>, keys: Key<C>[]): Curve<C>
   'effects.compile'(path: Path): CompileResult
   'media.readVisual'(source: Path): Frame
   'media.readVisual'(source: Path, at: FrameNo): Frame
@@ -969,20 +947,17 @@ export const signatures = {
   'clip.get': {
     min: 1,
     max: 2,
-    signatures: [
-      '(id: ClipId, opts?: { at?: FrameNo }): FullClip',
-      '(id: ClipId, opts: GetClipOptions): Clip',
-    ],
+    signatures: ['(id: ClipId): FullClip', '(id: ClipId, opts: GetClipOptions): Clip'],
     types: [
       'ClipId',
-      'FrameNo',
-      'Nat',
-      'Int',
       'FullClip',
       'VideoClip',
       'ClipBase',
       'ClipRange',
       'TrackId',
+      'FrameNo',
+      'Nat',
+      'Int',
       'Overlap',
       'PositiveInt',
       'Path',
@@ -1182,44 +1157,6 @@ export const signatures = {
       'RemovedClips',
     ],
   },
-  'keyframes.read': {
-    min: 2,
-    max: 2,
-    signatures: ['<C extends Channel>(clipId: ClipId, channel: C): Curve<C>'],
-    types: [
-      'Channel',
-      'ChannelValues',
-      'Point',
-      'Size',
-      'ClipId',
-      'Curve',
-      'Revision',
-      'Key',
-      'FrameNo',
-      'Nat',
-      'Int',
-      'Easing',
-    ],
-  },
-  'keyframes.write': {
-    min: 2,
-    max: 2,
-    signatures: ['<C extends Channel>(curve: Curve<C>, keys: Key<C>[]): Curve<C>'],
-    types: [
-      'Channel',
-      'ChannelValues',
-      'Point',
-      'Size',
-      'Curve',
-      'ClipId',
-      'Revision',
-      'Key',
-      'FrameNo',
-      'Nat',
-      'Int',
-      'Easing',
-    ],
-  },
   'effects.compile': {
     min: 1,
     max: 1,
@@ -1405,7 +1342,7 @@ export const definitions: Record<string, string> = {
   ParamDefinition:
     "type ParamDefinition = { label?: string, description?: string } & (\n  | { type: 'number' | 'angle', default: number, min?: number, max?: number,\n      step?: number, precision?: Nat, unit?: string }\n  | { type: 'boolean', default: boolean }\n  | { type: 'enum', default: string, options: NonEmpty<ParamOption> }\n  | { type: 'text', default: string }\n  | { type: 'texture', default?: '' }\n  | { type: 'subjectTrack' }\n)",
   ParamOption: 'type ParamOption = { value: string, label?: string }',
-  GetClipOptions: 'type GetClipOptions = { groups?: ClipGroup[], at?: FrameNo }',
+  GetClipOptions: 'type GetClipOptions = { groups?: ClipGroup[] }',
   ClipGroup: "type ClipGroup = 'visual' | 'audio' | 'effect'",
   Clip: 'type Clip = TimedClip | ImageClip | EffectClip',
   MediaChanges:
@@ -1418,13 +1355,6 @@ export const definitions: Record<string, string> = {
   Cuts: 'type Cuts = { timeBase: TimeBase, frames: NonEmpty<FrameNo> }',
   SceneCuts: "type SceneCuts = { timeBase: 'source', frames: FrameNo[] }",
   RemovedClips: 'type RemovedClips = { removedIds: ClipId[] }',
-  Channel: 'type Channel = keyof ChannelValues',
-  ChannelValues:
-    "type ChannelValues = {\n  'visual.position': Point\n  'visual.size': Size\n  'visual.rotation': number\n  'visual.blendIntensity': number\n  'audio.volume': number\n}",
-  Curve:
-    'type Curve<C extends Channel> = {\n  clipId: ClipId\n  channel: C\n  revision: Revision\n  keys: Key<C>[]\n}',
-  Key: 'type Key<C extends Channel> = { at: FrameNo, value: ChannelValues[C], easing?: Easing }',
-  Easing: "type Easing = { type: 'linear' }",
   CompileResult:
     "type CompileResult = {\n  compiledItemCount: Nat\n  failures: CompileFailure[]\n  compileSkipped: 'renderer_not_ready' | null\n}",
   CompileFailure: 'type CompileFailure = { message: string }',

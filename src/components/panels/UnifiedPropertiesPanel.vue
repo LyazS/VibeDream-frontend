@@ -104,7 +104,6 @@
             <UnifiedClipProperties
               v-if="activePropertyTab === 'basic'"
               :selected-timeline-item="selectedTimelineItem"
-              :current-frame="currentFrame"
             />
 
             <TrackingProperties
@@ -279,7 +278,6 @@ const selectedInvalidAsset = computed(() => {
 })
 
 // 当前播放帧数
-const currentFrame = computed(() => unifiedStore.currentFrame)
 
 // 多选状态信息
 const multiSelectInfo = computed(() => {

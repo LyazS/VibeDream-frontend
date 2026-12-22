@@ -1,13 +1,12 @@
 import { SnapshotStore } from './snapshotStore'
 import { convertTime, createProjectSnapshots, frame } from './project'
 import { createTrackSnapshots } from './tracks'
-import { createCurves } from './curves'
 import { insert, move, resize, update, compile } from './timeline'
 import type { Request, Response } from './protocol'
 import { formatDirectoryPath, getAssetPath } from '@/core/asset/files/libraryFileView'
 import type { CustomEffectTimelineItemData } from '@/core/custom-effects/types'
 import { getSupportedClipPropertyGroups } from '@/core/property-system/catalog'
-import { sampleClipGroup, resolveEffectParams } from '@/core/property-system/clipSnapshot'
+import { readClipGroup, resolveEffectParams } from '@/core/property-system/clipSnapshot'
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
 import { clipSpan } from '@/core/tracking/track'
 import { areUnifiedTimeRangesEqual } from '@/core/types/timeRange'
@@ -118,7 +117,6 @@ export function createSnapshots() {
   const { allocate } = snapshots
   const project = createProjectSnapshots(snapshots)
   const tracks = createTrackSnapshots(snapshots)
-  const curves = createCurves(snapshots)
   const details = snapshots.table<{ value: ClipRef; identity: WeakRef<Item>; options?: unknown }>()
   function link(store: Store, value: ClipRef, ref = allocate(), options?: unknown) {
     const item = store.getTimelineItem(value.id) ?? store.getCustomEffectItem(value.id)
@@ -156,13 +154,13 @@ export function createSnapshots() {
   const scenes = snapshots.table<number>()
   async function get(store: Store, id: unknown, opts: unknown = {}) {
     check(typeof id === 'string' && id.trim())
-    record(opts, ['groups', 'at'])
+    record(opts, ['groups'])
     const item = store.getTimelineItem(id) ?? store.getCustomEffectItem(id)
     check(item, '片段不存在', 'clip_not_found')
     const base = reference(item)
     const supported: readonly ClipGroup[] =
       'mediaType' in item ? getSupportedClipPropertyGroups(item.mediaType) : ['effect']
-    const { groups = supported, at } = opts
+    const { groups = supported } = opts
     check(
       Array.isArray(groups) && groups.every((g) => supported.includes(g)),
       '片段不支持该属性组',
@@ -171,7 +169,6 @@ export function createSnapshots() {
     const duration = base.stop - base.start
     const ref = allocate()
     if (!('mediaType' in item)) {
-      check(at === undefined)
       const dir = item.effectDirectoryId
       const path = store.getDirectory(dir) ? formatDirectoryPath(dir) : null
       const value = { ...base, duration, path }
@@ -186,8 +183,6 @@ export function createSnapshots() {
       originals.set(ref, 'effect')
       return { ref, value }
     }
-    check(at === undefined || frame(at), '需要非负工程帧', 'invalid_time')
-    const sample = Math.max(base.start, Math.min(base.stop, at ?? store.currentFrame))
     const snapshot = capture(store, item)
     const media = store.getMediaItem(item.mediaItemId)
     const value = {
@@ -199,7 +194,7 @@ export function createSnapshots() {
         : { sourceStart: snapshot.range.clipStartTime, sourceStop: snapshot.range.clipEndTime }),
     }
     for (const group of groups) {
-      const props = sampleClipGroup(item, group, sample)
+      const props = readClipGroup(item, group)
       check(props, '片段属性尚未就绪', 'clip_not_ready')
       Object.assign(value, { [group]: props })
     }
@@ -322,7 +317,6 @@ export function createSnapshots() {
     const [first, second, third] = args
     const ref = refs[0]
     if (name.startsWith('project.')) return project(store, req, changes, verify)
-    if (name.startsWith('keyframes.')) return curves(store, req, changes, verify)
     if (name === 'time.resolveCut') {
       const snap = read(ref)
       check(snap.mediaType !== 'image', '静态图像无源区间', 'unsupported_clip_type')

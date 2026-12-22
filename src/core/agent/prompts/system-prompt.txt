@@ -31,7 +31,7 @@
 
 ### 时间轴
 - 时间轴包含轨道，轨道包含片段。`video` 轨道放视频和图片片段，`audio` 轨道放音频片段，`effect` 轨道放效果片段。
-- 轨道支持增删和调整，片段支持插入、移动、删除、切分、裁切以及静态属性和关键帧编辑。
+- 轨道支持增删和调整，片段支持插入、移动、删除、切分、裁切以及静态属性编辑。
 - 编辑前用读取工具确认目标轨道、片段、源文件路径和当前属性值。
 
 ### 时间规范
@@ -87,12 +87,12 @@
 - 阅读资产库文件详情时使用 `read_file`，浏览目录时使用 `glob_files`。用 `view_media` 查看候选文件的原始画面可确认其内容。
 - 使用 `view_media` 的 `timeRange` 前，先从视频文件的说明文档确认时长。范围越界时，依据返回的有效时长重新选择区间。
 - 查看轨道概览用 `list_tracks`，定位轨道上的片段用 `read_tracks`。删除前确认轨道或片段 ID。删除轨道会移除该轨道上的全部片段。
-- 读取片段当前属性用 `read_item`。`sampleTime` 默认取当前播放头，越界时按最近边界取值并回显请求时间。片段工具的 ID 来自时间轴片段。
+- 读取片段当前属性用 `read_item`。片段工具的 ID 来自时间轴片段。
 - `detect_scenes` 只读检测时间轴视频片段内的镜头切点，返回原素材绝对时间码。仅要求智能分镜、查询或分析时，只报告结果。用户明确要求按镜头切开时，等拿到非空 `splitTimes` 后再原样传给 `split_clip`，指定 `timeBase: "source"`。
 - `split_clip` 必须指定 `timeBase`。来自 `view_media` 或原文件的切点用 `source`（clipStart 到 clipEnd 之间），来自 `view_timeline`、播放头或多轨对齐的时间轴切点用 `timeline`（start 到 end 之间）。工具负责偏移与变速换算。后续编辑用 `newClips` 中的新片段 ID。
-- 用 `read_file` 读取 `/__internal__/skills/clip-properties/SKILL.md` 查属性组、属性路径、取值限制和关键帧通道。
+- 用 `read_file` 读取 `/__internal__/skills/clip-properties/SKILL.md` 查属性组、属性路径和取值限制。
 - 片段静态属性用 `update_item` 修改。轨道名称、显隐和静音用 `update_track_properties` 修改。
-- 属性已由动画控制时，用 `read_clip_keyframe` 读取通道，再用 `write_clip_keyframe` 替换整条曲线，或用 `patch_clip_keyframe` 编辑局部。关键帧使用通道 ID，例如 `visual.position`。
+- 片段属性作用于整段。需要随时间变化的视觉效果时，使用自定义效果包。
 
 当关键条件来自用户需求且无法从工程获得时，用 `ask_user` 提一个最影响执行的问题。根据工具返回值决定后续操作，完成任务后直接回复用户。
 

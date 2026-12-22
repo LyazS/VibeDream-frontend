@@ -1,5 +1,5 @@
 <template>
-  <KeyframedRotationField
+  <RotationField
     v-if="definition.type === 'angle'"
     :label="label"
     :value="numberValue"
@@ -8,12 +8,11 @@
     :reset-value="resetValue"
     :number-min="definition.min"
     :number-max="definition.max"
-    :show-keyframe-controls="false"
     @rotation-input="handleNumberPreview"
     @rotation-change="handleNumberCommit"
     @number-change="handleNumberCommit"
   />
-  <KeyframedSliderField
+  <SliderField
     v-else-if="definition.type === 'number' && hasRange"
     :label="label"
     :value="numberValue"
@@ -21,7 +20,6 @@
     :max="definition.max ?? 100"
     :step="stepValue"
     :precision="precisionValue"
-    :show-keyframe-controls="false"
     slider-class="effect-param-slider"
     @slider-input="handleNumberPreview"
     @slider-change="handleSliderChange"
@@ -83,8 +81,8 @@ import { computed, ref, watch } from 'vue'
 import { NInput, NSwitch } from 'naive-ui'
 import NumberInput from '@/components/base/NumberInput.vue'
 import SearchableSelect from '@/components/base/SearchableSelect.vue'
-import KeyframedRotationField from '@/components/properties/common/KeyframedRotationField.vue'
-import KeyframedSliderField from '@/components/properties/common/KeyframedSliderField.vue'
+import RotationField from '@/components/properties/common/RotationField.vue'
+import SliderField from '@/components/properties/common/SliderField.vue'
 import CustomEffectSlotField from '@/components/properties/CustomEffectSlotField.vue'
 import type {
   CustomEffectParamDefinition,

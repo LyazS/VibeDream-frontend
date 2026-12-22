@@ -1,5 +1,5 @@
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
-import { visualBlendIntensitySchema } from '../schema/animatablePropertySchemas'
+import { visualBlendIntensitySchema } from '../fields'
 import { clearOverlay, setOverlay } from './overlay'
 
 interface BlendIntensityOverlayEntry {

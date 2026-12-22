@@ -16,11 +16,9 @@ import type { Raw } from 'vue'
 import type { MediaType } from '@/core/mediaitem'
 import type { UnifiedTimeRange } from '@/core/types/timeRange'
 import type { TimelineClipRuntime } from '../runtime/TimelineClipRuntime'
-import type { GetAnimation, TimelineBaseRenderConfig } from './render'
+import type { TimelineBaseRenderConfig } from './render'
 
 export type {
-  AnimationChannelKey,
-  GetAnimation,
   TimelineBaseRenderConfig,
   VisualProps,
   AudioProps,
@@ -81,12 +79,10 @@ export type AudioPropPatch = Partial<AudioProps>
  * - 支持扩展，未来可以添加更多运行时字段
  * - 与持久化数据完全分离
  */
-export interface UnifiedTimelineItemRuntime<T extends MediaType = MediaType> {
+export interface UnifiedTimelineItemRuntime {
   /** 与时间轴项目生命周期一致的媒体读取运行时。 */
   maskError?: string
   clipRuntime?: Raw<TimelineClipRuntime>
-  /** 动画插值后的临时配置（运行时数据，不持久化） */
-  renderConfig?: TimelineBaseRenderConfig<T>
   /** 当前片段实例的临时编辑值，提交或取消后按属性组清除，克隆时不继承。 */
   overlay?: {
     visual?: Partial<
@@ -95,7 +91,7 @@ export interface UnifiedTimelineItemRuntime<T extends MediaType = MediaType> {
     audio?: Pick<AudioProps, 'volume'>
   }
   smoothingPreview?: SmoothingSettings
-  /** 当前帧的运动状态，不改写片段的局部变换或关键帧。 */
+  /** 当前帧的运动状态，不改写片段的局部变换。 */
   motion?: {
     scale?: number
     /** 跟踪中心的画布坐标，缺省时不叠加位移。 */
@@ -199,8 +195,5 @@ export interface UnifiedTimelineItemData<T extends MediaType = MediaType> {
   motionFollow?: MotionFollow
   // ==================== 配置（类型安全） ====================
   baseRenderConfig: TimelineBaseRenderConfig<T>
-  // ==================== 动画配置（类型安全） ====================
-  animation?: GetAnimation<T>
-  // ==================== 片段滤镜配置（持久化） ====================
-  runtime: UnifiedTimelineItemRuntime<T>
+  runtime: UnifiedTimelineItemRuntime
 }

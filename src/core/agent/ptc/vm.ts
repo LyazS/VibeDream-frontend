@@ -1,3 +1,4 @@
+import { effectHelp } from './effectHelp'
 import { createCompute } from './compute'
 import { jsHeapLimit } from './memory'
 import { createScriptTrace } from './scriptTrace'
@@ -101,8 +102,9 @@ export async function createVm(
         if (!activeHelp) return ctx.undefined
         const name = ctx.getString(key)
         if (name === 'all') return ctx.newString(sdkDocument(activeHelp))
-        if (!Object.hasOwn(activeHelp.pages, name)) return ctx.undefined
-        return ctx.newString(activeHelp.pages[name]!)
+        if (Object.hasOwn(activeHelp.pages, name)) return ctx.newString(activeHelp.pages[name]!)
+        const page = activeHelp.pages['effects.compile'] ? effectHelp(name) : undefined
+        return page === undefined ? ctx.undefined : ctx.newString(page)
       }),
     )
     const manifest = scope.manage(

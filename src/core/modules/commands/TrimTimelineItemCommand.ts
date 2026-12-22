@@ -3,7 +3,6 @@
  * Trim 会移动时间轴边界，并对音视频同步移动 source in/out 以保持当前倍速。
  */
 
-import { cloneDeep } from 'lodash'
 import { generateCommandId } from '@/core/utils/idGenerator'
 import type { SimpleCommand } from '@/core/modules/commands/types'
 import type {
@@ -13,16 +12,6 @@ import type {
 } from '@/core/timelineitem/model/timelineItem'
 import type { MediaType, UnifiedMediaItemData } from '@/core/mediaitem/types'
 import type { UnifiedTimeRange } from '@/core/types/timeRange'
-import type {
-  AnimateKeyframe,
-  AnimationGroupId,
-  AnimationGroupTrack,
-  GetAnimation,
-} from '@/core/timelineitem/model/render'
-import {
-  interpolateKeyframeAtPosition,
-  percentageToFrame,
-} from '@/core/utils/keyframePositionUtils'
 import {
   cloneAIMarks,
   cloneTimelineMarkers,
@@ -31,15 +20,6 @@ import {
 import { historyLabels } from '@/core/modules/historyLabel'
 
 export type TrimTimelineItemSide = 'start' | 'end'
-
-type TrimKeyframe = AnimateKeyframe<MediaType, AnimationGroupId>
-type TrimChannelEntry = AnimationGroupTrack<MediaType, AnimationGroupId>
-type TrimChannelMap = Partial<Record<AnimationGroupId, TrimChannelEntry>>
-const interpolateTrimKeyframeAtPosition = interpolateKeyframeAtPosition as (
-  keyframes: TrimKeyframe[],
-  position: number,
-  clipDuration: number,
-) => TrimKeyframe | null
 
 const MIN_DURATION_FRAMES = 1
 
@@ -53,148 +33,6 @@ function getTimelineDuration(timeRange: UnifiedTimeRange): number {
 
 function getSourceDuration(timeRange: UnifiedTimeRange): number {
   return timeRange.clipEndTime - timeRange.clipStartTime
-}
-
-function cloneAnimation(
-  animation: GetAnimation<MediaType> | undefined,
-): GetAnimation<MediaType> | undefined {
-  return animation ? cloneDeep(animation) : undefined
-}
-
-function clampRatio(value: number): number {
-  return Math.max(0, Math.min(1, value))
-}
-
-function remapKeyframeToWindow(
-  keyframe: TrimKeyframe,
-  keptStartRatio: number,
-  keptSpan: number,
-  nextDurationFrames: number,
-): TrimKeyframe {
-  const nextKeyframe = cloneDeep(keyframe)
-  nextKeyframe.position = clampRatio((keyframe.position - keptStartRatio) / keptSpan)
-  nextKeyframe.frame = percentageToFrame(nextKeyframe.position, nextDurationFrames)
-  nextKeyframe.cachedFrame = nextKeyframe.frame
-  nextKeyframe.properties = cloneDeep(nextKeyframe.value)
-  return nextKeyframe
-}
-
-function sampleBoundaryKeyframe(
-  keyframes: TrimKeyframe[],
-  sourceRatio: number,
-  originalDurationFrames: number,
-  targetPosition: 0 | 1,
-  nextDurationFrames: number,
-): TrimKeyframe | null {
-  const sampleRatio = clampRatio(sourceRatio)
-  const exact = keyframes.find((keyframe) => keyframe.position === sampleRatio)
-  const sampled = exact
-    ? cloneDeep(exact)
-    : interpolateTrimKeyframeAtPosition(keyframes, sampleRatio, originalDurationFrames)
-
-  if (!sampled) {
-    return null
-  }
-
-  sampled.position = targetPosition
-  sampled.frame = percentageToFrame(targetPosition, nextDurationFrames)
-  sampled.cachedFrame = sampled.frame
-  sampled.properties = cloneDeep(sampled.value)
-  return sampled
-}
-
-function rebuildChannelKeyframesForTrim(
-  keyframes: TrimKeyframe[],
-  keptStartRatio: number,
-  keptEndRatio: number,
-  originalDurationFrames: number,
-  nextDurationFrames: number,
-): TrimKeyframe[] {
-  const keptSpan = keptEndRatio - keptStartRatio
-  if (keptSpan <= 0) {
-    return []
-  }
-
-  const result: TrimKeyframe[] = []
-  const visibleStartRatio = Math.max(0, keptStartRatio)
-  const visibleEndRatio = Math.min(1, keptEndRatio)
-
-  for (const keyframe of keyframes) {
-    if (keyframe.position < visibleStartRatio || keyframe.position > visibleEndRatio) {
-      continue
-    }
-    result.push(remapKeyframeToWindow(keyframe, keptStartRatio, keptSpan, nextDurationFrames))
-  }
-
-  const startBoundary = sampleBoundaryKeyframe(
-    keyframes,
-    keptStartRatio,
-    originalDurationFrames,
-    0,
-    nextDurationFrames,
-  )
-  if (startBoundary) {
-    result.push(startBoundary)
-  }
-
-  const endBoundary = sampleBoundaryKeyframe(
-    keyframes,
-    keptEndRatio,
-    originalDurationFrames,
-    1,
-    nextDurationFrames,
-  )
-  if (endBoundary) {
-    result.push(endBoundary)
-  }
-
-  const deduped = new Map<number, TrimKeyframe>()
-  for (const keyframe of result) {
-    deduped.set(keyframe.frame, keyframe)
-  }
-
-  return Array.from(deduped.values()).sort((a, b) => a.position - b.position)
-}
-
-function rebuildAnimationForTrim(
-  originalAnimation: GetAnimation<MediaType> | undefined,
-  originalDurationFrames: number,
-  keptStartRatio: number,
-  keptEndRatio: number,
-  nextDurationFrames: number,
-): GetAnimation<MediaType> | undefined {
-  if (!originalAnimation?.groups || Object.keys(originalAnimation.groups).length === 0) {
-    return undefined
-  }
-
-  const nextChannels: TrimChannelMap = {}
-  const originalChannels = originalAnimation.groups as Partial<
-    Record<AnimationGroupId, TrimChannelEntry>
-  >
-
-  for (const [channel, channelConfig] of Object.entries(originalChannels) as Array<
-    [AnimationGroupId, TrimChannelEntry]
-  >) {
-    const keyframes = rebuildChannelKeyframesForTrim(
-      channelConfig.keyframes,
-      keptStartRatio,
-      keptEndRatio,
-      originalDurationFrames,
-      nextDurationFrames,
-    )
-
-    if (keyframes.length > 0) {
-      nextChannels[channel] = {
-        groupId: channel,
-        strategyKey: channel,
-        keyframes,
-      }
-    }
-  }
-
-  return Object.keys(nextChannels).length > 0
-    ? ({ groups: nextChannels } as GetAnimation<MediaType>)
-    : undefined
 }
 
 function calculateTrimTimeRange(params: {
@@ -279,11 +117,9 @@ export class TrimTimelineItemCommand implements SimpleCommand {
   public readonly id: string
   public readonly historyLabel: ReturnType<typeof historyLabels.trimTimelineItem>
   private originalTimeRange: UnifiedTimeRange
-  private originalAnimation?: GetAnimation<MediaType>
   private originalMarkers: TimelineMarker[]
   private originalAIMarks: AIMarks | undefined
   private newTimeRange: UnifiedTimeRange
-  private nextAnimation?: GetAnimation<MediaType>
   private nextMarkers: TimelineMarker[]
   private nextAIMarks: AIMarks | undefined
   private _isDisposed = false
@@ -303,7 +139,6 @@ export class TrimTimelineItemCommand implements SimpleCommand {
   ) {
     this.id = generateCommandId()
     this.originalTimeRange = { ...originalTimelineItem.timeRange }
-    this.originalAnimation = cloneAnimation(originalTimelineItem.animation)
     this.originalMarkers = normalizeTimelineMarkers(
       originalTimelineItem.markers,
       this.originalTimeRange,
@@ -318,25 +153,6 @@ export class TrimTimelineItemCommand implements SimpleCommand {
       targetBoundaryFrame,
     })
 
-    const originalDuration = getTimelineDuration(this.originalTimeRange)
-    const nextDuration = getTimelineDuration(this.newTimeRange)
-    const keptStartRatio =
-      originalDuration <= 0
-        ? 0
-        : (this.newTimeRange.timelineStartTime - this.originalTimeRange.timelineStartTime) /
-          originalDuration
-    const keptEndRatio =
-      originalDuration <= 0
-        ? 1
-        : (this.newTimeRange.timelineEndTime - this.originalTimeRange.timelineStartTime) /
-          originalDuration
-    this.nextAnimation = rebuildAnimationForTrim(
-      this.originalAnimation,
-      originalDuration,
-      keptStartRatio,
-      keptEndRatio,
-      nextDuration,
-    )
     this.nextMarkers = cloneTimelineMarkers(this.originalMarkers)
     this.nextAIMarks = cloneAIMarks(this.originalAIMarks)
 
@@ -345,7 +161,6 @@ export class TrimTimelineItemCommand implements SimpleCommand {
 
   private applyState(
     timeRange: UnifiedTimeRange,
-    animation: GetAnimation<MediaType> | undefined,
     markers: TimelineMarker[],
     aiMarks: AIMarks | undefined,
   ): void {
@@ -355,22 +170,16 @@ export class TrimTimelineItemCommand implements SimpleCommand {
     }
 
     this.timelineModule.setTimelineItemTimeRangeForCmd(this.timelineItemId, timeRange)
-    timelineItem.animation = cloneAnimation(animation)
     timelineItem.markers = cloneTimelineMarkers(markers)
     timelineItem.aiMarks = cloneAIMarks(aiMarks)
   }
 
   async execute(): Promise<void> {
-    this.applyState(this.newTimeRange, this.nextAnimation, this.nextMarkers, this.nextAIMarks)
+    this.applyState(this.newTimeRange, this.nextMarkers, this.nextAIMarks)
   }
 
   async undo(): Promise<void> {
-    this.applyState(
-      this.originalTimeRange,
-      this.originalAnimation,
-      this.originalMarkers,
-      this.originalAIMarks,
-    )
+    this.applyState(this.originalTimeRange, this.originalMarkers, this.originalAIMarks)
   }
 
   get isDisposed(): boolean {

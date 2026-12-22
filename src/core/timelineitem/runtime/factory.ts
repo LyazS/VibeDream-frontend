@@ -10,7 +10,6 @@ import type { MediaType, UnifiedMediaItemData } from '@/core/mediaitem'
 import type { TimelineBaseRenderConfig } from '@/core/timelineitem/model/timelineItem'
 import type { UnifiedTimeRange } from '@/core/types/timeRange'
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
-import type { GetAnimation } from '../model/render'
 import { MediaItemQueries } from '@/core/mediaitem'
 import { setupTimelineItemBunny } from '@/core/bunnyUtils/timelineItemSetup'
 import { normalizeTimelineMarkers } from '@/core/utils/timelineMarkerUtils'
@@ -30,7 +29,6 @@ export function cloneTimelineItem<T extends MediaType>(
     timeRange?: UnifiedTimeRange
     baseRenderConfig?: TimelineBaseRenderConfig<T>
     timelineStatus?: 'loading' | 'ready' | 'error'
-    animation?: GetAnimation<T>
   },
 ): UnifiedTimelineItemData<T> {
   // 深拷贝原始对象，排除不需要克隆的 runtime 属性
@@ -60,7 +58,6 @@ export function cloneTimelineItem<T extends MediaType>(
     baseRenderConfig: overrides?.baseRenderConfig
       ? cloneDeep(overrides.baseRenderConfig)
       : cloned.baseRenderConfig,
-    animation: overrides?.animation ? cloneDeep(overrides.animation) : cloned.animation,
   }
 
   return reactive(result) as UnifiedTimelineItemData<T>

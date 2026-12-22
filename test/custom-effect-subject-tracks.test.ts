@@ -2,7 +2,6 @@ import { indexTrackData, encodeTrack } from '@/core/tracking/binary'
 import { smoothTrack } from '@/core/tracking/smoothing'
 import { runSmoothing } from '@/core/tracking/smoothingClient'
 import { describe, expect, it, vi } from 'vitest'
-import { createGroupKeyframe, ensureTrack } from '@/core/animation/engine'
 import {
   createCustomEffectTimelineItem,
   createCustomEffectDuplicate,
@@ -24,7 +23,6 @@ import type { Box } from '@/core/tracking/track'
 import { orderedMotionClips, prepareMotionFollow } from '@/core/tracking/motionFollow'
 import { waitTrackingIndex, trackIntersectsClip } from '@/core/tracking/trackCache'
 import { readSubjectTrackIndex } from '@/core/tracking/storage'
-import { applyAnimationToConfig } from '@/core/utils/animationInterpolation'
 
 vi.mock('@/core/tracking/smoothingClient', () => ({ runSmoothing: vi.fn() }))
 vi.mock('@/core/unifiedStore', () => ({ useUnifiedStore: vi.fn() }))
@@ -157,7 +155,7 @@ describe('effect subject tracks', () => {
     }
   })
 
-  it('resolves historical and future animation along a hidden follow chain without changing the current frame', async () => {
+  it('projects a hidden follow chain at other frames without leaking the live edit', async () => {
     const { clip, clips, effect, getMedia, pin, sample } = fixture()
     const parent = {
       ...clip,
@@ -173,18 +171,13 @@ describe('effect subject tracks', () => {
       enabled: true,
       source: { clipId: 'b', subjectTrackId: 'runner' },
     }
-    for (const [item, factor] of [
-      [clip, 1],
-      [parent, 2],
-    ] as const) {
-      const keys = ensureTrack(item, 'visual.position').keyframes
-      for (const frame of [90, 180]) {
-        const key = createGroupKeyframe(item, frame, 'visual.position')
-        key.value = { x: (frame - 90) * factor, y: 0 }
-        keys.push(key)
-      }
-      applyAnimationToConfig(item, 135)
+    clip.baseRenderConfig.visual.x = 45
+    parent.baseRenderConfig = {
+      ...clip.baseRenderConfig,
+      visual: { ...clip.baseRenderConfig.visual, x: 90 },
     }
+    // 预览拖动只影响当前帧，跨帧查询仅使用片段已提交的属性。
+    clip.runtime.overlay = { visual: { x: 100 } }
     const sources = await pin()
     const follow = await prepareMotionFollow(
       orderedMotionClips(clips, (c) => sources.has(c.id)),
@@ -193,9 +186,9 @@ describe('effect subject tracks', () => {
     follow!(135)
     const original = JSON.stringify(clips)
     const render = sample(135)
-    expect(render.current.target).toMatchObject({ u: 0.5 + 135 / 1920 })
-    expect(render.sampleAt('target', 100)).toMatchObject({ u: 0.5 + 30 / 1920 })
-    expect(render.sampleAt('target', 160)).toMatchObject({ u: 0.5 + 210 / 1920 })
+    expect(render.current.target).toMatchObject({ u: 0.5 + 190 / 1920 })
+    expect(render.sampleAt('target', 100)).toMatchObject({ u: 0.5 + 135 / 1920 })
+    expect(render.sampleAt('target', 160)).toMatchObject({ u: 0.5 + 135 / 1920 })
     expect(JSON.stringify(clips)).toBe(original)
     expect(effect.timeRange.timelineStartTime).toBe(135)
   })

@@ -7,7 +7,6 @@ export type ApiCapability =
   | 'agent'
   | 'agent.ptc'
   | 'admin'
-  | 'item-properties'
   | 'other'
   | 'ai-tasks'
   | AiTaskType
@@ -37,7 +36,6 @@ function readEnabledCapabilities(): ReadonlySet<ApiCapability> {
           'agent',
           'agent.ptc',
           'admin',
-          'item-properties',
           'other',
           'ai-tasks',
           ...AI_TASK_TYPES,
@@ -81,7 +79,6 @@ export function getApiCapability(path: string, _body?: BodyInit | null): ApiCapa
   if (path === '/api/providers/dashscope/agent/uploads') return 'agent'
   if (path === '/api/providers/lightcut/agent/uploads') return 'agent'
   if (path === '/api/providers/deepseek/agent/uploads') return 'agent'
-  if (path === '/api/agent/tools/describe-item-property') return 'item-properties'
   if (
     path === '/api/media/indexing/resolve' ||
     path === '/api/media/indexing/submit' ||

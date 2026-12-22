@@ -11,14 +11,12 @@
     <VisualPropertiesGroup
       v-if="selectedTimelineItem && hasVisualProperties(selectedTimelineItem)"
       :selected-timeline-item="selectedTimelineItem"
-      :current-frame="currentFrame"
     />
 
     <!-- 音频属性组 - video/audio -->
     <AudioPropertiesGroup
       v-if="selectedTimelineItem && hasAudioProperties(selectedTimelineItem)"
       :selected-timeline-item="selectedTimelineItem"
-      :current-frame="currentFrame"
     />
 
     <MotionFollowProperties
@@ -46,7 +44,6 @@ import AudioPropertiesGroup from '../groups/AudioPropertiesGroup.vue'
 
 interface Props {
   selectedTimelineItem: UnifiedTimelineItemData | null
-  currentFrame: number
 }
 
 const props = defineProps<Props>()
@@ -54,8 +51,10 @@ const props = defineProps<Props>()
 // 是否显示倍速控制
 const showSpeedControl = computed(() => {
   if (!props.selectedTimelineItem) return false
-  return isVideoTimelineItem(props.selectedTimelineItem) ||
-         isAudioTimelineItem(props.selectedTimelineItem)
+  return (
+    isVideoTimelineItem(props.selectedTimelineItem) ||
+    isAudioTimelineItem(props.selectedTimelineItem)
+  )
 })
 </script>
 

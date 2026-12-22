@@ -22,23 +22,13 @@ export interface ClipBoundarySnapPoint extends BaseSnapPoint {
 }
 
 /**
- * 关键帧吸附点
- */
-export interface KeyframeSnapPoint extends BaseSnapPoint {
-  type: 'keyframe'
-  clipId: string
-  keyframeId: string
-  priority: 2 // 中优先级
-}
-
-/**
  * 片段标记吸附点
  */
 export interface MarkerSnapPoint extends BaseSnapPoint {
   type: 'marker'
   clipId: string
   markerOffset: number
-  priority: 2 // 与关键帧同级
+  priority: 2
 }
 
 /**
@@ -63,7 +53,6 @@ export interface TimelineStartSnapPoint extends BaseSnapPoint {
  */
 export type SnapPoint =
   | ClipBoundarySnapPoint
-  | KeyframeSnapPoint
   | MarkerSnapPoint
   | PlayheadSnapPoint
   | TimelineStartSnapPoint
@@ -77,7 +66,6 @@ export interface SnapConfig {
 
   // 分类型开关
   clipBoundaries: boolean // 片段边界吸附
-  keyframes: boolean // 关键帧吸附
   markers: boolean // 片段标记吸附
   playhead: boolean // 播放头吸附
   timelineStart: boolean // 时间轴起始位置吸附
@@ -122,9 +110,6 @@ export interface SnapPointCollectionOptions {
   // 是否包含片段边界点
   includeClipBoundaries?: boolean
 
-  // 是否包含关键帧点
-  includeKeyframes?: boolean
-
   // 是否包含片段标记点
   includeMarkers?: boolean
 
@@ -150,7 +135,6 @@ export interface SnapPointCollectionOptions {
 export const DEFAULT_SNAP_CONFIG: SnapConfig = {
   enabled: true,
   clipBoundaries: true,
-  keyframes: true,
   markers: true,
   playhead: true, // 启用播放头吸附
   timelineStart: true,

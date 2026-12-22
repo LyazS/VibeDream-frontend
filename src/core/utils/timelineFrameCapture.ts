@@ -13,7 +13,6 @@ import type {
   VisualFrame,
 } from '@/core/timelineitem/runtime/TimelineClipRuntime'
 import { orderedMotionClips, prepareMotionFollow } from '@/core/tracking/motionFollow'
-import { applyAnimationToConfig } from '@/core/utils/animationInterpolation'
 import { WebGLExportRenderer } from '@/core/utils/WebGLExportRenderer'
 import type {
   CustomEffectTimelineItemData,
@@ -371,7 +370,6 @@ export class TimelineFrameCaptureSession {
     const rendered = await Promise.allSettled(
       this.clonedTimelineItems.map(async (item) => {
         this.check()
-        applyAnimationToConfig(item, frameIn30fps)
         if (
           !this.isTrackVisible(item.trackId) ||
           (!TimelineItemQueries.isVideoTimelineItem(item) &&

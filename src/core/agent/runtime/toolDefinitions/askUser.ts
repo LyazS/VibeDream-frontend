@@ -9,7 +9,7 @@ export const askUserDefinition: ModelTool = {
 Use When
 ---------
 - 继续执行所需的关键信息缺失
-- 缺失信息无法通过读取资产库文件、轨道、片段或关键帧获得
+- 缺失信息无法通过读取资产库文件、轨道或片段获得
 - 贸然默认会改变用户意图或造成错误编辑
 
 Do NOT Use When
