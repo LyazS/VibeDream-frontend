@@ -10,6 +10,7 @@ import ToolCallDisplay from '../src/components/agent/ToolCallDisplay.vue'
 import { startPtcProgress } from '@/core/agent/ptc/progress'
 import { startSceneDetectionProgress } from '@/core/agent/tools/sceneDetectionProgress'
 import AgentImagePreview from '../src/components/agent/AgentImage.vue'
+import type * as agentImageService from '../src/core/agent/services/agentImageService'
 import type { AgentDraft, AgentImage, AgentMessage } from '../src/core/agent/types'
 import en from '../src/locales/en-US/common.json'
 import zh from '../src/locales/zh-CN/common.json'
@@ -93,7 +94,7 @@ vi.mock('../src/components/agent/AgentUsageIndicator.vue', () => ({
   default: { render: () => null },
 }))
 vi.mock('@/core/agent/services/agentImageService', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../src/core/agent/services/agentImageService')>()),
+  ...(await importOriginal<typeof agentImageService>()),
   createAgentImagePreview: mocks.createPreview,
 }))
 

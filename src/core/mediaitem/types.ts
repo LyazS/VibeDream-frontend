@@ -6,6 +6,7 @@
 import { reactive } from 'vue'
 import type { Raw } from 'vue'
 import type { UnifiedDataSourceData } from '@/core/datasource/core/DataSourceTypes'
+import type { MediaInfo } from '@/core/asset/files/probe'
 import type { LibraryAssetBase } from '@/core/asset/types'
 import { BunnyMedia } from '../mediabunny/bunny-media'
 import type { AudioWaveformLOD } from '../audiowaveform/types'
@@ -75,7 +76,7 @@ export interface UnifiedMediaItemData extends LibraryAssetBase {
  * 统一媒体项目元数据接口
  */
 export interface UnifiedMediaItemMetadata {
-  info?: import('@/core/asset/files/probe').MediaInfo
+  info?: MediaInfo
   /** 素材 AI 索引结果 */
   indexing?: UnifiedMediaIndexMetadata
   /** 本地 All-In-One 音乐结构分析结果 */

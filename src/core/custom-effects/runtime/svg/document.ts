@@ -30,6 +30,7 @@ import {
   parseCss,
   type CssRule,
   type Style,
+  type SvgFontSource,
 } from './style'
 import { TextFont } from '../render-graph/text-layout'
 import { contains, strokeContours } from '../vector/geometry'
@@ -66,7 +67,7 @@ export class SvgDocument {
   readonly diagnostics: string[] = []
   readonly elements = new Map<string, Element>()
   readonly rules: CssRule[]
-  readonly fontSources: import('./style').SvgFontSource[]
+  readonly fontSources: SvgFontSource[]
   private readonly animations: Element[]
   private animatedStyles = new Map<Element, Style>()
   revision = 0

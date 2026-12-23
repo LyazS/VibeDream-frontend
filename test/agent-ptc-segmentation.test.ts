@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import type * as trackingReader from '@/core/tracking/reader'
 import { createMaskStreams } from '@/core/agent/ptc/segmentation'
 import { PtcError, type Request } from '@/core/agent/ptc/protocol'
 
@@ -25,7 +26,7 @@ vi.mock('@/core/timelineitem/runtime/MediaBunnyTimelineClipRuntime', () => ({
   },
 }))
 vi.mock('@/core/tracking/reader', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/core/tracking/reader')>()),
+  ...(await importOriginal<typeof trackingReader>()),
   async *readFrames(_: unknown, _source: unknown, start: number, last: number) {
     const step = start > last ? -1 : 1
     try {

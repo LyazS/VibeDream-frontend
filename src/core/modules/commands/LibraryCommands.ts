@@ -1,6 +1,7 @@
 import { generateCommandId } from '@/core/utils/idGenerator'
 import { normalizeLibraryName } from '@/core/directory/libraryName'
 import type { DisplayItem, VirtualDirectory } from '@/core/directory/types'
+import type { UnifiedDirectoryModule } from '../UnifiedDirectoryModule'
 import type { SimpleCommand } from './types'
 import { HistoryPreconditionError } from './HistoryPreconditionError'
 import { historyLabels, type HistoryLabel } from '@/core/modules/historyLabel'
@@ -194,7 +195,7 @@ export class RelocateLibraryItemCommand extends LibraryCommandBase {
     private item: DisplayItem,
     private from: Location,
     private to: Location,
-    private relocate: import('../UnifiedDirectoryModule').UnifiedDirectoryModule['relocateItem'],
+    private relocate: UnifiedDirectoryModule['relocateItem'],
     private check?: () => void,
   ) {
     super(historyLabels.moveLibraryItems(1))

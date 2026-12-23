@@ -21,6 +21,7 @@ import {
 import {
   isLinkedFileLocation,
   isLinkedFileRecord,
+  type LinkedFileSourceData,
 } from '@/core/datasource/providers/linked-file/LinkedFileSource'
 import { fileSystemService } from '@/core/managers/filesystem/fileSystemService'
 import { storageErrorCode } from './files/errors'
@@ -99,7 +100,7 @@ interface ContentRollbackState {
 
 export type LinkedMetaCommit =
   | {
-      source: import('@/core/datasource/providers/linked-file/LinkedFileSource').LinkedFileSourceData
+      source: LinkedFileSourceData
       initial: true
     }
   | {

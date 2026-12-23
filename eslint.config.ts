@@ -17,6 +17,13 @@ export default defineConfigWithVueTs(
   {
     name: 'app/typescript-rules',
     rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: 'TSImportType',
+          message: '禁止使用内联类型导入，请在文件顶部使用 import type 或 import { type ... }。',
+        },
+      ],
       // Prefix intentionally unused callback parameters with `_`.
       '@typescript-eslint/no-unused-vars': [
         'error',

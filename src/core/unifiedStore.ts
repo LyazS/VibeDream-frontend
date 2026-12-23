@@ -8,6 +8,7 @@ import { RelocateLibraryItemCommand } from './modules/commands/LibraryCommands'
 import { assetPersistenceService } from '@/core/asset/persistence'
 import { assetRegistry } from '@/core/asset/registryInstance'
 import { markLinkedMediaReadable } from '@/core/datasource/providers/linked-file/LinkedMediaReader'
+import type { DisplayItem } from './directory/types'
 import type { BunnyObjects, UnifiedMediaItemData } from '@/core/mediaitem/types'
 import { defineStore } from 'pinia'
 import { createAssetModule } from '@/core/modules/AssetModule'
@@ -859,7 +860,7 @@ export const useUnifiedStore = defineStore('unified', () => {
     renameDirectoryWithHistory: historyOperations.renameDirectoryWithHistory,
     deleteEmptyDirectoryWithHistory: historyOperations.deleteEmptyDirectoryWithHistory,
     relocateItemWithHistory: (
-      item: import('./directory/types').DisplayItem,
+      item: DisplayItem,
       from: { parentId: string; name: string },
       to: { parentId: string; name: string },
       check: () => void,

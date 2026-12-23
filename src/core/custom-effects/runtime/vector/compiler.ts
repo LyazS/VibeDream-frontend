@@ -6,6 +6,7 @@ import {
   transformPoint,
   type Bounds,
   type Matrix,
+  type Point,
 } from './math'
 import { flatten, type Contour } from './path'
 import { strokeContours, tessellate, unitQuad } from './geometry'
@@ -217,7 +218,7 @@ export class VectorCompiler {
         if (node.fill) {
           let contours = local
           if (node.syntheticBold) {
-            const area = (points: import('./math').Point[]) =>
+            const area = (points: Point[]) =>
               points.reduce((sum, p, i) => {
                 const q = points[(i + 1) % points.length]
                 return sum + p[0] * q[1] - q[0] * p[1]

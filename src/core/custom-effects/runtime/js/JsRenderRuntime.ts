@@ -14,6 +14,7 @@ import type {
   BlendState,
   BufferDataType,
   CustomEffectFrameContext,
+  DepthFunc,
   DrawMeshCommand,
   DrawTextCommand,
   DrawVectorCommand,
@@ -22,6 +23,7 @@ import type {
   MaterialDefinition,
   MaterialId,
   RenderGraph,
+  RenderTargetDescriptor,
   ResourceId,
   TextStyle,
   TextureDescriptor,
@@ -318,10 +320,7 @@ export class JsRenderRuntime {
           throw new Error('renderTarget 需要唯一名称')
         const cached = this.targetPasses.get(name)
         if (cached) return cached
-        builder.renderTarget(
-          name,
-          descriptor as Partial<import('../render-graph/types').RenderTargetDescriptor>,
-        )
+        builder.renderTarget(name, descriptor as Partial<RenderTargetDescriptor>)
         const pass = new RenderPassBuilder(name)
         pass.write(name)
         builder.addPass(pass.pass)
@@ -540,7 +539,7 @@ export class JsRenderRuntime {
         if (state.write !== undefined) booleanValue(state.write, 'depth.write')
         pass.setDepth({
           enabled: state.enabled,
-          func: state.func as import('../render-graph/types').DepthFunc | undefined,
+          func: state.func as DepthFunc | undefined,
           write: state.write,
           clear: state.clear,
         })

@@ -1,11 +1,10 @@
-import cv from '@techstark/opencv-js'
+import cv, { type Mat } from '@techstark/opencv-js'
 import { isImage, isND } from './compute'
 import type { Pixels } from '@/core/asset/files'
 import { resultLimit } from './computeManifest'
 import { checkLimit } from './validateCompute'
 import { argumentError, check, PtcError, record } from './protocol'
 
-type Mat = import('@techstark/opencv-js').Mat
 type Owned = { delete(): void }
 type Detector = Owned & {
   detect(src: Mat, points: InstanceType<typeof cv.KeyPointVector>, mask: Mat): void

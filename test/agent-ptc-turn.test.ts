@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { PtcTurn } from '@/core/agent/ptc/turn'
 import type { FromWorker, HostMethod, ToWorker } from '@/core/agent/ptc/protocol'
 import type { RunOutput } from '@/core/agent/ptc/sdk.generated'
+import type * as dispatch from '@/core/agent/ptc/dispatch'
 import { createDispatcher } from '@/core/agent/ptc/dispatch'
 import { PtcError, sdkHelp } from '@/core/agent/ptc/protocol'
 
@@ -236,9 +237,7 @@ it('tracks live memory until idle worker loss and ignores stale errors after rep
 })
 
 it('rejects unknown SDK requests, legacy tools and model entry points before business logic', async () => {
-  const real = await vi.importActual<typeof import('@/core/agent/ptc/dispatch')>(
-    '@/core/agent/ptc/dispatch',
-  )
+  const real = await vi.importActual<typeof dispatch>('@/core/agent/ptc/dispatch')
   const output: RunOutput = {
     runtime: { state: 'ready', executionCount: 1 },
     shown: [],

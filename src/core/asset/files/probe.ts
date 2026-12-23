@@ -1,3 +1,4 @@
+import type { InputFormat } from 'mediabunny'
 import type { MediaFormatCategory } from '../definitions/mediaFormats'
 import type { AssetFileInput } from '../types'
 
@@ -108,7 +109,7 @@ async function inspectContainer(
     MP3,
   } = await import('mediabunny')
   // EBML、ISO BMFF 等共享签名，交给对应的容器解析器进一步区分。
-  const expected = new Map<string, import('mediabunny').InputFormat>([
+  const expected = new Map<string, InputFormat>([
     ['webm', WEBM],
     ['mkv', MATROSKA],
     ['mp4', MP4],
