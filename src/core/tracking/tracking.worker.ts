@@ -5,9 +5,7 @@ import { loadTrackingModel } from './models'
 import { createPixelReader } from './pixels'
 import { readFrames } from './reader'
 import { runTracking } from './run'
-import { selectSubjectBox } from './segment'
 import { SubjectTracker } from './tracker'
-import { rgba } from '@/core/asset/files/pixels'
 import type { TrackingJob, TrackingReply } from './workerProtocol'
 
 function send(message: TrackingReply) {
@@ -26,21 +24,9 @@ async function execute(job: TrackingJob) {
   const options: OnnxModelLoadOptions = {
     signal,
     onProgress(info) {
-      if (info.stage === 'downloading-model')
-        progress((info.progress ?? 0) * (job.type === 'segment' ? 80 : 10))
+      if (info.stage === 'downloading-model') progress((info.progress ?? 0) * 10)
     },
   }
-  if (job.type === 'segment') {
-    const { image, points } = job
-    const frame = new ImageData(rgba(image, 640 * 1024 ** 2), image.width, image.height)
-    return selectSubjectBox(
-      await loadTrackingModel('sam2.1-hiera-tiny-encoder', options),
-      await loadTrackingModel('sam2.1-hiera-tiny-decoder', options),
-      frame,
-      points,
-    )
-  }
-
   const { file, source, span, pivot, box, tier } = job
   const media = new BunnyMedia(file)
   try {

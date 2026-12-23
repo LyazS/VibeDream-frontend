@@ -32,6 +32,7 @@ function trackerIO(id: Tier) {
 export function loadTrackingModel(
   modelId: Tier | 'sam2.1-hiera-tiny-encoder' | 'sam2.1-hiera-tiny-decoder',
   options: OnnxModelLoadOptions,
+  backend?: 'wasm' | 'webgpu',
 ) {
   const { version, chunks } = modelManifest[modelId]
   const sam = !isTrackingTier(modelId)
@@ -62,7 +63,7 @@ export function loadTrackingModel(
       version,
       chunks,
       ...io,
-      executionProviders: ['webgpu', 'wasm'],
+      executionProviders: backend === 'wasm' ? ['wasm'] : ['webgpu', 'wasm'],
       graphOptimizationLevel: 'disabled',
       wasmGraphOptimizationLevel: sam ? 'disabled' : 'all',
     },

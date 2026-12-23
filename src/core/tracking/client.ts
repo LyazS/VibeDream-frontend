@@ -1,6 +1,6 @@
 import TrackingWorker from './tracking.worker.ts?worker'
 import type { TrackingJob, TrackingReply } from './workerProtocol'
-import type { Box, SubjectSample } from './track'
+import type { SubjectSample } from './track'
 
 /** One SDK call owns the decoder and ONNX sessions. Termination also interrupts synchronous WASM. */
 export async function runSubjectJob(
@@ -12,7 +12,7 @@ export async function runSubjectJob(
   const worker = new TrackingWorker()
   let abort: (() => void) | undefined
   try {
-    return await new Promise<Box | null | SubjectSample[]>((resolve, reject) => {
+    return await new Promise<SubjectSample[]>((resolve, reject) => {
       abort = () => reject(signal.reason)
       signal.addEventListener('abort', abort, { once: true })
       worker.onerror = () => reject(new Error('Tracking worker failed'))
@@ -22,9 +22,7 @@ export async function runSubjectJob(
         else if (data.type === 'progress') progress(data.percent)
         else resolve(data.result)
       }
-      // The PTC Worker already cloned the image for this request. Its original handle stays valid.
-      const transfer = job.type === 'segment' ? [job.image.data.buffer] : []
-      worker.postMessage(job, transfer)
+      worker.postMessage(job)
     })
   } finally {
     if (abort) signal.removeEventListener('abort', abort)

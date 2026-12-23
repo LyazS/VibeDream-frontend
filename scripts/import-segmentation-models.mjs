@@ -16,13 +16,11 @@ for (const [model, hash] of Object.entries({
 }))
   await copy('人像分割/public/models/rvm_' + model + '_fp32.onnx', 'mask-rvm-' + model, hash)
 for (const model of ['edgetam', 'sam2.1-bplus']) {
-  for (const size of [512, 1024]) {
-    const dir = '通用分割/public/models/' + model + (size === 512 ? '/512' : '')
-    const id = 'mask-' + model + '-' + size
-    const manifest = JSON.parse(await readFile(dest + '/' + id + '.json', 'utf8'))
-    for (const graph of ['encoder', 'decoder', 'memory', 'attention']) {
-      const file = graph + '.onnx'
-      await copy(dir + '/' + file, id + '-' + graph, manifest.files[file].sha256)
-    }
+  const dir = '通用分割/public/models/' + model
+  const id = 'mask-' + model + '-1024'
+  const manifest = JSON.parse(await readFile(dest + '/' + id + '.json', 'utf8'))
+  for (const graph of ['encoder', 'decoder', 'memory', 'attention']) {
+    const file = graph + '.onnx'
+    await copy(dir + '/' + file, id + '-' + graph, manifest.files[file].sha256)
   }
 }

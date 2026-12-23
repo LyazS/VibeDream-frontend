@@ -1,3 +1,4 @@
+import { selectionBox } from '@/core/tracking/segment'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { analyzeSubject } from '@/core/agent/ptc/tracking'
 import { getPtcProgress } from '@/core/agent/ptc/progress'
@@ -108,25 +109,11 @@ it('terminates a pending job on cancellation and removes progress', async () => 
   expect(getPtcProgress(toolCallId)).toBeUndefined()
 })
 
-it('returns null when points identify no subject and uses the original frame coordinates', async () => {
-  const image = { width: 4, height: 3, layout: 'gray8' as const, data: new Uint8Array(12) }
-  const points = [
-    { x: 2.5, y: 1 },
-    { x: 3, y: 2, label: 0 },
-  ]
-  run.mockImplementationOnce((_, emit) => emit({ type: 'done', result: null }))
-  const result = await analyzeSubject(
-    { name: 'ai.subjectBox', args: [null, points], refs: [], pixels: [image] },
-    visualFile,
-    { signal: new AbortController().signal, toolCallId },
-    () => {},
-  )
-  expect(result).toBeNull()
-  expect(run.mock.calls[0][0]).toEqual({
-    type: 'segment',
-    image,
-    points: [{ x: 2.5, y: 1, label: 1 }, points[1]],
-  })
-  expect(visualFile).not.toHaveBeenCalled()
-  expect(terminate).toHaveBeenCalledOnce()
+it('keeps unreliable masks out of tracking and pads reliable boxes', () => {
+  const alpha = new Uint8Array(400)
+  expect(selectionBox(alpha, 20, 20, 1)).toBeNull()
+  for (let y = 6; y < 12; y++) alpha.fill(255, y * 20 + 2, y * 20 + 8)
+  expect(selectionBox(alpha, 20, 20, 0)).toBeNull()
+  expect(selectionBox(alpha, 20, 20, 0.7)).toEqual([0, 4, 10, 10])
+  expect(selectionBox(alpha.fill(255), 20, 20, 1)).toBeNull()
 })

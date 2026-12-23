@@ -21,6 +21,8 @@ export type Request = {
   timeline?: boolean
   pixels?: Pixels[]
   array?: NumericArray
+  imageId?: number
+  stream?: { id: string; action: 'next' | 'return' }
   writer?: { id: string; action: 'write' | 'close' | 'abort' }
 }
 export type Response =
@@ -30,6 +32,7 @@ export type Response =
       links?: { path: (string | number)[]; ref: number }[]
       pixels?: Pixels
       array?: NumericArray
+      streamId?: string
       writerId?: string
     }
   | { error: RunFailure }
@@ -178,8 +181,12 @@ const usage: Record<keyof Sdk, string> = {
     '默认读取片段的全部适用属性，groups: [] 只取基础字段。片段缺失抛 clip_not_found。请保留原对象作为快照。\n示例 state.c = clip.get(options.clipId)',
   'clip.split':
     '使用原始快照。切点为源或工程绝对帧，非空，去重排序，换算后两侧均须在片段内部且严格递增。可一次撤销。错误包括 invalid_snapshot、clip_changed、invalid_split_time。\n示例 print(clip.split(state.c, {timeBase:"timeline", frames:[60]}))',
-  'ai.subjectBox':
-    '用 SAM2 对 Frame 或 Mat 点选主体。点按原图左上角像素，label 默认 1 为前景，0 为排除，至少一个前景点。返回 [x,y,width,height]，未识别返回 null。用原素材帧选框才能直接跟踪。\n示例 const img=media.readVisual("/影片.mp4",60); print(ai.subjectBox(img,[{x:320,y:180}]))',
+  'ai.selectSubject':
+    '在 Frame 或 Mat 上用原图像素点选。至少一个前景点（label 默认 1）或 [x,y,width,height] 框，可加排除点（label 0）。fast 默认 Tiny，precise 用 B+。返回原尺寸二值 Gray8 mask、候选 score 和可空 box。跟踪时使用旋正原素材帧。即使 box 为空也要释放 mask。\n示例 const img=media.readVisual("/影片.mp4",60); const {box,mask}=ai.selectSubject(img,{points:[{x:320,y:180}]}); cv.release(mask); cv.release(img); print(box)',
+  'ai.segmentPortrait':
+    '只读资产库视频，默认 RVM MobileNetV3。30 fps 源帧 [start,stop) 默认全片。按升序返回原尺寸 Gray8 人像蒙版，0–255 保留透明度。仅本次脚本内迭代一次，可 break，每帧须释放。\n示例 for(const {mask} of ai.segmentPortrait("/影片.mp4",{start:60,stop:61})){try{show("人像",mask)}finally{cv.release(mask)}}',
+  'ai.segmentSubject':
+    '只读资产库视频，30 fps 源帧 [start,stop) 默认全片。必传区间内的 frame 和同帧原尺寸非空二值 Gray8 mask（仅 0、255）。点选或框选请先用 ai.selectSubject。输入蒙版保留到迭代结束并释放。fast 默认 EdgeTAM，precise 用 B+。先倒推再升序交付，锚帧只出现一次。仅本次脚本内迭代一次，可 break，每帧须释放。\n示例 const path="/影片.mp4", img=media.readVisual(path,0); const seed=ai.selectSubject(img,{box:[20,20,60,80]}).mask; cv.release(img); try{for(const {frame,mask} of ai.segmentSubject(path,{frame:0,stop:3,mask:seed})){try{show("主体 "+frame,mask)}finally{cv.release(mask)}}}finally{cv.release(seed)}',
   'ai.trackSubject':
     '在资产库视频上从 frame 的 box=[x,y,width,height] 跟踪。左上原点，旋转校正后的原图像素。30 fps 源帧区间 [start,stop) 默认整个视频，必须包含 frame。direction 默认 both，从该帧分别向两侧跟踪，forward 向 stop-1，backward 向 start。model 默认 tgtrack-s224，可选 tgtrack-b384。stopBelow 取值 0 到 1，默认 0.35，0 关闭。每个方向连续 3 帧 score < stopBelow 时独立停止，达到阈值就重新计数。按帧升序返回连续的 {frame,box,score} 数组，保留触发停止的 3 帧，起点仅一次且 score=1。检查首尾 frame 和 score，按需重新选框。自行处理平滑、映射和保存。可用 fs.write 写入效果包清单声明的 JSON，效果 setup 用 rg.loadJSON 读取。\n示例 const rows=ai.trackSubject("/影片.mp4",{frame:60,box:[100,50,80,120],start:0,stop:120}); print(rows[0].frame,rows.at(-1).frame)',
   'ai.detectScenes':

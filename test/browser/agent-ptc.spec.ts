@@ -222,6 +222,53 @@ test('filters SDK help, preserves original line endings and refuses unauthorized
   expect(result.subcalls).toEqual({ succeeded: 5, failed: 4 })
 })
 
+test('discovers bundled skills only under the read-only internal tree', async ({ page }) => {
+  const result = await run(
+    page,
+    `
+    const path = '/__internal__/skills'
+    const dir = path + '/segmentation'
+    const skill = dir + '/SKILL.md'
+    const doc = fs.readText(skill)
+    const first = fs.readText(skill.toUpperCase(), { limit: 1 })
+    print(doc.revision, first.truncated, first.content === doc.content.split('\\n')[0]+'\\n')
+    print(['ai.selectSubject', 'ai.segmentSubject', 'ai.segmentPortrait', 'mask: seed', 'multi-subject.md', 'troubleshooting.md'].every(k=>doc.content.includes(k)))
+    print(fs.glob('**/SKILL.md', { path }).entries.map(e=>e.path).sort())
+    print(fs.glob('**/*.md', {path:'/__internal__'}).entries.map(e=>e.path).sort())
+    print(fs.grep('交集像素数', {path:dir, outputMode:'files_with_matches'}).matches)
+    print(fs.glob('**/SKILL.md').entries.length,fs.grep('交集像素数').matchCount)
+    for (const attempt of [
+      () => fs.writeText(skill, 'overwrite'), () => fs.delete(dir, {recursive:true}),
+      () => fs.move(skill, '/copy.md'), () => fs.readText(dir + '/unknown.md'),
+      () => fs.glob('**', { path: dir + '/missing' })
+    ]) try { attempt() } catch (e) { print(e.code) }
+    print(fs.readText(skill).content===doc.content)
+  `,
+  )
+  expect(result.failure).toBeUndefined()
+  expect(result.changes).toEqual([])
+  expect(printed(result)).toBe('null true true')
+  expect(printed(result, 1)).toBe('true')
+  const skills = ['clip-properties', 'custom-effect-js', 'segmentation'].map(
+    (name) => '/__internal__/skills/' + name + '/SKILL.md',
+  )
+  expect(JSON.parse(printed(result, 2))).toEqual(skills)
+  const multi = '/__internal__/skills/segmentation/multi-subject.md'
+  expect(JSON.parse(printed(result, 3))).toEqual([
+    '/__internal__/README.md',
+    '/__internal__/sdk/README.md',
+    ...skills,
+    multi,
+    '/__internal__/skills/segmentation/troubleshooting.md',
+  ])
+  expect(JSON.parse(printed(result, 4))).toEqual([multi])
+  expect(result.shown.slice(5)).toEqual(
+    ['0 0', 'read_only', 'read_only', 'read_only', 'path_not_found', 'path_not_found', 'true'].map(
+      (text) => ({ type: 'text', text: text + '\n' }),
+    ),
+  )
+})
+
 test('publishes the same full SDK help to scripts and the read-only SDK file', async ({ page }) => {
   const output = await run(
     page,
@@ -705,8 +752,8 @@ test('subject tracking accepts an imported MP4 without timeline clips, validates
     const path = "/track-30.mp4"
     const img = media.readVisual(path, 6)
     for (const f of [
-      () => ai.subjectBox(img,[{x:64,y:12}]),
-      () => ai.subjectBox(img,[{x:10,y:10,label:0}]),
+      () => ai.selectSubject(img,{points:[{x:64,y:12}]}),
+      () => ai.selectSubject(img,{points:[{x:10,y:10,label:0}]}),
       () => ai.trackSubject(path,{box:[20,12,10,10],frame:7,start:5,stop:7}),
       () => ai.trackSubject(path,{box:[20,12,10,10],frame:7,stopBelow:1.1}),
       () => ai.trackSubject(path,{box:[50,12,15,10],frame:0})
@@ -758,7 +805,9 @@ test('local SAM2 selection and TGTrack return ordered samples across both sweeps
     `
     const path = "/moving.webm"
     const img = media.readVisual(path, 6)
-    const box = ai.subjectBox(img, [{x:32,y:24}])
+    const {box,mask,score} = ai.selectSubject(img, {points:[{x:32,y:24}]})
+    debug.assert(mask.width===64 && mask.height===48 && Number.isFinite(score))
+    cv.release(mask)
     if (!box || box[2] < 10 || box[3] < 10) throw Error("missing selected box")
     const rows = ai.trackSubject(path, {frame:6,box,start:4,stop:9})
     print(rows.map(r=>r.frame),rows[2].score,JSON.stringify(box)===JSON.stringify(rows[2].box))
@@ -953,4 +1002,218 @@ test('hides video writing without VP9, rejects unsupported sizes and never falls
     'invalid_arguments',
   ])
   expect(await invoke(page, 'stagingFiles')).toEqual([])
+})
+
+// Keep real decoding, QuickJS, Mat accounting and writer paths. Only replace model outputs.
+async function controlledMasks(page: Page) {
+  return page.evaluateHandle(() => {
+    const calls: string[] = []
+    const states = new Map<Worker, number>()
+    const control = { calls, states, fail: false, stall: false }
+    Worker.prototype.terminate = new Proxy(Worker.prototype.terminate, {
+      apply(target, self, args) {
+        states.delete(self)
+        return Reflect.apply(target, self, args)
+      },
+    })
+    Worker.prototype.postMessage = new Proxy(Worker.prototype.postMessage, {
+      apply(target, self, args) {
+        const job = args[0]
+        if (!job?.image || !job.model) return Reflect.apply(target, self, args)
+        if (job.size !== 1024) throw Error('wrong grid')
+        const n = job.reset ? 0 : job.restart ? 1 : (states.get(self) ?? 0) + 1
+        states.set(self, n)
+        calls.push(
+          [
+            job.model,
+            n,
+            job.prior?.kind ?? job.points.map((p: { label: number }) => p.label).join(''),
+          ].join('/'),
+        )
+        if (control.stall) return
+        const alpha = new Uint8Array(job.width * job.height)
+        if (job.model.startsWith('rvm-')) alpha.fill(75 + n)
+        else if (job.prior) alpha.set(job.prior.alpha)
+        else alpha[n] = 255
+        queueMicrotask(() =>
+          self.dispatchEvent(
+            new MessageEvent('message', {
+              data: control.fail ? { error: 'failed' } : { alpha, score: 0.8 },
+            }),
+          ),
+        )
+      },
+    })
+    return control
+  })
+}
+
+test('runs the segmentation skill preview example and releases every mask', async ({ page }) => {
+  await invoke(page, 'prepareClip', true)
+  await controlledMasks(page)
+  const doc = await run(
+    page,
+    "print(fs.readText('/__internal__/skills/segmentation/SKILL.md').content)",
+  )
+  const sample = printed(doc).match(/```js\n([\s\S]+?)\n```/)
+  expect(sample).not.toBeNull()
+  const result = await run(page, sample![1]!, {
+    options: { path: '/cuts.webm', start: 60, stop: 65, frame: 62, box: [1, 1, 10, 10] },
+  })
+  expect(result.failure).toBeUndefined()
+  expect(result.changes).toEqual([])
+  expect(result.runtime.mediaBytes).toBe(0)
+  expect(await invoke(page, 'previews')).toMatchObject(
+    [60, 62, 64].map((i) => ({ description: '源帧 ' + i })),
+  )
+})
+
+test('streams ordered Gray8 masks without an encoder, resets recurrent state and cleans up', async ({
+  page,
+}) => {
+  await invoke(page, 'prepareClip', true)
+  const control = await controlledMasks(page)
+  await page.evaluate(() => Object.defineProperty(window, 'VideoEncoder', { value: undefined }))
+  const result = await run(
+    page,
+    `
+    const path='/cuts.webm', start=60, stop=65, frame=62
+    const before=JSON.stringify([fs.glob('**/*'),fs.stat(path),timeline.clips()])
+    const img=media.readVisual(path,frame)
+    const selection=ai.selectSubject(img,{box:[1,1,10,10],points:[{x:3,y:4,label:0}]})
+    debug.assert(selection.score===0.8 && selection.box===null)
+    const precise=ai.selectSubject(img,{quality:'precise',points:[{x:4,y:6}]})
+    cv.release(precise.mask)
+    cv.release(img)
+    function sample(mask) {
+      const a=np.asarray(mask)
+      const part=np.slice(a,'0','0:3')
+      try{return np.tolist(part)}finally{np.release(part);np.release(a)}
+    }
+    const masks=ai.segmentSubject(path,{start,stop,frame,mask:selection.mask,quality:'precise'})
+    debug.assert(masks.width===96 && masks.height===64 && masks.start===start && masks.stop===stop)
+    const rows=[]
+    for (const row of masks) {
+      rows.push([row.frame,...sample(row.mask)])
+      cv.release(row.mask)
+      debug.assert(debug.memory().images===1)
+    }
+    print(rows)
+    print(sample(selection.mask))
+    for (const frame of [start,stop-1]) {
+      for(const {mask} of ai.segmentSubject(path,{start,stop,frame,mask:selection.mask})) {
+        cv.release(mask)
+        break
+      }
+    }
+    cv.release(selection.mask)
+    for(const end of [63,61]) {
+      const values=[]
+      for(const {mask} of ai.segmentPortrait(path,{start,stop:end})) {
+        values.push(sample(mask)[0])
+        cv.release(mask)
+      }
+      print(values)
+    }
+    debug.assert(before===JSON.stringify([fs.glob('**/*'),fs.stat(path),timeline.clips()]))
+    print(debug.memory().mediaBytes)
+  `,
+  )
+  expect(result.failure).toBeUndefined()
+  expect(result.changes).toEqual([])
+  expect(JSON.parse(printed(result))).toEqual([
+    [60, 0, 0, 255],
+    [61, 0, 255, 0],
+    [62, 255, 0, 0],
+    [63, 0, 255, 0],
+    [64, 0, 0, 255],
+  ])
+  expect([1, 2, 3, 4].map((i) => printed(result, i))).toEqual([
+    '[255,0,0]',
+    '[75,76,77]',
+    '[75]',
+    '0',
+  ])
+  expect(await control.evaluate((c) => c.calls)).toEqual([
+    'sam2.1-hiera-tiny/0/230',
+    'sam2.1-bplus/0/1',
+    'sam2.1-bplus/0/anchor',
+    'sam2.1-bplus/1/',
+    'sam2.1-bplus/2/',
+    'sam2.1-bplus/1/',
+    'sam2.1-bplus/2/',
+    'edgetam/0/anchor',
+    'edgetam/0/anchor',
+    'edgetam/1/',
+    'edgetam/2/',
+    'edgetam/3/',
+    'edgetam/4/',
+    'rvm-mobilenetv3/0/',
+    'rvm-mobilenetv3/1/',
+    'rvm-mobilenetv3/2/',
+    'rvm-mobilenetv3/0/',
+  ])
+  expect(await control.evaluate((c) => c.states.size)).toBe(1)
+  await invoke(page, 'end')
+  expect(await control.evaluate((c) => c.states.size)).toBe(0)
+})
+
+test('writes both mask streams losslessly and rejects invalid prompts, masks and ranges', async ({
+  page,
+}) => {
+  await invoke(page, 'importVideo')
+  const control = await controlledMasks(page)
+  const result = await run(
+    page,
+    `
+    const path='/red.webm', start=3, stop=6, frame=4
+    const full=media.readVisual(path,4)
+    const pixels=np.full([48,64],255,'uint8'),seed=cv.asMat(pixels)
+    np.release(pixels)
+    const array=np.zeros([48,64],'uint8'),empty=cv.asMat(array)
+    for(const opts of [
+      {frame},{frame,mask:empty},{frame,mask:full},{frame,mask:seed,box:[1,1,3,3]},
+      {frame,points:[{x:1,y:1}]},{frame,box:[1,1,3,3]},{frame,mask:seed,points:[{x:1,y:1}]},
+      {frame:6,start,stop,mask:seed},{frame,mask:seed,quality:'bad'}, {frame,mask:{width:64,height:48}}
+    ]) {
+      let failed=false
+      try{ai.segmentSubject(path,opts)}catch(e){failed=true}
+      debug.assert(failed)
+    }
+    cv.release(full);cv.release(empty);np.release(array)
+    for(const stream of [ai.segmentPortrait(path,{start,stop,model:'rvm-resnet50'}),
+      ai.segmentSubject(path,{start,stop,frame,quality:'precise',mask:seed})]){
+      const out='/mask'+timeline.clips().length+'-'+fs.glob('**/*').entries.length+'.webm'
+      const writer=fs.createVideo(out,{width:stream.width,height:stream.height,fps:30,pixelFormat:'gray8'})
+      const expected=[]
+      const read=m=>{const a=np.asarray(m);try{return JSON.stringify(np.tolist(a))}finally{np.release(a)}}
+      for(const {mask} of stream){
+        expected.push(read(mask));writer.write(mask);cv.release(mask)
+      }
+      writer.close()
+      for(let i=0;i<3;i++){
+        const m=media.readVisual(out,i,{pixelFormat:'gray8'})
+        debug.assert(read(m)===expected[i])
+        cv.release(m)
+      }
+    }
+    cv.release(seed)
+    print(debug.memory().mediaBytes)
+  `,
+  )
+  expect(result.failure).toBeUndefined()
+  expect(printed(result)).toBe('0')
+  expect(result.changes).toHaveLength(2)
+  expect(await control.evaluate((c) => c.states.size)).toBe(0)
+  await control.evaluate((c) => {
+    c.fail = true
+  })
+  const script = 'for(const {mask} of ai.segmentPortrait("/red.webm")) cv.release(mask)'
+  expect((await run(page, script)).failure?.code).toBe('analysis_failed')
+  expect(await control.evaluate((c) => c.states.size)).toBe(0)
+  await control.evaluate((c) => {
+    c.stall = true
+  })
+  expect((await run(page, script, { timeoutMs: 1500 })).failure?.code).toBe('timeout')
+  expect(await control.evaluate((c) => c.states.size)).toBe(0)
 })

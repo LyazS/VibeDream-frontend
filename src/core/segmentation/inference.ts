@@ -8,11 +8,13 @@ export interface MaskModelProgress extends OnnxModelLoadProgress {
 }
 
 export interface MaskJob {
-  model: Model
+  model: Model | 'sam2.1-hiera-tiny'
   width: number
   height: number
   image: ImageData | VideoFrame
-  size: number
+  size: 1024
+  imageId?: number
+  restart?: boolean
   points: { x: number; y: number; label: number }[]
   reset: boolean
   prior?: MaskPrior
@@ -38,7 +40,7 @@ export class MaskInference {
   private cancel?: () => void
   backend: MaskJob['backend'] = 'gpu' in navigator ? 'webgpu' : 'wasm'
   constructor(
-    readonly model: Model,
+    readonly model: MaskJob['model'],
     readonly video: boolean,
     private status: (progress: MaskModelProgress) => void,
   ) {}
@@ -48,10 +50,11 @@ export class MaskInference {
     reset: boolean,
     signal: AbortSignal,
     prior?: MaskPrior,
+    restart = false,
   ) {
     signal.throwIfAborted()
     const { width, height } = source
-    const size = this.video ? 512 : 1024
+    const size = 1024
     const object = !this.model.startsWith('rvm-')
     let image: MaskJob['image']
     if (!object && this.backend === 'webgpu') {
@@ -74,11 +77,36 @@ export class MaskInference {
       height,
       points: promptPoints(prompts),
       prior,
+      restart,
       reset,
       image,
       size,
       backend: this.backend,
     }
+    return (await this.run(job, signal)).alpha
+  }
+
+  select(image: ImageData, imageId: number, prompts: MaskPrompt[], signal: AbortSignal) {
+    return this.run(
+      {
+        model: this.model,
+        video: false,
+        width: image.width,
+        height: image.height,
+        points: promptPoints(prompts),
+        reset: true,
+        image,
+        imageId,
+        size: 1024,
+        backend: this.backend,
+      },
+      signal,
+    )
+  }
+
+  private async run(job: MaskJob, signal: AbortSignal) {
+    signal.throwIfAborted()
+    const { image } = job
     let timeout: number | undefined
     const abort = () => this.dispose()
     signal.addEventListener('abort', abort, { once: true })
@@ -89,7 +117,7 @@ export class MaskInference {
           type: 'module',
         },
       ))
-      return await new Promise<Uint8Array>((resolve, reject) => {
+      return await new Promise<{ alpha: Uint8Array; score?: number }>((resolve, reject) => {
         this.cancel = () => reject(new DOMException('已取消', 'AbortError'))
         const watchdog = () => {
           clearTimeout(timeout)
@@ -97,12 +125,15 @@ export class MaskInference {
         }
         watchdog()
         worker.onerror = (e) => reject(Error(e.message || '推理线程异常'))
+        worker.onmessageerror = () => reject(Error('推理线程消息无效'))
         worker.onmessage = ({ data }) => {
           if (data.progress) {
             watchdog()
             this.status(data.progress)
           } else if (data.error) reject(Error(data.error))
-          else resolve(data.alpha)
+          else if (data.alpha instanceof Uint8Array && data.alpha.length === job.width * job.height)
+            resolve(data)
+          else reject(Error('推理输出尺寸无效'))
         }
         worker.postMessage(job, [image instanceof ImageData ? image.data.buffer : image])
       })

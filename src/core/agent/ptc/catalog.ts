@@ -3,20 +3,46 @@ import { resolveLibraryEntry, parseLibraryPath } from '@/core/asset/files/librar
 import { textFormats } from '@/core/asset/files/text'
 import { compileGlobPattern } from '../tools/utils/globPattern'
 import { compileGrepPattern, GREP_MAX_BYTES, GREP_MAX_FILES } from '../tools/utils/grepPattern'
+import {
+  INTERNAL_ROOT_PATH,
+  isInternalPath,
+  listInternalDescendants,
+  readInternalContent,
+  resolveInternalEntry,
+} from '../skills/internalLibrary'
 import { check, record, PtcError } from './protocol'
 import type { Entry, LineHit, GrepResult, FileHit } from './sdk.generated'
 type Files = ReturnType<typeof createAssetFileService>
-const sdkPath = '/__internal__/sdk/README.md'
+const sdkDirectory = INTERNAL_ROOT_PATH + '/sdk'
+const sdkPath = sdkDirectory + '/README.md'
+
+export function readDocument(path: string, sdk: () => string) {
+  if (path.toLowerCase() === sdkPath.toLowerCase()) return sdk()
+  return readInternalContent(resolveInternalEntry(path))
+}
+
 function root(v: unknown = '/') {
   check(typeof v === 'string' && v.startsWith('/'), '需要工程绝对路径', 'path_invalid')
   return '/' + parseLibraryPath(v).segments.join('/')
 }
 function entries(fs: Files, path: string) {
-  if (path === '/__internal__' || path === '/__internal__/sdk') {
-    const listing = [{ path: sdkPath, kind: 'file' as const, family: 'text', format: 'text.md' }]
-    return path === '/__internal__'
-      ? [...listing, { path: '/__internal__/sdk', kind: 'directory' as const, format: 'directory' }]
-      : listing
+  if (isInternalPath(path)) {
+    const file = (path: string) => ({
+      path,
+      kind: 'file' as const,
+      family: 'text' as const,
+      format: 'text.md' as const,
+    })
+    const directory = (path: string) => ({
+      path,
+      kind: 'directory' as const,
+      format: 'directory' as const,
+    })
+    if (path.toLowerCase() === sdkDirectory) return [file(sdkPath)]
+    const listing = listInternalDescendants(path)
+    const items = listing.entries.map((e) => (e.kind === 'file' ? file(e.path) : directory(e.path)))
+    if (listing.root.path === INTERNAL_ROOT_PATH) items.push(directory(sdkDirectory), file(sdkPath))
+    return items.sort((a, b) => a.path.localeCompare(b.path))
   }
   return fs.list(path, { recursive: true }).sort((a, b) => a.path.localeCompare(b.path))
 }

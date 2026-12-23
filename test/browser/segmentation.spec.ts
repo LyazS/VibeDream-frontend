@@ -1234,3 +1234,96 @@ test.describe('Chinese mask editor', () => {
     expect((await pixels()) === saved).toBe(true)
   })
 })
+
+test('measures selection, same-frame refinement and propagation from a confirmed mask', async ({
+  page,
+}) => {
+  test.skip(!process.env.MASK_MODELS || !process.env.MASK_SAMPLES)
+  test.setTimeout(360000)
+  const sample = (await readFile(process.env.MASK_SAMPLES + '/通用分割/public/dog.jpg')).toString(
+    'base64',
+  )
+  await page.goto('/')
+  const requests = new Set<string>()
+  page.on('request', (r) => {
+    const model = r.url().match(/\/models\/([^/]+)\//)?.[1]
+    if (model) requests.add(model)
+  })
+  const results = await page.evaluate(async (sample) => {
+    const entry = '/src/core/segmentation/inference.ts'
+    const { MaskInference } = await import(/* @vite-ignore */ entry)
+    const img = new Image()
+    img.src = 'data:image/jpeg;base64,' + sample
+    await img.decode()
+    const canvas = document.createElement('canvas')
+    const w = (canvas.width = 480),
+      h = (canvas.height = Math.round((w * img.height) / img.width))
+    const ctx = canvas.getContext('2d', { willReadFrequently: true })!
+    const signal = new AbortController().signal
+    const results = []
+    for (const [model, video] of [
+      ['sam2.1-hiera-tiny', 'edgetam'],
+      ['sam2.1-bplus', 'sam2.1-bplus'],
+    ]) {
+      ctx.drawImage(img, 0, 0, w, h)
+      let loadMs = 0
+      const starts = new Map<string, number>()
+      const engine = new MaskInference(
+        model,
+        false,
+        ({ part, stage }: { part: string; stage: string }) => {
+          if (!starts.has(part)) starts.set(part, performance.now())
+          if (stage === 'ready') loadMs += performance.now() - starts.get(part)!
+        },
+      )
+      engine.backend = 'wasm'
+      const t = performance.now()
+      let alpha: Uint8Array
+      const points = [{ frame: 0, kind: 'keep', x: 0.5, y: 0.5 }]
+      let firstMs, refineMs
+      try {
+        const first = await engine.select(ctx.getImageData(0, 0, w, h), 1, points, signal)
+        firstMs = performance.now() - t
+        if (!Number.isFinite(first.score) || !first.alpha.includes(255))
+          throw Error('empty selection')
+        points.push({ frame: 0, kind: 'exclude', x: 0.05, y: 0.05 })
+        const t2 = performance.now()
+        alpha = (await engine.select(ctx.getImageData(0, 0, w, h), 1, points, signal)).alpha
+        refineMs = performance.now() - t2
+        if (starts.size !== 2 || !alpha.includes(255)) throw Error('invalid refinement')
+      } finally {
+        engine.dispose()
+      }
+      const propagation = new MaskInference(video, true, () => {})
+      propagation.backend = 'wasm'
+      try {
+        const init = performance.now()
+        const anchor = await propagation.infer(canvas, [], true, signal, { kind: 'anchor', alpha })
+        if (!anchor.every((v: number, i: number) => v === alpha[i])) throw Error('changed seed')
+        const step = performance.now()
+        ctx.drawImage(img, 5, 0, w, h)
+        const next = await propagation.infer(canvas, [], false, signal)
+        if (!next.includes(255) || next.some((x: number) => x !== 0 && x !== 255))
+          throw Error('invalid propagation')
+        results.push({
+          model,
+          video,
+          loadMs,
+          firstMs,
+          refineMs,
+          initMs: step - init,
+          propagateMs: performance.now() - step,
+        })
+      } finally {
+        propagation.dispose()
+      }
+    }
+    return results
+  }, sample)
+  console.log(results, [...requests])
+  expect([...requests].filter((id) => id.startsWith('mask-')).sort()).toEqual(
+    ['edgetam', 'sam2.1-bplus'].flatMap((m) =>
+      ['attention', 'decoder', 'encoder', 'memory'].map((g) => 'mask-' + m + '-1024-' + g),
+    ),
+  )
+})

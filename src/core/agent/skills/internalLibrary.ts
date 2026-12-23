@@ -1,15 +1,12 @@
-import { parseLibraryPath } from '@/core/asset/files/libraryFileView'
 /**
  * Agent 内部目录：`/__internal__/` 的只读虚拟文档树。
  *
- * 文档随应用发布，通过 `read_file`、`glob_files`、`grep_files` 访问。
+ * 文档随应用发布，PTC 文件模块和旧文件工具共用此索引。
  * 内部目录在工程资产库之外。写入工具访问内部路径时返回 `internal_read_only`。
  */
 
-import README_DOCUMENT from './documents/README.md?raw'
-import CUSTOM_EFFECT_JS_SKILL_DOCUMENT from './documents/skills/custom-effect-js/SKILL.md?raw'
-import CLIP_PROPERTIES_SKILL_DOCUMENT from './documents/skills/clip-properties/SKILL.md?raw'
-import { LibraryToolError } from '../tools/libraryEditShared'
+import { parseLibraryPath } from '@/core/asset/files/libraryFileView'
+import { AssetFileError as LibraryToolError } from '@/core/asset/files/errors'
 
 export const INTERNAL_ROOT_SEGMENT = '__internal__'
 export const INTERNAL_ROOT_PATH = `/${INTERNAL_ROOT_SEGMENT}`
@@ -28,33 +25,15 @@ export interface InternalEntry {
   mimeType?: string
 }
 
-interface InternalDocument {
-  path: string
-  content: string
-  format: string
-  mimeType: string
-}
-
-const DOCUMENTS: readonly InternalDocument[] = [
+// 仅打包随应用发布的 Markdown。按本轮权限生成的 SDK 由 PTC 单独提供。
+const documents = import.meta.glob<string>(
+  ['./documents/README.md', './documents/skills/**/*.md'],
   {
-    path: `${INTERNAL_ROOT_PATH}/README.md`,
-    content: README_DOCUMENT,
-    format: 'text.md',
-    mimeType: 'text/markdown',
+    eager: true,
+    query: '?raw',
+    import: 'default',
   },
-  {
-    path: `${INTERNAL_ROOT_PATH}/skills/custom-effect-js/SKILL.md`,
-    content: CUSTOM_EFFECT_JS_SKILL_DOCUMENT,
-    format: 'text.md',
-    mimeType: 'text/markdown',
-  },
-  {
-    path: `${INTERNAL_ROOT_PATH}/skills/clip-properties/SKILL.md`,
-    content: CLIP_PROPERTIES_SKILL_DOCUMENT,
-    format: 'text.md',
-    mimeType: 'text/markdown',
-  },
-]
+)
 
 function pathKey(path: string): string {
   return path.toLowerCase()
@@ -75,36 +54,33 @@ function buildIndex(): Map<string, InternalEntry> {
   }
   index.set(pathKey(root.path), root)
 
-  for (const document of DOCUMENTS) {
-    const segments = document.path.split('/').slice(1)
+  for (const [file, content] of Object.entries(documents)) {
+    const segments = file.slice('./documents/'.length).split('/')
     let parent = root
-    for (let index_ = 1; index_ < segments.length; index_ += 1) {
-      const isFile = index_ === segments.length - 1
-      const path = `/${segments.slice(0, index_ + 1).join('/')}`
+    for (const [i, name] of segments.entries()) {
+      const path = `${parent.path}/${name}`
       const existing = index.get(pathKey(path))
       if (existing) {
         parent = existing
         continue
       }
-      const entry: InternalEntry = isFile
-        ? {
-            kind: 'file',
-            path,
-            name: segments[index_]!,
-            parentPath: parent.path,
-            relativePath: segments.slice(1, index_ + 1).join('/'),
-            content: document.content,
-            byteLength: utf8ByteLength(document.content),
-            format: document.format,
-            mimeType: document.mimeType,
-          }
-        : {
-            kind: 'directory',
-            path,
-            name: segments[index_]!,
-            parentPath: parent.path,
-            relativePath: segments.slice(1, index_ + 1).join('/'),
-          }
+      const base = {
+        path,
+        name,
+        parentPath: parent.path,
+        relativePath: segments.slice(0, i + 1).join('/'),
+      }
+      const entry: InternalEntry =
+        i === segments.length - 1
+          ? {
+              ...base,
+              kind: 'file',
+              content,
+              byteLength: utf8ByteLength(content),
+              format: 'text.md',
+              mimeType: 'text/markdown',
+            }
+          : { ...base, kind: 'directory' }
       index.set(pathKey(path), entry)
       parent = entry
     }
@@ -193,7 +169,7 @@ export function listInternalDescendants(input: string): InternalListing {
 /** 读取内部文件正文；目录传入时由调用方先拦截。 */
 export function readInternalContent(entry: InternalEntry): string {
   if (entry.kind !== 'file' || entry.content === undefined) {
-    throw new LibraryToolError('is_directory', '内部目录不能直接读取，请改用 glob_files 浏览。', {
+    throw new LibraryToolError('is_directory', '内部目录不能直接读取，请先枚举其中的文件。', {
       path: entry.path,
     })
   }

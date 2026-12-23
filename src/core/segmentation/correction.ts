@@ -34,6 +34,15 @@ export function anchorLogits(alpha: Uint8Array, width: number, height: number, s
     }
     logits[i] = logits[i] > 0 ? 1 : -1
   }
+  // 细小主体可能在所有单元中都不足一半。此时至少保留一个确实含前景的单元。
+  if (!logits.includes(1)) {
+    const first = alpha.indexOf(255)
+    if (first >= 0) {
+      const x = Math.floor((((first % width) + 0.5) * side) / width)
+      const y = Math.floor(((Math.floor(first / width) + 0.5) * side) / height)
+      logits[y * side + x] = 1
+    }
+  }
   return logits
 }
 

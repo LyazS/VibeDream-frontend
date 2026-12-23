@@ -120,6 +120,9 @@ it('advertises run_js strings without single-character patterns to the model', a
   const entry = createPtcEntry()
   const runJs = entry.definitions.find((tool) => tool.name === 'run_js')
   expect(entry.prompt).toContain('不要使用 await')
+  expect(entry.prompt).toContain('/__internal__/skills/segmentation/SKILL.md')
+  expect(entry.prompt).toContain('fs.readText')
+  expect(entry.prompt).not.toContain('multi-subject.md')
   expect(runJs?.description).toContain('顶层 await')
   expect(runJs?.parameters).toHaveProperty(
     'properties.script.description',
@@ -214,7 +217,10 @@ it('releases temporary handles through 200 strict bodies and discards their retu
     })
     expect(print).toHaveBeenCalledWith([
       { type: 'json', value: 200 },
-      { type: 'text', text: 'ai.detectScenes、ai.subjectBox、ai.trackSubject' },
+      {
+        type: 'text',
+        text: 'ai.detectScenes、ai.selectSubject、ai.segmentPortrait、ai.segmentSubject、ai.trackSubject',
+      },
     ])
   } finally {
     vm.dispose()
@@ -236,6 +242,72 @@ it('releases unreachable host snapshots and keeps only still referenced snapshot
     expect(released).toEqual([2])
     expect(await run('delete state.keep')).toEqual({ closed: false })
     expect(released).toEqual([2, 1])
+  } finally {
+    vm.dispose()
+  }
+})
+
+it('keeps stream identifiers private, releases only delivered Mats and closes on break', async () => {
+  const actions: string[] = []
+  const pixels = {
+    width: 3,
+    height: 2,
+    layout: 'gray8' as const,
+    data: Uint8Array.of(255, 0, 0, 0, 0, 0),
+  }
+  let next = 60
+  const vm = await createVm(
+    async (req) => {
+      if (req.name === 'media.readVisual') return { value: null, pixels }
+      if (req.name === 'ai.selectSubject') {
+        expect(req.imageId).toBe(1)
+        expect(req.pixels).toEqual([pixels])
+        return { value: { score: 0.75, box: null }, pixels }
+      }
+      if (req.stream) {
+        expect(req.stream.id).toBe('private')
+        actions.push(req.stream.action)
+        return req.stream.action === 'return'
+          ? { value: null }
+          : { value: { frame: next++ }, pixels }
+      }
+      if (req.name === 'ai.segmentSubject') {
+        expect(req.args[1]).toEqual({ frame: 62, mask: null })
+        expect(req.pixels).toEqual([pixels])
+      }
+      next = 60
+      return { streamId: 'private', value: { width: 3, height: 2, start: 60, stop: 65 } }
+    },
+    () => {},
+  )
+  const run = (source: string) =>
+    vm.run({ source, options: {}, filename: '@raw', deadline: Date.now() + 5000 })
+  try {
+    expect(
+      await run(`
+      debug.assert(typeof ai.subjectBox==='undefined' && !help("ai").includes("subjectBox"))
+      const f=media.readVisual('/a',62)
+      const s=ai.selectSubject(f,{box:[0,0,1,1]})
+      cv.release(f)
+      debug.assert(s.score===0.75 && s.box===null && s.mask.width===3)
+      const stream=ai.segmentSubject('/a',{frame:62,mask:s.mask})
+      debug.assert(Object.isFrozen(stream) && !('id' in stream) && stream.start===60)
+      for(const {mask,frame} of stream){
+        debug.assert(debug.memory().images===2 && mask!==s.mask)
+        cv.release(mask)
+        if(frame===61) break
+      }
+      cv.release(s.mask)
+      state.pending=ai.segmentPortrait('/a')
+      for(let i=0;i<20;i++) for(const {mask} of ai.segmentPortrait('/a')) cv.release(mask)
+      debug.assert(debug.memory().mediaBytes===0)
+    `),
+    ).toEqual({ closed: false })
+    expect(actions.slice(0, 3)).toEqual(['next', 'next', 'return'])
+    expect(actions).toHaveLength(103)
+    expect(await run('for (const value of state.pending) print(value)')).toMatchObject({
+      failure: { code: 'invalid_handle' },
+    })
   } finally {
     vm.dispose()
   }

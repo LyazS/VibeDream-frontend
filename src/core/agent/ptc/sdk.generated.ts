@@ -330,6 +330,30 @@ export type Frame = {
 export type SceneCuts = { timeBase: 'source'; frames: FrameNo[] }
 export type SubjectPoint = { x: number; y: number; label?: 0 | 1 }
 export type SubjectBox = [number, number, number, number]
+export type SubjectQuality = 'fast' | 'precise'
+export type SubjectPrompt =
+  | { points: NonEmpty<SubjectPoint>; box?: SubjectBox }
+  | { box: SubjectBox; points?: NonEmpty<SubjectPoint> }
+export type SubjectSelection = {
+  mask: ImageMat
+  box: SubjectBox | null
+  score: number
+}
+export type MaskStream = Iterable<{ frame: FrameNo; mask: ImageMat }> & {
+  readonly width: PositiveInt
+  readonly height: PositiveInt
+  readonly start: FrameNo
+  readonly stop: FrameNo
+}
+export type SourceRange = { start?: FrameNo; stop?: FrameNo }
+export type PortraitOptions = SourceRange & {
+  model?: 'rvm-mobilenetv3' | 'rvm-resnet50'
+}
+export type SubjectOptions = SourceRange & {
+  frame: FrameNo
+  mask: ImageMat
+  quality?: SubjectQuality
+}
 export type TrackingOptions = {
   frame: FrameNo
   box: SubjectBox
@@ -539,7 +563,12 @@ export interface Sdk {
   'media.readVisual'(source: ImageAttachment): Frame
   'media.readVisual'(source: TimelineSource, at: FrameNo): Frame
   'ai.detectScenes'(clip: VideoClip): SceneCuts
-  'ai.subjectBox'(image: DisplayImage, points: NonEmpty<SubjectPoint>): SubjectBox | null
+  'ai.selectSubject'(
+    image: DisplayImage,
+    options: SubjectPrompt & { quality?: SubjectQuality },
+  ): SubjectSelection
+  'ai.segmentPortrait'(path: Path, options?: PortraitOptions): MaskStream
+  'ai.segmentSubject'(path: Path, options: SubjectOptions): MaskStream
   'ai.trackSubject'(path: Path, options: TrackingOptions): SubjectSample[]
 }
 export const signatures = {
@@ -1207,19 +1236,57 @@ export const signatures = {
       'SceneCuts',
     ],
   },
-  'ai.subjectBox': {
+  'ai.selectSubject': {
     min: 2,
     max: 2,
-    signatures: ['(image: DisplayImage, points: NonEmpty<SubjectPoint>): SubjectBox | null'],
+    signatures: [
+      '(image: DisplayImage, options: SubjectPrompt & { quality?: SubjectQuality }): SubjectSelection',
+    ],
     types: [
       'DisplayImage',
       'Frame',
       'PositiveInt',
       'Int',
       'ImageMat',
+      'SubjectPrompt',
       'NonEmpty',
       'SubjectPoint',
       'SubjectBox',
+      'SubjectQuality',
+      'SubjectSelection',
+    ],
+  },
+  'ai.segmentPortrait': {
+    min: 1,
+    max: 2,
+    signatures: ['(path: Path, options?: PortraitOptions): MaskStream'],
+    types: [
+      'Path',
+      'PortraitOptions',
+      'SourceRange',
+      'FrameNo',
+      'Nat',
+      'Int',
+      'MaskStream',
+      'ImageMat',
+      'PositiveInt',
+    ],
+  },
+  'ai.segmentSubject': {
+    min: 2,
+    max: 2,
+    signatures: ['(path: Path, options: SubjectOptions): MaskStream'],
+    types: [
+      'Path',
+      'SubjectOptions',
+      'SourceRange',
+      'FrameNo',
+      'Nat',
+      'Int',
+      'ImageMat',
+      'PositiveInt',
+      'SubjectQuality',
+      'MaskStream',
     ],
   },
   'ai.trackSubject': {
@@ -1375,8 +1442,20 @@ export const definitions: Record<string, string> = {
   CompileFailure: 'type CompileFailure = { message: string }',
   ImageAttachment: 'type ImageAttachment = { attachmentId: AttachmentId }',
   TimelineSource: 'type TimelineSource = typeof timelineSourceTag',
+  SubjectPrompt:
+    'type SubjectPrompt = (\n  | { points: NonEmpty<SubjectPoint>, box?: SubjectBox }\n  | { box: SubjectBox, points?: NonEmpty<SubjectPoint> }\n)',
   SubjectPoint: 'type SubjectPoint = { x: number, y: number, label?: 0 | 1 }',
   SubjectBox: 'type SubjectBox = [number, number, number, number]',
+  SubjectQuality: "type SubjectQuality = 'fast' | 'precise'",
+  SubjectSelection:
+    'type SubjectSelection = {\n  mask: ImageMat\n  box: SubjectBox | null\n  score: number\n}',
+  PortraitOptions:
+    "type PortraitOptions = SourceRange & {\n  model?: 'rvm-mobilenetv3' | 'rvm-resnet50'\n}",
+  SourceRange: 'type SourceRange = { start?: FrameNo, stop?: FrameNo }',
+  MaskStream:
+    'type MaskStream = Iterable<{ frame: FrameNo, mask: ImageMat }> & {\n  readonly width: PositiveInt\n  readonly height: PositiveInt\n  readonly start: FrameNo\n  readonly stop: FrameNo\n}',
+  SubjectOptions:
+    'type SubjectOptions = SourceRange & {\n  frame: FrameNo, mask: ImageMat, quality?: SubjectQuality\n}',
   TrackingOptions:
     "type TrackingOptions = {\n  frame: FrameNo, box: SubjectBox, start?: FrameNo, stop?: FrameNo\n  direction?: 'both' | 'forward' | 'backward'\n  model?: 'tgtrack-s224' | 'tgtrack-b384'\n  stopBelow?: number\n}",
   SubjectSample: 'type SubjectSample = { frame: FrameNo, box: SubjectBox, score: number }',

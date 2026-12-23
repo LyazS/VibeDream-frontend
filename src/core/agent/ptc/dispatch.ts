@@ -1,3 +1,4 @@
+import type { SelectionCache, createMaskStreams } from './segmentation'
 import { show } from './media'
 import type { ToolAttachmentRef } from '../tools/types'
 import { useUnifiedStore } from '@/core/unifiedStore'
@@ -21,7 +22,10 @@ export function createDispatcher(
   output: RunOutput,
   snapshots: ReturnType<typeof createSnapshots>,
   allow: Authorize,
+  selection?: SelectionCache,
 ) {
+  const cache = selection ?? {}
+  let streams: ReturnType<typeof createMaskStreams> | undefined
   const store = useUnifiedStore()
   const { signal, toolCallId } = context
   const authorized: Authorize = (name) => (name !== 'show' || !!context.stageImage) && allow(name)
@@ -71,7 +75,13 @@ export function createDispatcher(
       'unavailable',
     )
     const { min, max } = signatures[name]
-    if (req.writer)
+    if (req.stream)
+      check(
+        (name === 'ai.segmentPortrait' || name === 'ai.segmentSubject') &&
+          !args.length &&
+          !req.writer,
+      )
+    else if (req.writer)
       check(name === 'fs.createVideo' && args.length === (req.writer.action === 'write' ? 1 : 0))
     else check(Array.isArray(args) && args.length >= min && (max === null || args.length <= max))
     const [first, second] = args
@@ -85,7 +95,18 @@ export function createDispatcher(
         return { value: undefined }
       case 'clip.get':
         return snapshots.get(store, first, second)
-      case 'ai.subjectBox':
+      case 'ai.selectSubject': {
+        const { selectSubject } = await import('./segmentation')
+        assertActive()
+        return selectSubject(req, cache, signal, assertActive)
+      }
+      case 'ai.segmentPortrait':
+      case 'ai.segmentSubject': {
+        const { createMaskStreams } = await import('./segmentation')
+        assertActive()
+        streams ??= createMaskStreams(files.visualFile, signal, assertActive)
+        return streams.invoke(req)
+      }
       case 'ai.trackSubject': {
         const { analyzeSubject } = await import('./tracking')
         assertActive()
@@ -110,6 +131,7 @@ export function createDispatcher(
       counts.succeeded++
       return response
     } catch (error) {
+      if (request.stream) await streams?.close(request.stream.id)
       counts.failed++
       const failure = asFailure(error)
       if (failure.code === 'workspace_changed' || failure.code === 'cancelled') throw error
@@ -119,5 +141,10 @@ export function createDispatcher(
       release?.()
     }
   }
-  return { call, assertActive, script, close: files.close, prepare, attachments }
+  async function close() {
+    if (!selection) cache.engine?.dispose()
+    await streams?.dispose()
+    await files.close()
+  }
+  return { call, assertActive, script, close, prepare, attachments }
 }

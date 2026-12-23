@@ -16,4 +16,4 @@ npm run assets:verify
 
 ## 自选主体
 
-EdgeTAM 和 SAM 2.1 Hiera Base Plus 的来源、版权及改动见 [NOTICE.txt](NOTICE.txt) 和 [LICENSE](LICENSE)。由相邻实验目录的 `通用分割/scripts/export.py` 导出为四张 FP32 ONNX 图，采用固定网格、分块注意力、实数旋转位置编码、动态点提示以及首帧和上一帧记忆。四个 JSON 清单记录各尺寸的检查点和导出文件摘要。视频使用 512 网格，图片使用 1024 网格，按需加载。
+EdgeTAM 和 SAM 2.1 Hiera Base Plus 的来源、版权及改动见 [NOTICE.txt](NOTICE.txt) 和 [LICENSE](LICENSE)。由相邻实验目录的 `通用分割/scripts/export.py` 导出为四张 FP32 ONNX 图，采用固定网格、分块注意力、实数旋转位置编码、动态点提示以及首帧和上一帧记忆。两个 JSON 清单记录各模型的检查点和导出文件摘要。图片与视频统一使用 1024 × 1024 网格。点选只加载编码器与解码器，传播时再加载记忆与注意力模型。单帧快速点选使用 [Tiny](../tracking/README.md)。

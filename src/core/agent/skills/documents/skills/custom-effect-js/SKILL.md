@@ -85,7 +85,9 @@ export function render(ctx, { draw }) {
 
 用 `ctx.progress` 驱动转场，用 `ctx.time` 驱动固定频率动画。按当前帧直接计算结果，确保跳帧、倒放和导出一致。纹理槽位可接管来源片段，使用 `rg.externalTexture('from')` 等同名纹理，按 `active` 设置回退画面。
 
-用 `ai.subjectBox` 在原素材画面上点选主体，也可直接用已知矩形框。用 `ai.trackSubject` 得到原素材逐帧数组。跟踪可能因连续低分提前停止并保留低分样本，先检查首尾的 `frame` 和 `score`。按需自行处理平滑、帧和画布映射，将结果写入效果包内的 JSON 文件，在 config.json 的 files 中声明。在 setup 中调用 `rg.loadJSON('points.json')` 并把数据放进返回对象，在 render 中按效果局部帧 `ctx.frame` 取值。
+人像分割用 ai.segmentPortrait。主体传播用 ai.segmentSubject(path,{frame,mask})，必须传入锚帧的原尺寸二值蒙版，点选或框选用 ai.selectSubject。同步迭代 {frame,mask}，每帧用完 cv.release(mask)，迭代结束再释放输入蒙版。需要保存才用 fs.createVideo 写 gray8。
+
+用 `ai.selectSubject` 在原素材画面上点选主体，取出 box 后调用 `cv.release(mask)`，box 可能为 null，也可直接用已知矩形框。用 `ai.trackSubject` 得到原素材逐帧数组。跟踪可能因连续低分提前停止并保留低分样本，先检查首尾的 `frame` 和 `score`。按需自行处理平滑、帧和画布映射，将结果写入效果包内的 JSON 文件，在 config.json 的 files 中声明。在 setup 中调用 `rg.loadJSON('points.json')` 并把数据放进返回对象，在 render 中按效果局部帧 `ctx.frame` 取值。
 
 ## 4. `rg` 资源 API
 

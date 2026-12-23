@@ -30,6 +30,13 @@ const README = '/__internal__/README.md'
 const CUSTOM_EFFECT_JS_SKILL = '/__internal__/skills/custom-effect-js/SKILL.md'
 const CLIP_PROPERTIES_SKILL = '/__internal__/skills/clip-properties/SKILL.md'
 
+const SEGMENTATION = '/__internal__/skills/segmentation'
+const SEGMENTATION_FILES = [
+  SEGMENTATION + '/SKILL.md',
+  SEGMENTATION + '/multi-subject.md',
+  SEGMENTATION + '/troubleshooting.md',
+]
+
 let fixture: LibraryFixture
 
 function context(): ToolExecutionContext {
@@ -91,8 +98,10 @@ it('detects internal paths and resolves the bundled document tree', () => {
     CLIP_PROPERTIES_SKILL,
     '/__internal__/skills/custom-effect-js',
     CUSTOM_EFFECT_JS_SKILL,
+    SEGMENTATION,
+    ...SEGMENTATION_FILES,
   ])
-  expect(listing.scannedDirectories).toBe(4)
+  expect(listing.scannedDirectories).toBe(5)
 
   expect(() => resolveInternalEntry('/__internal__/missing.md')).toThrow(/路径不存在/)
   expect(() => resolveInternalEntry('/__internal__/README.md/nested.md')).toThrow(/中间段是文件/)
@@ -176,6 +185,8 @@ it('enumerates internal documents with glob_files but never surfaces them from t
     CLIP_PROPERTIES_SKILL,
     '/__internal__/skills/custom-effect-js',
     CUSTOM_EFFECT_JS_SKILL,
+    SEGMENTATION,
+    ...SEGMENTATION_FILES,
   ])
   const files = (all.entries as Array<Record<string, unknown>>).filter(
     (entry) => entry.kind === 'file',
@@ -187,7 +198,7 @@ it('enumerates internal documents with glob_files but never surfaces them from t
     await executeGlobFiles({ path: '/__internal__', pattern: 'skills/**' }, context()),
   )
   expect((skillsOnly.entries as Array<Record<string, unknown>>).map((entry) => entry.path)).toEqual(
-    [CLIP_PROPERTIES_SKILL, CUSTOM_EFFECT_JS_SKILL],
+    [CLIP_PROPERTIES_SKILL, CUSTOM_EFFECT_JS_SKILL, ...SEGMENTATION_FILES],
   )
 
   const nonText = payload(

@@ -3,7 +3,7 @@ import { resolveLibraryEntry, parseLibraryPath } from '@/core/asset/files/librar
 import type { ToolExecutionContext } from '../tools/types'
 import type { Request, Response } from './protocol'
 import { original, readVisual } from './media'
-import { grep, glob, stat } from './catalog'
+import { grep, glob, readDocument, stat } from './catalog'
 import { createAssetFileService, AssetFileError } from '@/core/asset/files'
 import { textFormats } from '@/core/asset/files/text'
 import { assetRegistry } from '@/core/asset/registryInstance'
@@ -105,7 +105,7 @@ export function createFiles(
       )
     },
     original: (id) => original(context, id, assertActive),
-    document: async (path) => (path === '/__internal__/sdk/README.md' ? document() : null),
+    document: async (path) => readDocument(path, document),
     memory: () => 640 * 1024 ** 2,
     storage: () => available,
   })

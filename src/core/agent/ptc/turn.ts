@@ -1,5 +1,6 @@
 import { shallowRef } from 'vue'
 import type { ToolExecutionContext, ToolResult } from '../tools/types'
+import type { SelectionCache } from './segmentation'
 import { createDispatcher } from './dispatch'
 import { createSnapshots } from './editing'
 import { asFailure } from './files'
@@ -26,6 +27,7 @@ export class PtcTurn {
   private worker?: Worker
   private readonly usage = shallowRef<PtcMemory>()
   private lostWhileIdle = false
+  private selection: SelectionCache = {}
   private snapshots = createSnapshots()
   private generation = 0
   private count = 0
@@ -47,6 +49,8 @@ export class PtcTurn {
 
   private closeWorker(force: boolean) {
     const worker = this.worker
+    this.selection.engine?.dispose()
+    this.selection = {}
     this.worker = undefined
     if (!worker) return
     worker.onmessage = worker.onerror = worker.onmessageerror = null
@@ -102,7 +106,13 @@ export class PtcTurn {
       context.signal.addEventListener('abort', cancel, { once: true })
       if (context.signal.aborted) cancel()
       signal.throwIfAborted()
-      dispatcher = createDispatcher({ ...context, signal }, output, this.snapshots, this.allow)
+      dispatcher = createDispatcher(
+        { ...context, signal },
+        output,
+        this.snapshots,
+        this.allow,
+        this.selection,
+      )
       let source = args.script
       if (args.mode === 'file') {
         const file = await dispatcher.script(args.script)

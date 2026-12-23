@@ -31,6 +31,7 @@ function _install(request, emit, input, manifest, drop, readHelp, installDebug, 
   const live = create(null)
   const Weak = WeakRef
   const deref = Function.prototype.call.bind(WeakRef.prototype.deref)
+  const iterator = Symbol.iterator
   const timeline = Symbol('timeline')
   let epoch = 0
   // 负编号标识主线程快照，正编号标识 Worker 内的像素和数组。
@@ -166,9 +167,9 @@ function _install(request, emit, input, manifest, drop, readHelp, installDebug, 
     return json + (array ? ']' : '}')
   }
 
-  function invoke(name, args, writer) {
+  function invoke(name, args, writer, stream) {
     const { min, max, form } = signatures[name]
-    if (!writer && (args.length < min || (max !== null && args.length > max))) {
+    if (!writer && !stream && (args.length < min || (max !== null && args.length > max))) {
       const count = max === null ? '至少 ' + min : min === max ? string(min) : min + '–' + max
       const expected =
         count +
@@ -200,6 +201,7 @@ function _install(request, emit, input, manifest, drop, readHelp, installDebug, 
     const json = encode(args, name, null, slots)
     const extra = { __proto__: null, slots, timeline: args[0] === timeline }
     if (writer) extra.writer = writer
+    if (stream) extra.stream = stream
     if (name === 'clip.remove' && isArray(args[0])) {
       extra.listRefs = []
       for (let i = 0; i < args[0].length; i++)
@@ -218,6 +220,49 @@ function _install(request, emit, input, manifest, drop, readHelp, installDebug, 
       throw e
     }
     if (name === 'cv.release' || name === 'np.release') getHandle(args[0]).released = true
+    if (hasOwn(response, 'streamId')) {
+      const id = response.streamId,
+        created = epoch
+      const { width, height, start, stop } = response.value
+      let done = false
+      function checkEpoch() {
+        if (created !== epoch) fail('invalid_handle', '分割流已过期', name)
+      }
+      function finish() {
+        checkEpoch()
+        if (!done) {
+          done = true
+          invoke(name, [], undefined, { id, action: 'return' })
+        }
+        return { done: true }
+      }
+      const masks = freeze({
+        width,
+        height,
+        start,
+        stop,
+        [iterator]: () => masks,
+        return: finish,
+        next() {
+          checkEpoch()
+          if (done) return { done: true }
+          try {
+            const value = invoke(name, [], undefined, { id, action: 'next' })
+            done = value.frame + 1 === stop
+            return { done: false, value }
+          } catch (error) {
+            // Mat 预算不足等错误也可能发生在宿主取帧成功之后。
+            try {
+              finish()
+            } catch {
+              /* 保留原始错误 */
+            }
+            throw error
+          }
+        },
+      })
+      return masks
+    }
     if (hasOwn(response, 'writerId')) {
       const id = response.writerId,
         created = epoch
@@ -231,7 +276,11 @@ function _install(request, emit, input, manifest, drop, readHelp, installDebug, 
         }
       return freeze({ write: method('write'), close: method('close'), abort: method('abort') })
     }
-    if (hasOwn(response, 'resources')) return unpack(response.resources)
+    if (hasOwn(response, 'resources')) {
+      const item = unpack(response.resources)
+      if (name === 'ai.selectSubject' || stream) return { ...response.value, mask: item }
+      return item
+    }
     if (hasOwn(response, 'links')) {
       for (let i = 0; i < response.links.length; i++) {
         const link = response.links[i]

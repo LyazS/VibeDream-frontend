@@ -58,6 +58,13 @@ describe('subject mask corrections', () => {
     expect(foregroundPoint(groups[1], 4)?.x).toBe(0.875)
   })
 
+  it('preserves a seed smaller than a memory cell without inventing one on an empty frame', () => {
+    const alpha = new Uint8Array(64)
+    expect(anchorLogits(alpha, 8, 8, 2).includes(1)).toBe(false)
+    alpha[63] = 255
+    expect([...anchorLogits(alpha, 8, 8, 2)]).toEqual([-1, -1, -1, 1])
+  })
+
   it('derives foreground from pixels even if only an exclusion prompt was recorded', () => {
     const logits = anchorLogits(Uint8Array.of(0, 0, 255, 255, 0, 0, 255, 255), 4, 2, 2)
     expect([...logits]).toEqual([-1, 1, -1, 1])

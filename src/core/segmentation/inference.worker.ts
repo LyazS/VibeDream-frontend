@@ -2,6 +2,8 @@ import * as ort from 'onnxruntime-web/webgpu'
 import type { Tensor } from 'onnxruntime-web'
 import { loadOnnxModel, type OnnxModelRunner } from '@/core/onnx'
 import { modelManifest } from '@/generated/model-manifest'
+import { loadTrackingModel } from '@/core/tracking/models'
+import { prepareSamInput } from '@/core/tracking/segment'
 import { PortraitGpu } from './portraitGpu'
 import { anchorLogits, applyCorrection, foregroundPoint, splitAnchor } from './correction'
 import type { MaskJob } from './inference'
@@ -14,6 +16,8 @@ const scope = self as unknown as {
   onmessage: (e: MessageEvent<Job>) => void
 }
 let features: Record<string, Tensor>
+let cachedImage: { id: number; image: ImageData } | undefined
+let initialMemory: History[] = []
 let gpuError = ''
 let memoryBank: History[] = []
 let portraitGpu: PortraitGpu | undefined
@@ -23,6 +27,18 @@ const sessions = new Map<string, OnnxModelRunner>()
 async function graph(job: Job, name: string) {
   const cached = sessions.get(name)
   if (cached) return cached
+  if (job.model === 'sam2.1-hiera-tiny') {
+    if (name !== 'encoder' && name !== 'decoder') throw Error('Tiny 仅支持单帧点选')
+    const session = await loadTrackingModel(
+      `sam2.1-hiera-tiny-${name}`,
+      {
+        onProgress: (progress) => scope.postMessage({ progress: { ...progress, part: name } }),
+      },
+      job.backend,
+    )
+    sessions.set(name, session)
+    return session
+  }
   const id = 'mask-' + job.model + (name ? '-' + job.size + '-' + name : '')
   const entry = modelManifest[id as keyof typeof modelManifest]
   if (!entry) throw Error('未配置模型 ' + id)
@@ -180,6 +196,11 @@ async function condition(job: Job, { anchor, previous, age }: History) {
 
 // Official dynamic multimask stability criterion for two or more prompts.
 function choose(masks: Float32Array, scores: Float32Array, multiple: boolean) {
+  if (!scores.every(Number.isFinite) || masks.length !== scores.length * 256 * 256)
+    throw Error('模型候选输出无效')
+  // Tiny 已将单选和多选候选分成两个输出。B+ 与 EdgeTAM 在第 0 位保留单选。
+  if (scores.length === 1) return 0
+  if (scores.length !== 3 && scores.length !== 4) throw Error('模型分数无效')
   if (multiple) {
     let intersection = 0,
       union = 0
@@ -189,9 +210,38 @@ function choose(masks: Float32Array, scores: Float32Array, multiple: boolean) {
     }
     if (intersection >= 0.98 * union) return 0
   }
-  let best = 1
-  for (let i = 2; i <= 3; i++) if (scores[i] > scores[best]) best = i
+  let best = scores.length - 3
+  for (let i = best + 1; i < scores.length; i++) if (scores[i] > scores[best]) best = i
   return best
+}
+
+async function decodeTiny(job: Job) {
+  const decoder = await graph(job, 'decoder')
+  const count = job.points.length
+  const xy = new Float32Array(count * 2)
+  const ids = new Float32Array(count)
+  job.points.forEach(({ x, y, label }, i) => {
+    xy[2 * i] = x * job.size
+    xy[2 * i + 1] = y * job.size
+    ids[i] = label
+  })
+  const point = tensor(xy, 1, count, 2)
+  const labels = tensor(ids, 1, count)
+  const out = await decoder.run({ ...features, point, point_labels: labels })
+  try {
+    const prefix = count === 1 ? 'multimask' : 'single'
+    const masks = out[prefix + '_masks'].data as Float32Array
+    const scores = out[prefix + '_iou'].data as Float32Array
+    const index = choose(masks, scores, false)
+    const area = masks.length / scores.length
+    const mask = masks.subarray(index * area, (index + 1) * area)
+    if (!mask.every(Number.isFinite)) throw Error('模型输出无效')
+    return { alpha: expand(mask, job.width, job.height), score: scores[index] }
+  } finally {
+    point.dispose()
+    labels.dispose()
+    Object.values(out).forEach((t) => t.dispose())
+  }
 }
 
 async function decodeObject(job: Job, initial: Tensor, points: Job['points'], history?: History) {
@@ -228,20 +278,17 @@ async function decodeObject(job: Job, initial: Tensor, points: Job['points'], hi
   if (masks.length !== 4 * area) throw Error('模型蒙版与推理尺寸不匹配')
   const mask: Float32Array = masks.slice(idx * area, (idx + 1) * area)
   const presence = Number(out.presence.data[0])
-  if (
-    !mask.every(Number.isFinite) ||
-    !scores.every(Number.isFinite) ||
-    !Number.isFinite(presence)
-  ) {
+  if (!mask.every(Number.isFinite) || !Number.isFinite(presence)) {
     throw Error('模型输出无效')
   }
 
   if (job.video && presence <= 0) mask.fill(-1024)
   const token = multi ? 0 : idx
   const pointer = (out.ptrs.data as Float32Array).slice(token * 256, (token + 1) * 256)
+  const score = scores[idx]
   const presenceDims = out.presence.dims
   Object.values(out).forEach((t) => t.dispose())
-  return { mask, pointer, presence, presenceDims }
+  return { mask, pointer, presence, presenceDims, score }
 }
 
 async function remember(
@@ -273,16 +320,41 @@ async function remember(
   }
 }
 
+function sameImage(input: ImageData, id?: number) {
+  if (!cachedImage || cachedImage.id !== id) return false
+  const { width, height, data } = cachedImage.image
+  if (width !== input.width || height !== input.height) return false
+  for (let i = 0; i < data.length; i++) if (data[i] !== input.data[i]) return false
+  return true
+}
+
 async function objectMask(job: Job) {
-  if (job.reset) memoryBank = []
+  if (job.reset) {
+    memoryBank = []
+    initialMemory = []
+  }
+  if (job.restart) {
+    if (!initialMemory.length) throw Error('缺少锚帧记忆')
+    memoryBank = initialMemory.slice()
+  }
   const { prior, width, height } = job
   if (prior && (!job.reset || prior.alpha.length !== width * height)) throw Error('无效的起始蒙版')
   const encoder = await graph(job, 'encoder')
-  if (features) Object.values(features).forEach((t) => t.dispose())
-  if (!(job.image instanceof ImageData)) throw Error('主体输入无效')
-  const image = preprocess(job.image)
-  features = await encoder.run({ image })
-  image.dispose()
+  const input = job.image
+  if (!(input instanceof ImageData)) throw Error('主体输入无效')
+  // 句柄只在所属 PTC 会话内有效。换帧或像素有变化时丢弃上一帧特征。
+  if (!sameImage(input, job.imageId)) {
+    if (features) Object.values(features).forEach((t) => t.dispose())
+    cachedImage = undefined
+    const image =
+      job.imageId === undefined
+        ? preprocess(input)
+        : tensor(prepareSamInput(input), 1, 3, job.size, job.size)
+    features = await encoder.run({ image })
+    image.dispose()
+    if (job.imageId !== undefined) cachedImage = { id: job.imageId, image: input }
+  }
+  if (job.model === 'sam2.1-hiera-tiny') return decodeTiny(job)
   const initial = tensor(Float32Array.of(memoryBank.length ? 0 : 1), 1)
   try {
     if (memoryBank.length) {
@@ -297,8 +369,19 @@ async function objectMask(job: Job) {
       }
       return combined!
     }
+    if (prior?.kind === 'anchor' && !job.points.length) {
+      // 只用内部点获取指针，记忆和交付均以传入的二值蒙版为准。
+      const side = job.size / 4
+      const mask = anchorLogits(prior.alpha, width, height, side)
+      const point = foregroundPoint(mask, side)
+      if (!point) throw Error('锚帧选区太小')
+      const subject = await decodeObject(job, initial, [point])
+      memoryBank.push(await remember(job, initial, { ...subject, mask, presence: 1 }))
+      return prior.alpha
+    }
     const decoded = await decodeObject(job, initial, job.points)
     const result = expand(decoded.mask, width, height)
+    if (job.imageId !== undefined) return { alpha: result, score: decoded.score }
     if (prior && prior.kind !== 'anchor') return applyCorrection(result, prior)
     if (!job.video) return result
     if (!prior || result.every((a, i) => a === prior.alpha[i])) {
@@ -321,9 +404,12 @@ async function objectMask(job: Job) {
 scope.onmessage = async ({ data }) => {
   try {
     if (gpuError) throw Error(gpuError)
-    const alpha = await (data.model.startsWith('rvm-') ? portrait(data) : objectMask(data))
+    const result = await (data.model.startsWith('rvm-') ? portrait(data) : objectMask(data))
+    // 记忆按帧替换，保留初始化时的不可变张量，使另一方向从同一状态开始。
+    if (data.reset && data.video) initialMemory = memoryBank.slice()
+    const reply = result instanceof Uint8Array ? { alpha: result } : result
     if (gpuError) throw Error(gpuError)
-    scope.postMessage({ alpha }, [alpha.buffer])
+    scope.postMessage(reply, [reply.alpha.buffer])
   } catch (error) {
     scope.postMessage({ error: String(error) })
   } finally {

@@ -1,0 +1,162 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { createMaskStreams } from '@/core/agent/ptc/segmentation'
+import { PtcError, type Request } from '@/core/agent/ptc/protocol'
+
+const { infer, dispose, release, readerClosed } = vi.hoisted(() => ({
+  infer: vi.fn(),
+  dispose: vi.fn(),
+  release: vi.fn(),
+  readerClosed: vi.fn(),
+}))
+vi.mock('@/core/agent/tools/viewShared', () => ({}))
+vi.mock('@/core/unifiedStore', () => ({
+  useUnifiedStore: () => ({ ensureMediaReady: async () => {} }),
+}))
+vi.mock('@/core/segmentation/inference', () => ({
+  MaskInference: class {
+    infer = infer
+    dispose = dispose
+    fallback = () => false
+  },
+}))
+vi.mock('@/core/timelineitem/runtime/MediaBunnyTimelineClipRuntime', () => ({
+  MediaBunnyTimelineClipRuntime: class {
+    dispose = release
+  },
+}))
+vi.mock('@/core/tracking/reader', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/core/tracking/reader')>()),
+  async *readFrames(_: unknown, _source: unknown, start: number, last: number) {
+    const step = start > last ? -1 : 1
+    try {
+      for (let index = start; index !== last + step; index += step)
+        yield { index, image: { index } }
+    } finally {
+      readerClosed()
+    }
+  },
+}))
+
+const ctx = {
+  save: vi.fn(),
+  restore: vi.fn(),
+  rotate: vi.fn(),
+  translate: vi.fn(),
+  drawImage: vi.fn(),
+}
+const asset = {
+  id: 'v',
+  mediaType: 'video',
+  mediaStatus: 'ready',
+  duration: 65,
+  runtime: { bunny: { bunnyMedia: { width: 5, height: 3, clockwiseRotation: 90 } } },
+}
+const seed = {
+  width: 5,
+  height: 3,
+  layout: 'gray8' as const,
+  data: Uint8Array.from({ length: 15 }, (_, i) => (i === 10 ? 255 : 0)),
+}
+const visualFile = vi.fn()
+let controller: AbortController
+let streams: ReturnType<typeof createMaskStreams>
+let allowed: boolean
+beforeEach(() => {
+  vi.clearAllMocks()
+  allowed = true
+  controller = new AbortController()
+  visualFile.mockReturnValue({ asset })
+  vi.stubGlobal('document', { createElement: () => ({ getContext: () => ctx }) })
+  infer.mockResolvedValue(new Uint8Array(15).fill(255))
+  streams = createMaskStreams(visualFile, controller.signal, () => {
+    controller.signal.throwIfAborted()
+    if (!allowed) throw new PtcError('unavailable', 'denied')
+  })
+})
+afterEach(async () => {
+  await streams.dispose()
+  vi.unstubAllGlobals()
+})
+async function open(options: Record<string, unknown>, pixels?: Request['pixels']) {
+  const name = 'ai.segmentSubject'
+  const res = await streams.invoke({ name, refs: [], args: ['/a.mp4', options], pixels })
+  if (!('streamId' in res) || !res.streamId) throw Error('no stream')
+  const id = res.streamId
+  return () => streams.invoke({ name, refs: [], args: [], stream: { id, action: 'next' } })
+}
+
+it('draws rotated frames upright, checks each reverse frame and closes when the source changes', async () => {
+  const next = await open({ start: 60, frame: 63, mask: null }, [seed])
+  infer.mockResolvedValueOnce(new Uint8Array(15).fill(255)).mockImplementationOnce(() => {
+    visualFile.mockReturnValue({ asset: { ...asset } })
+    return new Uint8Array(15)
+  })
+  await expect(next()).rejects.toMatchObject({ code: 'clip_changed' })
+  expect(ctx.rotate).toHaveBeenCalledWith(Math.PI / 2)
+  expect(ctx.drawImage).toHaveBeenLastCalledWith({ index: 62 }, -1.5, -2.5, 3, 5)
+  expect(infer).toHaveBeenCalledTimes(2)
+  expect(dispose).toHaveBeenCalledOnce()
+  expect(readerClosed).toHaveBeenCalledTimes(2)
+  expect(release).toHaveBeenCalledOnce()
+  await expect(next()).rejects.toMatchObject({ code: 'invalid_handle' })
+})
+
+it.each(['cancelled', 'worker_lost', 'unavailable'])(
+  'discards the buffered prefix on %s',
+  async (code) => {
+    const next = await open({ start: 60, frame: 62, mask: null }, [seed])
+    await expect(next()).resolves.toMatchObject({ value: { frame: 60 } })
+    if (code === 'unavailable') allowed = false
+    else controller.abort(new PtcError(code as 'cancelled' | 'worker_lost', code))
+    await expect(next()).rejects.toMatchObject({ code })
+    expect(infer).toHaveBeenCalledTimes(3)
+    expect(dispose).toHaveBeenCalledOnce()
+    expect(release).toHaveBeenCalledOnce()
+  },
+)
+it('returns a copy of a single confirmed anchor without loading a worker', async () => {
+  const { data } = seed
+  const next = await open({ start: 64, frame: 64, mask: null }, [seed])
+  const res = await next()
+  expect(res).toMatchObject({ value: { frame: 64 }, pixels: { data } })
+  expect('pixels' in res && res.pixels?.data).not.toBe(data)
+  expect(infer).not.toHaveBeenCalled()
+})
+it('uses the input anchor even when the initialization result differs', async () => {
+  const next = await open({ start: 62, frame: 62, stop: 64, mask: null }, [seed])
+  await expect(next()).resolves.toMatchObject({ value: { frame: 62 }, pixels: { data: seed.data } })
+  expect(infer).toHaveBeenCalledWith(expect.anything(), [], true, controller.signal, {
+    kind: 'anchor',
+    alpha: seed.data,
+  })
+})
+
+it.each([{}, { points: [{ x: 1, y: 1 }] }, { box: [0, 0, 4, 3] }])(
+  'rejects a missing mask or obsolete prompts %j',
+  async (input) => {
+    await expect(open({ frame: 0, ...input })).rejects.toMatchObject({ code: 'invalid_arguments' })
+    if (Object.keys(input).length) {
+      await expect(open({ frame: 0, mask: null, ...input }, [seed])).rejects.toMatchObject({
+        code: 'invalid_arguments',
+      })
+    }
+    expect(infer).not.toHaveBeenCalled()
+  },
+)
+
+it('rejects mismatched, nonbinary and empty masks', async () => {
+  for (const [width, value] of [
+    [4, 255],
+    [5, 127],
+  ]) {
+    const data = new Uint8Array(width * 3).fill(255)
+    data[1] = value
+    await expect(
+      open({ frame: 0, mask: null }, [{ width, height: 3, layout: 'gray8', data }]),
+    ).rejects.toThrow()
+  }
+  await expect(
+    open({ frame: 0, mask: null }, [{ ...seed, data: new Uint8Array(15) }]),
+  ).rejects.toThrow()
+  expect(infer).not.toHaveBeenCalled()
+})

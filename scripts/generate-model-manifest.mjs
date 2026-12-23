@@ -33,11 +33,7 @@ const REQUIRED_MODEL_IDS = [
   'mask-rvm-mobilenetv3',
   'mask-rvm-resnet50',
   ...['edgetam', 'sam2.1-bplus'].flatMap((model) =>
-    [512, 1024].flatMap((size) =>
-      ['encoder', 'decoder', 'memory', 'attention'].map(
-        (graph) => `mask-${model}-${size}-${graph}`,
-      ),
-    ),
+    ['encoder', 'decoder', 'memory', 'attention'].map((graph) => `mask-${model}-1024-${graph}`),
   ),
   'beat_this_small0',
   'transnetv2',
@@ -135,8 +131,12 @@ async function buildManifest() {
     for (const filePath of modelFiles.sort()) {
       const relativePath = path.relative(modelSourcesDir, filePath)
       const modelId = toModelId(relativePath)
-      // Older checkouts can leave retired tracking exports in model-sources.
-      if (modelId.startsWith('tgtrack-') && !REQUIRED_MODEL_IDS.includes(modelId)) continue
+      // Older checkouts can leave retired tracking or segmentation exports in model-sources.
+      if (
+        (modelId.startsWith('tgtrack-') || modelId.startsWith('mask-')) &&
+        !REQUIRED_MODEL_IDS.includes(modelId)
+      )
+        continue
 
       if (manifest[modelId]) {
         throw new Error(`重复的模型 ID: ${modelId}`)

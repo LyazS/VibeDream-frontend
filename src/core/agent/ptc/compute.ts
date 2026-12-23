@@ -8,7 +8,7 @@ import { computeSignatures, type ComputeMethod } from './computeManifest'
 
 type Resource = Pixels | NDArrayCore
 type Slot = { path: string[]; id: number }
-type Extra = Pick<Request, 'timeline' | 'writer' | 'listRefs'> & { slots: Slot[] }
+type Extra = Pick<Request, 'timeline' | 'writer' | 'stream' | 'listRefs'> & { slots: Slot[] }
 export const isImage = (v: unknown): v is Pixels =>
   !!v && typeof v === 'object' && 'layout' in v && 'data' in v && ArrayBuffer.isView(v.data)
 export const isND = (v: unknown): v is NDArrayCore =>
@@ -65,6 +65,19 @@ export function createCompute(call: (request: Request) => Promise<Response>) {
         const item = resources.get(id)
         check(item, '句柄无效或已释放', 'invalid_handle')
         check(path.length === 1 || path.length === 2, '句柄位置错误', 'invalid_handle')
+        if (name === 'ai.segmentSubject' && path[0] === '1' && path[1] === 'mask') {
+          const options = args[1]
+          check(
+            options &&
+              typeof options === 'object' &&
+              'mask' in options &&
+              options.mask === null &&
+              isImage(item),
+            '需要蒙版 Mat',
+            'invalid_handle',
+          )
+          return item
+        }
         let parent = args
         for (let i = 0; i < path.length - 1; i++) {
           const part = parent[Number(path[i])]
@@ -110,15 +123,24 @@ export function createCompute(call: (request: Request) => Promise<Response>) {
           : { resources: packed }
       }
       const req: Request = { name: name as Request['name'], args, refs, ...options }
-      if (name === 'ai.subjectBox') {
-        const [image, points] = args
+      if (name === 'ai.selectSubject') {
+        const [image, prompt] = args
         check(
           inputs.length === 1 && isImage(image),
-          'subjectBox 需要 Frame 或 Mat',
+          'selectSubject 需要 Frame 或 Mat',
           'invalid_handle',
         )
         req.pixels = [image]
-        req.args = [null, points]
+        req.imageId = slots[0]!.id
+        req.args = [null, prompt]
+      } else if (name === 'ai.segmentSubject' && inputs.length) {
+        const mask = inputs[0]
+        check(
+          inputs.length === 1 && slots[0]?.path[1] === 'mask' && isImage(mask),
+          '需要蒙版 Mat',
+          'invalid_handle',
+        )
+        req.pixels = [mask]
       } else if (name === 'show') {
         const [caption, image] = args
         check(
@@ -153,7 +175,10 @@ export function createCompute(call: (request: Request) => Promise<Response>) {
           '图像超过可用资源',
           'memory_exceeded',
         )
-        return { resources: pack(response.pixels, response.pixels.layout === 'rgba8') }
+        const resources = pack(response.pixels, response.pixels.layout === 'rgba8')
+        if (name === 'ai.selectSubject' || options.stream)
+          return { value: response.value, resources }
+        return { resources }
       }
       if (response.array) {
         check(

@@ -1,34 +1,26 @@
-# 内部目录（仅 Agent 可见）
+# 内部文档
 
-`/__internal__/` 是 LightCut 提供给剪辑 Agent 的只读文档目录。
+`/__internal__/` 是编辑器随应用提供的只读文档树。搜索工程根目录 `/` 时不会看到这些文件。内部文档不能修改，也不能作为脚本执行。
 
-- 从资产库根目录 `/` 浏览时，只会看到资产库中的目录和文件。内部文档通过 `/__internal__/` 下的路径读取。
-- 只读：`mkdir`、`rename`、`move`、`delete`、`write_file`、`edit_file` 一律返回 `internal_read_only`。
-- 只能按路径读取：`read_file`（正文分页）、`glob_files`（枚举）、`grep_files`（检索）。
-- `read_file` 对内部文件的返回里 `revision` 为 `null`、带 `internal: true`，仅供读取。
+## PTC 技能索引
 
-## 目录结构
+| 路径 | 何时读取 |
+| --- | --- |
+| `/__internal__/skills/segmentation/SKILL.md` | 抠像、去背景、选择指定主体、生成和修复视频蒙版 |
+| `/__internal__/skills/segmentation/multi-subject.md` | 多主体分离、交叉遮挡与身份核对 |
+| `/__internal__/skills/segmentation/troubleshooting.md` | 空帧、漂移、错选、超时或内存不足 |
+| `/__internal__/skills/custom-effect-js/SKILL.md` | 自定义效果包的清单、QuickJS 模块、着色器和纹理 |
+| `/__internal__/skills/clip-properties/SKILL.md` | 片段静态属性和效果参数 |
 
-```text
-/__internal__/
-├── README.md
-└── skills/
-    ├── clip-properties/
-    │   └── SKILL.md
-    └── custom-effect-js/
-        └── SKILL.md
+在 `run_js` 中按需执行以下查询。每次只输出需要的部分。
+
+```js
+const path = '/__internal__/skills'
+print(fs.glob('**/SKILL.md', { path }))
+print(fs.grep('遮挡', { path, outputMode: 'files_with_matches' }))
+print(fs.readText(path + '/segmentation/SKILL.md').content)
 ```
 
-## 技能清单
+`fs.readText` 支持按行传入 `offset`（从 1 开始）和 `limit`，内部文档的 `revision` 为 null。技能说明操作步骤，可用接口以当前 `help()` 为准。PTC 的 `/__internal__/sdk/README.md` 与 `help("all")` 一致。
 
-| 路径 | 内容 | 何时读取 |
-| --- | --- | --- |
-| `/__internal__/skills/custom-effect-js/SKILL.md` | 自定义效果包的 `config.json`、QuickJS 模块与生命周期、`rg` API、着色器约定、常见报错 | 新建或修改效果包里的 `.js` / `.frag` / `.vert` 之前 |
-| `/__internal__/skills/clip-properties/SKILL.md` | 片段属性组、静态路径与取值约束 | 查询片段属性含义，或准备修改静态属性时 |
-
-## 用法
-
-- 枚举：`glob_files`，`path: "/__internal__"`、`pattern: "**"`、`include: "all"`。
-- 读取：`read_file` 传绝对路径；文档较长时用 `offset` / `limit` 分页。
-- 检索：`grep_files`，`path: "/__internal__/skills"` 加关键词，例如 `QuickJS`。
-- 技能文档提供对应操作的参数规则和示例。当前 PTC 在 `run_js` 中通过 `print(help("effect-js"))` 查阅独立的效果包指南，修改后用 `effects.compile` 重新编译已有实例。
+旧工具模式可用 `glob_files`、`grep_files`、`read_file` 访问技能文件。PTC 脚本示例只适用于提供 `run_js` 的环境。
