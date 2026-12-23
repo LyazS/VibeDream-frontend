@@ -1,7 +1,7 @@
 <template>
   <div class="video-editor-view">
     <!-- 顶部栏组件 -->
-    <EditorTopBar />
+    <EditorTopBar ref="topBar" />
     <button v-if="isAgentEval" class="eval-workspace-export" @click="exportEvalWorkspace">
       导出评估工程
     </button>
@@ -44,12 +44,14 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
+import { onMounted, onUnmounted, ref, useTemplateRef } from 'vue'
 import { useRoute } from 'vue-router'
 import { useUnifiedStore } from '@/core/unifiedStore'
 import VideoPreviewEngine from '@/components/panels/VideoPreviewEngine.vue'
 import EditorTopBar from '@/components/panels/EditorTopBar.vue'
 import LoadingOverlay from '@/components/base/LoadingOverlay.vue'
+import { useKeyboardShortcuts } from '@/core/composables/useKeyboardShortcuts'
+import { useTimelineItemOperations } from '@/core/composables/useTimelineItemOperations'
 import { useAppI18n } from '@/core/composables/useI18n'
 
 const route = useRoute()
@@ -73,14 +75,19 @@ function backToProjects() {
   window.location.href = '/'
 }
 
-// 键盘快捷键（兼容 Windows/Linux 的 Ctrl+B 和 Mac 的 Cmd+B 切换聊天面板）
-function handleKeydown(event: KeyboardEvent) {
-  // Ctrl+B (Windows/Linux) 或 Cmd+B (Mac) 切换聊天面板
-  if ((event.ctrlKey || event.metaKey) && event.key === 'b') {
-    event.preventDefault()
-    unifiedStore.setChatPanelVisible(!unifiedStore.isChatPanelVisible)
-  }
-}
+const topBar = useTemplateRef('topBar')
+const { removeSelectedTimelineItems } = useTimelineItemOperations()
+
+useKeyboardShortcuts(
+  {
+    undo: () => unifiedStore.undo(),
+    redo: () => unifiedStore.redo(),
+    deleteSelection: removeSelectedTimelineItems,
+    save: () => topBar.value?.saveProject(),
+    export: () => topBar.value?.exportProject(),
+  },
+  () => unifiedStore.isProjectTimelineReady && !loadError.value,
+)
 
 onMounted(async () => {
   console.log('📂 [LIFECYCLE] VideoEditor 开始打开工程:', projectId)
@@ -108,8 +115,6 @@ onMounted(async () => {
     unifiedStore.messageError(t('editor.loadFailed'))
   }
 
-  // 注册键盘快捷键
-  window.addEventListener('keydown', handleKeydown)
   console.log('🔄 [LIFECYCLE] VideoEditor.onMounted 完成')
 })
 
@@ -119,8 +124,6 @@ onUnmounted(() => {
   // 禁用自动保存（模块化版本）
   unifiedStore.disableAutoSave()
   unifiedStore.clearHistory()
-  // 清理键盘快捷键
-  window.removeEventListener('keydown', handleKeydown)
 })
 </script>
 

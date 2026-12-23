@@ -50,7 +50,6 @@
           role="button"
           @click="loadHistory(session.id)"
           @keydown.enter.self="loadHistory(session.id)"
-          @keydown.space.self.prevent="loadHistory(session.id)"
         >
           <div class="history-preview">
             {{ session.preview || t('common.chat.image') }}

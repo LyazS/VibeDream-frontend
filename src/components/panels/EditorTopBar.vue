@@ -13,7 +13,11 @@
             </template>
             {{ t('editor.back') }}
           </HoverButton>
-          <HoverButton @click="saveProject" :disabled="isSaving" :title="t('editor.save')">
+          <HoverButton
+            @click="saveProject"
+            :disabled="isSaving"
+            :title="shortcutTitle(t('editor.save'), 'save')"
+          >
             <span class="project-status">{{ projectStatus }}</span>
           </HoverButton>
         </div>
@@ -77,7 +81,10 @@
 
           <!-- 右侧按钮组：导出 -->
           <div class="button-group-right">
-            <HoverButton @click="exportProject" :title="t('editor.export')">
+            <HoverButton
+              @click="exportProject"
+              :title="shortcutTitle(t('editor.export'), 'export')"
+            >
               <template #icon>
                 <component :is="IconComponents.DOWNLOAD" size="16px" />
               </template>
@@ -119,7 +126,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed } from 'vue'
+import { shortcutTitle } from '@/core/composables/useKeyboardShortcuts'
 import { useUnifiedStore } from '@/core/unifiedStore'
 import { CustomEffectCompilationError } from '@/core/custom-effects/compilationError'
 import HoverButton from '@/components/base/HoverButton.vue'
@@ -347,34 +355,9 @@ async function handleSaveProject(data: { name: string; description: string }) {
   }
 }
 
-// 键盘快捷键处理
-function handleKeydown(event: KeyboardEvent) {
-  // Ctrl+S 保存
-  if (event.ctrlKey && event.key === 's') {
-    event.preventDefault()
-    saveProject()
-  }
-
-  // Ctrl+E 导出
-  if (event.ctrlKey && event.key === 'e') {
-    event.preventDefault()
-    exportProject()
-  }
-}
-
-// 生命周期
-onMounted(() => {
-  // 注册键盘快捷键
-  window.addEventListener('keydown', handleKeydown)
-})
-
-onUnmounted(() => {
-  // 清理键盘快捷键
-  window.removeEventListener('keydown', handleKeydown)
-})
-
-// 暴露必要的方法给父组件（现在只需要 showEditProjectDialog）
 defineExpose({
+  saveProject,
+  exportProject,
   showEditProjectDialog,
 })
 </script>

@@ -13,7 +13,6 @@
       @keydown.down.prevent="openDropdown"
       @keydown.up.prevent="openDropdown"
       @keydown.enter.prevent="toggleDropdown"
-      @keydown.space.prevent="toggleDropdown"
     >
       <span class="select-value" :class="{ 'is-placeholder': !selectedOption }">
         {{ displayValue }}

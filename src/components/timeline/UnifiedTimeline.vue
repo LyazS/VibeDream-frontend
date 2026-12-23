@@ -375,7 +375,7 @@ const {
 } = useTimelineTimeScale(scaleContainer)
 
 // 初始化项目操作模块
-const { handleTimelineItemRemove: handleMediaTimelineItemRemove } = useTimelineItemOperations()
+const { handleTimelineItemRemove } = useTimelineItemOperations()
 
 // 初始化轨道管理模块
 const {
@@ -417,7 +417,7 @@ const {
   autoArrangeTrack,
   startRename,
   removeTrack,
-  handleAnyTimelineItemRemove,
+  handleTimelineItemRemove,
   tracks,
   getClipsForTrack,
 )
@@ -430,8 +430,7 @@ const {
   handleSelectClip,
   handleTimelineItemDoubleClick,
   handleTimelineItemResizeStart,
-  handleKeyDown,
-} = useTimelineEventHandlers(timelineBody, handleAnyTimelineItemRemove)
+} = useTimelineEventHandlers(timelineBody)
 
 const {
   marqueeRect,
@@ -558,14 +557,6 @@ function handleEffectContextMenu(itemId: string, event: MouseEvent): void {
 
 function handleEffectSnapResult(snapResult: SnapResultState | null): void {
   currentSnapResult.value = snapResult
-}
-
-async function handleAnyTimelineItemRemove(itemId: string): Promise<void> {
-  if (unifiedStore.getCustomEffectItem(itemId)) {
-    await unifiedStore.removeCustomEffectItem(itemId)
-    return
-  }
-  await handleMediaTimelineItemRemove(itemId)
 }
 
 // ========== 轨道拖拽排序 ==========
@@ -725,8 +716,6 @@ onMounted(() => {
     resizeObserver.observe(scaleContainer.value)
   }
 
-  window.addEventListener('keydown', handleKeyDown)
-
   if (scaleContainer.value) {
     scaleContainer.value.addEventListener('wheel', handleTimeScaleWheel, { passive: false })
   }
@@ -743,8 +732,6 @@ onUnmounted(() => {
     timelineBodyResizeObserver.disconnect()
     timelineBodyResizeObserver = null
   }
-
-  window.removeEventListener('keydown', handleKeyDown)
 
   if (scaleContainer.value) {
     scaleContainer.value.removeEventListener('wheel', handleTimeScaleWheel)

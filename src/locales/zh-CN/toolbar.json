@@ -1,8 +1,8 @@
 {
   "toolbar": {
     "history": {
-      "undoTooltip": "撤销上一个操作 (Ctrl+Z)",
-      "redoTooltip": "重做下一个操作 (Ctrl+Y)"
+      "undoTooltip": "撤销上一个操作",
+      "redoTooltip": "重做下一个操作"
     },
     "clip": {
       "marker": "手动标记",

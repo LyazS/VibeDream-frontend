@@ -1,6 +1,6 @@
 <template>
   <Transition name="modal-fade" appear>
-    <div v-if="visible" class="loading-modal-overlay">
+    <div v-if="visible" class="loading-modal-overlay" data-block-editor-shortcuts>
       <div class="loading-modal">
         <!-- 加载图标 -->
         <div class="loading-icon">

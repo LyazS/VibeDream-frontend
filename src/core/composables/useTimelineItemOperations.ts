@@ -1,3 +1,4 @@
+import { DeleteTimelinePlaceholderCommand } from '@/core/modules/commands/DeleteTimelinePlaceholderCommand'
 import { assetRegistry } from '@/core/asset/registryInstance'
 import { useUnifiedStore } from '@/core/unifiedStore'
 import { MediaItemQueries } from '@/core/mediaitem'
@@ -266,15 +267,31 @@ export function useTimelineItemOperations() {
    * @param timelineItemId 时间轴项目ID
    */
   async function handleTimelineItemRemove(timelineItemId: string) {
-    const item = unifiedStore.getTimelineItem(timelineItemId)
-    if (item) {
-      const mediaItem = unifiedStore.getMediaItem(item.mediaItemId)
-      console.log(`🗑️ 准备从时间轴删除项目: ${mediaItem?.name || '未知'} (ID: ${timelineItemId})`)
-
-      // 使用统一架构的删除方法
-      await unifiedStore.removeTimelineItemWithHistory(timelineItemId)
-      console.log(`✅ 时间轴项目删除完成: ${timelineItemId}`)
+    if (unifiedStore.getCustomEffectItem(timelineItemId)) {
+      await unifiedStore.removeCustomEffectItem(timelineItemId)
+      return
     }
+    const item = unifiedStore.getTimelineItem(timelineItemId)
+    if (!item) return
+
+    if (item.timelinePlaceholder) {
+      const command = new DeleteTimelinePlaceholderCommand(item, {
+        getTimelineItem: unifiedStore.getTimelineItem,
+        addTimelineItem: unifiedStore.addTimelineItem,
+        removeTimelineItem: unifiedStore.removeTimelineItem,
+      })
+      const batch = unifiedStore.startBatch(command.historyLabel)
+      batch.addCommand(command)
+      await unifiedStore.executeBatchCommand(batch.build())
+    } else {
+      await unifiedStore.removeTimelineItemWithHistory(timelineItemId)
+    }
+  }
+
+  async function removeSelectedTimelineItems() {
+    // 删除时选区会变化，先保存本次选中的全部片段 ID。
+    const ids = [...unifiedStore.selectedClipTimelineItemIds]
+    for (const id of ids) await handleTimelineItemRemove(id)
   }
 
   return {
@@ -285,5 +302,6 @@ export function useTimelineItemOperations() {
     moveMultipleItems,
     handleTimelineItemPositionUpdate,
     handleTimelineItemRemove,
+    removeSelectedTimelineItems,
   }
 }

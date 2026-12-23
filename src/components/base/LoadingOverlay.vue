@@ -1,6 +1,6 @@
 <template>
   <Transition name="loading-fade" appear>
-    <div v-if="visible" class="loading-overlay">
+    <div v-if="visible" class="loading-overlay" data-block-editor-shortcuts>
       <div class="loading-content">
         <!-- 加载图标 -->
         <div class="loading-icon">

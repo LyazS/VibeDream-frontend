@@ -1,103 +1,64 @@
 import { onMounted, onUnmounted } from 'vue'
-import { useUnifiedStore } from '@/core/unifiedStore'
 
-/**
- * 键盘快捷键处理组合式函数
- * 提供全局快捷键支持，包括撤销/重做等操作
- *
- * 适配统一架构：
- * - 使用 useUnifiedStore 替代 useVideoStore
- * - 使用统一历史记录模块的 undo/redo 方法
- */
-export function useKeyboardShortcuts() {
-  const unifiedStore = useUnifiedStore()
+// primary 在 macOS 上对应 Command，其他平台对应 Ctrl。提示和事件匹配共用这份定义。
+const shortcuts = [
+  { action: 'undo', key: 'Z', primary: true, shift: false },
+  { action: 'redo', key: 'Z', primary: true, shift: true },
+  { action: 'deleteSelection', key: 'Delete', primary: false, shift: false },
+  { action: 'save', key: 'S', primary: true, shift: false },
+  { action: 'export', key: 'E', primary: true, shift: false },
+] as const
 
-  /**
-   * 处理键盘事件
-   * @param event 键盘事件
-   */
-  const handleKeyDown = async (event: KeyboardEvent) => {
-    // 检查是否在输入框中，如果是则不处理快捷键
-    const target = event.target as HTMLElement
+type ShortcutAction = (typeof shortcuts)[number]['action']
+type ShortcutHandlers = Record<ShortcutAction, () => void | Promise<unknown>>
 
-    // 更智能的输入元素检查：
-    // 1. TEXTAREA 和可编辑元素：总是阻止快捷键（用户正在输入文本）
-    // 2. INPUT 元素：根据类型判断
-    //    - text, password, email, number 等输入框：阻止快捷键（用户可能想撤销输入内容）
-    //    - range 滑块：允许快捷键（实时更新，用户希望能快速撤销调整）
-    if (target.tagName === 'TEXTAREA' || target.isContentEditable) {
-      return
-    }
+function isMac() {
+  return /Mac/.test(navigator.platform)
+}
 
-    if (target.tagName === 'INPUT') {
-      const inputElement = target as HTMLInputElement
-      const inputType = inputElement.type.toLowerCase()
+export function shortcutTitle(title: string, action: ShortcutAction) {
+  const shortcut = shortcuts.find((entry) => entry.action === action)!
+  const mac = isMac()
+  // Mac 紧凑键盘上的 Fn + ⌫ 产生标准 Delete 事件。
+  const key = mac && shortcut.key === 'Delete' ? 'Fn+⌫' : shortcut.key
+  const keys = [shortcut.primary && (mac ? '⌘' : 'Ctrl'), shortcut.shift && 'Shift', key]
+  return `${title} (${keys.filter(Boolean).join('+')})`
+}
 
-      // 只有滑块类型允许快捷键，其他输入类型都阻止
-      if (inputType !== 'range') {
-        return
-      }
+function isEditing(target: EventTarget | null) {
+  if (!(target instanceof HTMLElement)) return false
+  // 滑块调整后仍可直接撤销。
+  return (
+    target.isContentEditable ||
+    target.matches('input:not([type="range"]), textarea, select, [role="textbox"]')
+  )
+}
 
-      // 对于 range 滑块，允许快捷键（用户希望能快速撤销调整）
-    }
+export function useKeyboardShortcuts(handlers: ShortcutHandlers, enabled: () => boolean) {
+  async function handleKeyDown(event: KeyboardEvent) {
+    if (event.defaultPrevented || event.isComposing || event.altKey || !enabled()) return
 
-    // 检查修饰键组合
-    const isCtrl = event.ctrlKey || event.metaKey // 支持 Mac 的 Cmd 键
-    const isShift = event.shiftKey
-    const isAlt = event.altKey
+    const mac = isMac()
+    const shortcut = shortcuts.find(
+      ({ key, primary, shift }) =>
+        event.key.toLowerCase() === key.toLowerCase() &&
+        event.ctrlKey === (primary && !mac) &&
+        event.metaKey === (primary && mac) &&
+        event.shiftKey === shift,
+    )
+    if (!shortcut || isEditing(event.target)) return
+    // 遮罩可能已打开但尚未获得焦点，包括挂载到 body 的弹窗。
+    if (document.querySelector('[data-block-editor-shortcuts], dialog[open]')) return
 
-    // 撤销/重做快捷键
-    if (isCtrl && !isShift && !isAlt) {
-      switch (event.key.toLowerCase()) {
-        case 'z':
-          event.preventDefault()
-          console.log('🎹 快捷键触发: 撤销 (Ctrl+Z)')
-          await unifiedStore.undo() // 使用统一存储的撤销方法
-          break
-
-        case 'y':
-          event.preventDefault()
-          console.log('🎹 快捷键触发: 重做 (Ctrl+Y)')
-          await unifiedStore.redo() // 使用统一存储的重做方法
-          break
-      }
-    }
-
-    // Ctrl+Shift+Z 也可以触发重做（常见的替代快捷键）
-    if (isCtrl && isShift && !isAlt && event.key.toLowerCase() === 'z') {
-      event.preventDefault()
-      console.log('🎹 快捷键触发: 重做 (Ctrl+Shift+Z)')
-      await unifiedStore.redo() // 使用统一存储的重做方法
+    event.preventDefault()
+    if (event.repeat) return
+    try {
+      await handlers[shortcut.action]()
+    } catch (error) {
+      console.error('编辑器快捷键执行失败', shortcut.action, error)
     }
   }
 
-  /**
-   * 注册快捷键监听器
-   */
-  const registerShortcuts = () => {
-    document.addEventListener('keydown', handleKeyDown)
-    console.log('✅ 快捷键监听器已注册')
-  }
-
-  /**
-   * 注销快捷键监听器
-   */
-  const unregisterShortcuts = () => {
-    document.removeEventListener('keydown', handleKeyDown)
-    console.log('🗑️ 快捷键监听器已注销')
-  }
-
-  // 在组件挂载时注册，卸载时注销
-  onMounted(() => {
-    registerShortcuts()
-  })
-
-  onUnmounted(() => {
-    unregisterShortcuts()
-  })
-
-  return {
-    registerShortcuts,
-    unregisterShortcuts,
-  }
+  onMounted(() => window.addEventListener('keydown', handleKeyDown))
+  onUnmounted(() => window.removeEventListener('keydown', handleKeyDown))
 }

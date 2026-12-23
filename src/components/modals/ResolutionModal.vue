@@ -47,7 +47,6 @@
         :aria-pressed="tempSelectedResolution.category === '自定义'"
         @click="selectCustomResolution"
         @keydown.enter.prevent="selectCustomResolution"
-        @keydown.space.prevent="selectCustomResolution"
       >
         <span class="selection-check" aria-hidden="true"><RiCheckLine size="14" /></span>
         <div

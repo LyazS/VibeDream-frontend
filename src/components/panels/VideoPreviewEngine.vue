@@ -78,7 +78,6 @@ import UnifiedTimeline from '@/components/timeline/UnifiedTimeline.vue'
 import UnifiedClipManagementToolbar from '@/components/timeline/UnifiedClipManagementToolbar.vue'
 import UnifiedPropertiesPanel from '@/components/panels/UnifiedPropertiesPanel.vue'
 import AIPanel from '@/components/panels/AIPanel.vue'
-import { useKeyboardShortcuts } from '@/core/composables'
 
 // 定义props和emit
 const props = defineProps<{
@@ -96,9 +95,6 @@ const handleCloseChatPanel = () => {
 
 // 分割条宽度常量（像素）
 const SPLITTER_WIDTH = 8
-
-// 注册全局快捷键
-useKeyboardShortcuts()
 
 onMounted(() => {
   // 初始化百分比宽度

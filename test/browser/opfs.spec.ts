@@ -213,3 +213,93 @@ test('subject tracks sample at 30 fps in both directions regardless of video fra
   // First displayed frame starts at 250 ms. Frame 8 is the first 30 fps sample inside it.
   expect(await check('offset', 8)).toEqual([250000, 290000, 290000, 350000])
 })
+
+for (const platform of ['Win32', 'MacIntel']) {
+  test(`editor shortcuts respect focus, modal state and history on ${platform}`, async ({
+    page,
+  }) => {
+    await page.addInitScript((value) => {
+      Object.defineProperty(navigator, 'platform', { value })
+    }, platform)
+    const mac = platform === 'MacIntel'
+    const primary = mac ? 'Meta' : 'Control'
+    const label = mac ? '⌘' : 'Ctrl'
+    await openWorkspace(page)
+    await callHarness(page, 'createProject')
+    await expect.poll(() => callHarness(page, 'projectReady')).toBe(true)
+    const { mediaId } = await callHarness<{ mediaId: string }>(page, 'importVideo')
+    await callHarness(page, 'selectTrackingClip', [mediaId, 14])
+    const clip = page.locator('[data-timeline-item-id="tracking"]')
+    await expect(clip).toBeVisible()
+    await expect(page.locator(`button[title$="(${label}+Shift+Z)"]`)).toBeVisible()
+    await expect(page.locator(`button[title$="(${label}+S)"]`)).toBeEnabled()
+    await expect(page.locator('[data-block-editor-shortcuts]')).toHaveCount(0)
+
+    const save = page.waitForEvent('console', (msg) => msg.text().includes('项目已手动保存'))
+    await page.keyboard.press(`${primary}+s`)
+    await save
+    await page.keyboard.press(`${primary}+e`)
+    await expect(page.locator('#export-title')).toBeVisible()
+    await page.locator('#export-title').blur()
+    await page.keyboard.press('Delete')
+    await expect(clip).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(page.locator('[data-block-editor-shortcuts]')).toHaveCount(0)
+
+    // 在弹窗之外验证输入保护，浏览器应继续处理文本删除和空格。
+    await page.evaluate(() => {
+      const input = document.body.appendChild(document.createElement('textarea'))
+      input.id = 'shortcut-input'
+      input.value = 'abc'
+      input.focus()
+      input.setSelectionRange(1, 1)
+    })
+    await page.keyboard.press('Delete')
+    await page.keyboard.press('Space')
+    await expect(page.locator('#shortcut-input')).toHaveValue('a c')
+    await expect(clip).toBeVisible()
+    await page.locator('#shortcut-input').evaluate((el) => el.remove())
+
+    const ignored = await page.evaluate((mac) => {
+      const mod = mac ? { metaKey: true } : { ctrlKey: true }
+      return [
+        { key: 'b', ...mod },
+        { key: 'y', ...mod },
+        { key: ' ' },
+        { key: 'Delete', shiftKey: true },
+        { key: 'Delete', isComposing: true },
+        { key: 'e', ...mod, altKey: true },
+        { key: 's', ctrlKey: mac, metaKey: !mac },
+      ].map((init) =>
+        document.body.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            ...init,
+            bubbles: true,
+            cancelable: true,
+          }),
+        ),
+      )
+    }, mac)
+    expect(ignored.every(Boolean)).toBe(true)
+    await expect(clip).toBeVisible()
+
+    // 删除时选区会随之变化，确保不会漏掉第二个片段。
+    await page.evaluate(async () => {
+      const path = '/src/core/unifiedStore.ts'
+      const { useUnifiedStore } = await import(/* @vite-ignore */ path)
+      const store = useUnifiedStore()
+      await store.duplicateTimelineItemWithHistory('tracking')
+      store.selectTimelineSelections(
+        store.timelineItems.map(({ id }: { id: string }) => `clip:${id}`),
+      )
+    })
+    const clips = page.locator('.unified-timeline-clip[data-timeline-item-id]')
+    await expect(clips).toHaveCount(2)
+    await page.keyboard.press('Delete')
+    await expect(clips).toHaveCount(0)
+    await page.keyboard.press(`${primary}+z`)
+    await expect(clips).toHaveCount(1)
+    await page.keyboard.press(`${primary}+Shift+z`)
+    await expect(clips).toHaveCount(0)
+  })
+}

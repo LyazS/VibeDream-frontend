@@ -1,8 +1,8 @@
 {
   "toolbar": {
     "history": {
-      "undoTooltip": "Undo last operation (Ctrl+Z)",
-      "redoTooltip": "Redo next operation (Ctrl+Y)"
+      "undoTooltip": "Undo last operation",
+      "redoTooltip": "Redo next operation"
     },
     "clip": {
       "marker": "Manual Marker",

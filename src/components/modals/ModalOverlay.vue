@@ -4,6 +4,7 @@
       <div
         v-if="show"
         class="modal-overlay"
+        data-block-editor-shortcuts
         :class="overlayClass"
         :style="computedOverlayStyle"
         @click="handleOverlayClick"

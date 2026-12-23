@@ -163,7 +163,6 @@ function handleKeyDown(event: KeyboardEvent) {
   let nextValue: number | null = null
   if (event.key === 'ArrowUp' || event.key === 'ArrowRight') nextValue = props.value + increment
   if (event.key === 'ArrowDown' || event.key === 'ArrowLeft') nextValue = props.value - increment
-  if (event.key === 'Home') nextValue = props.resetValue
   if (nextValue === null) return
   event.preventDefault()
   emitPreview(nextValue)

@@ -6,7 +6,7 @@
       <HoverButton
         @click="undo"
         :disabled="!unifiedStore.canUndo"
-        :title="t('toolbar.history.undoTooltip')"
+        :title="shortcutTitle(t('toolbar.history.undoTooltip'), 'undo')"
       >
         <template #icon>
           <component :is="IconComponents.UNDO" size="14px" />
@@ -15,7 +15,7 @@
       <HoverButton
         @click="redo"
         :disabled="!unifiedStore.canRedo"
-        :title="t('toolbar.history.redoTooltip')"
+        :title="shortcutTitle(t('toolbar.history.redoTooltip'), 'redo')"
       >
         <template #icon>
           <component :is="IconComponents.REDO" size="14px" />
@@ -68,7 +68,7 @@
       </HoverButton>
       <HoverButton
         v-if="deletableSelectionId"
-        @click="deleteSelectedSelection"
+        @click="removeSelectedTimelineItems"
         :title="deleteButtonTooltip"
       >
         <template #icon>
@@ -128,7 +128,8 @@ import { useAppI18n } from '@/core/composables/useI18n'
 import { useBeatMarkDetection } from '@/core/composables/useBeatMarkDetection'
 import { useMusicStructureAnalysis } from '@/core/composables/useMusicStructureAnalysis'
 import type { AIMarkMode } from '@/core/timelineitem/model/timelineItem'
-import { DeleteTimelinePlaceholderCommand } from '@/core/modules/commands/DeleteTimelinePlaceholderCommand'
+import { shortcutTitle } from '@/core/composables/useKeyboardShortcuts'
+import { useTimelineItemOperations } from '@/core/composables/useTimelineItemOperations'
 import {
   MUSIC_ANALYSIS_MAX_DURATION_SECONDS,
   MUSIC_ANALYSIS_MIN_DURATION_SECONDS,
@@ -144,6 +145,7 @@ import SliderInput from '@/components/base/SliderInput.vue'
 import { IconComponents, getSnapIcon } from '@/constants/iconComponents'
 
 const unifiedStore = useUnifiedStore()
+const { removeSelectedTimelineItems } = useTimelineItemOperations()
 const { t } = useAppI18n()
 const { isDetectingBeatMarks, detectBeatMarks } = useBeatMarkDetection()
 const { isAnalyzingMusicStructure, analyzeMusicStructure } = useMusicStructureAnalysis()
@@ -442,7 +444,9 @@ const isSplitButtonDisabled = computed(
 
 const deletableSelectionId = computed(() => unifiedStore.selectedClipTimelineItemId || null)
 
-const deleteButtonTooltip = computed(() => t('toolbar.clip.deleteTooltip'))
+const deleteButtonTooltip = computed(() =>
+  shortcutTitle(t('toolbar.clip.deleteTooltip'), 'deleteSelection'),
+)
 
 async function splitSelectedClip() {
   const selectedId = unifiedStore.selectedClipTimelineItemId
@@ -460,34 +464,6 @@ async function splitSelectedClip() {
   // 使用带历史记录的分割方法（传入帧数数组）
   await unifiedStore.splitTimelineItemAtTimeWithHistory(selectedId, [unifiedStore.currentFrame])
   console.log('✅ 时间轴项目分割成功')
-}
-
-async function deleteSelectedSelection() {
-  const selectedId = unifiedStore.selectedClipTimelineItemId
-  if (!selectedId) return
-
-  if (selectedEffectItem.value) {
-    await unifiedStore.removeCustomEffectItem(selectedId)
-    return
-  }
-
-  const item = unifiedStore.getTimelineItem(selectedId)
-  const mediaItem = item ? unifiedStore.getMediaItem(item.mediaItemId) : null
-  console.log(`🗑️ 删除时间轴项目: ${mediaItem?.name || '未知'} (ID: ${selectedId})`)
-
-  if (item?.timelinePlaceholder) {
-    const command = new DeleteTimelinePlaceholderCommand(item, {
-      getTimelineItem: unifiedStore.getTimelineItem,
-      addTimelineItem: unifiedStore.addTimelineItem,
-      removeTimelineItem: unifiedStore.removeTimelineItem,
-    })
-    const batch = unifiedStore.startBatch(command.historyLabel)
-    batch.addCommand(command)
-    await unifiedStore.executeBatchCommand(batch.build())
-  } else {
-    await unifiedStore.removeTimelineItemWithHistory(selectedId)
-  }
-  console.log('✅ 时间轴项目删除成功')
 }
 
 // ==================== 历史管理方法 ====================

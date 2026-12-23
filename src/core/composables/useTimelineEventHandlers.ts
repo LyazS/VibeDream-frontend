@@ -1,16 +1,13 @@
 import { useUnifiedStore } from '@/core/unifiedStore'
 import type { Ref } from 'vue'
 import { useTimelineWheelHandler, TimelineWheelSource } from './useTimelineWheelHandler'
-import { buildClipSelectionId, parseTimelineSelectionId } from '@/core/types/timelineSelection'
+import { buildClipSelectionId } from '@/core/types/timelineSelection'
 
 /**
  * 时间轴事件处理模块
- * 提供时间轴相关的事件处理功能，包括点击、滚轮、键盘等事件
+ * 提供时间轴相关的事件处理功能，包括点击、滚轮等事件
  */
-export function useTimelineEventHandlers(
-  timelineBody: Ref<HTMLElement | undefined>,
-  handleTimelineItemRemove: (timelineItemId: string) => Promise<void>,
-) {
+export function useTimelineEventHandlers(timelineBody: Ref<HTMLElement | undefined>) {
   const unifiedStore = useUnifiedStore()
 
   /**
@@ -103,30 +100,6 @@ export function useTimelineEventHandlers(
     }
   }
 
-  /**
-   * 处理键盘事件
-   */
-  async function handleKeyDown(event: KeyboardEvent) {
-    // 检查是否有修饰键（除了Delete），如果有则不处理（让全局快捷键处理）
-    if (
-      (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) &&
-      event.key !== 'Delete'
-    ) {
-      return
-    }
-
-    // 按 Delete 键删除选中的项目
-    if (event.key === 'Delete') {
-      const selectedIds = Array.from(unifiedStore.selectedTimelineSelectionIds)
-      if (selectedIds.length > 0) {
-        for (const selectionId of selectedIds) {
-          const parsed = parseTimelineSelectionId(selectionId)
-          if (parsed) await handleTimelineItemRemove(parsed.sourceId)
-        }
-      }
-    }
-  }
-
   // 使用统一的滚轮处理
   const { handleWheel } = useTimelineWheelHandler(timelineBody, {
     source: TimelineWheelSource.TIMELINE_BODY, // 时间轴主体区域
@@ -140,6 +113,5 @@ export function useTimelineEventHandlers(
     handleSelectClip,
     handleTimelineItemDoubleClick,
     handleTimelineItemResizeStart,
-    handleKeyDown,
   }
 }
