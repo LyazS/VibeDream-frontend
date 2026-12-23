@@ -157,24 +157,6 @@ export class TextureManager {
     }
   }
 
-  private readonly maskFrames = new WeakMap<WebGLTexture, WeakRef<Uint8Array>>()
-  uploadMask(id: string, { width, height, alpha }: MaskPlane) {
-    const resource = this.ensureTexture2D(id, width, height)
-    const cached = this.maskFrames.get(resource.texture)
-    if (cached?.deref() === alpha) return
-    const gl = this.gl
-    gl.bindTexture(gl.TEXTURE_2D, resource.texture)
-    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
-    try {
-      if (cached)
-        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, width, height, gl.RED, gl.UNSIGNED_BYTE, alpha)
-      else gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, width, height, 0, gl.RED, gl.UNSIGNED_BYTE, alpha)
-      this.maskFrames.set(resource.texture, new WeakRef(alpha))
-    } finally {
-      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4)
-    }
-  }
-
   uploadData3D(
     id: string,
     data: Uint8Array,

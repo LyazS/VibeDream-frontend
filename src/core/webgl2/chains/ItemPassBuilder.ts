@@ -4,7 +4,6 @@ import type {
   UnifiedTimelineItemData,
 } from '@/core/timelineitem/model/timelineItem'
 import { ItemLocalRasterPass } from '@/core/webgl2/passes/ItemLocalRasterPass'
-import { SubjectMaskPass } from '../passes/SubjectMaskPass'
 import { RotateSourcePass } from '@/core/webgl2/passes/RotateSourcePass'
 import type { RenderPass } from '@/core/webgl2/renderchain/RenderPass'
 import type { ProgramManager } from '@/core/webgl2/runtime/ProgramManager'
@@ -49,22 +48,21 @@ export function getItemClockwiseRotation(
 }
 
 /**
- * 由 `RotateSourcePass → SubjectMaskPass → ItemLocalRasterPass → CompositeToMainPass` 组成的
+ * 由 `RotateSourcePass → ItemLocalRasterPass → CompositeToMainPass` 组成的
  * 片段链只在这里组装，纹理 id 命名固定为 `item:<id>:rotated` / `item:<id>:item-local`。
  *
- * 纹理槽位取旋正和抠像之后的画面。
- * 被效果片段接管的源片段只执行旋正和抠像，不创建永远用不到的 item-local target。
+ * 纹理槽位取旋正之后的画面。
+ * 被效果片段接管的源片段只执行旋正，不创建永远用不到的 item-local target。
  */
 export class ItemPassBuilder {
   constructor(private readonly params: ItemPassBuilderParams) {}
 
-  /** 组装朝向修正与可选的主体蒙版。 */
+  /** 组装朝向修正。 */
   buildRotatePass<TItem extends BuildableTimelineItem>(
     options: BuildItemPassesOptions<TItem>,
-  ): SinglePassBuildResult<RotateSourcePass> & { mask: SubjectMaskPass } {
+  ): SinglePassBuildResult<RotateSourcePass> {
     const rotatedTextureId = `${options.prefix}:rotated`
     return {
-      mask: new SubjectMaskPass(options.item.id, rotatedTextureId, this.params.targets),
       pass: new RotateSourcePass(
         `${options.prefix}:rotate`,
         this.params.programs,
@@ -80,7 +78,7 @@ export class ItemPassBuilder {
   /** item 局部栅格化；被接管的片段不再执行这一段。 */
   buildItemLocalPass<TItem extends BuildableTimelineItem>(
     options: BuildItemPassesOptions<TItem>,
-    rotatedTextureId: string | (() => string),
+    rotatedTextureId: string,
   ): SinglePassBuildResult<ItemLocalRasterPass> {
     const itemLocalTextureId = `${options.prefix}:item-local`
     return {
@@ -89,7 +87,7 @@ export class ItemPassBuilder {
         this.params.programs,
         itemLocalTextureId,
         this.params.targets,
-        typeof rotatedTextureId === 'string' ? () => rotatedTextureId : rotatedTextureId,
+        () => rotatedTextureId,
         () => {
           const config = options.getRenderConfig().visual
           return {
@@ -106,9 +104,9 @@ export class ItemPassBuilder {
     options: BuildItemPassesOptions<TItem>,
   ): ItemPassBuildResult {
     const rotate = this.buildRotatePass(options)
-    const local = this.buildItemLocalPass(options, () => rotate.mask.output)
+    const local = this.buildItemLocalPass(options, rotate.outputTextureId)
     return {
-      passes: [rotate.pass, rotate.mask, local.pass],
+      passes: [rotate.pass, local.pass],
       outputTextureId: local.outputTextureId,
     }
   }

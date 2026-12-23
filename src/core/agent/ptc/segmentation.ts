@@ -1,7 +1,5 @@
 import { rgba, pixelCount } from '@/core/asset/files/pixels'
-import { objectPasses } from '@/core/segmentation/direction'
-import { MaskInference, type Model } from '@/core/segmentation/inference'
-import type { MaskPrompt } from '@/core/segmentation/mask'
+import { MaskInference, type MaskPrompt, type Model } from '@/core/segmentation/inference'
 import { MediaBunnyTimelineClipRuntime } from '@/core/timelineitem/runtime/MediaBunnyTimelineClipRuntime'
 import { drawUpright, readFrames } from '@/core/tracking/reader'
 import { selectionBox } from '@/core/tracking/segment'
@@ -17,12 +15,11 @@ function precise(quality: unknown = 'fast') {
   return quality === 'precise'
 }
 
-function prompts(input: Record<string, unknown>, width: number, height: number, frame: number) {
+function prompts(input: Record<string, unknown>, width: number, height: number) {
   const result: MaskPrompt[] = []
   if (input.box !== undefined) {
     const [x, y, w, h] = parseSubjectBox(input.box, width, height)
     result.push({
-      frame,
       kind: 'box',
       x0: x / width,
       y0: y / height,
@@ -46,7 +43,7 @@ function prompts(input: Record<string, unknown>, width: number, height: number, 
         'invalid_range',
       )
       check(label === 0 || label === 1, 'label 只接受 0 或 1')
-      result.push({ frame, kind: label ? 'keep' : 'exclude', x: x / width, y: y / height })
+      result.push({ kind: label ? 'keep' : 'exclude', x: x / width, y: y / height })
     }
   }
   check(
@@ -83,7 +80,7 @@ export async function selectSubject(
   )
   record(input, ['points', 'box', 'quality'])
   const { width, height } = image
-  const points = prompts(input, width, height, 0)
+  const points = prompts(input, width, height)
   const model = precise(input.quality) ? 'sam2.1-bplus' : 'sam2.1-hiera-tiny'
   if (cache.engine?.model !== model) {
     cache.engine?.dispose()
@@ -231,16 +228,13 @@ async function* masks(
       )
       current()
     }
-    const passes = objectPasses('both', { start, anchor, end: stop })
-    const backward = passes.find((p) => p.reverse)
-    if (backward) {
+    if (start < anchor) {
       const buffer = new ReverseMasks(width * height)
-      for await (const data of sweep(backward.end - 1, backward.start)) buffer.push(data)
+      for await (const data of sweep(anchor - 1, start)) buffer.push(data)
       yield* buffer.ascending()
     }
     yield alpha
-    const forward = passes.find((p) => !p.reverse)
-    if (forward) yield* sweep(forward.start, forward.end - 1, !!backward)
+    if (anchor + 1 < stop) yield* sweep(anchor + 1, stop - 1, start < anchor)
   } finally {
     engine.dispose()
     canvas.width = canvas.height = 0

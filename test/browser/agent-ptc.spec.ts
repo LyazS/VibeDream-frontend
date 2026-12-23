@@ -1158,6 +1158,73 @@ test('streams ordered Gray8 masks without an encoder, resets recurrent state and
   expect(await control.evaluate((c) => c.states.size)).toBe(0)
 })
 
+test('composites a portrait stream through ordinary source and mask slots', async ({ page }) => {
+  await invoke(page, 'importVideo')
+  await controlledMasks(page)
+  const result = await run(
+    page,
+    `
+    project.update(project.get(),{canvas:{width:480,height:270}})
+    const stream=ai.segmentPortrait('/red.webm',{start:3,stop:6})
+    const writer=fs.createVideo('/portrait.webm',{
+      width:stream.width,height:stream.height,fps:30,pixelFormat:'gray8'
+    })
+    for(const {mask} of stream){
+      try { writer.write(mask) } finally { cv.release(mask) }
+    }
+    writer.close()
+    const source=timeline.insert('/red.webm',{
+      trackId:timeline.tracks({type:'video'})[0].id,start:0,sourceStart:3,sourceStop:6
+    })
+    function sampleCenter(i) {
+      const a=np.asarray(media.readVisual(media.TIMELINE,i))
+      print(np.tolist(np.slice(a,'135','240','0:3')))
+    }
+    sampleCenter(0)
+    const mask=timeline.insert('/portrait.webm',{trackId:timeline.addTrack('video').id,start:0})
+    fs.mkdir('/fx',{type:'custom-effect'})
+    const config=JSON.parse(fs.readText('/fx/config.json').content)
+    config.params={source:{type:'texture'},mask:{type:'texture'}}
+    fs.write('/fx/config.json',config)
+    const main=fs.readText('/fx/main.js').content.replace('MAIN_INPUT','source')
+      .replace('u_input: mainInput', "u_input: mainInput, u_mask: rg.externalTexture('mask')")
+    fs.writeText('/fx/main.js',main)
+    fs.writeText('/fx/shaders/effect.frag',options.fragment)
+    const fx=timeline.insert('/fx',{trackId:timeline.addTrack('effect').id,start:0,duration:3})
+    clip.update(clip.get(fx.id),{'effect.source':source.id,'effect.mask':mask.id})
+    const compiled=effects.compile('/fx')
+    debug.assert(compiled.compiledItemCount===1 && !compiled.failures.length,JSON.stringify(compiled))
+    for(let i=0;i<3;i++) sampleCenter(i)
+  `,
+    {
+      options: {
+        fragment: `#version 300 es
+precision highp float;
+in vec2 v_uv;
+uniform sampler2D u_input;
+uniform sampler2D u_mask;
+out vec4 outColor;
+void main(){
+  outColor=mix(vec4(0.,0.,1.,1.),texture(u_input,v_uv),texture(u_mask,v_uv).r);
+}`,
+      },
+    },
+  )
+  expect(result.failure).toBeUndefined()
+  // Compare against the browser's decoded red, including its YUV color conversion.
+  const source: number[] = JSON.parse(printed(result))
+  expect(source[0]).toBeGreaterThan(240)
+  const blue = [0, 0, 255]
+  for (let i = 0; i < 3; i++) {
+    const pixel: number[] = JSON.parse(printed(result, i + 1))
+    const weight = (75 + i) / 255
+    for (const [channel, background] of blue.entries()) {
+      const expected = background * (1 - weight) + source[channel] * weight
+      expect(Math.abs(pixel[channel] - expected)).toBeLessThanOrEqual(1)
+    }
+  }
+})
+
 test('writes both mask streams losslessly and rejects invalid prompts, masks and ranges', async ({
   page,
 }) => {

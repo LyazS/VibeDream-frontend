@@ -1,3 +1,4 @@
+import type { UnifiedTimeRange } from '@/core/types/timeRange'
 import type { VideoSample } from 'mediabunny'
 import { RENDERER_FPS } from '@/core/mediabunny/constant'
 
@@ -5,6 +6,17 @@ export interface MaskPlane {
   width: number
   height: number
   alpha: Uint8Array
+}
+
+export function sourceFrameAt(range: Readonly<UnifiedTimeRange>, t: number) {
+  const { timelineStartTime, timelineEndTime, clipStartTime, clipEndTime } = range
+  return (
+    clipStartTime +
+    Math.floor(
+      ((t - timelineStartTime) * (clipEndTime - clipStartTime)) /
+        (timelineEndTime - timelineStartTime),
+    )
+  )
 }
 
 /** WebM 以毫秒记录时间，向上舍入时按帧起点查询会取到上一帧。 */

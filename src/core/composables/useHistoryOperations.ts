@@ -1,6 +1,3 @@
-import { UpdateSubjectMaskCommand } from '@/core/modules/commands/UpdateSubjectMaskCommand'
-import { normalizeBinding, type SubjectMaskBinding } from '@/core/segmentation/binding'
-import { isEqual } from 'lodash'
 import type { MediaType } from '@/core'
 import type {
   AIMarkMode,
@@ -586,20 +583,6 @@ export function useHistoryOperations(
     return true
   }
 
-  async function setSubjectMaskWithHistory(id: string, value?: SubjectMaskBinding) {
-    const item = getEditableTimelineItemOrWarn(id, '修改主体蒙版')
-    const next = value && normalizeBinding(value)
-    if (
-      !item ||
-      (item.mediaType !== 'video' && item.mediaType !== 'image') ||
-      isEqual(next, item.subjectMask)
-    )
-      return
-    await unifiedHistoryModule.executeCommand(
-      new UpdateSubjectMaskCommand(id, item.subjectMask, next, unifiedTimelineModule),
-    )
-  }
-
   async function setMusicStructureOverlayVisibleWithHistory(
     timelineItemId: string,
     visible: boolean,
@@ -990,7 +973,6 @@ export function useHistoryOperations(
     setAIMarksModeWithHistory,
     clearAIMarksWithHistory,
     setTimelineAnchorSourceWithHistory,
-    setSubjectMaskWithHistory,
     setMusicStructureOverlayVisibleWithHistory,
     duplicateTimelineItemWithHistory,
     resizeTimelineItemWithHistory,

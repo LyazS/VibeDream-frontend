@@ -1,4 +1,3 @@
-import { normalizeBinding } from '@/core/segmentation/binding'
 import { validateCustomEffectRanges } from '@/core/custom-effects/timing'
 import { fileSystemService } from '@/core/managers/filesystem/fileSystemService'
 import {
@@ -235,12 +234,6 @@ export async function saveProject(
 
 function validateTimeline(timeline: UnifiedProjectTimeline) {
   validateCustomEffectRanges(timeline.customEffectItems)
-  for (const item of timeline.timelineItems) {
-    if (item.subjectMask !== undefined) {
-      if (item.mediaType !== 'video' && item.mediaType !== 'image') throw Error('此片段不支持蒙版')
-      item.subjectMask = normalizeBinding(item.subjectMask)
-    }
-  }
   for (const item of timeline.customEffectItems) {
     for (const [key, value] of Object.entries(item.effectParams ?? {})) {
       if (!['string', 'number', 'boolean'].includes(typeof value)) {

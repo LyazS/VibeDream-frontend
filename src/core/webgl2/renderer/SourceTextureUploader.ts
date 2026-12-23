@@ -90,7 +90,6 @@ export class SourceTextureUploader {
     for (const [itemId, entry] of this.entries) {
       if (entry.resource.id === textureId) {
         this.entries.delete(itemId)
-        this.runtime.textures.remove('mask:' + itemId)
       }
     }
 
@@ -101,8 +100,7 @@ export class SourceTextureUploader {
    * 释放 uploader 自己维护的缓存关系，并同步删除对应的 source texture。
    */
   dispose(): void {
-    for (const [itemId, entry] of this.entries) {
-      this.runtime.textures.remove('mask:' + itemId)
+    for (const entry of this.entries.values()) {
       this.runtime.textures.remove(entry.resource.id)
     }
     this.entries.clear()

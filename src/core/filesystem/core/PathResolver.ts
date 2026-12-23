@@ -126,28 +126,6 @@ export class PathResolver {
     return this.join(this.getProjectPath(projectId), 'timeline.json')
   }
 
-  getSegmentationDirPath(projectId: string): string {
-    if (!/^[a-zA-Z0-9_-]+$/.test(projectId)) throw new Error('Invalid segmentation project ID')
-    return this.join(this.getProjectPath(projectId), 'segmentation')
-  }
-
-  getSubjectMaskPath(projectId: string, mediaItemId: string, hash: string): string {
-    if (!/^[a-zA-Z0-9_-]+$/.test(mediaItemId)) throw new Error('Invalid mask media ID')
-    if (!/^[a-f0-9]{64}$/.test(hash)) throw new Error('Invalid mask hash')
-    return this.join(this.getSegmentationDirPath(projectId), `${mediaItemId}-${hash}.webm`)
-  }
-
-  newMaskDraftPath(projectId: string): string {
-    return this.join(this.getSegmentationDirPath(projectId), `draft-${crypto.randomUUID()}.tmp`)
-  }
-
-  isSubjectMaskFileName(name: string): boolean {
-    return (
-      /^[a-zA-Z0-9_-]+-[a-f0-9]{64}\.webm$/.test(name) ||
-      /^draft-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\.tmp$/.test(name)
-    )
-  }
-
   /**
    * 获取项目目录配置文件路径
    */

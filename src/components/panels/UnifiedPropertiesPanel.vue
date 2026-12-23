@@ -88,32 +88,14 @@
     <!-- 时间轴单选状态 -->
     <template v-else-if="selectedTimelineItem">
       <!-- 只在 ready 状态时显示完整属性面板 -->
-      <template v-if="selectedTimelineItem.timelineStatus === 'ready'">
-        <n-tabs v-model:value="activePropertyTab" type="line" animated class="property-tabs">
-          <n-tab
-            v-for="tab in propertyTabs"
-            :key="tab.key"
-            :name="tab.key"
-            :tab="t(tab.labelKey)"
-          />
-        </n-tabs>
-
-        <n-scrollbar class="properties-scroll-area">
-          <div class="properties-content properties-content--tabbed">
-            <!-- 基础属性 -->
-            <UnifiedClipProperties
-              v-if="activePropertyTab === 'basic'"
-              :selected-timeline-item="selectedTimelineItem"
-            />
-
-            <MaskProperties
-              v-else-if="activePropertyTab === 'segmentation'"
-              :key="`segmentation:${selectedTimelineItem.id}`"
-              :clip="selectedTimelineItem"
-            />
-          </div>
-        </n-scrollbar>
-      </template>
+      <n-scrollbar
+        v-if="selectedTimelineItem.timelineStatus === 'ready'"
+        class="properties-scroll-area"
+      >
+        <div class="properties-content">
+          <UnifiedClipProperties :selected-timeline-item="selectedTimelineItem" />
+        </div>
+      </n-scrollbar>
 
       <!-- 非ready状态时显示加载状态或简化属性 -->
       <n-scrollbar v-else class="properties-scroll-area">
@@ -145,15 +127,14 @@
 </template>
 
 <script setup lang="ts">
-import { computed, watch, defineAsyncComponent } from 'vue'
+import { computed } from 'vue'
 import { useUnifiedStore } from '@/core/unifiedStore'
 import { useAppI18n } from '@/core/composables/useI18n'
 import { getTextFileTypeLabelKey } from '@/core/text-assets/textFileDefinitions'
-import { NScrollbar, NTab, NTabs } from 'naive-ui'
+import { NScrollbar } from 'naive-ui'
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
 import { getStatusText } from '@/core/timelineitem/queries'
 import { IconComponents } from '@/constants/iconComponents'
-import type { PropertyTabKey } from '@/core/modules/UnifiedUIModule'
 
 import UnifiedClipProperties from '@/components/properties/unified/UnifiedClipProperties.vue'
 import MediaItemProperties from '@/components/properties/MediaItemProperties.vue'
@@ -175,34 +156,8 @@ import {
   isUnsupportedAsset,
 } from '@/core/asset/types'
 
-const MaskProperties = defineAsyncComponent(
-  () => import('@/components/segmentation/MaskProperties.vue'),
-)
 const unifiedStore = useUnifiedStore()
 const { t } = useAppI18n()
-
-const propertyTabs = computed(() => {
-  const tabs: { key: PropertyTabKey; labelKey: string }[] = [
-    { key: 'basic', labelKey: 'properties.tabs.basic' },
-  ]
-  const item = selectedTimelineItem.value
-  if (
-    !item ||
-    item.timelineStatus !== 'ready' ||
-    item.timelinePlaceholder ||
-    unifiedStore.selectedLibraryAssetId ||
-    unifiedStore.isLibraryAssetMultiSelectMode
-  )
-    return tabs
-  if (item.mediaType === 'video' || item.mediaType === 'image')
-    tabs.push({ key: 'segmentation', labelKey: 'properties.segmentation.tab' })
-  return tabs
-})
-
-const activePropertyTab = computed<PropertyTabKey>({
-  get: () => unifiedStore.activePropertyTab,
-  set: (tab) => unifiedStore.setActivePropertyTab(tab),
-})
 
 // 选中的时间轴项目
 const selectedTimelineItem = computed(() => {
@@ -337,16 +292,6 @@ function getLibraryAssetTypeLabel(asset: UnifiedLibraryAssetData): string {
   if (isUnsupportedAsset(asset) || isInvalidAsset(asset)) return t('media.unsupportedAsset')
   return t('properties.mediaTypes.' + (asset.mediaType || 'unknown'))
 }
-
-watch(
-  propertyTabs,
-  (tabs) => {
-    if (!tabs.some((tab) => tab.key === activePropertyTab.value)) {
-      unifiedStore.setActivePropertyTab('basic')
-    }
-  },
-  { immediate: true },
-)
 </script>
 
 <style scoped>
@@ -367,39 +312,8 @@ watch(
 
 /* 属性面板特定样式 - 通用属性样式已迁移到 styles/components/panels.css 和 styles/components/inputs.css */
 
-.property-tabs {
-  padding: 0 var(--spacing-lg);
-  flex-shrink: 0;
-  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.06);
-}
-
-.property-tabs:deep(.n-tabs-nav) {
-  padding: 0;
-}
-
-.property-tabs:deep(.n-tabs-tab) {
-  min-height: 34px;
-  padding: 0 var(--spacing-sm);
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-medium);
-  transition-property: color, opacity;
-  transition-duration: var(--transition-fast);
-  transition-timing-function: ease-out;
-}
-
-.property-tabs:deep(.n-tabs-tab-wrapper:not(:last-child)) {
-  margin-right: var(--spacing-xs);
-}
-
-.property-tabs:deep(.n-tabs-bar) {
-  height: 2px;
-}
-
 .properties-content {
   padding: var(--spacing-md) var(--spacing-lg);
-}
-
-.properties-content--tabbed {
   min-height: 100%;
 }
 
@@ -574,10 +488,6 @@ watch(
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .property-tabs:deep(.n-tabs-tab) {
-    transition-duration: 0ms;
-  }
-
   .loading-icon {
     animation: none;
   }

@@ -421,7 +421,6 @@ export function createUnifiedAutoSaveModule(
           aiMarks: item.aiMarks,
           anchorSource: item.anchorSource,
           musicStructureOverlay: item.musicStructureOverlay,
-          subjectMask: item.subjectMask,
           baseRenderConfig: item.baseRenderConfig, // ✅ 监听
         })),
       () => {

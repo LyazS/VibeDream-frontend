@@ -1,4 +1,3 @@
-import { validateSubjectMasks, type SubjectMask } from '@/core/segmentation/mask'
 import { isEqual } from 'lodash'
 import { withStorageLock } from '@/core/storage/withStorageLock'
 import { DataSourceFactory, extractSourceData } from '@/core/datasource/core/DataSourceTypes'
@@ -490,7 +489,7 @@ export class AssetPersistenceService {
         revision: content.kind === 'text' ? await computeTextRevision(content.value) : null,
       }
     }
-    // 回滚也会写回旧 Meta。与蒙版提交共用素材锁，覆盖快照到回滚的整个周期。
+    // 回滚也会写回旧 Meta。与普通元数据保存共用素材锁，覆盖快照到回滚的整个周期。
     return commitInLock(context, options.lock, () =>
       asset.family === 'media' ? this.withMediaLock(context, asset.id, save) : save(),
     )
@@ -728,7 +727,7 @@ export class AssetPersistenceService {
       : new AssetOperationError('workspace_changed', '素材所属工程或工作区已切换')
   }
 
-  // Serialize the entire read/merge/write, including publication to the reactive asset.
+  // Serialize source checks and writes with content commit and rollback.
   // The filesystem's project lock alone only serializes individual writes.
   private withMediaLock<T>(context: AssetPersistenceContext, id: string, run: () => Promise<T>) {
     const key =
@@ -736,70 +735,6 @@ export class AssetPersistenceService {
     return withStorageLock(key, async () => {
       const locks = globalThis.navigator?.locks
       return locks?.request ? locks.request(key, { mode: 'exclusive' }, run) : run()
-    })
-  }
-
-  async commitSubjectMask(
-    asset: UnifiedMediaItemData,
-    context: AssetPersistenceContext,
-    previous: SubjectMask | undefined,
-    next: SubjectMask | undefined,
-  ): Promise<void> {
-    const id = previous?.id ?? next?.id
-    if (!id || (next && id !== next.id)) throw new Error('蒙版 ID 无效')
-    const source = asset.source
-    const mediaType = asset.mediaType
-    const assertActive = () => {
-      context.assertActive()
-      this.assertAssetActive(asset)
-      if (
-        asset.source !== source ||
-        asset.mediaType !== mediaType ||
-        (mediaType !== 'video' && mediaType !== 'image') ||
-        (this.library && toRaw(this.library.getAsset(asset.id)) !== toRaw(asset))
-      )
-        throw new Error('素材已变化')
-      if (
-        !isEqual(
-          asset.metadata?.subjectMasks?.find((item) => item.id === id),
-          previous,
-        )
-      ) {
-        throw new Error('蒙版已变化，请重新打开')
-      }
-    }
-
-    await this.withMediaLock(context, asset.id, async () => {
-      assertActive()
-      const meta = parseAssetMetaFile(await this.storage.readMeta(context.projectId, asset.id))
-      assertActive()
-      const metadata = meta.metadata
-      if (
-        meta.id !== asset.id ||
-        meta.family !== 'media' ||
-        metadata?.mediaType !== mediaType ||
-        !isEqual(metadata.source, extractSourceData(source))
-      )
-        throw new Error('素材记录已变化')
-
-      validateSubjectMasks(metadata.subjectMasks, mediaType)
-      const masks = [...(metadata.subjectMasks ?? [])]
-      const index = masks.findIndex((item) => item.id === id)
-      if (!isEqual(masks[index], previous)) throw new Error('蒙版版本冲突，请重新打开')
-      if (next) masks[index < 0 ? masks.length : index] = next
-      else masks.splice(index, 1)
-      validateSubjectMasks(masks, mediaType)
-      if (masks.length) metadata.subjectMasks = masks
-      else delete metadata.subjectMasks
-      meta.updatedAt = new Date().toISOString()
-      await this.storage.writeMeta(context.projectId, meta, {
-        workspaceKey: context.workspaceKey,
-        assertActive,
-      })
-      assertActive()
-      asset.updatedAt = meta.updatedAt
-      if (masks.length) asset.metadata = { ...asset.metadata, subjectMasks: masks }
-      else if (asset.metadata) delete asset.metadata.subjectMasks
     })
   }
 
@@ -847,7 +782,7 @@ export class AssetPersistenceService {
           }
         : this.registry.getFamily(asset.family)?.serializeMeta(serializedAsset as never)
       if (!meta) throw new Error(`资产 Family 未注册: ${asset.family}`)
-      // 普通元数据写入不能用当前标签页的旧快照覆盖其他标签页的分析结果。
+      // 写入前核对素材来源，避免覆盖其他标签页更新过的链接。
       if (
         isMediaAsset(asset) &&
         (asset.mediaType === 'video' || asset.mediaType === 'image') &&
@@ -863,9 +798,6 @@ export class AssetPersistenceService {
         ) {
           throw new Error('素材来源已变化')
         }
-        if (current.metadata?.subjectMasks !== undefined)
-          meta.metadata.subjectMasks = current.metadata.subjectMasks
-        else delete meta.metadata.subjectMasks
       }
       await this.storage.writeMetaContent(
         context.projectId,

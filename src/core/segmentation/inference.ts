@@ -1,6 +1,9 @@
 import type { OnnxModelLoadProgress } from '@/core/onnx'
-import type { MaskPrompt } from './mask'
 import type { MaskPrior } from './correction'
+
+export type MaskPrompt =
+  | { kind: 'keep' | 'exclude'; x: number; y: number }
+  | { kind: 'box'; x0: number; y0: number; x1: number; y1: number }
 
 export type Model = 'rvm-mobilenetv3' | 'rvm-resnet50' | 'edgetam' | 'sam2.1-bplus'
 export interface MaskModelProgress extends OnnxModelLoadProgress {

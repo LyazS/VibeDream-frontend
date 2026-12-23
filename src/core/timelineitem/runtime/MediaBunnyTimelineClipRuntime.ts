@@ -1,5 +1,9 @@
-import { sourceFrameAt } from '@/core/segmentation/binding'
-import { assertMaskSample, decodeMaskSample, sampleTime } from '@/core/segmentation/frames'
+import {
+  assertMaskSample,
+  decodeMaskSample,
+  sampleTime,
+  sourceFrameAt,
+} from '@/core/segmentation/frames'
 import {
   AUDIO_ANOMALY_THRESHOLD,
   AUDIO_SCHEDULE_AHEAD,
@@ -58,7 +62,6 @@ function throwIfAborted(signal?: AbortSignal): void {
 
 /** 直接使用 BunnyMedia 持有的 MediaBunny Sink 的视频和音频时间轴片段 runtime。 */
 export class MediaBunnyTimelineClipRuntime implements TimelineClipRuntime {
-  previewError?: string
   readonly capabilities: ClipCapabilities
 
   /** 共享的媒体输入和 Sink 所有权由 BunnyMedia 持有。 */
@@ -112,14 +115,13 @@ export class MediaBunnyTimelineClipRuntime implements TimelineClipRuntime {
     readonly mediaType: 'video' | 'audio',
     bunnyMedia: BunnyMedia,
     timeRange: UnifiedTimeRange,
-    private readonly mask = false,
   ) {
     this.bunnyMedia = bunnyMedia
     this.validateTimeRange(timeRange)
     this.range = cloneTimeRange(timeRange)
     this.capabilities = {
       visual: mediaType === 'video',
-      audio: !mask,
+      audio: true,
       exact: true,
     }
   }
@@ -194,13 +196,14 @@ export class MediaBunnyTimelineClipRuntime implements TimelineClipRuntime {
     const reader = this.getExactReader()
     const videoSample = await reader.readVisualFrame(timelineFrame, options.signal)
     if (!videoSample) {
-      if (this.mask && !this.disposed && this.exactReader === reader) throw new Error('蒙版帧缺失')
+      if (this.bunnyMedia.gray8 && !this.disposed && this.exactReader === reader)
+        throw new Error('蒙版帧缺失')
       return null
     }
-    let maskPlane
-    if (this.mask || this.bunnyMedia.gray8) {
+    let grayPlane
+    if (this.bunnyMedia.gray8) {
       try {
-        maskPlane = await decodeMaskSample(videoSample, this.maskIndex(timelineFrame))
+        grayPlane = await decodeMaskSample(videoSample, sourceFrameAt(this.range, timelineFrame))
         throwIfAborted(options.signal)
       } catch (error) {
         videoSample.close()
@@ -213,7 +216,7 @@ export class MediaBunnyTimelineClipRuntime implements TimelineClipRuntime {
     }
 
     const visualFrame: VisualFrame = {
-      ...(this.bunnyMedia.gray8 ? { grayPlane: maskPlane } : maskPlane && { maskPlane }),
+      grayPlane,
       timeRange: reader.timeRange,
       frameNumber: timelineFrame,
       videoSample,
@@ -238,7 +241,7 @@ export class MediaBunnyTimelineClipRuntime implements TimelineClipRuntime {
     const readAtTimestamps = this.videoSamplesAtTimestamps
     if (readAtTimestamps) {
       const timestamps = requestedFrames
-        .map((frame) => sampleTime(frame, this.mask || this.bunnyMedia.isWriterVideo))
+        .map((frame) => sampleTime(frame, this.bunnyMedia.isWriterVideo))
         [Symbol.iterator]()
       const iterator = readAtTimestamps(timestamps)[Symbol.asyncIterator]()
       let index = 0
@@ -248,7 +251,8 @@ export class MediaBunnyTimelineClipRuntime implements TimelineClipRuntime {
           throwIfAborted(options.signal)
           const result = await iterator.next()
           if (result.done) {
-            if (this.mask && index < requestedFrames.length) throw new Error('蒙版帧数不足')
+            if (this.bunnyMedia.gray8 && index < requestedFrames.length)
+              throw new Error('蒙版帧数不足')
             return
           }
 
@@ -266,7 +270,7 @@ export class MediaBunnyTimelineClipRuntime implements TimelineClipRuntime {
 
           let videoFrame: VideoFrame | null = null
           try {
-            if (this.mask) assertMaskSample(sample, clipFrame)
+            if (this.bunnyMedia.gray8) assertMaskSample(sample, clipFrame)
             videoFrame = sample?.toVideoFrame() ?? null
             yield {
               clipFrame,
@@ -289,9 +293,7 @@ export class MediaBunnyTimelineClipRuntime implements TimelineClipRuntime {
 
     for (const clipFrame of requestedFrames) {
       throwIfAborted(options.signal)
-      const sample = await this.videoGetSample(
-        sampleTime(clipFrame, this.mask || this.bunnyMedia.isWriterVideo),
-      )
+      const sample = await this.videoGetSample(sampleTime(clipFrame, this.bunnyMedia.isWriterVideo))
       if (options.signal?.aborted) {
         sample?.close()
         throwIfAborted(options.signal)
@@ -299,7 +301,7 @@ export class MediaBunnyTimelineClipRuntime implements TimelineClipRuntime {
 
       let videoFrame: VideoFrame | null = null
       try {
-        if (this.mask) assertMaskSample(sample, clipFrame)
+        if (this.bunnyMedia.gray8) assertMaskSample(sample, clipFrame)
         videoFrame = sample?.toVideoFrame() ?? null
         yield {
           clipFrame,
@@ -428,7 +430,7 @@ export class MediaBunnyTimelineClipRuntime implements TimelineClipRuntime {
 
   /** 创建拥有独立读取游标和缓存、共享同一 BunnyMedia 输入的 runtime clone。 */
   clone(): TimelineClipRuntime {
-    return new MediaBunnyTimelineClipRuntime(this.mediaType, this.bunnyMedia, this.range, this.mask)
+    return new MediaBunnyTimelineClipRuntime(this.mediaType, this.bunnyMedia, this.range)
   }
 
   /** 释放视觉缓存、预览读取器和固定范围的精确读取器。 */
@@ -479,7 +481,7 @@ export class MediaBunnyTimelineClipRuntime implements TimelineClipRuntime {
   private getExactReader(): MediaBunnyExactReader {
     return (
       this.exactReader ??
-      (this.exactReader = new MediaBunnyExactReader(this.bunnyMedia, this.range, this.mask))
+      (this.exactReader = new MediaBunnyExactReader(this.bunnyMedia, this.range))
     )
   }
   /** 启动唯一的预览读取任务，多个目标帧请求合并到最新目标。 */
@@ -491,7 +493,6 @@ export class MediaBunnyTimelineClipRuntime implements TimelineClipRuntime {
     void task
       .catch((error) => {
         if (!this.disposed) {
-          if (this.mask) this.previewError = String(error)
           console.error('视觉帧预览读取失败', error)
         }
       })
@@ -523,12 +524,12 @@ export class MediaBunnyTimelineClipRuntime implements TimelineClipRuntime {
 
       const resourceVersion = this.previewResourceVersion
       const decoded = await this.findPreviewVideoSample()
-      let maskPlane
-      if (decoded && (this.mask || this.bunnyMedia.gray8)) {
+      let grayPlane
+      if (decoded && this.bunnyMedia.gray8) {
         try {
-          maskPlane = await decodeMaskSample(
+          grayPlane = await decodeMaskSample(
             decoded.videoSample,
-            this.maskIndex(decoded.frameNumber),
+            sourceFrameAt(this.range, decoded.frameNumber),
           )
         } catch (error) {
           decoded.videoSample.close()
@@ -565,7 +566,7 @@ export class MediaBunnyTimelineClipRuntime implements TimelineClipRuntime {
       }
 
       this.replacePreviewVisualFrame({
-        ...(this.bunnyMedia.gray8 ? { grayPlane: maskPlane } : maskPlane && { maskPlane }),
+        grayPlane,
         timeRange: cloneTimeRange(this.range),
         frameNumber: decoded.frameNumber,
         videoSample: decoded.videoSample,
@@ -636,7 +637,7 @@ export class MediaBunnyTimelineClipRuntime implements TimelineClipRuntime {
       this.previewHasNextVideoSample = false
       this.previewIteratorFrame++
 
-      if (!sample && this.mask) throw new Error('蒙版预览帧缺失')
+      if (!sample && this.bunnyMedia.gray8) throw new Error('蒙版预览帧缺失')
       if (!sample) return null
 
       const clone = sample.clone()
@@ -674,7 +675,7 @@ export class MediaBunnyTimelineClipRuntime implements TimelineClipRuntime {
       const clipFrame = this.bunnyMedia.isWriterVideo
         ? sourceFrameAt(range, Number(timelineFrame))
         : this.getClipFrameForRange(timelineFrame, range)
-      yield sampleTime(clipFrame, this.mask || this.bunnyMedia.isWriterVideo)
+      yield sampleTime(clipFrame, this.bunnyMedia.isWriterVideo)
     }
   }
 
@@ -734,12 +735,6 @@ export class MediaBunnyTimelineClipRuntime implements TimelineClipRuntime {
   /** 将时间轴上的帧位置映射为当前素材范围的帧位置。 */
   private getClipFrameForTimelineFrame(timeN: bigint, headFrame = 0n): number {
     return this.getClipFrameForRange(timeN, this.range, headFrame)
-  }
-
-  private maskIndex(frame: number) {
-    return this.bunnyMedia.gray8
-      ? sourceFrameAt(this.range, frame)
-      : Math.round(this.getClipFrameForTimelineFrame(BigInt(frame)))
   }
 
   /** 将时间轴帧映射到指定时间范围内的素材帧位置。 */

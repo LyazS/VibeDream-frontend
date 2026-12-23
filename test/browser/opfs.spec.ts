@@ -149,7 +149,9 @@ test('subject tracks decode source frames and crop upright pixels without a mode
   expect(models).toEqual([])
 })
 
-test('edits static clip properties in the panel and keeps them after reload', async ({ page }) => {
+test('edits static clip properties in the panel and keeps them after reload', async ({
+  page,
+}, info) => {
   await openWorkspace(page)
   await callHarness(page, 'createProject')
   await expect.poll(() => callHarness(page, 'projectReady')).toBe(true)
@@ -159,6 +161,12 @@ test('edits static clip properties in the panel and keeps them after reload', as
   const x = panel.locator('.position-input-group input').first()
   const volume = panel.locator('.volume-controls input[type=number]')
   await expect(x).toHaveValue('0')
+  await expect(page.locator('.properties-panel [role=tab]')).toHaveCount(0)
+  await expect(page.locator('.video-editor-view > .loading-overlay')).toBeHidden()
+  await page.locator('.properties-panel').screenshot({
+    path: info.outputPath('clip-properties.png'),
+    animations: 'disabled',
+  })
   await x.fill('42')
   await x.press('Enter')
   await expect(x).toHaveValue('42')

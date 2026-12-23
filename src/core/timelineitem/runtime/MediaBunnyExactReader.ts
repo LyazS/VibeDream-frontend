@@ -1,5 +1,4 @@
-import { sourceFrameAt } from '@/core/segmentation/binding'
-import { sampleTime } from '@/core/segmentation/frames'
+import { sampleTime, sourceFrameAt } from '@/core/segmentation/frames'
 import { AUDIO_ANOMALY_THRESHOLD, RENDERER_FPS } from '@/core/mediabunny/constant'
 import type { BunnyMedia } from '@/core/mediabunny/bunny-media'
 import type { VideoSample, WrappedAudioBuffer } from 'mediabunny'
@@ -40,11 +39,7 @@ export class MediaBunnyExactReader {
   private disposed = false
   private disposePromise: Promise<void> | null = null
 
-  constructor(
-    bunnyMedia: BunnyMedia,
-    timeRange: Readonly<UnifiedTimeRange>,
-    private readonly mask = false,
-  ) {
+  constructor(bunnyMedia: BunnyMedia, timeRange: Readonly<UnifiedTimeRange>) {
     this.bunnyMedia = bunnyMedia
     this.timeRange = cloneTimeRange(timeRange)
   }
@@ -61,9 +56,7 @@ export class MediaBunnyExactReader {
     const clipFrame = this.bunnyMedia.isWriterVideo
       ? sourceFrameAt(this.timeRange, timelineFrame)
       : this.getClipFrameForTimelineFrame(BigInt(timelineFrame))
-    const sample = await this.videoGetSample(
-      sampleTime(clipFrame, this.mask || this.bunnyMedia.isWriterVideo),
-    )
+    const sample = await this.videoGetSample(sampleTime(clipFrame, this.bunnyMedia.isWriterVideo))
     if (signal?.aborted || this.disposed) {
       sample?.close()
       throwIfAborted(signal)

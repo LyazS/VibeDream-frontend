@@ -1,11 +1,9 @@
 import {
   BlobSource,
   BufferTarget,
-  EncodedPacketSink,
   Input,
   Output,
   Quality,
-  StreamTarget,
   VideoSample,
   VideoSampleSink,
   VideoSampleSource,
@@ -13,20 +11,13 @@ import {
   WebMOutputFormat,
 } from 'mediabunny'
 import { RENDERER_FPS } from '@/core/mediabunny/constant'
-import type { StreamProducer } from '@/core/filesystem/interfaces/IFileSystemAdapter'
-import { decodeMaskSample, sampleTime } from './frames'
+import { decodeMaskSample } from './frames'
 
-export interface MaskDimensions {
+interface MaskDimensions {
   width: number
   height: number
   count: number
 }
-export type MaskWriteProgress =
-  | { stage: 'encode' | 'finalize'; done: number; total: number }
-  | { stage: 'draft' | 'check' | 'publish' | 'commit' }
-export type ReportMaskWrite = (progress: MaskWriteProgress) => void
-
-export type AlphaFrames = AsyncIterable<Uint8Array> | Iterable<Uint8Array>
 type Acceleration = 'no-preference' | 'prefer-software'
 
 function timeUs(i: number) {
@@ -65,14 +56,11 @@ export function createMaskSampler(width: number, height: number) {
   }
 }
 
-async function encode(
-  target: BufferTarget | StreamTarget,
+async function encodeProbe(
+  target: BufferTarget,
   { width, height, count }: MaskDimensions,
-  frames: AlphaFrames,
+  frames: Uint8Array[],
   hardwareAcceleration: Acceleration,
-  signal?: AbortSignal,
-  allowPartial = false,
-  report?: ReportMaskWrite,
 ) {
   if (![width, height, count].every((n) => Number.isSafeInteger(n) && n > 0))
     throw new Error('蒙版尺寸或帧数无效')
@@ -84,23 +72,17 @@ async function encode(
   let index = 0
   await output.start()
   try {
-    for await (const alpha of frames) {
-      signal?.throwIfAborted()
+    for (const alpha of frames) {
       if (index >= count) throw new Error('蒙版帧数或像素数错误')
       const sample = sampleAt(alpha, index++)
       try {
         await source.add(sample)
-        report?.({ stage: 'encode', done: index, total: count })
       } finally {
         sample.close()
       }
     }
-    signal?.throwIfAborted()
-    if (!index || (!allowPartial && index !== count)) throw new Error('蒙版帧数不足')
-    // 提前停止时只封装实际生成的连续帧。
-    report?.({ stage: 'finalize', done: index, total: index })
+    if (index !== count) throw new Error('蒙版帧数不足')
     await output.finalize()
-    return index
   } catch (error) {
     await output.cancel().catch(() => {})
     throw error
@@ -122,36 +104,6 @@ async function getMaskTrack(input: Input, { width, height }: MaskDimensions) {
   return track
 }
 
-/** 正式保存时按包头核对 30 fps 帧序和数量，只试读首帧。 */
-export async function checkMaskWebM(blob: Blob, dimensions: MaskDimensions, signal?: AbortSignal) {
-  signal?.throwIfAborted()
-  const input = new Input({ source: new BlobSource(blob), formats: [WEBM] })
-  try {
-    const track = await getMaskTrack(input, dimensions)
-    const packets = new EncodedPacketSink(track)
-    let index = 0
-    for await (const packet of packets.packets(undefined, undefined, { metadataOnly: true })) {
-      signal?.throwIfAborted()
-      if (!packet.byteLength || Math.round(packet.timestamp * RENDERER_FPS) !== index)
-        throw new Error('蒙版视频帧缺失或时间戳错误')
-      if (++index > dimensions.count) throw new Error('蒙版帧数过多')
-    }
-    signal?.throwIfAborted()
-    if (!index || index !== dimensions.count) throw new Error('蒙版帧数不足')
-    const sample = await new VideoSampleSink(track).getSample(sampleTime(0, true))
-    try {
-      signal?.throwIfAborted()
-      const plane = await decodeMaskSample(sample, 0)
-      if (plane.width !== dimensions.width || plane.height !== dimensions.height)
-        throw new Error('蒙版帧尺寸错误')
-    } finally {
-      sample?.close()
-    }
-  } finally {
-    input.dispose()
-  }
-}
-
 async function probeCodec(): Promise<Acceleration> {
   const width = 64,
     height = 64,
@@ -165,7 +117,7 @@ async function probeCodec(): Promise<Acceleration> {
     try {
       const target = new BufferTarget()
       const dimensions = { width, height, count }
-      await encode(target, dimensions, frames, mode)
+      await encodeProbe(target, dimensions, frames, mode)
       const input = new Input({
         source: new BlobSource(new Blob([target.buffer!])),
         formats: [WEBM],
@@ -208,26 +160,4 @@ export function probeMaskCodec() {
     probe = undefined
     throw error
   }))
-}
-
-export async function encodeMaskWebM(
-  write: Parameters<StreamProducer>[0],
-  dimensions: MaskDimensions,
-  frames: AlphaFrames,
-  signal?: AbortSignal,
-  allowPartial = false,
-  report?: ReportMaskWrite,
-) {
-  signal?.throwIfAborted()
-  const mode = await probeMaskCodec()
-  signal?.throwIfAborted()
-  const target = new StreamTarget(
-    new WritableStream({
-      write(chunk) {
-        signal?.throwIfAborted()
-        return write(chunk.position, chunk.data)
-      },
-    }),
-  )
-  return encode(target, dimensions, frames, mode, signal, allowPartial, report)
 }

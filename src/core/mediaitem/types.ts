@@ -3,7 +3,6 @@
  * 基于"核心数据与行为分离"的响应式重构方案
  */
 
-import type { SubjectMask } from '@/core/segmentation/mask'
 import { reactive } from 'vue'
 import type { Raw } from 'vue'
 import type { UnifiedDataSourceData } from '@/core/datasource/core/DataSourceTypes'
@@ -77,8 +76,6 @@ export interface UnifiedMediaItemData extends LibraryAssetBase {
  */
 export interface UnifiedMediaItemMetadata {
   info?: import('@/core/asset/files/probe').MediaInfo
-  /** 工程素材共享的主体蒙版，像素存放在独立 WebM 文件中。 */
-  subjectMasks?: SubjectMask[]
   /** 素材 AI 索引结果 */
   indexing?: UnifiedMediaIndexMetadata
   /** 本地 All-In-One 音乐结构分析结果 */

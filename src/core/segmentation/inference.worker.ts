@@ -5,7 +5,7 @@ import { modelManifest } from '@/generated/model-manifest'
 import { loadTrackingModel } from '@/core/tracking/models'
 import { prepareSamInput } from '@/core/tracking/segment'
 import { PortraitGpu } from './portraitGpu'
-import { anchorLogits, applyCorrection, foregroundPoint, splitAnchor } from './correction'
+import { anchorLogits, foregroundPoint } from './correction'
 import type { MaskJob } from './inference'
 export type Memory = { features: Float32Array; pointer: Float32Array }
 export type History = { anchor: Memory; previous: Memory; age: number }
@@ -17,9 +17,9 @@ const scope = self as unknown as {
 }
 let features: Record<string, Tensor>
 let cachedImage: { id: number; image: ImageData } | undefined
-let initialMemory: History[] = []
+let initialMemory: History | undefined
 let gpuError = ''
-let memoryBank: History[] = []
+let currentMemory: History | undefined
 let portraitGpu: PortraitGpu | undefined
 let states: Tensor[] = []
 const names = ['r1', 'r2', 'r3', 'r4']
@@ -254,8 +254,7 @@ async function decodeObject(job: Job, initial: Tensor, points: Job['points'], hi
     points.forEach(({ x, y, label }, i) => {
       xy[i * 2] = x * job.size
       xy[i * 2 + 1] = y * job.size
-      // 排除修正先定位想去掉的区域，再从原蒙版扣除。
-      ids[i] = job.prior?.kind === 'subtract' ? 1 : label
+      ids[i] = label
     })
   const feeds = {
     raw,
@@ -330,12 +329,12 @@ function sameImage(input: ImageData, id?: number) {
 
 async function objectMask(job: Job) {
   if (job.reset) {
-    memoryBank = []
-    initialMemory = []
+    currentMemory = undefined
+    initialMemory = undefined
   }
   if (job.restart) {
-    if (!initialMemory.length) throw Error('缺少锚帧记忆')
-    memoryBank = initialMemory.slice()
+    if (!initialMemory) throw Error('缺少锚帧记忆')
+    currentMemory = initialMemory
   }
   const { prior, width, height } = job
   if (prior && (!job.reset || prior.alpha.length !== width * height)) throw Error('无效的起始蒙版')
@@ -355,48 +354,28 @@ async function objectMask(job: Job) {
     if (job.imageId !== undefined) cachedImage = { id: job.imageId, image: input }
   }
   if (job.model === 'sam2.1-hiera-tiny') return decodeTiny(job)
-  const initial = tensor(Float32Array.of(memoryBank.length ? 0 : 1), 1)
+  const initial = tensor(Float32Array.of(currentMemory ? 0 : 1), 1)
   try {
-    if (memoryBank.length) {
-      // 多个选区共享当帧图像特征，各自做注意力、解码和记忆更新。
-      let combined: Uint8Array | undefined
-      for (const [i, history] of memoryBank.entries()) {
-        const decoded = await decodeObject(job, initial, [], history)
-        memoryBank[i] = await remember(job, initial, decoded, history)
-        const region = expand(decoded.mask, width, height)
-        if (!combined) combined = region
-        else for (let j = 0; j < region.length; j++) combined[j] |= region[j]
-      }
-      return combined!
+    if (currentMemory) {
+      const decoded = await decodeObject(job, initial, [], currentMemory)
+      currentMemory = await remember(job, initial, decoded, currentMemory)
+      return expand(decoded.mask, width, height)
     }
-    if (prior?.kind === 'anchor' && !job.points.length) {
+    if (prior) {
       // 只用内部点获取指针，记忆和交付均以传入的二值蒙版为准。
       const side = job.size / 4
       const mask = anchorLogits(prior.alpha, width, height, side)
       const point = foregroundPoint(mask, side)
       if (!point) throw Error('锚帧选区太小')
       const subject = await decodeObject(job, initial, [point])
-      memoryBank.push(await remember(job, initial, { ...subject, mask, presence: 1 }))
+      currentMemory = await remember(job, initial, { ...subject, mask, presence: 1 })
       return prior.alpha
     }
     const decoded = await decodeObject(job, initial, job.points)
     const result = expand(decoded.mask, width, height)
     if (job.imageId !== undefined) return { alpha: result, score: decoded.score }
-    if (prior && prior.kind !== 'anchor') return applyCorrection(result, prior)
-    if (!job.video) return result
-    if (!prior || result.every((a, i) => a === prior.alpha[i])) {
-      // 标注能精确还原时沿用原始 logits，避免不必要的量化。
-      memoryBank.push(await remember(job, initial, decoded))
-      return result
-    }
-    const side = job.size / 4
-    const logits = anchorLogits(prior.alpha, width, height, side)
-    for (const mask of splitAnchor(logits, side, job.points)) {
-      const point = foregroundPoint(mask, side)
-      const subject = point ? await decodeObject(job, initial, [point]) : decoded
-      memoryBank.push(await remember(job, initial, { ...subject, mask, presence: point ? 1 : -1 }))
-    }
-    return prior.alpha
+    if (job.video) currentMemory = await remember(job, initial, decoded)
+    return result
   } finally {
     initial.dispose()
   }
@@ -406,7 +385,7 @@ scope.onmessage = async ({ data }) => {
     if (gpuError) throw Error(gpuError)
     const result = await (data.model.startsWith('rvm-') ? portrait(data) : objectMask(data))
     // 记忆按帧替换，保留初始化时的不可变张量，使另一方向从同一状态开始。
-    if (data.reset && data.video) initialMemory = memoryBank.slice()
+    if (data.reset && data.video) initialMemory = currentMemory
     const reply = result instanceof Uint8Array ? { alpha: result } : result
     if (gpuError) throw Error(gpuError)
     scope.postMessage(reply, [reply.alpha.buffer])

@@ -48,6 +48,13 @@ try {
 
 ## 交付
 
-只预览无需创建资产。需要保存蒙版时用 `fs.createVideo` 创建 30 fps、`pixelFormat: 'gray8'` 的 WebM，按源帧升序写入，输出帧号为源帧号减去导出起点。流和写入器都在同一次 run_js 内消费完，成功 close，放弃时 abort。普通视频黑底预览不具备透明通道。只有任务涉及效果包时才查渲染指南。
+只预览无需创建资产。需要保存视频蒙版时用 `fs.createVideo` 创建 30 fps、`pixelFormat: 'gray8'` 的 WebM，按源帧升序写入，输出帧号为源帧号减去导出起点。流和写入器都在同一次 run_js 内消费完，成功 close，放弃时 abort。单张图片的蒙版可用 `fs.write` 保存为 PNG。
 
-按交付目标回读，蒙版用 `media.readVisual(path, i, { pixelFormat: 'gray8' })`。检查帧数、尺寸、首尾、分段接缝及遮挡前后。说明未解决的缺帧、粘连和遮挡，区分已保存的资产和已应用的时间线效果。
+用户要求在时间线上去背景、换背景或突出主体时，继续完成合成。读取 `/__internal__/skills/custom-effect-js/SKILL.md` 并查 `help("effect-js")`。片段没有专用抠像属性。
+
+1. 把蒙版作为普通素材插入独立可见视频轨，和原片段对齐。裁剪、变速时同时核对源区间和时间线时长，避免首尾错帧。
+2. 在效果包中声明 `source` 和 `mask` 两个 texture 参数，插入效果片段后用 `clip.update(clip.get(fx.id), { 'effect.source': sourceId, 'effect.mask': maskId })` 绑定两个片段。槽位采样旋正后的原图，需在合成时处理原片段的位置、缩放和旋转。
+3. 在着色器中取 `texture(u_mask, uv).r` 作为前景权重，与上游画面或指定背景合成。保留软边，按需反选或羽化。让效果覆盖蒙版的整个可见区间，避免灰度画面露出。
+4. 用 `effects.compile` 检查编译结果，再用 `media.readVisual(media.TIMELINE, i)` 抽查合成画面。只有确认效果已生效后才向用户报告完成。
+
+按交付目标回读，视频蒙版用 `media.readVisual(path, i, { pixelFormat: 'gray8' })`，图片蒙版用 `media.readVisual(path)`。检查帧数、尺寸、首尾、分段接缝及遮挡前后。说明未解决的缺帧、粘连和遮挡，区分已保存的资产和已应用的时间线效果。

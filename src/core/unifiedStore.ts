@@ -839,7 +839,6 @@ export const useUnifiedStore = defineStore('unified', () => {
     setAIMarksModeWithHistory: historyOperations.setAIMarksModeWithHistory,
     clearAIMarksWithHistory: historyOperations.clearAIMarksWithHistory,
     setTimelineAnchorSourceWithHistory: historyOperations.setTimelineAnchorSourceWithHistory,
-    setSubjectMaskWithHistory: historyOperations.setSubjectMaskWithHistory,
     setMusicStructureOverlayVisibleWithHistory:
       historyOperations.setMusicStructureOverlayVisibleWithHistory,
     duplicateTimelineItemWithHistory: historyOperations.duplicateTimelineItemWithHistory,
@@ -1349,13 +1348,11 @@ export const useUnifiedStore = defineStore('unified', () => {
     aiPanelActiveTab: unifiedUIModule.aiPanelActiveTab,
     librarySection: unifiedUIModule.librarySection,
     libraryRevealRequest: unifiedUIModule.libraryRevealRequest,
-    activePropertyTab: unifiedUIModule.activePropertyTab,
 
     // AI 面板状态管理方法
     setChatPanelVisible: unifiedUIModule.setChatPanelVisible,
     setLibrarySection: unifiedUIModule.setLibrarySection,
     requestLibraryAssetReveal: unifiedUIModule.requestLibraryAssetReveal,
     revealMediaInLibrary,
-    setActivePropertyTab: unifiedUIModule.setActivePropertyTab,
   }
 })

@@ -9,7 +9,6 @@
  * - 通过联合类型和类型守卫处理运行时类型检查
  */
 
-import type { SubjectMaskBinding } from '@/core/segmentation/binding'
 import type { Raw } from 'vue'
 import type { MediaType } from '@/core/mediaitem'
 import type { UnifiedTimeRange } from '@/core/types/timeRange'
@@ -79,7 +78,6 @@ export type AudioPropPatch = Partial<AudioProps>
  */
 export interface UnifiedTimelineItemRuntime {
   /** 与时间轴项目生命周期一致的媒体读取运行时。 */
-  maskError?: string
   clipRuntime?: Raw<TimelineClipRuntime>
   /** 当前片段实例的临时编辑值，提交或取消后按属性组清除，克隆时不继承。 */
   overlay?: {
@@ -180,7 +178,6 @@ export interface UnifiedTimelineItemData<T extends MediaType = MediaType> {
   anchorSource?: TimelineAnchorSource
   /** 是否在当前音频片段的波形上绘制音乐结构色带。 */
   musicStructureOverlay?: MusicStructureOverlay
-  subjectMask?: SubjectMaskBinding
   // ==================== 配置（类型安全） ====================
   baseRenderConfig: TimelineBaseRenderConfig<T>
   runtime: UnifiedTimelineItemRuntime

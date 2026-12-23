@@ -32,7 +32,7 @@ export interface SlotResolveInput {
 /**
  * 把槽位里的时间轴片段 id 解析成可采样的纹理。
  *
- * 纹理取原画旋正、应用主体蒙版后的结果。
+ * 纹理取旋正后的原画。
  * 片段的位移/缩放/旋转/混合模式不参与槽位。
  *
  * pass 对象按片段缓存，执行结果只在**一次渲染内**按片段 id 再缓存一层：同一片段被同一效果的多个
@@ -102,7 +102,6 @@ export class SlotTextureBinder {
     const entry = this.rotateEntries.get(itemId)
     if (!entry) return
     entry.pass.dispose()
-    entry.mask.dispose()
     this.rotateEntries.delete(itemId)
     // 目标已释放，本次渲染缓存里的纹理句柄随之失效。
     this.renderCache = null
@@ -173,8 +172,7 @@ export class SlotTextureBinder {
 
     const rotate = this.ensureRotatePass(sourceItem, sourceTextureId)
     rotate.pass.render(input.ctx)
-    rotate.mask.render(input.ctx)
-    const rotated = input.ctx.textures.get(rotate.mask.output)
+    const rotated = input.ctx.textures.get(rotate.outputTextureId)
     if (!rotated) return null
 
     return { texture: rotated.texture, width: rotated.width, height: rotated.height }
@@ -190,7 +188,6 @@ export class SlotTextureBinder {
 
     // 媒体重新加载导致朝向变化时重建，避免继续用旧尺寸的输出 target。
     cached?.pass.dispose()
-    cached?.mask.dispose()
     const built = this.itemPassBuilder.buildRotatePass({
       prefix: `item:${item.id}`,
       item,
@@ -199,7 +196,6 @@ export class SlotTextureBinder {
     })
     const entry: RotateSourcePassEntry = {
       pass: built.pass,
-      mask: built.mask,
       outputTextureId: built.outputTextureId,
       rotation,
     }
@@ -218,7 +214,6 @@ export class SlotTextureBinder {
 
 interface RotateSourcePassEntry {
   pass: RotateSourcePass
-  mask: import('../passes/SubjectMaskPass').SubjectMaskPass
   outputTextureId: string
   rotation: number
 }

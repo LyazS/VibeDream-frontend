@@ -164,10 +164,6 @@ export class ExportManager {
   private isExporting: boolean = false
   private shouldCancel: boolean = false
   private readonly linkedSnapshots = new Map<string, UnifiedMediaItemData>()
-  private readonly maskSnapshots = new Map<
-    string,
-    import('@/core/segmentation/mask').SubjectMask[]
-  >()
   private readonly ownedSnapshots = new Set<UnifiedMediaItemData>()
   private exportAbort = new AbortController()
 
@@ -228,15 +224,6 @@ export class ExportManager {
       tracks: config.tracks.map((t) => ({ ...t })),
       timelineItems: config.timelineItems.map((item) => TimelineItemFactory.clone(item)),
     }
-    if (config.exportType === 'video') {
-      for (const id of new Set(config.timelineItems.map((clip) => clip.mediaItemId))) {
-        const media = config.getMediaItem(id)
-        this.maskSnapshots.set(
-          id,
-          media?.metadata?.subjectMasks?.map((mask) => ({ ...mask })) ?? [],
-        )
-      }
-    }
     this.frameRate = config.frameRate ?? RENDERER_FPS
     console.log(`✅ 导出帧率设置为: ${this.frameRate}fps`)
     this.customEffectItems = (config.customEffectItems ?? []).map(cloneCustomEffectTimelineItem)
@@ -285,10 +272,9 @@ export class ExportManager {
         throw new Error(`找不到媒体项目: ${clonedItem.mediaItemId}`)
       }
 
-      await setupTimelineItemBunny(clonedItem, {
-        ...mediaItem,
-        metadata: { ...mediaItem.metadata, subjectMasks: this.maskSnapshots.get(mediaItem.id) },
-      }).catch((error) => this.throwMediaReadError(clonedItem, error))
+      await setupTimelineItemBunny(clonedItem, mediaItem).catch((error) =>
+        this.throwMediaReadError(clonedItem, error),
+      )
 
       const runtime = clonedItem.runtime.clipRuntime
       if (runtime) {
@@ -675,7 +661,6 @@ export class ExportManager {
     this.clipRuntimes.clear()
     this.clonedTimelineItems = []
     await Promise.allSettled([...this.ownedSnapshots].map(disposeVerifiedMedia))
-    this.maskSnapshots.clear()
     this.ownedSnapshots.clear()
     this.linkedSnapshots.clear()
 
