@@ -2,11 +2,7 @@ import { useUnifiedStore } from '@/core/unifiedStore'
 import { TimelineItemQueries } from '@/core/timelineitem/queries'
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
 import { isEqual } from 'lodash'
-import { clipSpan } from '@/core/tracking/track'
-import {
-  coerceCustomEffectParamValue,
-  normalizeSubjectTrackBinding,
-} from '@/core/custom-effects/config'
+import { coerceCustomEffectParamValue } from '@/core/custom-effects/config'
 import type {
   CustomEffectParamDefinition,
   CustomEffectParamValue,
@@ -83,19 +79,6 @@ export class ClipPropertyEditService {
       groups[groupId] = this.buildReadGroupProperties(item, groupId)
     }
 
-    if (groups.timeline && item.mediaType === 'video') {
-      const media = useUnifiedStore().getMediaItem?.(item.mediaItemId)
-      if (media?.metadata?.subjectTracks?.length) {
-        const { trackIntersectsClip } = await import('@/core/tracking/trackCache')
-        const candidates = []
-        for (const track of media.metadata.subjectTracks) {
-          if (await trackIntersectsClip(media, track, clipSpan(item.timeRange))) {
-            candidates.push({ id: track.id, name: track.name, reviewCount: track.reviewCount })
-          }
-        }
-        groups.timeline.subjectTracks = candidates
-      }
-    }
     return {
       clipId: item.id,
       itemType: 'clip' as const,
@@ -229,7 +212,7 @@ export class ClipPropertyEditService {
     const paths = Object.keys(args.apply)
     const definitions = await store.getCustomEffectParamDefinitions(item.effectDirectoryId)
     const currentParams = resolveEffectParams(definitions, item.effectParams)
-    const patch: Record<string, CustomEffectParamValue | null> = {}
+    const patch: Record<string, CustomEffectParamValue> = {}
     const before: Record<string, unknown> = {}
     const after: Record<string, unknown> = {}
 
@@ -261,7 +244,7 @@ export class ClipPropertyEditService {
         })
       }
 
-      patch[paramKey] = await validateEffectParamValue({
+      patch[paramKey] = validateEffectParamValue({
         definition,
         paramKey,
         path,
@@ -276,12 +259,6 @@ export class ClipPropertyEditService {
     if (changed) {
       // before 传原始存储值，撤销回到操作前的真实状态，而不是回落到默认值的解析结果。
       const next = { ...currentParams, ...patch }
-      for (const [key, definition] of Object.entries(definitions)) {
-        if (definition.type === 'subjectTrack' && next[key] === null) delete next[key]
-      }
-      if (!isEqual(resolveEffectParams(definitions, item.effectParams), currentParams)) {
-        throw toolError('match_failed', '校验期间效果参数已修改，请重新读取')
-      }
       args.beforeCommit?.()
       await store.setCustomEffectParams(item.id, next, {
         ...(item.effectParams ?? {}),
@@ -596,13 +573,13 @@ function buildEffectTimelineGroup(item: CustomEffectTimelineItemData) {
  * 数值越界直接拒绝而不是静默截断；精度按定义格式化后返回，调用方拿到的 after 即落盘值。
  * `texture` 槽位存的是源片段 id：空串表示解除绑定，非空必须是存在的视频或图片片段。
  */
-async function validateEffectParamValue(params: {
+function validateEffectParamValue(params: {
   definition: CustomEffectParamDefinition
   paramKey: string
   path: string
   itemId: string
   value: unknown
-}): Promise<CustomEffectParamValue | null> {
+}): CustomEffectParamValue {
   const { definition, paramKey, path, itemId, value } = params
   const label = definition.label?.trim() || paramKey
 
@@ -651,30 +628,6 @@ async function validateEffectParamValue(params: {
         throw toolError('invalid_value_type', `${label} 必须是字符串`, { path })
       }
       return value
-    }
-    case 'subjectTrack': {
-      if (value === null) return null
-      const binding = normalizeSubjectTrackBinding(value)
-      if (!binding)
-        throw toolError(
-          'invalid_value_type',
-          `${label} 需要 clipId、positionSmoothing 和 sizeSmoothing（0–100 整数），subjectTrackId 可选，清空时传 null`,
-          { path },
-        )
-      const store = useUnifiedStore()
-      const source = store.getTimelineItem(binding.clipId)
-      if (source?.mediaType !== 'video')
-        throw toolError('effect_track_source_invalid', `${label} 需要时间轴视频片段`, { path })
-      if (binding.subjectTrackId) {
-        const media = store.getMediaItem(source.mediaItemId)
-        const track = media?.metadata?.subjectTracks?.find((t) => t.id === binding.subjectTrackId)
-        if (!media || !track)
-          throw toolError('effect_track_invalid', `${label} 的主体轨迹不存在`, { path })
-        const { trackIntersectsClip } = await import('@/core/tracking/trackCache')
-        if (!(await trackIntersectsClip(media, track, clipSpan(source.timeRange))))
-          throw toolError('effect_track_invalid', `${label} 的轨迹在片段内无记录`, { path })
-      }
-      return binding
     }
     case 'texture': {
       if (typeof value !== 'string') {

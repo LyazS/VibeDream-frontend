@@ -1,4 +1,5 @@
-import { EffectVm, loadEffectEngine, ResourceRef } from './EffectVm'
+import { normalizeEffectPackagePath } from '../../config'
+import { EffectVm, loadEffectEngine, ResourceRef, JsonSource } from './EffectVm'
 import { parseCubeLutValues } from '@/core/lut-assets/cube'
 import {
   RenderGraphBuilder,
@@ -31,7 +32,6 @@ import type {
 import {
   CUSTOM_EFFECT_MAIN_INPUT,
   type CustomEffectSlotState,
-  type EffectSubjectTracks,
   type CustomEffectTiming,
 } from '../../types'
 import { decodeSvgFont } from '../svg/font'
@@ -100,7 +100,6 @@ export interface CustomEffectFrameOptions {
   params: Record<string, unknown>
   /** 纹理槽位状态，透传给 JavaScript 的 `ctx.slots`。 */
   slots?: Record<string, CustomEffectSlotState>
-  subjectTracks?: EffectSubjectTracks
 }
 
 /** 编译期文件清单；声明后未列入清单的路径会得到明确错误。 */
@@ -237,9 +236,8 @@ export class JsRenderRuntime {
         ),
       ),
       slots: options.slots ?? {},
-      subjectTracks: options.subjectTracks?.current ?? {},
     }
-    this.vm.render(context, options.subjectTracks)
+    this.vm.render(context)
     return this.builder.compile(OUTPUT_TARGET_ID)
   }
 
@@ -280,6 +278,20 @@ export class JsRenderRuntime {
     const createPassHandle = (pass: RenderPassBuilder) => this.createPassHandle(pass, builder)
 
     return {
+      loadJSON: (path: string) => {
+        if (
+          typeof path !== 'string' ||
+          !path.endsWith('.json') ||
+          path === 'config.json' ||
+          normalizeEffectPackagePath(path, 'rg.loadJSON') !== path
+        )
+          throw new Error('rg.loadJSON 需要包内 .json 数据文件路径')
+        this.assertDeclared(path, 'JSON 数据文件')
+        const text = this.files[path]
+        if (typeof text !== 'string') throw new Error(`JSON 数据文件不存在或不是文本: ${path}`)
+        return new JsonSource(path, text)
+      },
+
       externalTexture: (name: string): HandledResource => {
         if (!this.externalTextureNames.has(name)) {
           throw new Error(

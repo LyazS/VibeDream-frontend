@@ -49,7 +49,7 @@ for (const node of ast.statements) {
   }
   if (!ts.isInterfaceDeclaration(node)) continue
   const group = node.name.text
-  const prefix = { RenderGraph: 'rg', Context: 'ctx', TrackQueries: 'FrameTrack' }[group] ?? group
+  const prefix = { RenderGraph: 'rg', Context: 'ctx' }[group] ?? group
   const signatures = []
   for (const item of node.members) {
     const key = prefix + '.' + item.name.text
@@ -82,7 +82,7 @@ const host = ts.createCompilerHost(config)
 const getSourceFile = host.getSourceFile
 const file = 'effect-examples.ts'
 const prelude = `
-declare const ctx: Context, track: FrameTrack, pass: Pass, input: Texture, mesh: Mesh, program: string
+declare const ctx: Context, pass: Pass, input: Texture, mesh: Mesh, program: string
 declare const vertices: VertexBuffer, buffer: BufferHandle, draw: DrawCell, font: string
 declare const glyphs: GlyphCell, title: TextCell, icon: VectorDocument, path: VectorDocument, layer: VectorCell
 `
@@ -94,7 +94,6 @@ const errors = ts.getPreEmitDiagnostics(ts.createProgram([declaration, file], co
 if (errors.length) throw Error(ts.formatDiagnostics(errors, host))
 
 const pages = new Map([...topics, ...types, ...members])
-related.set('FrameTrack', ['TrackSample', 'TrackQueries'])
 related.set('GlyphCell', ['GlyphRun'])
 
 pages.set('rg', types.get('RenderGraph'))
@@ -107,7 +106,7 @@ pages.set(
     topics.get('overview'),
     '在 run_js 用 print(help("effect-js/查询名")) 按需查阅。',
     ...[...topics].slice(1).map(([key, value]) => key + ' · ' + value.split('\n')[0]),
-    '入口 rg、ctx、Pass、DrawCell、BufferHandle、TextCell、GlyphRun、GlyphCell、VectorDocument、VectorCell、FrameTrack。',
+    '入口 rg、ctx、Pass、DrawCell、BufferHandle、TextCell、GlyphRun、GlyphCell、VectorDocument、VectorCell。',
     'list 列出成员，types 列出类型。按名称查详情，如 rg.renderTarget、DrawCell.setUniform、Context、ctx.progress。',
   ].join('\n'),
 )

@@ -113,10 +113,6 @@
         "name": "参数演示",
         "description": "一份包演示 number、angle、boolean、enum、text 五类参数，以及包内图片（rg.imageTexture）和 LUT（rg.lut）资产。"
       },
-      "subjectSpotlight": {
-        "name": "主体聚光",
-        "description": "拖入时间轴视频并选择已保存的主体轨迹，光圈跟随目标，缺帧时显示原画。"
-      },
       "blank": {
         "name": "空白模板",
         "description": "保持画面直通，适合从零编写 Shader。"

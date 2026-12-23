@@ -8,7 +8,6 @@ import type {
   AssetImportInput,
 } from '@/core/asset/types'
 import { assetStorageService, type AssetStorageService } from '@/core/asset/storage'
-import { validateSubjectTracks } from '@/core/tracking/track'
 import { toPackageFileContent } from '@/core/asset/content'
 import { createAssetMetaFile } from '@/core/asset/meta'
 import {
@@ -40,7 +39,6 @@ interface MediaAssetMetadata extends Record<string, unknown> {
   mediaStatus?: 'error' | 'cancelled' | 'missing'
   indexing?: UnifiedMediaItemMetadata['indexing']
   musicAnalysis?: UnifiedMediaItemMetadata['musicAnalysis']
-  subjectTracks?: UnifiedMediaItemMetadata['subjectTracks']
   subjectMasks?: UnifiedMediaItemMetadata['subjectMasks']
 }
 
@@ -117,8 +115,6 @@ function parseMediaMetadata(value: unknown): MediaAssetMetadata {
     // 未知扩展不影响素材恢复。普通保存保留磁盘原值，禁止覆盖或回收。
     console.warn('[AssetMedia] 主体蒙版格式无法识别')
   }
-  validateSubjectTracks(value.subjectTracks)
-  if (value.subjectTracks && mediaType !== 'video') throw new Error('主体轨迹仅适用于视频素材')
   const duration = readMediaDuration(value.duration)
   const indexing = readOptionalObject<NonNullable<UnifiedMediaItemMetadata['indexing']>>(
     value.indexing,
@@ -159,7 +155,7 @@ function parseMediaMetadata(value: unknown): MediaAssetMetadata {
 
 function createMediaSource(source: MediaAssetMetadata['source']): UnifiedDataSourceData {
   if (source.type === 'linked-file') {
-    // 保留损坏链接对应的时间轴片段和轨迹。缺失摘要时不传入可读记录，加载器会标记 damaged。
+    // 保留损坏链接对应的时间轴片段。缺失摘要时不传入可读记录，加载器会标记 damaged。
     return createLinkedFileSource(isLinkedFileRecord(source) ? source : undefined)
   }
   return DataSourceFactory.createUserSelectedSourceFromBaseData(source)
@@ -231,7 +227,6 @@ export function createMediaFamilyDefinition(
           ? {
               ...(metadata.info ? { info: metadata.info } : {}),
               ...(metadata.subjectMasks ? { subjectMasks: metadata.subjectMasks } : {}),
-              ...(metadata.subjectTracks ? { subjectTracks: metadata.subjectTracks } : {}),
               ...(metadata.indexing ? { indexing: metadata.indexing } : {}),
               ...(metadata.musicAnalysis ? { musicAnalysis: metadata.musicAnalysis } : {}),
             }
@@ -270,15 +265,10 @@ export function createMediaFamilyDefinition(
         duration: metadata.duration,
         mediaStatus: metadata.mediaStatus ?? 'pending',
         metadata:
-          metadata.info ||
-          metadata.indexing ||
-          metadata.musicAnalysis ||
-          metadata.subjectTracks ||
-          metadata.subjectMasks
+          metadata.info || metadata.indexing || metadata.musicAnalysis || metadata.subjectMasks
             ? {
                 ...(metadata.info ? { info: metadata.info } : {}),
                 ...(metadata.subjectMasks ? { subjectMasks: metadata.subjectMasks } : {}),
-                ...(metadata.subjectTracks ? { subjectTracks: metadata.subjectTracks } : {}),
                 ...(metadata.indexing ? { indexing: metadata.indexing } : {}),
                 ...(metadata.musicAnalysis ? { musicAnalysis: metadata.musicAnalysis } : {}),
               }
@@ -291,7 +281,6 @@ export function createMediaFamilyDefinition(
     },
 
     serializeMeta(asset) {
-      validateSubjectTracks(asset.metadata?.subjectTracks)
       validateSubjectMasks(asset.metadata?.subjectMasks, asset.mediaType)
       const terminalStatuses: MediaStatus[] = ['error', 'cancelled', 'missing']
       const metadata: MediaAssetMetadata = {

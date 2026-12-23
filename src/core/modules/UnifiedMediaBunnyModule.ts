@@ -6,13 +6,7 @@
  */
 
 import { effectPreviewFrame } from '@/core/custom-effects/timing'
-import {
-  applyMotionFollowToConfig,
-  orderedMotionBindings,
-  refreshSizeReferences,
-} from '@/core/tracking/motionFollow'
-import { releaseIdleTracks, trackingRevision } from '@/core/tracking/trackCache'
-import { computed, ref, watch, watchEffect, type Ref } from 'vue'
+import { ref, watch, type Ref } from 'vue'
 import { workerTimer } from '@/core/mediabunny/worker-timer'
 import { RENDERER_FPS, AUDIO_DEFAULT_SAMPLE_RATE } from '@/core/mediabunny/constant'
 import { throttle } from 'lodash'
@@ -73,9 +67,6 @@ export function createUnifiedMediaBunnyModule(
   const configModule = registry.get<UnifiedConfigModule>(MODULE_NAMES.CONFIG)
   const trackModule = registry.get<UnifiedTrackModule>(MODULE_NAMES.TRACK)
   const selectionModule = registry.get<UnifiedSelectionModule>(MODULE_NAMES.SELECTION)
-
-  // 只缓存片段依赖顺序，位置、轨迹和缓存状态仍逐帧读取。
-  const motionClips = computed(() => orderedMotionBindings(timelineModule.timelineItems.value))
 
   // ==================== 状态定义 ====================
 
@@ -212,7 +203,6 @@ export function createUnifiedMediaBunnyModule(
       mBufferManager = null
     }
     releaseAllPreviewResources(timelineModule.timelineItems.value)
-    for (const media of mediaModule.mediaItems.value) delete media.runtime.trackingCache
 
     // 清理引用（不删除 canvas 元素，由 Vue 组件管理）
     mWebGLRenderer?.dispose()
@@ -280,7 +270,6 @@ export function createUnifiedMediaBunnyModule(
       requestCanvasRender(previewFrame, previewFrame !== currentTimeN)
 
       renderRunCntN++
-      if (renderRunCntN % (10 * RENDERER_FPS) === 0) releaseIdleTracks(mediaModule.mediaItems.value)
     }, mExpectFrameTimeMs)
 
     console.log('🎬 MediaBunny 渲染循环已启动')
@@ -319,7 +308,6 @@ export function createUnifiedMediaBunnyModule(
     const visualFrames = new Map<string, VisualFrame>()
     const selectedTimelineItemId = selectionModule.selectedClipTimelineItemId.value
 
-    applyMotionFollowToConfig(motionClips.value, currentFrameN, mediaModule.getMediaItem)
     for (const item of timelineItems) {
       const runtime = item.runtime.clipRuntime
       if (!runtime?.capabilities.visual) {
@@ -703,28 +691,8 @@ export function createUnifiedMediaBunnyModule(
       { immediate: true },
     )
 
-    const stopReferences = watchEffect(() =>
-      refreshSizeReferences(motionClips.value, mediaModule.getMediaItem),
-    )
-    const stopTracking = watch(trackingRevision, () => {
-      if (playback.isPlaying.value || !mRenderLoopCleanup) return
-      const frame = playback.currentFrame.value
-      const selected = timelineModule.customEffectItems.value.find(
-        (item) => item.id === selectionModule.selectedClipTimelineItemId.value,
-      )
-      const preview = effectPreviewFrame(
-        frame,
-        selected,
-        false,
-        (id) => trackModule.getTrack(id)?.isVisible === true,
-      )
-      requestCanvasRender(preview, preview !== frame)
-    })
-
     // 画布销毁或重新绑定时同时撤销监听和待执行的定位。
     mPlaybackListenersCleanup = () => {
-      stopTracking()
-      stopReferences()
       stopWatchingFrame()
       stopWatchingDuration()
       throttledSeekToFrame.cancel()

@@ -1,7 +1,5 @@
 import { normalizeBinding } from '@/core/segmentation/binding'
-import { normalizeSubjectTrackBinding } from '@/core/custom-effects/config'
 import { validateCustomEffectRanges } from '@/core/custom-effects/timing'
-import { orderedMotionBindings, validMotionFollow } from '@/core/tracking/motionFollow'
 import { fileSystemService } from '@/core/managers/filesystem/fileSystemService'
 import {
   SUPPORTED_PROJECT_FORMAT_VERSIONS,
@@ -242,15 +240,11 @@ function validateTimeline(timeline: UnifiedProjectTimeline) {
       if (item.mediaType !== 'video' && item.mediaType !== 'image') throw Error('此片段不支持蒙版')
       item.subjectMask = normalizeBinding(item.subjectMask)
     }
-    if (!validMotionFollow(item.motionFollow, item.id)) {
-      throw new Error('项目内容格式不兼容：无效的片段跟踪轨迹引用 ' + item.id)
-    }
   }
-  orderedMotionBindings(timeline.timelineItems)
   for (const item of timeline.customEffectItems) {
     for (const [key, value] of Object.entries(item.effectParams ?? {})) {
-      if (typeof value === 'object' && !normalizeSubjectTrackBinding(value)) {
-        throw new Error('项目内容格式不兼容：无效的效果主体轨迹引用 ' + item.id + ' / ' + key)
+      if (!['string', 'number', 'boolean'].includes(typeof value)) {
+        throw new Error('项目内容格式不兼容：无效的效果参数 ' + item.id + ' / ' + key)
       }
     }
   }

@@ -106,12 +106,6 @@
               :selected-timeline-item="selectedTimelineItem"
             />
 
-            <TrackingProperties
-              v-else-if="activePropertyTab === 'tracking'"
-              :key="`tracking:${selectedTimelineItem.id}`"
-              :clip="selectedTimelineItem"
-            />
-
             <MaskProperties
               v-else-if="activePropertyTab === 'segmentation'"
               :key="`segmentation:${selectedTimelineItem.id}`"
@@ -161,7 +155,6 @@ import { getStatusText } from '@/core/timelineitem/queries'
 import { IconComponents } from '@/constants/iconComponents'
 import type { PropertyTabKey } from '@/core/modules/UnifiedUIModule'
 
-import TrackingProperties from '@/components/tracking/TrackingProperties.vue'
 import UnifiedClipProperties from '@/components/properties/unified/UnifiedClipProperties.vue'
 import MediaItemProperties from '@/components/properties/MediaItemProperties.vue'
 import TextAssetProperties from '@/components/properties/TextAssetProperties.vue'
@@ -201,8 +194,6 @@ const propertyTabs = computed(() => {
     unifiedStore.isLibraryAssetMultiSelectMode
   )
     return tabs
-  if (item.mediaType === 'video')
-    tabs.push({ key: 'tracking', labelKey: 'properties.tracking.tab' })
   if (item.mediaType === 'video' || item.mediaType === 'image')
     tabs.push({ key: 'segmentation', labelKey: 'properties.segmentation.tab' })
   return tabs

@@ -61,7 +61,6 @@ export interface TransformScaleSession {
   isProportional: boolean
   startX: number
   startY: number
-  motionScale?: number
   initialWidth: number
   initialHeight: number
   initialX: number

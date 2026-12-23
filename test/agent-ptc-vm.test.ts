@@ -214,7 +214,7 @@ it('releases temporary handles through 200 strict bodies and discards their retu
     })
     expect(print).toHaveBeenCalledWith([
       { type: 'json', value: 200 },
-      { type: 'text', text: 'ai.detectScenes' },
+      { type: 'text', text: 'ai.detectScenes、ai.subjectBox、ai.trackSubject' },
     ])
   } finally {
     vm.dispose()

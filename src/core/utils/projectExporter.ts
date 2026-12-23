@@ -1,4 +1,3 @@
-import { trackingCache } from '@/core/tracking/trackCache'
 import { fileSystemService } from '@/core/managers/filesystem/fileSystemService'
 /**
  * 项目导出工具
@@ -37,8 +36,6 @@ import type {
 import { TimelineItemQueries } from '@/core/timelineitem/queries'
 import { AudioSegmentRenderer } from '@/core/mediabunny/audio-segment-renderer'
 import { RENDERER_FPS, AUDIO_DEFAULT_SAMPLE_RATE } from '@/core/mediabunny/constant'
-import { orderedMotionClips, prepareMotionFollow } from '@/core/tracking/motionFollow'
-import { abortable } from './abortable'
 import { calculateExportTotalFrames } from '@/core/utils/exportDuration'
 import { setupTimelineItemBunny } from '@/core/bunnyUtils/timelineItemSetup'
 import { WebGLExportRenderer } from '@/core/utils/WebGLExportRenderer'
@@ -59,7 +56,6 @@ import type {
   CustomEffectTimelineItemData,
   RecompilePreviewPackage,
 } from '@/core/custom-effects/types'
-import { prepareEffectSubjectTracks } from '@/core/custom-effects/subjectTracks'
 import { cloneCustomEffectTimelineItem } from '@/core/custom-effects/timelineItem'
 
 export const VERIFYING_LINKED_MEDIA_STAGE = 'verifying-linked-media'
@@ -101,8 +97,6 @@ export interface ExportProjectOptions {
   projectId?: string
   /** 轨道列表 */
   tracks: { id: string; isVisible: boolean; isMuted: boolean }[]
-  /** 仅在缺少跟踪视频解码器时补齐资源。 */
-  prepareMedia?: (id: string) => Promise<unknown>
   /** 获取媒体项目的函数 */
   getMediaItem: (id: string) => UnifiedMediaItemData | undefined
   /** 获取素材资产的函数 */
@@ -152,7 +146,6 @@ export class ExportManager {
   private audioSegmentRenderer: AudioSegmentRenderer | null = null
 
   // 克隆的时间轴项目
-  private applyMotion?: (frame: number) => void
   private clonedTimelineItems: UnifiedTimelineItemData<MediaType>[] = []
 
   // 导出会话独立的效果项，避免覆盖预览实例的运行状态。
@@ -175,21 +168,11 @@ export class ExportManager {
     string,
     import('@/core/segmentation/mask').SubjectMask[]
   >()
-  private readonly trackingMedia = new Map<string, UnifiedMediaItemData>()
   private readonly ownedSnapshots = new Set<UnifiedMediaItemData>()
   private exportAbort = new AbortController()
 
   private getExportMedia = (id: string) =>
     this.linkedSnapshots.get(id) ?? this.config.getMediaItem(id)
-
-  // 轨迹描述取导出开始时的快照，解码器使用本次导出的已验证资源。
-  private getTrackingMedia = (id: string) => {
-    const snapshot = this.trackingMedia.get(id)
-    const media = this.getExportMedia(id)
-    if (!snapshot || !media) return
-    snapshot.runtime.bunny = media.runtime.bunny
-    return snapshot
-  }
 
   private async prepareLinkedMedia(): Promise<void> {
     const usedIds = new Set(this.config.timelineItems.map((item) => item.mediaItemId))
@@ -252,15 +235,6 @@ export class ExportManager {
           id,
           media?.metadata?.subjectMasks?.map((mask) => ({ ...mask })) ?? [],
         )
-        if (!media?.metadata?.subjectTracks?.length) continue
-        this.trackingMedia.set(id, {
-          ...media,
-          metadata: {
-            ...media.metadata,
-            subjectTracks: media.metadata.subjectTracks.map((track) => ({ ...track })),
-          },
-          runtime: { trackingCache: trackingCache(media) },
-        })
       }
     }
     this.frameRate = config.frameRate ?? RENDERER_FPS
@@ -389,7 +363,6 @@ export class ExportManager {
       throw new Error('WebGL 导出渲染器未初始化')
     }
 
-    this.applyMotion?.(frameIn30fps)
     await this.webglRenderer.render(
       this.clonedTimelineItems,
       frameIn30fps,
@@ -498,7 +471,6 @@ export class ExportManager {
         const first = Math.max(0, Math.ceil(((start - 0.5) * this.frameRate) / RENDERER_FPS))
         return visible(item.trackId) && Math.round(first * (RENDERER_FPS / this.frameRate)) < end
       })
-      let effectSources = new Set<string>()
       await this.prepareLinkedMedia()
 
       // 阶段 1: 初始化
@@ -513,19 +485,6 @@ export class ExportManager {
           this.exportAbort.signal,
           this.config.recompilePreviewPackage,
         )
-        effectSources = await abortable(
-          prepareEffectSubjectTracks(
-            effects,
-            this.config.timelineItems,
-            this.getTrackingMedia,
-            async (media) => {
-              await this.config.prepareMedia?.(media.id)
-              media.runtime.bunny = this.getExportMedia(media.id)?.runtime.bunny
-            },
-            this.exportAbort.signal,
-          ),
-          this.exportAbort.signal,
-        )
       }
 
       // 阶段 2: 克隆项目
@@ -534,17 +493,6 @@ export class ExportManager {
         this.config.timelineItems,
         this.getExportMedia,
       )
-
-      if (!isAudioOnly) {
-        const motionClips = orderedMotionClips(
-          this.clonedTimelineItems,
-          (item) => visible(item.trackId) || effectSources.has(item.id),
-        )
-        this.applyMotion = await abortable(
-          prepareMotionFollow(motionClips, this.getTrackingMedia),
-          this.exportAbort.signal,
-        )
-      }
 
       // 阶段 3: 创建 MediaBunny 组件
       this.reportProgress('准备', 10, '初始化编码器...')
@@ -725,12 +673,9 @@ export class ExportManager {
       ),
     )
     this.clipRuntimes.clear()
-    this.applyMotion = undefined
     this.clonedTimelineItems = []
     await Promise.allSettled([...this.ownedSnapshots].map(disposeVerifiedMedia))
     this.maskSnapshots.clear()
-    this.trackingMedia.clear()
-    for (const item of this.customEffectItems) item.runtime.pinnedSubjectTracks = undefined
     this.ownedSnapshots.clear()
     this.linkedSnapshots.clear()
 

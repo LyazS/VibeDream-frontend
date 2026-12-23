@@ -424,7 +424,7 @@ export function createAssetFileService(host: AssetFileHost) {
       pixels,
     )
   }
-  async function frame(path: string, index = 0) {
+  function visualFile(path: string) {
     const { asset, path: actual } = file(path)
     if (
       !isMediaAsset(asset) ||
@@ -432,6 +432,10 @@ export function createAssetFileService(host: AssetFileHost) {
       !assetRegistry.supports(asset, 'preview.media')
     )
       return fail('unsupported_format', '需要可读图片或视频')
+    return { asset, path: actual }
+  }
+  async function frame(path: string, index = 0) {
+    const { asset, path: actual } = visualFile(path)
     await store.ensureMediaReady(asset.id)
     checkRead(asset, actual)
     const pixels = await readFrame(asset, index, host.memory())
@@ -608,6 +612,7 @@ export function createAssetFileService(host: AssetFileHost) {
     writeArray,
     readArray,
     writeImage,
+    visualFile,
     frame,
     createVideo,
     importAttachment,

@@ -1,5 +1,3 @@
-import { trackingCache } from '@/core/tracking/trackCache'
-import { prepareEffectSubjectTracks } from '@/core/custom-effects/subjectTracks'
 import { cloneDeep } from 'lodash'
 import { abortable } from './abortable'
 import { setupTimelineItemBunny } from '@/core/bunnyUtils/timelineItemSetup'
@@ -12,7 +10,6 @@ import type {
   TimelineClipRuntime,
   VisualFrame,
 } from '@/core/timelineitem/runtime/TimelineClipRuntime'
-import { orderedMotionClips, prepareMotionFollow } from '@/core/tracking/motionFollow'
 import { WebGLExportRenderer } from '@/core/utils/WebGLExportRenderer'
 import type {
   CustomEffectTimelineItemData,
@@ -58,7 +55,6 @@ export interface CaptureTimelineFrameOptions {
 export class TimelineFrameCaptureSession {
   private canvas: HTMLCanvasElement | null = null
   private webglRenderer: WebGLExportRenderer | null = null
-  private applyMotion?: (frame: number) => void
   private clonedTimelineItems: UnifiedTimelineItemData<MediaType>[] = []
   private customEffectItems: CustomEffectTimelineItemData[] = []
   /** 当前截帧会话独占的 runtime，连续截帧期间复用这些缓存。 */
@@ -66,7 +62,6 @@ export class TimelineFrameCaptureSession {
   private frameRate: number
   private initialized = false
   private readonly compiled = new Set<string>()
-  private readonly effectSources = new Set<string>()
   /** 已知要渲染的帧；null 表示未知，此时保守预编译全部效果项。 */
   private scopeFrames: number[] | null
   private disposed = false
@@ -86,9 +81,6 @@ export class TimelineFrameCaptureSession {
           ...cloneDeep({ ...original, runtime: {} }),
           runtime: {
             bunny: { ...original.runtime?.bunny },
-            trackingCache: original.metadata?.subjectTracks?.length
-              ? trackingCache(original)
-              : undefined,
           },
         }
         this.mediaSources.set(id, original)
@@ -186,36 +178,12 @@ export class TimelineFrameCaptureSession {
       this.check()
       for (const item of uncompiled) this.compiled.add(item.id)
     }
-    // 未提供帧范围的会话仍预编译所有包，轨迹依赖则等实际命中再校验。
-    const requested = !this.initialized && !this.scopeFrames ? [] : effects
-    const sources = await abortable(
-      prepareEffectSubjectTracks(
-        requested,
-        this.config.timelineItems,
-        this.config.getMediaItem,
-        (media) => this.prepareResource(media),
-        this.signal,
-      ),
-      this.signal,
-    )
-    this.check()
-    for (const id of sources) this.effectSources.add(id)
-    const motionClips = orderedMotionClips(
-      this.config.timelineItems,
-      (item) => this.isTrackVisible(item.trackId) || this.effectSources.has(item.id),
-    )
     if (!this.initialized) {
       this.clonedTimelineItems = await this.cloneAndRebuildTimelineItems(
         this.config.timelineItems,
         this.config.getMediaItem,
-        motionClips,
       )
     }
-    this.check()
-    this.applyMotion = await abortable(
-      prepareMotionFollow(motionClips, this.config.getMediaItem),
-      this.signal,
-    )
     this.check()
   }
 
@@ -245,8 +213,7 @@ export class TimelineFrameCaptureSession {
     const frame = this.toRendererFrame(frameNumber)
     const pending = this.customEffectItems.filter(
       (item) =>
-        (!this.compiled.has(item.id) ||
-          (item.runtime.subjectTrackParamKeys?.length && !item.runtime.pinnedSubjectTracks)) &&
+        !this.compiled.has(item.id) &&
         this.isTrackVisible(item.trackId) &&
         isCustomEffectItemVisibleAtFrame(item, frame),
     )
@@ -283,7 +250,6 @@ export class TimelineFrameCaptureSession {
 
     const runtimes = [...this.clipRuntimes.values()]
     this.clipRuntimes.clear()
-    this.applyMotion = undefined
     this.customEffectItems = []
     this.mediaSources.clear()
     this.clonedTimelineItems = []
@@ -323,19 +289,16 @@ export class TimelineFrameCaptureSession {
   private async cloneAndRebuildTimelineItems(
     originalItems: UnifiedTimelineItemData<MediaType>[],
     getMediaItem: (id: string) => UnifiedMediaItemData | undefined,
-    motionClips: ReadonlyMap<string, UnifiedTimelineItemData>,
   ): Promise<UnifiedTimelineItemData<MediaType>[]> {
     this.clonedTimelineItems = []
     this.clipRuntimes.clear()
 
-    // A hidden clip can still provide upright dimensions to a visible follower.
     for (const originalItem of originalItems) {
       this.check()
       const clonedItem = originalItem
       this.clonedTimelineItems.push(clonedItem)
       const visible = this.isTrackVisible(clonedItem.trackId)
-      if (clonedItem.mediaType === 'audio' || (!visible && !motionClips.has(clonedItem.id)))
-        continue
+      if (clonedItem.mediaType === 'audio' || !visible) continue
 
       const mediaItem = getMediaItem(clonedItem.mediaItemId)
       if (!mediaItem) {
@@ -348,7 +311,6 @@ export class TimelineFrameCaptureSession {
           : mediaItem.runtime.bunny?.bunnyMedia
       if (!hasResource) await this.prepareResource(mediaItem)
 
-      if (!visible) continue
       await abortable(setupTimelineItemBunny(clonedItem, mediaItem), this.signal, () => {
         void clonedItem.runtime.clipRuntime?.dispose()
       })
@@ -411,7 +373,6 @@ export class TimelineFrameCaptureSession {
       throw new Error('离屏渲染器未初始化')
     }
 
-    this.applyMotion?.(frameIn30fps)
     await this.webglRenderer.render(
       this.clonedTimelineItems,
       frameIn30fps,

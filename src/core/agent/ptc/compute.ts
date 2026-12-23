@@ -110,7 +110,16 @@ export function createCompute(call: (request: Request) => Promise<Response>) {
           : { resources: packed }
       }
       const req: Request = { name: name as Request['name'], args, refs, ...options }
-      if (name === 'show') {
+      if (name === 'ai.subjectBox') {
+        const [image, points] = args
+        check(
+          inputs.length === 1 && isImage(image),
+          'subjectBox 需要 Frame 或 Mat',
+          'invalid_handle',
+        )
+        req.pixels = [image]
+        req.args = [null, points]
+      } else if (name === 'show') {
         const [caption, image] = args
         check(
           args.length === 2 && typeof caption === 'string' && caption.trim(),

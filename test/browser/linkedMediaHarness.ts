@@ -18,7 +18,6 @@ import { fileSystemService } from '@/core/managers/filesystem/fileSystemService'
 import { assetPersistenceService } from '@/core/asset/persistence'
 import { unifiedProjectManager } from '@/core/managers/project/UnifiedProjectManager'
 import { indexedDBService } from '@/core/storage/IndexedDBService'
-import { readSubjectTrack, writeSubjectTrack } from '@/core/tracking/storage'
 import { hashFile } from '@/core/utils/hashFile'
 import { ExportManager } from '@/core/utils/projectExporter'
 import { FileSystemAccessAdapter } from '@/core/filesystem/adapters/FileSystemAccessAdapter'
@@ -313,28 +312,6 @@ export async function submitIndex(id: string) {
     update: () => {},
     emit: () => {},
   })
-}
-
-export async function linkedClipTrack(create = false) {
-  const store = useUnifiedStore()
-  const context = assetPersistenceService.captureContext()
-  const clip = store.getTimelineItem('linked-trim')!
-  const media = store.getMediaItem(clip.mediaItemId)!
-  if (create) {
-    const track = await writeSubjectTrack(context, media.id, {
-      id: 'linked-track',
-      name: 'Subject',
-      frames: { 2: { box: [2, 4, 8, 12], score: 1, confirmed: true } },
-    })
-    await assetPersistenceService.commitSubjectTrack(media, context, undefined, track)
-    await store.saveCurrentProject({ contentChanged: true })
-  }
-  const track = media.metadata!.subjectTracks![0]
-  return {
-    id: track.id,
-    hash: track.dataHash,
-    frames: (await readSubjectTrack(context, media.id, track)).frames,
-  }
 }
 
 export async function removeContentDigest(id: string) {

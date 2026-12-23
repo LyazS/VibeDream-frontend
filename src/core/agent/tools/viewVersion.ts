@@ -1,5 +1,3 @@
-import { SMOOTHING_VERSION } from '@/core/tracking/smoothingConfig'
-import { normalizeSubjectTrackBinding } from '@/core/custom-effects/config'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex } from '@noble/hashes/utils.js'
 import type { UnifiedMediaItemData } from '@/core/mediaitem/types'
@@ -57,16 +55,6 @@ export function timelineVersion(store: Store) {
   const tracks = store.tracks.map(({ id, isVisible }) => [id, isVisible])
   const hidden = new Set(store.tracks.filter((t) => !t.isVisible).map((t) => t.id))
   const media = new Map<string, string>()
-  // 跟踪来源即使隐藏，也能改变已观察的画面。只将实际引用的轨迹版本纳入校验。
-  const byId = new Map(store.timelineItems.map((clip) => [clip.id, clip]))
-  function trackVersion(binding: { clipId: string; subjectTrackId?: string } | undefined) {
-    if (!binding?.subjectTrackId) return
-    const clip = byId.get(binding.clipId)
-    if (clip?.mediaType !== 'video') return
-    return store
-      .getMediaItem(clip.mediaItemId)
-      ?.metadata?.subjectTracks?.find((track) => track.id === binding.subjectTrackId)?.dataHash
-  }
   const items = store.timelineItems
     .filter((item) => item.mediaType !== 'audio')
     .map((item) => {
@@ -76,7 +64,6 @@ export function timelineVersion(store: Store) {
         if (!asset) throw viewError('file_missing', '时间轴引用的素材不存在。')
         media.set(mediaItemId, mediaVersion(asset))
       }
-      const motion = item.motionFollow?.enabled ? item.motionFollow.source : undefined
       return {
         id,
         trackId,
@@ -84,18 +71,13 @@ export function timelineVersion(store: Store) {
         mediaItemId,
         timeRange,
         baseRenderConfig,
-        motion: item.motionFollow,
-        trackVersion: trackVersion(motion),
       }
     })
   const recompiles = new Set<string>()
   const effects = store.customEffectItems.map(
     ({ id, trackId, effectDirectoryId, timeRange, effectParams, runtime }) => {
       if (runtime.recompileId) recompiles.add(runtime.recompileId)
-      const subjectVersions = Object.values(effectParams ?? {})
-        .map((value) => trackVersion(normalizeSubjectTrackBinding(value)))
-        .filter(Boolean)
-      return { id, trackId, effectDirectoryId, timeRange, effectParams, subjectVersions }
+      return { id, trackId, effectDirectoryId, timeRange, effectParams }
     },
   )
   const { width, height } = store.videoResolution
@@ -105,16 +87,7 @@ export function timelineVersion(store: Store) {
       projectId: store.projectId,
       recompileVersion: [...recompiles].sort().join(',') || undefined,
     },
-    version: versionHash([
-      SMOOTHING_VERSION,
-      store.projectId,
-      width,
-      height,
-      tracks,
-      items,
-      [...media],
-      effects,
-    ]),
+    version: versionHash([store.projectId, width, height, tracks, items, [...media], effects]),
   }
 }
 

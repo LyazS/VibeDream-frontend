@@ -10,7 +10,6 @@ import {
 import RELEASE_SYNC from '@jitl/quickjs-wasmfile-release-sync'
 import wasmUrl from '@jitl/quickjs-wasmfile-release-sync/wasm?url'
 import type { CustomEffectFrameContext } from '../render-graph/types'
-import type { EffectSubjectTracks } from '../../types'
 import { collectModules } from './modules'
 
 let engine: Promise<QuickJSWASMModule> | undefined
@@ -34,33 +33,25 @@ export class ResourceRef {
   constructor(readonly id: string) {}
 }
 
-// 在加载包之前捕获内建函数。逐帧只传数据和序号，旧闭包不持有宿主的轨迹索引。
-const FRAME_FACTORY = `query => {
+// JSON 在效果实例的 VM 内解析，数据对象（包括带 id 的对象）不会注册为资源。
+export class JsonSource {
+  constructor(
+    readonly path: string,
+    readonly text: string,
+  ) {}
+}
+
+const FRAME_FACTORY = `(() => {
   const { freeze, keys } = Object
   const { parse } = JSON
-  const { isSafeInteger } = Number
-  return (json, serial) => {
+  return json => {
     const ctx = parse(json)
-    const tracks = ctx.subjectTracks
-    for (const key of keys(tracks)) {
-      const sampleAt = frame => {
-        if (!isSafeInteger(frame)) throw Error('sampleAt 需要安全整数帧')
-        return parse(query(serial, key, frame))
-      }
-      tracks[key].sampleAt = sampleAt
-      tracks[key].sample = delta => {
-        if (!isSafeInteger(delta)) throw Error('sample 需要安全整数偏移量')
-        return sampleAt(ctx.timelineFrame + delta)
-      }
-      freeze(tracks[key])
-    }
     for (const key of keys(ctx.slots)) freeze(ctx.slots[key])
     freeze(ctx.slots)
     freeze(ctx.params)
-    freeze(tracks)
     return freeze(ctx)
   }
-}`
+})()`
 
 // WeakMap 仅存在于宿主持有的闭包内。查找时无需跨 Wasm 边界逐个比较已有资源。
 const RESOURCE_INDEX = `(() => {
@@ -100,9 +91,7 @@ export class EffectVm {
   private renderFn!: QuickJSHandle
   private state!: QuickJSHandle
   private deadline = 0
-  private serial = 0
   private remainingValues = 0
-  private tracks?: EffectSubjectTracks
   private phase = 'module'
 
   constructor(
@@ -137,17 +126,7 @@ export class EffectVm {
           return type !== async && type !== generator && type !== asyncGenerator
         }
       })()`)
-      const query = own(
-        vm.newFunction('query', (serial, key, frame) => {
-          if (!this.tracks || vm.getNumber(serial) !== this.serial) {
-            throw new Error('主体轨迹仅在当前 render 中可用')
-          }
-          return vm.newString(
-            JSON.stringify(this.tracks.sampleAt(vm.getString(key), vm.getNumber(frame))),
-          )
-        }),
-      )
-      this.makeFrame = own(this.call(helper(FRAME_FACTORY), query))
+      this.makeFrame = helper(FRAME_FACTORY)
     } catch (error) {
       this.close()
       throw error
@@ -186,24 +165,17 @@ export class EffectVm {
     })
   }
 
-  render(context: CustomEffectFrameContext, tracks?: EffectSubjectTracks): void {
-    this.tracks = tracks
-    try {
-      this.run('render', (scope) => {
-        const json = scope.manage(this.vm.newString(JSON.stringify(context)))
-        const serial = scope.manage(this.vm.newNumber(++this.serial))
-        const ctx = scope.manage(this.call(this.makeFrame, json, serial))
-        const result = scope.manage(this.call(this.renderFn, ctx, this.state))
-        this.unwrapPromise(scope, result, false)
-        if (this.vm.typeof(result) !== 'undefined') throw new Error('render() 必须返回 undefined')
-      })
-    } finally {
-      this.tracks = undefined
-    }
+  render(context: CustomEffectFrameContext): void {
+    this.run('render', (scope) => {
+      const json = scope.manage(this.vm.newString(JSON.stringify(context)))
+      const ctx = scope.manage(this.call(this.makeFrame, json))
+      const result = scope.manage(this.call(this.renderFn, ctx, this.state))
+      this.unwrapPromise(scope, result, false)
+      if (this.vm.typeof(result) !== 'undefined') throw new Error('render() 必须返回 undefined')
+    })
   }
 
   close(): void {
-    this.tracks = undefined
     this.resources.length = 0
     if (this.scope.alive) this.scope.dispose()
   }
@@ -283,6 +255,17 @@ export class EffectVm {
               if (performance.now() > this.deadline) throw new Error('执行超时')
               const result = value(...args.map((arg) => this.read(arg, 0)))
               if (result === undefined) return
+              if (result instanceof JsonSource) {
+                try {
+                  return withHandle(vm.newString(result.text), (text) =>
+                    this.call(this.parse, text),
+                  )
+                } catch (error) {
+                  throw new Error(
+                    `rg.loadJSON(${result.path}): ${error instanceof Error ? error.message : String(error)}`,
+                  )
+                }
+              }
               if (result && typeof result === 'object' && (sdk || name.startsWith('add')))
                 return this.expose(result).dup()
               return this.toGuest(result)

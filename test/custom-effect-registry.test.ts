@@ -72,23 +72,6 @@ describe('CustomEffectRegistry', () => {
     mocks.instances.length = 0
   })
 
-  it('refreshes subject keys independently of texture slots', async () => {
-    const registry = new CustomEffectRegistry({} as WebGL2RenderingContext)
-    const item = createItem()
-    mocks.readPackage.mockResolvedValueOnce(
-      createPackage('v1', { a: { type: 'subjectTrack' }, b: { type: 'texture' } }),
-    )
-    await registry.ensureInstance(item)
-    expect(item.runtime.subjectTrackParamKeys).toEqual(['a'])
-    expect(item.runtime.slotParamKeys).toEqual(['b'])
-    mocks.readPackage.mockResolvedValueOnce(createPackage('v2'))
-    await registry.recompilePackage('dir_effect', [item])
-    expect(item.runtime.subjectTrackParamKeys).toEqual([])
-    mocks.readPackage.mockRejectedValueOnce(new Error('read failed'))
-    await registry.recompilePackage('dir_effect', [item])
-    expect(item.runtime.subjectTrackParamKeys).toBeUndefined()
-  })
-
   it('keeps the compiled instance after content changes until recompilePackage is called', async () => {
     mocks.readPackage.mockResolvedValue(createPackage('v1'))
     const registry = new CustomEffectRegistry({} as WebGL2RenderingContext)

@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { test, expect, type Page } from '@playwright/test'
 import type { RunOutput, RunJsArgs } from '@/core/agent/ptc/sdk.generated'
 
@@ -690,4 +691,95 @@ state.fn.run(state.rows[0],state.config)`,
     runtime: { state: 'ready', executionCount: 4 },
     subcalls: { succeeded: 0, failed: 0 },
   })
+})
+
+test('subject tracking accepts a video without timeline clips, validates source coordinates and writes nothing', async ({
+  page,
+}) => {
+  await invoke(page, 'importVideo')
+  const result = await run(
+    page,
+    `
+    const path = "/red.webm"
+    const img = media.readVisual(path, 6)
+    for (const f of [
+      () => ai.subjectBox(img,[{x:64,y:12}]),
+      () => ai.subjectBox(img,[{x:10,y:10,label:0}]),
+      () => ai.trackSubject(path,{box:[20,12,10,10],frame:7,start:5,stop:7}),
+      () => ai.trackSubject(path,{box:[20,12,10,10],frame:7,stopBelow:1.1}),
+      () => ai.trackSubject(path,{box:[50,12,15,10],frame:0})
+    ]) try { f() } catch(e) { print(e.code) }
+    const samples=ai.trackSubject(path,{frame:6,box:[20,12,10,10],start:6,stop:7})
+    print(Array.isArray(samples),samples[0].frame,samples[0].score,samples[0].box)
+    print(timeline.clips().length)
+  `,
+  )
+  expect(result.failure).toBeUndefined()
+  expect(result.changes).toEqual([])
+  expect(result.shown.map((_, i) => printed(result, i))).toEqual([
+    'invalid_range',
+    'invalid_arguments',
+    'invalid_range',
+    'invalid_range',
+    'invalid_range',
+    'true 6 1 [20,12,10,10]',
+    '0',
+  ])
+})
+
+test('local SAM2 selection and TGTrack return ordered samples across both sweeps', async ({
+  page,
+}) => {
+  test.skip(
+    !existsSync('.model-assets/models/tgtrack-s224') ||
+      !existsSync('.model-assets/models/sam2.1-hiera-tiny-encoder') ||
+      !existsSync('.model-assets/models/sam2.1-hiera-tiny-decoder'),
+    'local models required',
+  )
+  test.setTimeout(150000)
+  await invoke(page, 'importVideo')
+  const fixture = await run(
+    page,
+    `
+    const writer = fs.createVideo("/moving.mp4", {width:64,height:48,fps:30})
+    const background = media.readVisual("/red.webm", 0)
+    for (let i=0;i<13;i++) {
+      const x = 8 + i*2
+      writer.write(cv.rectangle(background, {x,y:14}, {x:x+24,y:34}, [0,255,0,255], -1))
+    }
+    writer.close()
+  `,
+  )
+  expect(fixture.failure).toBeUndefined()
+  const result = await run(
+    page,
+    `
+    const path = "/moving.mp4"
+    const img = media.readVisual(path, 6)
+    const box = ai.subjectBox(img, [{x:32,y:24}])
+    if (!box || box[2] < 10 || box[3] < 10) throw Error("missing selected box")
+    const rows = ai.trackSubject(path, {frame:6,box,start:4,stop:9})
+    print(rows.map(r=>r.frame),rows[2].score,JSON.stringify(box)===JSON.stringify(rows[2].box))
+    print(rows.every(r=>r.box.length===4 && Number.isFinite(r.score)))
+    print(img.width)
+    print(rows.map(r=>r.box[0]+r.box[2]/2))
+    const span = {frame:6,box,start:2,stop:11}
+    const full = ai.trackSubject(path,{...span,stopBelow:0})
+    const stopped = ai.trackSubject(path,{...span,stopBelow:1})
+    print(full.map(r=>r.frame),stopped.map(r=>r.frame))
+    print(help('ai.trackSubject').includes('stopBelow'))
+  `,
+  )
+  expect(result.failure).toBeUndefined()
+  expect(result.changes).toEqual([])
+  const centers = JSON.parse(printed(result, 3))
+  expect(centers[0]).toBeLessThan(centers[2])
+  expect(centers[4]).toBeGreaterThan(centers[2])
+  expect(printed(result, 4)).toBe('[2,3,4,5,6,7,8,9,10] [3,4,5,6,7,8,9]')
+  expect(printed(result, 5)).toBe('true')
+  expect(result.shown.slice(0, 3).map((_, i) => printed(result, i))).toEqual([
+    '[4,5,6,7,8] 1 true',
+    'true',
+    '64',
+  ])
 })

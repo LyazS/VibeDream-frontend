@@ -24,7 +24,6 @@ export default defineConfig({
       'test/timeline-clip-runtime.test.ts',
       'test/subject-tracking.test.ts',
       'test/subject-segmentation.test.ts',
-      'test/motion-follow.test.ts',
       'test/clip-overlay.test.ts',
       'test/timeline-frame-capture.test.ts',
       'test/video-thumbnail-runtime.test.ts',

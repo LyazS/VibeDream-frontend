@@ -14,13 +14,6 @@
   >
     <div class="picture" :class="{ transparent }" :style="picture">
       <canvas ref="canvas" :width="source.width" :height="source.height" />
-      <canvas
-        v-show="mask && !dragBox"
-        ref="overlay"
-        class="mask"
-        :width="source.width"
-        :height="source.height"
-      />
       <div v-if="divider !== undefined" class="divider" :style="{ left: divider * 100 + '%' }" />
       <svg :viewBox="'0 0 ' + source.width + ' ' + source.height">
         <rect
@@ -30,16 +23,6 @@
           :y="rect[1]"
           :width="rect[2]"
           :height="rect[3]"
-          vector-effect="non-scaling-stroke"
-        />
-        <path :d="path" vector-effect="non-scaling-stroke" />
-        <rect
-          v-if="box && !box.every((v, i) => v === candidate?.[i])"
-          :x="box[0]"
-          :y="box[1]"
-          :width="box[2]"
-          :height="box[3]"
-          :class="{ original: mode }"
           vector-effect="non-scaling-stroke"
         />
         <rect
@@ -86,12 +69,12 @@
   </div>
 </template>
 <script setup lang="ts">
-import { ref, computed, reactive, watch, watchEffect, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, reactive, watch, onMounted, onBeforeUnmount } from 'vue'
 import PreviewResetButton from '@/components/base/PreviewResetButton.vue'
 import { clamp, screenPointToStagePoint } from '@/core/preview/transformOverlay'
 import type { Box, TrackSource } from '@/core/tracking/track'
 import type { Sam2PromptPoint } from '@/core/tracking/segment'
-import { useTrackingText } from './text'
+import { useMaskText } from './text'
 
 const props = defineProps<{
   source: TrackSource
@@ -101,11 +84,8 @@ const props = defineProps<{
   divider?: number
   boxes?: Box[]
   points: Sam2PromptPoint[]
-  mask?: ImageData
-  box?: Box
   confirmed: boolean
   candidate?: Box
-  path: string
 }>()
 const emit = defineEmits<{
   ready: [canvas: HTMLCanvasElement]
@@ -113,10 +93,9 @@ const emit = defineEmits<{
   divide: [fraction: number]
   prompt: [point: Sam2PromptPoint]
 }>()
-const t = useTrackingText()
+const t = useMaskText()
 const viewport = ref<HTMLDivElement>()
 const canvas = ref<HTMLCanvasElement>()
-const overlay = ref<HTMLCanvasElement>()
 const view = reactive({ zoom: 1, offsetX: 0, offsetY: 0 })
 const center = reactive({ x: 0, y: 0 })
 const fit = computed(
@@ -150,16 +129,6 @@ onMounted(() => {
   observer.observe(viewport.value!)
 })
 onBeforeUnmount(() => observer?.disconnect())
-watchEffect(() => {
-  const ctx = overlay.value?.getContext('2d')
-  if (!ctx || !props.mask) return
-  ctx.putImageData(props.mask, 0, 0)
-  ctx.globalCompositeOperation = 'source-in'
-  ctx.fillStyle = getComputedStyle(overlay.value!).getPropertyValue(
-    props.confirmed ? '--tracking-confirmed' : '--color-accent-primary',
-  )
-  ctx.fillRect(0, 0, props.source.width, props.source.height)
-})
 function reset() {
   Object.assign(view, { zoom: 1, offsetX: 0, offsetY: 0 })
 }
@@ -314,7 +283,7 @@ function up(event: PointerEvent) {
   color: var(--color-text-secondary);
 }
 .viewport.is-confirmed {
-  --box-color: var(--tracking-confirmed);
+  --box-color: var(--mask-confirmed);
 }
 .selecting {
   cursor: crosshair;
@@ -361,9 +330,6 @@ svg {
   width: 100%;
   height: 100%;
 }
-.mask {
-  opacity: 0.38;
-}
 svg {
   overflow: visible;
   stroke: var(--box-color);
@@ -372,16 +338,6 @@ svg {
 }
 .is-confirmed svg {
   stroke-width: 3;
-}
-path {
-  stroke: var(--color-accent-primary);
-  stroke-width: 1.5;
-  opacity: 0.85;
-}
-.original {
-  stroke-width: 2;
-  stroke-dasharray: 5 4;
-  stroke: var(--color-text-secondary);
 }
 .candidate {
   fill: transparent;

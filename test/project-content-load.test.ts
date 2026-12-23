@@ -148,59 +148,6 @@ describe('project content load', () => {
     },
   )
 
-  it('requires explicit strengths and size mode and round-trips the reference frame', async () => {
-    const source = { clipId: 'source', subjectTrackId: 'runner' }
-    const settings = { positionSmoothing: 0, sizeSmoothing: 91 }
-    const motionFollow = {
-      enabled: true,
-      followSize: true,
-      sizeReferenceFrame: 0,
-      source,
-      ...settings,
-    }
-    const timeline = {
-      ...TIMELINE,
-      timelineItems: [{ id: 'clip', itemKind: 'media', motionFollow }],
-      customEffectItems: [
-        {
-          id: 'fx',
-          itemKind: 'custom-effect',
-          timeRange: { timelineStartTime: 0, timelineEndTime: 3 },
-          effectParams: { target: { ...source, ...settings } },
-        },
-      ],
-    }
-    const path = 'projects/p1/timeline.json'
-    storage.files.set(path, JSON.stringify(timeline))
-    expect(await loadProjectTimeline('p1')).toEqual(timeline)
-    for (const key of ['positionSmoothing', 'sizeSmoothing', 'followSize']) {
-      storage.files.set(
-        path,
-        JSON.stringify(timeline, (k, v) => (k === key ? undefined : v)),
-      )
-      await expect(loadProjectTimeline('p1')).rejects.toThrow('无效的片段跟踪轨迹引用')
-    }
-    Object.assign(timeline.customEffectItems[0].effectParams, { target: source })
-    storage.files.set(path, JSON.stringify(timeline))
-    await expect(loadProjectTimeline('p1')).rejects.toThrow('无效的效果主体轨迹引用')
-  })
-
-  it('rejects circular tracking references even when a link is paused or unconfigured', async () => {
-    const timelineItems = ['a', 'b', 'c'].map((id, i) => ({
-      id,
-      itemKind: 'media',
-      motionFollow: {
-        positionSmoothing: 60,
-        sizeSmoothing: 70,
-        followSize: false,
-        enabled: i !== 1,
-        source: { clipId: ['b', 'c', 'a'][i] },
-      },
-    }))
-    storage.files.set('projects/p1/timeline.json', JSON.stringify({ ...TIMELINE, timelineItems }))
-    await expect(loadProjectTimeline('p1')).rejects.toThrow('循环引用')
-  })
-
   it('keeps clip edits pending during an earlier save and after a failed timeline write', async () => {
     vi.useFakeTimers()
     const { registry, config, timelineItems, project } = createTestModule()

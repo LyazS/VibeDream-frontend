@@ -706,63 +706,71 @@ export function render(ctx, state) {
   })
 })
 
-it('provides JavaScript track objects, isolated samples, integer validation and frame-local methods', async () => {
-  const runtime = createRuntime()
-  const source = `export function setup() {
-  rg.outputTarget()
-}
-export function render(ctx, state) {
-  function fails(fn) {
-    try { fn() } catch { return }
-    throw Error('expected error')
-  }
-  if (state.stale) fails(() => state.stale.sample(0))
-  const t = ctx.subjectTracks.target
-  if (!t) {
-    if (Object.keys(ctx.subjectTracks).length) throw Error('unexpected keys')
-    return
-  }
-  if (!t.assigned || !t.active || t.u !== 0.75) throw Error("bad sample")
-  const prev = t.sample(-1)
-  if (!prev.active || prev.u !== 0.14) throw Error("bad offset")
-  prev.u = 10
-  if (t.sampleAt(14).u !== 0.14 || t.sample(1).u !== 0.16) throw Error("sample alias")
-  fails(() => t.sample(0.5))
-  fails(() => t.sampleAt(1.25))
-  state.stale = t
-}
-`
-  try {
-    await runtime.compile(source, { 'main.js': source })
-    const point = {
-      assigned: true,
-      active: true,
-      u: 0.75,
-      v: 0.4,
-      width: 12,
-      height: 12,
-      rotation: 0,
-    } as const
-    const opts = { timing: timingAt(15), width: 320, height: 180, params: {} }
-    const tracks = {
-      current: { target: point },
-      sampleAt: vi.fn((key: string, frame: number) => {
-        if (!Number.isSafeInteger(frame)) throw Error('invalid frame')
-        return { ...point, u: frame / 100 }
-      }),
-    }
-    await runtime.buildGraph({ ...opts, subjectTracks: tracks })
-    await runtime.buildGraph({ ...opts, subjectTracks: tracks })
-    await runtime.buildGraph(opts)
-    expect(tracks.sampleAt).toHaveBeenCalledWith('target', 14)
-  } finally {
-    runtime.close()
-  }
-})
-
 describe('QuickJS module and callback contract', () => {
   const frame = { timing: timingAt(0), width: 64, height: 32, params: {} }
   const idle = 'export function setup(){rg.outputTarget()} export function render(){}'
+
+  it('reads package JSON once in setup, keeps plain data and refreshes on recompile', async () => {
+    const source = `
+      export function setup() {
+        rg.outputTarget()
+        const points = rg.loadJSON('data/points.json')
+        if (!Array.isArray(points) || points[0].id !== 'a' || points[1] !== null) throw Error('bad data')
+        return {points}
+      }
+      export function render(ctx, state) {
+        if ('subjectTracks' in ctx) throw Error('unexpected binding')
+        if (state.points[0].box[0]++ !== ctx.params.expected) throw Error('wrong state')
+      }`
+    const runtime = createRuntime()
+    const files = { 'data/points.json': '[{"id":"a","box":[4,2]},null]' }
+    try {
+      await runtime.compile(source, files)
+      files['data/points.json'] = '[{"id":"a","box":[12,3]},null]'
+      for (const expected of [4, 5]) await runtime.buildGraph({ ...frame, params: { expected } })
+      await runtime.compile(source, files)
+      await runtime.buildGraph({ ...frame, params: { expected: 12 } })
+    } finally {
+      runtime.close()
+    }
+  })
+
+  it.each([
+    ['other.json', /未在 config.json/],
+    ['../data.json', /不能包含/],
+    ['/data.json', /相对路径/],
+    ['config.json', /数据文件/],
+    ['main.js', /数据文件/],
+    ['bad.json', /bad.json/],
+    ['binary.json', /不是文本/],
+  ] as const)('rejects invalid JSON resource %s in setup', async (path, error) => {
+    const runtime = createRuntime()
+    try {
+      await expect(
+        runtime.compile(
+          `export function setup(){rg.outputTarget();rg.loadJSON('${path}')} export function render(){}`,
+          { 'other.json': '[]', 'bad.json': '{', 'binary.json': new Uint8Array(2) },
+          { declaredFiles: ['main.js', 'bad.json', 'binary.json'] },
+        ),
+      ).rejects.toThrow(error)
+    } finally {
+      runtime.close()
+    }
+  })
+
+  it('does not allow JSON file access during render', async () => {
+    const runtime = createRuntime()
+    try {
+      await runtime.compile(
+        `export function setup(){rg.outputTarget()}
+        export function render(){rg.loadJSON('a.json')}`,
+        { 'a.json': '[]' },
+      )
+      await expect(runtime.buildGraph(frame)).rejects.toThrow(/loadJSON.*setup/)
+    } finally {
+      runtime.close()
+    }
+  })
 
   it('resolves static dependencies relative to their importer once and isolates instances and recompiles', async () => {
     const source = `import { next } from './lib/index.js'
@@ -915,7 +923,7 @@ describe('QuickJS module and callback contract', () => {
       if (!Object.isFrozen(output) || output !== rg.outputTarget()) throw Error("mutable pass")
     }
     export function render(ctx, state) {
-      if (!Object.isFrozen(ctx) || !Object.isFrozen(ctx.params) || !Object.isFrozen(ctx.subjectTracks)) throw Error("mutable context")
+      if (!Object.isFrozen(ctx) || !Object.isFrozen(ctx.params) || !Object.isFrozen(ctx.slots)) throw Error("mutable context")
       if (ctx.params.target !== undefined || ctx.params.amount !== 0 || ctx.params.flag !== false) throw Error("bad values")
       if (Object.keys(state).length) throw Error("unexpected state")
     }`

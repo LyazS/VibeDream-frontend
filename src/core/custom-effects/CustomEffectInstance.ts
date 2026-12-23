@@ -35,7 +35,6 @@ export class CustomEffectInstance {
       height: request.height,
       params: request.params,
       slots: request.slots.states,
-      subjectTracks: request.subjectTracks,
     })
 
     // 执行器按资源名取宿主张量，因此主屏与槽位共用同一张表。

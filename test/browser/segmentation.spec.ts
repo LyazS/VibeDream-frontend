@@ -1111,7 +1111,7 @@ test.describe('Chinese mask editor', () => {
     page,
   }, info) => {
     await setupClip(page, 8, '抠像')
-    await expect(page.locator('.property-tabs .n-tabs-tab')).toHaveText(['基础', '跟踪', '抠像'])
+    await expect(page.locator('.property-tabs .n-tabs-tab')).toHaveText(['基础', '抠像'])
     const add = page.getByRole('button', { name: '新增蒙版' })
     const menu = page.getByRole('menu', { name: '新增蒙版' })
     await add.click()

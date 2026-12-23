@@ -85,6 +85,12 @@ export function createDispatcher(
         return { value: undefined }
       case 'clip.get':
         return snapshots.get(store, first, second)
+      case 'ai.subjectBox':
+      case 'ai.trackSubject': {
+        const { analyzeSubject } = await import('./tracking')
+        assertActive()
+        return { value: await analyzeSubject(req, files.visualFile, context, assertActive) }
+      }
       case 'ai.detectScenes':
         return snapshots.detect(store, refs[0] ?? 0, signal, id, assertActive)
       default:

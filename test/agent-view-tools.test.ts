@@ -806,13 +806,6 @@ it('versions clip properties and effect parameters, ignoring package file edits,
     runtime: { overlay: { visual: { x: 0 } } },
     timeRange: { timelineStartTime: 0, timelineEndTime: 30 },
     baseRenderConfig: { visual: { x: 10 } },
-    motionFollow: {
-      enabled: true,
-      positionSmoothing: 60,
-      sizeSmoothing: 70,
-      followSize: true,
-      sizeReferenceFrame: 0,
-    },
   }
   const effect = {
     id: 'fx',
@@ -851,12 +844,6 @@ it('versions clip properties and effect parameters, ignoring package file edits,
     () => store.tracks.reverse(),
     () => clip.timeRange.timelineStartTime++,
     () => clip.baseRenderConfig.visual.x++,
-    () => clip.motionFollow.positionSmoothing++,
-    () => clip.motionFollow.sizeSmoothing++,
-    () => clip.motionFollow.sizeReferenceFrame++,
-    () => {
-      clip.motionFollow.followSize = false
-    },
     () => {
       asset.runtime.bunny.imageClip = { ...bitmap }
     },

@@ -10,8 +10,6 @@
  */
 
 import type { SubjectMaskBinding } from '@/core/segmentation/binding'
-import type { MotionFollow, MotionStatus } from '@/core/tracking/motionFollow'
-import type { SmoothingSettings } from '@/core/tracking/smoothingConfig'
 import type { Raw } from 'vue'
 import type { MediaType } from '@/core/mediaitem'
 import type { UnifiedTimeRange } from '@/core/types/timeRange'
@@ -89,15 +87,6 @@ export interface UnifiedTimelineItemRuntime {
       Pick<VisualProps, 'x' | 'y' | 'width' | 'height' | 'rotation' | 'blendIntensity'>
     >
     audio?: Pick<AudioProps, 'volume'>
-  }
-  smoothingPreview?: SmoothingSettings
-  /** 当前帧的运动状态，不改写片段的局部变换。 */
-  motion?: {
-    scale?: number
-    /** 跟踪中心的画布坐标，缺省时不叠加位移。 */
-    origin?: { x: number; y: number }
-    /** 加载、缺帧或引用异常，正常跟踪时为空。 */
-    status?: MotionStatus
   }
   /**
    * 标识时间轴项目是否已经从 mediaItem 初始化过（必选字段）
@@ -192,7 +181,6 @@ export interface UnifiedTimelineItemData<T extends MediaType = MediaType> {
   /** 是否在当前音频片段的波形上绘制音乐结构色带。 */
   musicStructureOverlay?: MusicStructureOverlay
   subjectMask?: SubjectMaskBinding
-  motionFollow?: MotionFollow
   // ==================== 配置（类型安全） ====================
   baseRenderConfig: TimelineBaseRenderConfig<T>
   runtime: UnifiedTimelineItemRuntime

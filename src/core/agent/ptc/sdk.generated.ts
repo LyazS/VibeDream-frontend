@@ -233,7 +233,6 @@ export type EffectInsert = InsertAt & {
 }
 export type ClipGroup = 'visual' | 'audio' | 'effect'
 export type GetClipOptions = { groups?: ClipGroup[] }
-export type SubjectTrackRef = { id: string; name: string; reviewCount: Nat }
 export type ClipBase = ClipRange & Overlap & { duration: PositiveInt; path: Path | null }
 export type TimedRange = { sourceStart: FrameNo; sourceStop: FrameNo }
 export type VideoClip = ClipBase &
@@ -242,7 +241,6 @@ export type VideoClip = ClipBase &
     mediaType: 'video'
     visual?: Visual
     audio?: Audio
-    subjectTracks: SubjectTrackRef[]
   }
 export type AudioClip = ClipBase & TimedRange & { kind: 'clip'; mediaType: 'audio'; audio?: Audio }
 export type ImageClip = ClipBase & { kind: 'clip'; mediaType: 'image'; visual?: Visual }
@@ -289,12 +287,6 @@ export type MediaChanges = {
   'audio.volume'?: number
   'audio.isMuted'?: boolean
 }
-export type SubjectBinding = {
-  clipId: ClipId
-  subjectTrackId?: string
-  positionSmoothing: Nat
-  sizeSmoothing: Nat
-}
 export type ParamOption = { value: string; label?: string }
 export type ParamDefinition = { label?: string; description?: string } & (
   | {
@@ -310,9 +302,8 @@ export type ParamDefinition = { label?: string; description?: string } & (
   | { type: 'enum'; default: string; options: NonEmpty<ParamOption> }
   | { type: 'text'; default: string }
   | { type: 'texture'; default?: '' }
-  | { type: 'subjectTrack' }
 )
-export type ParamValue = number | boolean | string | SubjectBinding | null
+export type ParamValue = number | boolean | string
 export type EffectProperties = {
   params: Record<string, ParamValue>
   definitions: Record<string, ParamDefinition>
@@ -337,6 +328,18 @@ export type Frame = {
   readonly height: PositiveInt
 }
 export type SceneCuts = { timeBase: 'source'; frames: FrameNo[] }
+export type SubjectPoint = { x: number; y: number; label?: 0 | 1 }
+export type SubjectBox = [number, number, number, number]
+export type TrackingOptions = {
+  frame: FrameNo
+  box: SubjectBox
+  start?: FrameNo
+  stop?: FrameNo
+  direction?: 'both' | 'forward' | 'backward'
+  model?: 'tgtrack-s224' | 'tgtrack-b384'
+  stopBelow?: number
+}
+export type SubjectSample = { frame: FrameNo; box: SubjectBox; score: number }
 export type SdkErrorCode =
   | 'unavailable'
   | 'invalid_arguments'
@@ -535,6 +538,8 @@ export interface Sdk {
   'media.readVisual'(source: ImageAttachment): Frame
   'media.readVisual'(source: TimelineSource, at: FrameNo): Frame
   'ai.detectScenes'(clip: VideoClip): SceneCuts
+  'ai.subjectBox'(image: DisplayImage, points: NonEmpty<SubjectPoint>): SubjectBox | null
+  'ai.trackSubject'(path: Path, options: TrackingOptions): SubjectSample[]
 }
 export const signatures = {
   help: { min: 0, max: 1, signatures: ['(name?: string): string'], types: [] },
@@ -635,7 +640,6 @@ export const signatures = {
       'Size',
       'BlendMode',
       'Audio',
-      'SubjectTrackRef',
       'AudioClip',
       'TimeBase',
       'CutPosition',
@@ -967,13 +971,11 @@ export const signatures = {
       'Size',
       'BlendMode',
       'Audio',
-      'SubjectTrackRef',
       'AudioClip',
       'ImageClip',
       'EffectClip',
       'EffectProperties',
       'ParamValue',
-      'SubjectBinding',
       'ParamDefinition',
       'NonEmpty',
       'ParamOption',
@@ -1008,14 +1010,12 @@ export const signatures = {
       'Size',
       'BlendMode',
       'Audio',
-      'SubjectTrackRef',
       'AudioClip',
       'ImageClip',
       'MediaChanges',
       'EffectClip',
       'EffectProperties',
       'ParamValue',
-      'SubjectBinding',
       'ParamDefinition',
       'NonEmpty',
       'ParamOption',
@@ -1046,13 +1046,11 @@ export const signatures = {
       'Size',
       'BlendMode',
       'Audio',
-      'SubjectTrackRef',
       'AudioClip',
       'ImageClip',
       'EffectClip',
       'EffectProperties',
       'ParamValue',
-      'SubjectBinding',
       'ParamDefinition',
       'NonEmpty',
       'ParamOption',
@@ -1084,14 +1082,12 @@ export const signatures = {
       'Size',
       'BlendMode',
       'Audio',
-      'SubjectTrackRef',
       'AudioClip',
       'ImageClip',
       'OneBoundary',
       'EffectClip',
       'EffectProperties',
       'ParamValue',
-      'SubjectBinding',
       'ParamDefinition',
       'NonEmpty',
       'ParamOption',
@@ -1124,7 +1120,6 @@ export const signatures = {
       'Size',
       'BlendMode',
       'Audio',
-      'SubjectTrackRef',
       'AudioClip',
       'Cuts',
       'TimeBase',
@@ -1206,9 +1201,29 @@ export const signatures = {
       'Size',
       'BlendMode',
       'Audio',
-      'SubjectTrackRef',
       'SceneCuts',
     ],
+  },
+  'ai.subjectBox': {
+    min: 2,
+    max: 2,
+    signatures: ['(image: DisplayImage, points: NonEmpty<SubjectPoint>): SubjectBox | null'],
+    types: [
+      'DisplayImage',
+      'Frame',
+      'PositiveInt',
+      'Int',
+      'ImageMat',
+      'NonEmpty',
+      'SubjectPoint',
+      'SubjectBox',
+    ],
+  },
+  'ai.trackSubject': {
+    min: 2,
+    max: 2,
+    signatures: ['(path: Path, options: TrackingOptions): SubjectSample[]'],
+    types: ['Path', 'TrackingOptions', 'FrameNo', 'Nat', 'Int', 'SubjectBox', 'SubjectSample'],
   },
 }
 export const definitions: Record<string, string> = {
@@ -1239,7 +1254,7 @@ export const definitions: Record<string, string> = {
   Seconds: 'type Seconds = number',
   TimedClip: 'type TimedClip = VideoClip | AudioClip',
   VideoClip:
-    "type VideoClip = ClipBase & TimedRange & {\n  kind: 'clip', mediaType: 'video', visual?: Visual, audio?: Audio, subjectTracks: SubjectTrackRef[]\n}",
+    "type VideoClip = ClipBase & TimedRange & {\n  kind: 'clip', mediaType: 'video', visual?: Visual, audio?: Audio\n}",
   ClipBase: 'type ClipBase = ClipRange & Overlap & { duration: PositiveInt, path: Path | null }',
   ClipRange: 'type ClipRange = { id: ClipId, trackId: TrackId, start: FrameNo, stop: FrameNo }',
   ClipId: 'type ClipId = string',
@@ -1253,7 +1268,6 @@ export const definitions: Record<string, string> = {
   BlendMode:
     "type BlendMode = 'normal' | 'color-dodge' | 'linear-burn' | 'hard-light'\n  | 'multiply' | 'color-burn' | 'overlay' | 'lighten' | 'darken' | 'soft-light' | 'screen'",
   Audio: 'type Audio = { volume: number, isMuted: boolean }',
-  SubjectTrackRef: 'type SubjectTrackRef = { id: string, name: string, reviewCount: Nat }',
   AudioClip:
     "type AudioClip = ClipBase & TimedRange & { kind: 'clip', mediaType: 'audio', audio?: Audio }",
   TimeBase: "type TimeBase = 'source' | 'timeline'",
@@ -1336,11 +1350,9 @@ export const definitions: Record<string, string> = {
   EffectClip: "type EffectClip = ClipBase & { kind: 'custom-effect', effect?: EffectProperties }",
   EffectProperties:
     'type EffectProperties = {\n  params: Record<string, ParamValue>\n  definitions: Record<string, ParamDefinition>\n}',
-  ParamValue: 'type ParamValue = number | boolean | string | SubjectBinding | null',
-  SubjectBinding:
-    'type SubjectBinding = {\n  clipId: ClipId\n  subjectTrackId?: string\n  positionSmoothing: Nat\n  sizeSmoothing: Nat\n}',
+  ParamValue: 'type ParamValue = number | boolean | string',
   ParamDefinition:
-    "type ParamDefinition = { label?: string, description?: string } & (\n  | { type: 'number' | 'angle', default: number, min?: number, max?: number,\n      step?: number, precision?: Nat, unit?: string }\n  | { type: 'boolean', default: boolean }\n  | { type: 'enum', default: string, options: NonEmpty<ParamOption> }\n  | { type: 'text', default: string }\n  | { type: 'texture', default?: '' }\n  | { type: 'subjectTrack' }\n)",
+    "type ParamDefinition = { label?: string, description?: string } & (\n  | { type: 'number' | 'angle', default: number, min?: number, max?: number,\n      step?: number, precision?: Nat, unit?: string }\n  | { type: 'boolean', default: boolean }\n  | { type: 'enum', default: string, options: NonEmpty<ParamOption> }\n  | { type: 'text', default: string }\n  | { type: 'texture', default?: '' }\n)",
   ParamOption: 'type ParamOption = { value: string, label?: string }',
   GetClipOptions: 'type GetClipOptions = { groups?: ClipGroup[] }',
   ClipGroup: "type ClipGroup = 'visual' | 'audio' | 'effect'",
@@ -1360,4 +1372,9 @@ export const definitions: Record<string, string> = {
   CompileFailure: 'type CompileFailure = { message: string }',
   ImageAttachment: 'type ImageAttachment = { attachmentId: AttachmentId }',
   TimelineSource: 'type TimelineSource = typeof timelineSourceTag',
+  SubjectPoint: 'type SubjectPoint = { x: number, y: number, label?: 0 | 1 }',
+  SubjectBox: 'type SubjectBox = [number, number, number, number]',
+  TrackingOptions:
+    "type TrackingOptions = {\n  frame: FrameNo, box: SubjectBox, start?: FrameNo, stop?: FrameNo\n  direction?: 'both' | 'forward' | 'backward'\n  model?: 'tgtrack-s224' | 'tgtrack-b384'\n  stopBelow?: number\n}",
+  SubjectSample: 'type SubjectSample = { frame: FrameNo, box: SubjectBox, score: number }',
 }

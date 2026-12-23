@@ -42,7 +42,7 @@
   flex: 1;
 }
 .layout {
-  --tracking-confirmed: #ff901f;
+  --mask-confirmed: #ff901f;
   height: 100%;
   min-height: 330px;
   display: flex;
@@ -128,7 +128,7 @@ aside .action {
   color: var(--color-success);
 }
 .confirmed {
-  color: var(--tracking-confirmed);
+  color: var(--mask-confirmed);
 }
 .progress {
   justify-content: space-between;

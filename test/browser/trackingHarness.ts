@@ -1,4 +1,4 @@
-import { TrackingClient } from '@/core/tracking/client'
+import { runSubjectJob } from '@/core/tracking/client'
 import { createPixelReader } from '@/core/tracking/pixels'
 import { BunnyMedia } from '@/core/mediabunny/bunny-media'
 import { MediaBunnyTimelineClipRuntime } from '@/core/timelineitem/runtime/MediaBunnyTimelineClipRuntime'
@@ -51,70 +51,25 @@ export async function checkTrackingWorker() {
   const blob = await (await fetch('/test/browser/fixtures/red.webm')).blob()
   const file = new File([blob], 'red.webm', { type: 'video/webm' })
   const source = { width: 64, height: 48, rotation: 0 }
-  const client = new TrackingClient({ file, source, clip: { start: 4, end: 24 } })
   const frames: number[] = []
-  const previews: VideoFrame[] = []
-  try {
-    for (const pivot of [4, 18]) {
-      await client.run(
-        {
-          type: 'track',
-          tier: 'tgtrack-s224',
-          pivot,
-          span: { start: pivot, end: pivot + 1 },
-          seed: { box: [4, 4, 12, 12], score: 1, confirmed: true },
-        },
-        new AbortController().signal,
-        (event) => {
-          if (event.type !== 'batch') return
-          if (!event.preview || event.preview.displayWidth !== 64)
-            throw Error('Missing worker preview')
-          frames.push(...event.results.map((result) => result.index))
-          previews.push(event.preview)
-        },
-      )
-    }
-  } finally {
-    client.dispose()
-  }
-  return {
-    frames,
-    previewsClosed: previews.every((frame) => frame.displayWidth === 0),
-    crops: checkCrops(source),
-  }
-}
-
-// Deterministic interruption without a model download. One final completed
-// frame arrives after Stop, as it can when the worker drains its batch.
-export function simulateTrackingUntilStop() {
-  TrackingClient.prototype.run = async (job, signal, update) => {
-    if (job.type === 'segment') {
-      return { box: [8, 6, 12, 12], mask: new ImageData(64, 48) }
-    }
-    if (job.span.start !== job.pivot || job.pivot + 2 >= job.span.end)
-      throw Error('Expected a forward sweep from the displayed frame')
-    const canvas = new OffscreenCanvas(64, 48)
-    const context = canvas.getContext('2d')!
-    context.fillStyle = 'red'
-    context.fillRect(0, 0, canvas.width, canvas.height)
-    const send = (offset: number) => {
-      const preview = new VideoFrame(canvas, { timestamp: offset })
-      try {
-        const frame = offset ? { box: job.seed.box, score: 0.9 } : job.seed
-        update({ type: 'batch', preview, results: [{ index: job.pivot + offset, frame }] })
-      } finally {
-        preview.close()
-      }
-    }
-    send(0)
-    send(1)
-    await new Promise<void>((resolve) =>
-      signal.addEventListener('abort', () => resolve(), { once: true }),
+  for (const pivot of [4, 18]) {
+    const samples = await runSubjectJob(
+      {
+        type: 'track',
+        file,
+        source,
+        tier: 'tgtrack-s224',
+        pivot,
+        span: { start: pivot, end: pivot + 1 },
+        box: [4, 4, 12, 12],
+      },
+      new AbortController().signal,
+      () => {},
     )
-    send(2)
-    signal.throwIfAborted()
-    return undefined
+    if (!samples || typeof samples[0] !== 'object') throw Error('No tracking samples')
+    frames.push(samples[0].frame)
   }
+  return { frames, crops: checkCrops(source) }
 }
 
 export async function checkTrackingClock(name: string, start: number) {

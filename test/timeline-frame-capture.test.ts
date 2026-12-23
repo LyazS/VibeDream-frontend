@@ -284,34 +284,3 @@ it('precompiles the union of the captured frames, and everything when the frames
   expect(compiledIds()).toEqual(['first', 'second', 'third'])
   await unknown.dispose()
 })
-
-it('validates complete track references only for effects reached by the capture session', async () => {
-  mocks.compileCustomEffects.mockImplementation(async (effects: CustomEffectTimelineItemData[]) => {
-    for (const item of effects) item.runtime.subjectTrackParamKeys = ['target']
-  })
-  const stale = effectItem('stale', 'fx', 9, 12)
-  stale.effectParams = {
-    target: {
-      positionSmoothing: 60,
-      sizeSmoothing: 70,
-      clipId: 'deleted',
-      subjectTrackId: 'runner',
-    },
-  }
-  const partial = effectItem('partial', 'fx', 0, 9)
-  partial.effectParams = { target: { positionSmoothing: 60, sizeSmoothing: 70, clipId: 'deleted' } }
-  const session = new TimelineFrameCaptureSession({
-    videoWidth: 100,
-    videoHeight: 100,
-    timelineItems: [],
-    customEffectItems: [stale, partial],
-    tracks: [{ id: 'fx', isVisible: true, isMuted: false }],
-    getMediaItem: () => undefined,
-  })
-  await session.renderToCanvas(0)
-  await session.renderToCanvas(12)
-  await expect(session.renderToCanvas(9)).rejects.toThrow('效果 stale 参数 target')
-  expect(mocks.render).toHaveBeenCalledTimes(2)
-  expect(mocks.compileCustomEffects).toHaveBeenCalledOnce()
-  await session.dispose()
-})

@@ -1,8 +1,5 @@
-import { encodeTrack, indexTrackData } from '@/core/tracking/binary'
-import { runSmoothing } from '@/core/tracking/smoothingClient'
 import { nextTick, ref } from 'vue'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { readSubjectTrackIndex } from '@/core/tracking/storage'
 import { ModuleRegistry, MODULE_NAMES } from '@/core/modules/ModuleRegistry'
 import {
   createUnifiedMediaBunnyModule,
@@ -16,8 +13,6 @@ const preview = vi.hoisted(() => ({
   clearBuffers: vi.fn(),
 }))
 
-vi.mock('@/core/tracking/smoothingClient', () => ({ runSmoothing: vi.fn() }))
-vi.mock('@/core/tracking/storage', () => ({ readSubjectTrackIndex: vi.fn() }))
 vi.mock('mediabunny', () => ({ canEncodeAudio: async () => true }))
 vi.mock('@mediabunny/mp3-encoder', () => ({ registerMp3Encoder: vi.fn() }))
 vi.mock('@/core/mediabunny/worker-timer', () => ({
@@ -211,60 +206,6 @@ afterEach(async () => {
   vi.useRealTimers()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
-})
-
-it('renders raw while smoothing and refreshes the paused frame without another timer tick', async () => {
-  const pending = deferred<Awaited<ReturnType<typeof readSubjectTrackIndex>>>()
-  vi.mocked(readSubjectTrackIndex).mockReturnValueOnce(pending.promise)
-  const tick = vi.fn(async () => ({ video: { close: vi.fn() } }))
-  const source = {
-    ...clipWithDecoder(tick, 60),
-    id: 'source',
-    mediaItemId: 'asset',
-    baseRenderConfig: { visual: { x: 10, y: 20, width: 100, height: 100, rotation: 0 } },
-  }
-  const target = {
-    ...clipWithDecoder(tick, 60),
-    motionFollow: {
-      positionSmoothing: 60,
-      sizeSmoothing: 70,
-      followSize: false,
-      enabled: true,
-      source: { clipId: source.id, subjectTrackId: 'runner' },
-    },
-  }
-  const media = {
-    id: 'asset',
-    metadata: { subjectTracks: [{ id: 'runner', start: 0, end: 30, dataHash: 'v1' }] },
-    runtime: { bunny: { bunnyMedia: { width: 100, height: 100 } } },
-  }
-  await setUp(60, [target, source], [media])
-  await tickPreview()
-  await tickPreview()
-  expect(preview.render).toHaveBeenCalledTimes(2)
-  expect(target.runtime).toMatchObject({ motion: { status: 'loadingTrack' } })
-  const worker = deferred<Float32Array>()
-  vi.mocked(runSmoothing).mockReturnValueOnce(worker.promise)
-  const { blob, stats } = encodeTrack({
-    0: { box: [70, 45, 10, 10], score: 1 },
-    1: { box: [71, 45, 10, 10], score: 1 },
-    2: { box: [70, 45, 10, 10], score: 1 },
-  })
-  pending.resolve(indexTrackData(await blob.arrayBuffer(), stats, stats))
-  await vi.waitFor(() =>
-    expect(target.runtime).toMatchObject({
-      motion: { status: 'smoothing', origin: { x: 35, y: 20 } },
-    }),
-  )
-  const renders = preview.render.mock.calls.length
-  worker.resolve(new Float32Array([50, 50, 0, 0, 50, 50, 0, 0, 50, 50, 0, 0]))
-  await vi.waitFor(() => expect(preview.render.mock.calls.length).toBeGreaterThan(renders))
-  expect(target.runtime).toMatchObject({ motion: { origin: { x: 20, y: 20 }, scale: 1 } })
-  expect(readSubjectTrackIndex).toHaveBeenCalledOnce()
-  expect(media.runtime).toHaveProperty('trackingCache')
-  await mediaBunny!.destroy()
-  mediaBunny = undefined
-  expect(media.runtime).not.toHaveProperty('trackingCache')
 })
 
 it('updates the playhead immediately and samples the latest seek on the throttled preview', async () => {

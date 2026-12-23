@@ -34,12 +34,6 @@
         formatTime(tick)
       }}</span>
     </div>
-    <div
-      v-if="bounds.start !== clip.start || bounds.end !== clip.end"
-      class="clip-range"
-      :style="position(bounds)"
-      :title="t('clipBounds')"
-    />
     <div class="status">
       <div v-memo="[summary, locked]">
         <i
@@ -56,7 +50,7 @@
           class="anchor"
           :style="{ left: center(anchor) }"
           :title="
-            t(summary.temporary.has(anchor) ? 'protectedAnchor' : 'jumpAnchor', {
+            t('jumpAnchor', {
               number: anchor + 1,
             })
           "
@@ -78,23 +72,21 @@ import HoverButton from '@/components/base/HoverButton.vue'
 import { IconComponents } from '@/constants/iconComponents'
 import { framesToTimecodeCompact as formatTime } from '@/core/utils/timeUtils'
 import { clamp } from '@/core/preview/transformOverlay'
-import type { Span, summarize } from '@/core/tracking/track'
-import { useTrackingText } from './text'
+import type { Span } from '@/core/tracking/track'
+import { useMaskText } from './text'
 const props = defineProps<{
-  fixedTickStep?: boolean
   clip: Span
-  bounds: Span
   index: number
   playing: boolean
   locked: boolean
-  summary: Pick<ReturnType<typeof summarize>, 'runs' | 'anchors' | 'temporary'>
+  summary: { runs: (Span & { status: 'done' | 'confirmed' })[]; anchors: number[] }
   processed?: Span | Span[]
 }>()
 const emit = defineEmits<{
   seek: [index: number, dragging?: boolean]
   play: []
 }>()
-const t = useTrackingText()
+const t = useMaskText()
 const liveSpans = computed(() => {
   const spans = props.processed
   return !spans ? [] : Array.isArray(spans) ? spans : [spans]
@@ -102,13 +94,6 @@ const liveSpans = computed(() => {
 const duration = computed(() => props.clip.end - props.clip.start)
 const strip = ref<HTMLDivElement>()
 const ticks = computed(() => {
-  if (props.fixedTickStep) {
-    const step = Math.max(1, Math.ceil(duration.value / 8))
-    return Array.from(
-      { length: Math.ceil(duration.value / step) },
-      (_, i) => props.clip.start + i * step,
-    )
-  }
   const length = Math.min(8, duration.value)
   return Array.from(
     { length },
@@ -188,14 +173,6 @@ function move(event: PointerEvent) {
   border-left: 1px solid var(--color-border-secondary);
   padding-left: var(--spacing-xs);
 }
-.clip-range {
-  position: absolute;
-  bottom: 0;
-  height: 4px;
-  box-sizing: border-box;
-  border: 1px solid var(--color-text-secondary);
-  border-top: none;
-}
 .status {
   position: relative;
   height: 12px;
@@ -210,18 +187,8 @@ function move(event: PointerEvent) {
 .status .processed {
   background: var(--color-info);
 }
-.status .empty {
-  background: none;
-}
 .status .confirmed {
-  background: var(--tracking-confirmed);
-}
-.status .review {
-  background: repeating-linear-gradient(
-    120deg,
-    var(--color-warning) 0 3px,
-    var(--color-warning-alpha) 3px 6px
-  );
+  background: var(--mask-confirmed);
 }
 .anchor {
   position: absolute;

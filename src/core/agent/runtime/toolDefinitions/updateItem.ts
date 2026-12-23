@@ -48,7 +48,7 @@ Returns
 
 Limitations
 -----------
-match 和 apply 必须使用相同的属性路径，且 match 的值必须与 read_item 返回的当前值一致。媒体片段只支持 visual/audio 静态属性；自定义效果片段只支持 effect.<参数名>，参数名必须存在于效果包 config.json，取值按定义的类型、范围、枚举校验，texture 参数的值必须是已存在的视频或图片片段 id，空串表示解除绑定。subjectTrack 使用 {clipId, subjectTrackId, positionSmoothing, sizeSmoothing} 绑定视频及轨迹，两项平滑强度必填，取 0–100 的整数，建议初值分别为 60 和 70。未选轨迹时省略 subjectTrackId，未绑定和清空均用 null。数值越界会被拒绝。`,
+match 和 apply 必须使用相同的属性路径，且 match 的值必须与 read_item 返回的当前值一致。媒体片段只支持 visual/audio 静态属性；自定义效果片段只支持 effect.<参数名>，参数名必须存在于效果包 config.json，取值按定义的类型、范围、枚举校验，texture 参数的值必须是已存在的视频或图片片段 id，空串表示解除绑定。数值越界会被拒绝。`,
   parameters: {
     type: 'object',
     properties: {

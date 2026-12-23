@@ -20,10 +20,10 @@
           >
           <span class="space" />
           <HoverButton variant="small" :disabled="locked || !hasPoints" @click="clear">
-            {{ ui('clear') }}
+            {{ t('clear') }}
           </HoverButton>
         </div>
-        <p>{{ preserving ? t('correctionTip') : tool === 'box' ? ui('boxHint') : t('tip') }}</p>
+        <p>{{ preserving ? t('correctionTip') : tool === 'box' ? t('boxHint') : t('tip') }}</p>
       </template>
     </template>
     <template #anchors="{ locked, previous, next, seek }">
@@ -33,14 +33,14 @@
           :disabled="locked || previous === undefined"
           @click="previous !== undefined && seek(previous)"
         >
-          {{ ui('prevAnchor') }}
+          {{ t('prevAnchor') }}
         </HoverButton>
         <HoverButton
           variant="small"
           :disabled="locked || next === undefined"
           @click="next !== undefined && seek(next)"
         >
-          {{ ui('nextAnchor') }}
+          {{ t('nextAnchor') }}
         </HoverButton>
       </div>
     </template>
@@ -50,7 +50,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import HoverButton from '@/components/base/HoverButton.vue'
-import { useTrackingText } from '@/components/tracking/text'
 import MaskEditor from './MaskEditor.vue'
 import type { MaskEditorProps, ModelOption, SelectionTool } from './maskEditorTypes'
 import { useMaskText } from './text'
@@ -58,14 +57,13 @@ import { useMaskText } from './text'
 const props = defineProps<MaskEditorProps>()
 const emit = defineEmits<{ close: [] }>()
 const t = useMaskText()
-const ui = useTrackingText()
 const tool = ref<SelectionTool>('keep')
 const models: ModelOption[] = [
   { value: 'edgetam', label: 'EdgeTAM' },
   { value: 'sam2.1-bplus', label: 'SAM 2.1 Hiera Base Plus' },
 ]
 </script>
-<style scoped src="../tracking/analysisModal.css"></style>
+<style scoped src="./analysisModal.css"></style>
 <style scoped>
 .tools {
   flex-wrap: wrap;

@@ -31,7 +31,7 @@
       <button
         type="button"
         class="track-card card"
-        :aria-label="ui('edit') + ' ' + row.mask.name"
+        :aria-label="t('edit') + ' ' + row.mask.name"
         :aria-describedby="'mask-info-' + row.mask.id"
         :disabled="removing || !clip.runtime.clipRuntime"
         @click="edit(row.mask.type, row.mask)"
@@ -59,7 +59,7 @@
         @click="remove(row.mask, $event)"
         @keydown.tab="deleting = undefined"
       >
-        <span>{{ deleting?.mask === row.mask ? ui('confirmDelete') : t('delete') }}</span>
+        <span>{{ deleting?.mask === row.mask ? t('confirmDeleteButton') : t('delete') }}</span>
       </button>
       <div v-if="deleting?.mask === row.mask" class="warn" role="status">
         {{ t('confirmDelete', { name: row.mask.name, count: references(row.mask.id) }) }}
@@ -144,8 +144,7 @@
 import { computed, defineAsyncComponent, ref, shallowRef, watch } from 'vue'
 import { NDropdown } from 'naive-ui'
 import { IconComponents } from '@/constants/iconComponents'
-import { useTrackingText } from '@/components/tracking/text'
-import { useDeleteConfirmation } from '@/components/tracking/useDeleteConfirmation'
+import { useDeleteConfirmation } from './useDeleteConfirmation'
 import SearchableSelect from '@/components/base/SearchableSelect.vue'
 import NumberInput from '@/components/base/NumberInput.vue'
 import HoverButton from '@/components/base/HoverButton.vue'
@@ -164,7 +163,6 @@ const editors = {
 const props = defineProps<{ clip: UnifiedTimelineItemData }>()
 const store = useUnifiedStore()
 const t = useMaskText()
-const ui = useTrackingText()
 const asset = computed(() => store.getMediaItem(props.clip.mediaItemId))
 const video = computed(() => props.clip.mediaType === 'video')
 const binding = computed(() => props.clip.subjectMask)
@@ -299,8 +297,8 @@ function adjust(key: Edge, value: number) {
   update({ [key]: value })
 }
 </script>
-<style scoped src="../tracking/analysisList.css"></style>
-<style scoped src="../tracking/analysisToggle.css"></style>
+<style scoped src="./analysisList.css"></style>
+<style scoped src="./analysisToggle.css"></style>
 <style scoped>
 .options {
   border-top: 1px solid var(--color-bg-quaternary);

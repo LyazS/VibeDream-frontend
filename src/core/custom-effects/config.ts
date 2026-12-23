@@ -1,11 +1,9 @@
-import { validStrength } from '@/core/tracking/smoothingConfig'
 import type {
   CustomEffectConfig,
   CustomEffectParamDefinition,
   CustomEffectParamOption,
   CustomEffectParamType,
   CustomEffectParamValue,
-  SubjectTrackBinding,
 } from './types'
 import { isReservedExternalTextureName } from './textureSlots'
 
@@ -16,7 +14,6 @@ const PARAM_TYPES: readonly CustomEffectParamType[] = [
   'enum',
   'text',
   'texture',
-  'subjectTrack',
 ]
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -68,9 +65,7 @@ function normalizeParamDefinition(key: string, value: unknown): CustomEffectPara
   const type = rawType as CustomEffectParamType
 
   let defaultValue: CustomEffectParamDefinition['default']
-  if (type === 'subjectTrack') {
-    if ('default' in value) throw new Error(`config.json: params.${key} 不能声明轨迹 default`)
-  } else if (type === 'texture') {
+  if (type === 'texture') {
     if (value.default !== undefined && typeof value.default !== 'string') {
       throw new Error(`config.json: params.${key}.default 必须是字符串`)
     }
@@ -225,37 +220,9 @@ export function getCustomEffectParamDefaults(
   params: Record<string, CustomEffectParamDefinition> | undefined,
 ): Record<string, CustomEffectParamValue> | undefined {
   if (!params) return undefined
-  const entries = Object.entries(params).filter(([, def]) => def.type !== 'subjectTrack')
+  const entries = Object.entries(params)
   if (entries.length === 0) return undefined
   return Object.fromEntries(entries.map(([key, definition]) => [key, definition.default ?? '']))
-}
-
-export function getSubjectTrackParamKeys(params?: Record<string, CustomEffectParamDefinition>) {
-  return Object.keys(params ?? {}).filter((key) => params?.[key].type === 'subjectTrack')
-}
-
-export function normalizeSubjectTrackBinding(value: unknown): SubjectTrackBinding | undefined {
-  if (
-    !isRecord(value) ||
-    Object.keys(value).some(
-      (k) => !['clipId', 'subjectTrackId', 'positionSmoothing', 'sizeSmoothing'].includes(k),
-    )
-  )
-    return
-  const { clipId, subjectTrackId, positionSmoothing, sizeSmoothing } = value
-  if (
-    typeof clipId !== 'string' ||
-    !clipId.trim() ||
-    !validStrength(positionSmoothing) ||
-    !validStrength(sizeSmoothing)
-  )
-    return
-  const binding: SubjectTrackBinding = { clipId: clipId.trim(), positionSmoothing, sizeSmoothing }
-  if ('subjectTrackId' in value) {
-    if (typeof subjectTrackId !== 'string' || !subjectTrackId.trim()) return
-    binding.subjectTrackId = subjectTrackId.trim()
-  }
-  return binding
 }
 
 /** 按参数定义限制范围并格式化。 */
@@ -285,8 +252,6 @@ export function coerceCustomEffectParamValue(
         : undefined
     case 'text':
       return typeof value === 'string' ? value : undefined
-    case 'subjectTrack':
-      return normalizeSubjectTrackBinding(value)
     case 'texture': {
       // 槽位值只做字符串归一化；「id 必须是存在的 video/image 片段」在时间轴上下文里校验。
       if (typeof value !== 'string') return undefined

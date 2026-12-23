@@ -67,6 +67,5 @@
 
 取值按 `definitions` 校验：`number` 和 `angle` 必须落在 `min` 到 `max` 之间，越界直接拒绝而不是静默截断，`precision` 决定保留位数；`boolean` 必须是布尔值；`enum` 必须是 `options` 中的某个值；`text` 必须是字符串；`texture` 是纹理槽位，值是另一个视频或图片片段的 id，空串表示解除绑定，不能指向效果片段自身。
 
-`subjectTrack` 参数按整个对象读写。先对来源视频调用 `read_item`，从 `groups.timeline.subjectTracks` 选择与片段相交的轨迹。写入 `{"clipId":"clip_123","subjectTrackId":"track_7","positionSmoothing":60,"sizeSmoothing":70}`。两项平滑强度必填，取 0–100 的整数。更换来源时保留原强度，未选轨迹时省略 `subjectTrackId`。未绑定时 `match` 使用 `null`，移除时 `apply` 使用 `null`。
 
 返回值中的 `changed` 表示这次调用是否真的改变了参数，`before` 和 `after` 以 `effect.<参数名>` 为键。要改的是效果代码本身（`config.json`、`main.js`、着色器）而不是参数值时，用 `write_file` 或 `edit_file` 修改 `effectDirectoryPath` 下的文件，再用 `compile_effect` 验证。

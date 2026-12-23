@@ -5,7 +5,7 @@ export const createCustomEffectDefinition: ModelTool = {
   name: 'create_custom_effect',
   description: `What It Does
 -------------
-在资产库的指定目录下创建自定义效果包。效果包是特殊目录（custom-effect）。默认 blank 空白模板，仅写入 config.json、main.js 和全屏着色器并立即组装一次。需要示例内容时可选 parameter-demo、crossfade-transition 或 subject-spotlight。使用 JavaScript v3 的同步命名导出 setup 和 render。创建后可用 write_file 或 edit_file 修改包内源文件，用 compile_effect 验证。
+在资产库的指定目录下创建自定义效果包。效果包是特殊目录（custom-effect）。默认 blank 空白模板，仅写入 config.json、main.js 和全屏着色器并立即组装一次。需要示例内容时可选 parameter-demo 或 crossfade-transition。使用 JavaScript v3 的同步命名导出 setup 和 render。创建后可用 write_file 或 edit_file 修改包内源文件，用 compile_effect 验证。
 
 Use When
 ---------
@@ -21,7 +21,7 @@ Input Semantics
 ---------------
 - parentPath 是资产库中用于存放效果包的父目录绝对路径，必须已存在。
 - name 是效果包目录名；同级不得重名。
-- presetId 可选，blank（默认，空白包）、parameter-demo（参数与媒体文件演示）、crossfade-transition（转场模板）或 subject-spotlight（主体聚光）。
+- presetId 可选，blank（默认，空白包）、parameter-demo（参数与媒体文件演示）、crossfade-transition（转场模板）。
 - 不允许在另一个效果包内部再创建效果包。
 
 Returns
@@ -47,7 +47,7 @@ Limitations
       },
       presetId: {
         type: 'string',
-        enum: ['blank', 'parameter-demo', 'crossfade-transition', 'subject-spotlight'],
+        enum: ['blank', 'parameter-demo', 'crossfade-transition'],
         description: '预设模板，默认 blank（空白包）。',
       },
     },

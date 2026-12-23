@@ -1,8 +1,6 @@
-import type { SmoothingSettings } from '@/core/tracking/smoothingConfig'
 import type { Raw } from 'vue'
 import type { HostTextureBinding } from './runtime/render-graph/types'
 import type { CustomEffectInstance } from './CustomEffectInstance'
-import type { PinnedSubjectTracks } from './subjectTracks'
 
 /** 素材库中自定义效果目录的类型标识。 */
 export const CUSTOM_EFFECT_DIRECTORY_TYPE = 'custom-effect'
@@ -28,43 +26,14 @@ export interface CustomEffectConfig {
   params?: Record<string, CustomEffectParamDefinition>
 }
 
-export interface SubjectTrackBinding extends SmoothingSettings {
-  clipId: string
-  subjectTrackId?: string
-}
-
-export type CustomEffectParamValue = string | number | boolean | SubjectTrackBinding
-
-export type SubjectTrackSample =
-  | { assigned: boolean; active: false }
-  | {
-      assigned: true
-      active: true
-      u: number
-      v: number
-      width: number
-      height: number
-      rotation: number
-    }
-
-export interface EffectSubjectTracks {
-  current: Record<string, SubjectTrackSample>
-  sampleAt: (key: string, frame: number) => SubjectTrackSample
-}
+export type CustomEffectParamValue = string | number | boolean
 
 /**
  * 效果参数在属性面板中使用的控件类型。
  *
  * `texture` 是纹理槽位：参数值是时间轴片段 id，宿主动态解析为 external texture。
  */
-export type CustomEffectParamType =
-  | 'number'
-  | 'angle'
-  | 'boolean'
-  | 'enum'
-  | 'text'
-  | 'texture'
-  | 'subjectTrack'
+export type CustomEffectParamType = 'number' | 'angle' | 'boolean' | 'enum' | 'text' | 'texture'
 
 export interface CustomEffectParamOption {
   value: string
@@ -74,7 +43,7 @@ export interface CustomEffectParamOption {
 /** config.json 中的参数定义。 */
 export interface CustomEffectParamDefinition {
   type: CustomEffectParamType
-  /** subjectTrack 禁止默认值，texture 可省略，其余类型必填。 */
+  /** texture 可省略默认值，其余类型必填。 */
   default?: string | number | boolean
   label?: string
   description?: string
@@ -125,10 +94,6 @@ export interface CustomEffectTimelineItemRuntime {
    * 因此这几处不需要再自己读 `config.json`。
    */
   slotParamKeys?: readonly string[]
-  smoothingPreview?: { key: string; settings: SmoothingSettings }
-  subjectTrackParamKeys?: readonly string[]
-  /** 仅在离屏快照中持有已校验的轨迹和尺寸。 */
-  pinnedSubjectTracks?: PinnedSubjectTracks
 }
 
 /** 工程整数帧，左闭右开 [start, end)。 */
@@ -193,7 +158,6 @@ export interface CustomEffectRenderRequest {
   height: number
   timing: CustomEffectTiming
   params: Record<string, unknown>
-  subjectTracks?: EffectSubjectTracks
   slots: CustomEffectSlotBindings
 }
 

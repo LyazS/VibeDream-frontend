@@ -76,7 +76,6 @@ test('all presets execute through QuickJS + WebGL and restore host state', async
   expect(result.dataUrlError).toContain('Blob URL')
 
   expect(result.diffs['parameter-demo']).toBeGreaterThan(4)
-  expect(result.diffs['subject-spotlight']).toBe(0)
   expect(result.diffs['crossfade-transition']).toBe(0)
   // 纹理槽位：wipe 在 progress=0.5 时左半帧来自槽位 A、右半帧来自槽位 B；
   // 槽位清空后两个槽位都不可用，画面回落到主屏输入（绿）。

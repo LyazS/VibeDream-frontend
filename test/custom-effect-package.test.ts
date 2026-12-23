@@ -213,7 +213,6 @@ describe('custom effect package presets', () => {
     expect(CUSTOM_EFFECT_PRESETS.map((preset) => preset.id)).toEqual([
       'parameter-demo',
       'crossfade-transition',
-      'subject-spotlight',
       'blank',
     ])
     expect(CUSTOM_EFFECT_PRESETS[0].id).toBe(DEFAULT_CUSTOM_EFFECT_PRESET_ID)
@@ -316,8 +315,6 @@ describe('custom effect package presets', () => {
             precision: 2,
           },
         })
-      } else if (presetId === 'subject-spotlight') {
-        expect(config.params?.target).toEqual({ type: 'subjectTrack', label: '跟踪目标' })
       } else {
         expect(config.params).toBeUndefined()
       }

@@ -69,8 +69,6 @@ export function asFailure(error: unknown): RunFailure {
       invalid_patch_path: 'invalid_property',
       effect_param_not_found: 'invalid_property',
       effect_slot_source_invalid: 'invalid_binding',
-      effect_track_invalid: 'invalid_binding',
-      effect_track_source_invalid: 'invalid_binding',
       time_out_of_range: 'time_out_of_range',
       invalid_arguments: 'invalid_arguments',
     }
@@ -377,5 +375,11 @@ export function createFiles(
     }
     throw new PtcError('unavailable', '未开放的文件操作')
   }
-  return { invoke, script: fs.script, close: fs.close, formats: () => fs.available('/') }
+  return {
+    invoke,
+    visualFile: fs.visualFile,
+    script: fs.script,
+    close: fs.close,
+    formats: () => fs.available('/'),
+  }
 }

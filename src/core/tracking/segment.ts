@@ -1,6 +1,7 @@
 import * as ort from 'onnxruntime-web/webgpu'
 import type { OnnxModelRunner } from '@/core/onnx'
 import type { Box } from './track'
+
 const SIDE = 1024
 const PLANE = SIDE * SIDE
 const MASK_SIDE = 256
@@ -80,7 +81,6 @@ function thresholdUpsampledMaskBox(
   width: number,
   height: number,
 ) {
-  const overlay = new ImageData(width, height)
   const scaleX = MASK_SIDE / width
   const scaleY = MASK_SIDE / height
   let x1 = width
@@ -110,7 +110,6 @@ function thresholdUpsampledMaskBox(
       const bottom = logits[row1 + ix] * (1 - fx) + logits[row1 + ix1] * fx
       const value = top * (1 - fy) + bottom * fy
       if (value > 0) {
-        overlay.data[(y * width + x) * 4 + 3] = 255
         area++
         if (x < x1) x1 = x
         if (x > x2) x2 = x
@@ -119,79 +118,68 @@ function thresholdUpsampledMaskBox(
       }
     }
   }
-  return { overlay, area, x1, y1, x2: x2 + 1, y2: y2 + 1 }
+  return { area, x1, y1, x2: x2 + 1, y2: y2 + 1 }
 }
 
-export class Segmenter {
-  private image?: ImageData
-  private features?: ort.InferenceSession.ReturnType
-  constructor(
-    private encoder: OnnxModelRunner,
-    private decoder: OnnxModelRunner,
-  ) {}
+export async function selectSubjectBox(
+  encoder: OnnxModelRunner,
+  decoder: OnnxModelRunner,
+  frame: ImageData,
+  prompts: Sam2PromptPoint[],
+): Promise<Box | null> {
+  const features = await encoder.run({
+    image: new ort.Tensor('float32', prepareSamInput(frame), [1, 3, SIDE, SIDE]),
+  })
+  // PointBoxer.locate clips the click to the last image pixel before calling
+  // SAM2ImagePredictor. SAM2Transforms.transform_coords then maps to 0..1024.
+  const pointTensor = new Float32Array(prompts.length * 2)
+  const labelTensor = new Float32Array(prompts.length)
+  prompts.forEach((prompt, index) => {
+    const x = Math.max(0, Math.min(frame.width - 1, prompt.x))
+    const y = Math.max(0, Math.min(frame.height - 1, prompt.y))
+    pointTensor[index * 2] = (x / frame.width) * SIDE
+    pointTensor[index * 2 + 1] = (y / frame.height) * SIDE
+    labelTensor[index] = prompt.label === 0 ? 0 : 1
+  })
+  const useMultimask = prompts.length === 1
 
-  async segment(frame: ImageData, prompts: Sam2PromptPoint[], signal: AbortSignal) {
-    signal.throwIfAborted()
-    if (this.image !== frame) {
-      const features = await this.encoder.run({
-        image: new ort.Tensor('float32', prepareSamInput(frame), [1, 3, SIDE, SIDE]),
-      })
-      signal.throwIfAborted()
-      this.features = features
-      this.image = frame
-    }
-    // PointBoxer.locate clips the click to the last image pixel before calling
-    // SAM2ImagePredictor. SAM2Transforms.transform_coords then maps to 0..1024.
-    const pointTensor = new Float32Array(prompts.length * 2)
-    const labelTensor = new Float32Array(prompts.length)
-    prompts.forEach((prompt, index) => {
-      const x = Math.max(0, Math.min(frame.width - 1, prompt.x))
-      const y = Math.max(0, Math.min(frame.height - 1, prompt.y))
-      pointTensor[index * 2] = (x / frame.width) * SIDE
-      pointTensor[index * 2 + 1] = (y / frame.height) * SIDE
-      labelTensor[index] = prompt.label === 0 ? 0 : 1
-    })
-    const useMultimask = prompts.length === 1
+  const decoded = await decoder.run({
+    ...features,
+    point: new ort.Tensor('float32', pointTensor, [1, prompts.length, 2]),
+    point_labels: new ort.Tensor('float32', labelTensor, [1, prompts.length]),
+  })
 
-    const decoded = await this.decoder.run({
-      ...this.features,
-      point: new ort.Tensor('float32', pointTensor, [1, prompts.length, 2]),
-      point_labels: new ort.Tensor('float32', labelTensor, [1, prompts.length]),
-    })
-
-    signal.throwIfAborted()
-    const iouPredictions = (useMultimask ? decoded.multimask_iou : decoded.single_iou)
-      .data as Float32Array
-    if (iouPredictions.length !== (useMultimask ? 3 : 1)) throw new Error('Invalid SAM scores')
-    let best = 0
-    for (let i = 1; i < iouPredictions.length; i++) {
-      if (iouPredictions[i] > iouPredictions[best]) best = i
-    }
-    const logits = (useMultimask ? decoded.multimask_masks : decoded.single_masks)
-      .data as Float32Array
-    if (logits.length !== iouPredictions.length * MASK_PLANE) throw new Error('Invalid SAM masks')
-    const mask = thresholdUpsampledMaskBox(logits, best * MASK_PLANE, frame.width, frame.height)
-
-    const w = mask.x2 - mask.x1
-    const h = mask.y2 - mask.y1
-    if (
-      mask.area < 24 ||
-      w < 4 ||
-      h < 4 ||
-      w > frame.width * 0.92 ||
-      h > frame.height * 0.92 ||
-      !(iouPredictions[best] > 0)
-    )
-      return
-    const pad = Math.max(2, Math.min(w, h) * 0.06)
-    const x = Math.max(0, mask.x1 - pad)
-    const y = Math.max(0, mask.y1 - pad)
-    const box: Box = [
-      x,
-      y,
-      Math.min(frame.width, mask.x2 + pad) - x,
-      Math.min(frame.height, mask.y2 + pad) - y,
-    ]
-    return { box, mask: mask.overlay }
+  const iouPredictions = (useMultimask ? decoded.multimask_iou : decoded.single_iou)
+    .data as Float32Array
+  if (iouPredictions.length !== (useMultimask ? 3 : 1)) throw new Error('Invalid SAM scores')
+  let best = 0
+  for (let i = 1; i < iouPredictions.length; i++) {
+    if (iouPredictions[i] > iouPredictions[best]) best = i
   }
+  const logits = (useMultimask ? decoded.multimask_masks : decoded.single_masks)
+    .data as Float32Array
+  if (logits.length !== iouPredictions.length * MASK_PLANE) throw new Error('Invalid SAM masks')
+  const mask = thresholdUpsampledMaskBox(logits, best * MASK_PLANE, frame.width, frame.height)
+
+  const w = mask.x2 - mask.x1
+  const h = mask.y2 - mask.y1
+  if (
+    mask.area < 24 ||
+    w < 4 ||
+    h < 4 ||
+    w > frame.width * 0.92 ||
+    h > frame.height * 0.92 ||
+    !(iouPredictions[best] > 0)
+  )
+    return null
+  const pad = Math.max(2, Math.min(w, h) * 0.06)
+  const x = Math.max(0, mask.x1 - pad)
+  const y = Math.max(0, mask.y1 - pad)
+  const box: Box = [
+    x,
+    y,
+    Math.min(frame.width, mask.x2 + pad) - x,
+    Math.min(frame.height, mask.y2 + pad) - y,
+  ]
+  return box
 }

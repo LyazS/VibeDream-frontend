@@ -330,33 +330,47 @@ export async function sampleEffectTiming(itemId: string) {
 
 export async function createSpotlightFixture() {
   const { importVideo, selectTrackingClip } = await import('./opfsHarness')
-  const { assetPersistenceService } = await import('@/core/asset/persistence')
-  const { writeSubjectTrack } = await import('@/core/tracking/storage')
+  const { run } = await import('./ptcHarness')
   const store = useUnifiedStore()
   const { mediaId } = await importVideo()
   await selectTrackingClip(mediaId, 28)
   const clip = store.getTimelineItem('tracking')!
   if (clip.mediaType !== 'video') throw Error('Expected video')
   Object.assign(clip.baseRenderConfig.visual, { x: 0, y: 0, rotation: 0, width: 480, height: 360 })
-  const context = assetPersistenceService.captureContext()
-  const track = await writeSubjectTrack(context, mediaId, {
-    id: 'runner',
-    name: 'Runner',
-    frames: {
-      4: { box: [44, 20, 8, 8], score: 0.1 },
-      6: { box: [12, 20, 8, 8], score: 1 },
-      7: { box: [13, 20, 8, 8], score: 1 },
-      8: { box: [12, 20, 8, 8], score: 1 },
+  store.seekToFrame(0)
+  const { itemId } = await createSelectedEffectItem('blank', 'Spotlight')
+  const result = await run({
+    script: `
+    const root = '/Spotlight/'
+    const config = JSON.parse(fs.readText(root+'config.json').content)
+    config.files.push('points.json')
+    fs.write(root+'points.json', [440/640,null,200/640])
+    fs.write(root+'config.json', config)
+    const main = fs.readText(root+'main.js').content
+    fs.writeText(root+'main.js', main.slice(0,main.indexOf('return { draw }')) + options.script)
+    fs.writeText(root+'shaders/effect.frag',options.shader)
+    const result = effects.compile('/Spotlight')
+    if (!result.compiledItemCount || result.failures.length) throw Error(JSON.stringify(result))
+  `,
+    options: {
+      script: `return { draw, points:rg.loadJSON('points.json') }
+      }
+      export function render(ctx, { draw, points }) {
+        draw.setUniform('u_x', {type:'float',value:points[ctx.frame] ?? -1})
+      }`,
+      shader: `#version 300 es
+      precision highp float;
+      in vec2 v_uv;
+      uniform sampler2D u_input;
+      uniform float u_x;
+      out vec4 outColor;
+      void main() {
+        vec4 base = texture(u_input,v_uv);
+        outColor = u_x < 0.0 || abs(v_uv.x-u_x)<0.07 ? base : vec4(0.0,0.0,0.0,1.0);
+      }`,
     },
   })
-  await assetPersistenceService.commitSubjectTrack(
-    store.getMediaItem(mediaId)!,
-    context,
-    undefined,
-    track,
-  )
-  store.seekToFrame(0)
-  const { itemId } = await createSelectedEffectItem('subject-spotlight', 'Spotlight')
+  if (result.failure) throw Error(JSON.stringify(result.failure))
   await store.resizeCustomEffectItem(itemId, { timelineStartTime: 0, timelineEndTime: 3 })
   return itemId
 }
@@ -414,25 +428,4 @@ export async function spotlightPixels(exportMp4: boolean) {
   } finally {
     input.dispose()
   }
-}
-
-// 单帧效果读取区间外的前、后两帧。缺少当前框时沿用下一帧位置。
-export async function spotlightNeighbourPixels(id: string) {
-  const store = useUnifiedStore()
-  const effect = store.getCustomEffectItem(id)!
-  const pkg = await customEffectPackageRepository.readPackage(effect.effectDirectoryId)
-  await saveEffectTextFile(
-    effect.effectDirectoryId,
-    'main.js',
-    String(pkg.files['main.js']).replace(
-      'const t = ctx.subjectTracks.target',
-      `const target = ctx.subjectTracks.target
-  if (ctx.params.target !== undefined || !target.assigned || target.active) throw Error('bad binding')
-  const before = target.sample(-1)
-  const t = target.sampleAt(ctx.timelineFrame + 1)
-  if (!(before.active && before.u > 0.5 && t.active && t.u < 0.5)) throw Error('bad track')`,
-    ),
-  )
-  await store.resizeCustomEffectItem(id, { timelineStartTime: 1, timelineEndTime: 2 })
-  return spotlightPixels(false)
 }

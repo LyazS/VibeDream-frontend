@@ -45,36 +45,6 @@ const FULLSCREEN_MAIN_JS =
 
 `
 
-const SPOTLIGHT_MAIN_JS =
-  FULLSCREEN_MAIN_JS +
-  `export function render(ctx, { draw }) {
-  const t = ctx.subjectTracks.target
-  const light = t?.active
-    ? [t.u, t.v, Math.hypot(t.width, t.height) * (ctx.params.scale ?? 1.2) / 2]
-    : [0, 0, 0]
-  draw.setUniform('u_light', { type: 'vec3', value: light })
-}
-`
-
-const SPOTLIGHT_FRAGMENT = `#version 300 es
-precision highp float;
-
-in vec2 v_uv;
-uniform sampler2D u_input;
-uniform vec3 u_light;
-out vec4 outColor;
-
-void main() {
-  vec4 base = texture(u_input, v_uv);
-  if (u_light.z <= 0.0) {
-    outColor = base;
-    return;
-  }
-  vec2 delta = (v_uv - u_light.xy) * vec2(textureSize(u_input, 0));
-  float edge = smoothstep(0.8 * u_light.z, u_light.z, length(delta));
-  outColor = vec4(base.rgb * (1.0 - 0.6 * edge), base.a);
-}
-`
 const BLANK_MAIN_JS =
   FULLSCREEN_MAIN_JS +
   `export function render(ctx, { draw }) {
@@ -518,26 +488,6 @@ export const CUSTOM_EFFECT_PRESETS: readonly CustomEffectPreset[] = [
         min: 0,
         max: 0.5,
         step: 0.01,
-        precision: 2,
-      },
-    },
-  },
-  {
-    id: 'subject-spotlight',
-    nameKey: 'media.customEffectPresets.subjectSpotlight.name',
-    descriptionKey: 'media.customEffectPresets.subjectSpotlight.description',
-    mainJs: SPOTLIGHT_MAIN_JS,
-    vertexShader: DEFAULT_CUSTOM_EFFECT_FULLSCREEN_VERTEX,
-    fragmentShader: SPOTLIGHT_FRAGMENT,
-    effectParams: {
-      target: { type: 'subjectTrack', label: '跟踪目标' },
-      scale: {
-        type: 'number',
-        label: '光圈大小',
-        default: 1.2,
-        min: 0.5,
-        max: 3,
-        step: 0.05,
         precision: 2,
       },
     },

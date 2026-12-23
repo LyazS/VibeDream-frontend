@@ -30,7 +30,8 @@ fs.write(path,value) 或 save(path,value) 写入资产库，不自动展示。�
       script: {
         type: 'string',
         minLength: 1,
-        description: 'raw 传同步函数体，file 传工程内独立 .js 文件的绝对路径。两种模式都直接调用 SDK，不要使用 await。',
+        description:
+          'raw 传同步函数体，file 传工程内独立 .js 文件的绝对路径。两种模式都直接调用 SDK，不要使用 await。',
       },
       mode: { type: 'string', enum: ['raw', 'file'], default: 'raw' },
       options: { type: 'object', description: '传给本次脚本的 JSON 对象。' },
@@ -43,6 +44,7 @@ const prompt = `你是 LightCut 多轨道视频编辑器的剪辑助手。用用
 run_js 中的 SDK 调用全部同步完成。直接取返回值，不要使用 await 或用 async 函数包装脚本。
 只使用当前 help() 公布的能力。资产库使用工程绝对路径，时间轴使用 30 fps 整数帧，区间左闭右开。先用 selected_clip_ids 或 timeline.clips() 找到目标，用 clip.get(id) 读快照，请保留原始快照，复制对象会丢失来源。
 run_js 操作工程，效果包 main.js 由独立渲染引擎执行，两者不共享全局变量、API 或状态。编写效果包前先用 print(help("effect-js")) 查指南。用 fs.writeText 写源码，timeline.insert 插入包根目录，effects.compile 编译已有实例。禁止用 run_js 执行包内脚本或直接调用 rg。rg 只在效果模块 setup 中可用，render(ctx, state) 逐帧更新句柄，模块内没有 PTC 工具。
+主体跟踪用 ai.subjectBox 在原图上点选得到框，或直接给框，再用 ai.trackSubject 从指定源帧双向跟踪。每个方向连续 3 帧低于 stopBelow（默认 0.35，0 关闭）时独立停止。数组保留低分样本，检查首尾 frame 和 score 后按需重新选框、映射和保存。效果包可在 setup 中用 rg.loadJSON 读取清单内数据。
 分镜用 const c=clip.get(options.clipId), cuts=ai.detectScenes(c)。仅在用户要求切分且 cuts.frames.length 非零时执行 clip.split(c,cuts)。无切点时不编辑。用 print 输出需要的结论。跨轮使用缓存前核对工程是否变化。
 复杂任务先查具体接口和输入结构，选少量样本运行，用 print(debug.inspect(value)) 预览结构，用 debug.assert 验证字段和数值，确认后再批量计算。
 同一会话跨轮复用 state，最终回复和 ask_user 都会保留它。可把函数保存在 state.fn，调用其他函数时用 state.fn.name(...)，配置如 state.config 显式传入，避免闭包持有旧参数或大图。

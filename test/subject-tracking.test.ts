@@ -1,27 +1,10 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { Tensor } from 'onnxruntime-web/webgpu'
 import { readFrames } from '@/core/tracking/reader'
 import type { TimelineClipRuntime } from '@/core/timelineitem/runtime/TimelineClipRuntime'
 import { SubjectTracker } from '@/core/tracking/tracker'
 import { runTracking, type RunOptions } from '@/core/tracking/run'
-import {
-  checkTarget,
-  clipSpan,
-  trackExtent,
-  editRange,
-  intersects,
-  motionPath,
-  validateSubjectTracks,
-  summarize,
-  trackingRanges,
-  type Frames,
-  type SubjectTrack,
-  type TrackFrame,
-} from '@/core/tracking/track'
-import { smoothTrack, mixBox } from '@/core/tracking/smoothing'
-import { encodeTrack, indexTrackData, readTrackData } from '@/core/tracking/binary'
-import { readSubjectTrack, writeSubjectTrack } from '@/core/tracking/storage'
-import { fileSystemService as fs } from '@/core/managers/filesystem/fileSystemService'
+import type { TrackFrame } from '@/core/tracking/track'
 import { timelineFrameToSourceFrame } from '@/core/utils/timelineMarkerUtils'
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
 
@@ -36,207 +19,32 @@ const source = {
   height: 1920,
   rotation: 90,
 }
-const track: SubjectTrack = {
-  id: 'a',
-  name: 'A',
-  start: 60,
-  end: 61,
-  count: 1,
-  reviewCount: 0,
-  dataHash: 'a'.repeat(64),
+function frame(x: number): TrackFrame {
+  return { box: [x, 4, 8, 6], score: 0.9 }
 }
-function frame(x: number, confirmed = false): TrackFrame {
-  return { box: [x, 4, 8, 6], score: 0.9, confirmed }
-}
-function setup(overrides: Partial<RunOptions> = {}) {
+function setup(overrides: Partial<RunOptions<number>> = {}, scores: Record<number, number> = {}) {
   const visited: number[] = []
-  const result: Frames = {}
   const initialize = vi.fn()
-  const options: RunOptions = {
+  const track = vi.fn(async (index: number) => ({ ...frame(10), score: scores[index] ?? 0.9 }))
+  const options: RunOptions<number> = {
     pivot: 120,
-    span: clipSpan(timeRange),
-    seed: frame(1, true),
+    span: { start: timeRange.clipStartTime, end: timeRange.clipEndTime },
+    seed: frame(1),
     signal: new AbortController().signal,
     async *read(start, last) {
       for (let i = start; ; i += last > start ? 1 : -1) {
-        yield { index: i, image: {} as ImageData }
+        yield { index: i, image: i }
         if (i === last) break
       }
     },
-    createTracker: vi.fn(async () => ({ initialize, track: async () => frame(10) })),
-    progress: (index, _, value) => {
-      result[index] = value
-      visited.push(index)
-    },
-    onFrame: vi.fn(),
+    createTracker: vi.fn(async () => ({ initialize, track })),
+    progress: (index) => visited.push(index),
     ...overrides,
   }
-  return { visited, initialize, options, result }
+  return { visited, initialize, track, options }
 }
 
-const files = vi.hoisted(() => new Map<string, Blob>())
-vi.mock('@/core/managers/filesystem/fileSystemService', async () => {
-  const { PathResolver } = await import('@/core/filesystem/core/PathResolver')
-  return {
-    fileSystemService: {
-      paths: new PathResolver(),
-      createDirectory: vi.fn(),
-      fileExists: async (path: string) => files.has(path),
-      readFileAsBlob: vi.fn(async (path: string) => {
-        const blob = files.get(path)
-        if (!blob) throw new Error('Missing binary')
-        return blob
-      }),
-      writeFile: vi.fn(async (path: string, blob: Blob) => {
-        files.set(path, blob)
-      }),
-    },
-  }
-})
-const context = { projectId: 'p1', workspaceKey: 'workspace', assertActive: vi.fn() }
-
-describe('binary subject tracks', () => {
-  beforeEach(() => {
-    files.clear()
-    vi.clearAllMocks()
-  })
-
-  it('round-trips sparse absolute frames, keeping confirmations and rounded review scores', async () => {
-    const { blob, stats } = encodeTrack({
-      82: { ...frame(12), score: 0.5 - 1e-10 },
-      60: { ...frame(1.123456789, true), score: 0.1 },
-      61: { ...frame(2), score: 0.2 },
-      81: frame(11),
-    })
-    expect(blob.size).toBe(16 + 8 * 2 + 21 * 4)
-    expect(stats).toEqual({ start: 60, end: 83, count: 4, reviewCount: 1 })
-    const bytes = await blob.arrayBuffer()
-    expect(new TextDecoder().decode(bytes.slice(0, 4))).toBe('LCTR')
-    const { frames } = readTrackData(bytes, stats)
-    expect(Object.keys(frames)).toEqual(['60', '61', '81', '82'])
-    expect(frames[60].box[0]).toBe(Math.fround(1.123456789))
-    expect(summarize(frames, stats)).toMatchObject({ anchors: [60], checks: [61] })
-    expect(readTrackData(bytes, stats, { start: 62, end: 82 })).toEqual({
-      intervals: [
-        { start: 60, end: 62 },
-        { start: 81, end: 83 },
-      ],
-      frames: {},
-      stats: { start: 81, end: 82, count: 1, reviewCount: 0 },
-    })
-    expect(readTrackData(bytes, stats, { start: 62, end: 81 }).stats.count).toBe(0)
-  })
-
-  it('rejects malformed headers, runs, samples, flags, and mismatched metadata before editing', async () => {
-    const { blob, stats } = encodeTrack({ 4: frame(20), 7: frame(0) })
-    const bytes = await blob.arrayBuffer()
-    const corrupt = [
-      (v: DataView) => v.setUint8(0, 0),
-      (v: DataView) => v.setUint16(4, 2, true),
-      (v: DataView) => v.setUint16(6, 24, true),
-      (v: DataView) => v.setUint32(8, 0xffffffff, true),
-      (v: DataView) => v.setUint32(12, 0xffffffff, true),
-      (v: DataView) => v.setUint32(20, 0, true),
-      (v: DataView) => v.setUint32(24, 4, true),
-      (v: DataView) => v.setFloat32(32, NaN, true),
-      (v: DataView) => v.setFloat32(40, 0, true),
-      (v: DataView) => v.setUint8(v.byteLength - 1, 2),
-    ]
-    for (const modify of corrupt) {
-      const copy = bytes.slice(0)
-      modify(new DataView(copy))
-      expect(() => readTrackData(copy, stats)).toThrow()
-    }
-    expect(() => readTrackData(bytes.slice(0, -1), stats)).toThrow()
-    expect(() => readTrackData(bytes, { ...stats, reviewCount: 1 })).toThrow()
-    expect(() => encodeTrack({})).toThrow()
-    expect(() => encodeTrack({ 0: frame(Number.MAX_VALUE) })).toThrow()
-    expect(() => fs.paths.getTrackingDataPath('p1', 'm', '../assets')).toThrow()
-    expect(() => fs.paths.getTrackingDataPath('p1', '../assets', track.dataHash)).toThrow()
-    expect(() => fs.paths.getTrackingDataPath('../other', 'm', track.dataHash)).toThrow()
-    for (const bad of [{ frames: {} }, { dataHash: 'x' }, { count: 2 }, { reviewCount: -1 }]) {
-      expect(() => validateSubjectTracks([{ ...track, ...bad }])).toThrow()
-    }
-  })
-
-  it.each([1800, 108000])(
-    'stores %i samples in one run and keeps the timeline small',
-    async (count) => {
-      const frames: Frames = {}
-      for (let i = 0; i < count; i++) frames[i] = frame(0)
-      const descriptor = await writeSubjectTrack(context, 'm', { ...track, frames })
-      expect(descriptor).toMatchObject({ start: 0, end: count, count })
-      expect(JSON.stringify(descriptor)).not.toContain('frames')
-      expect(JSON.stringify(descriptor).length).toBeLessThan(400)
-      expect(files.get(`projects/p1/tracking/m-${descriptor.dataHash}.bin`)?.size).toBe(
-        24 + 21 * count,
-      )
-    },
-  )
-
-  it('reuses valid files, detects missing and corrupt payloads and verifies repairs', async () => {
-    const draft = { ...track, frames: { 60: frame(10, true) } }
-    const saved = await writeSubjectTrack(context, 'm', draft)
-    const path = fs.paths.getTrackingDataPath('p1', 'm', saved.dataHash)
-    const duplicate = await writeSubjectTrack(context, 'm', { ...draft, id: 'copy', name: 'Copy' })
-    expect(duplicate.dataHash).toBe(saved.dataHash)
-    expect(fs.writeFile).toHaveBeenCalledTimes(1)
-    const changed = await writeSubjectTrack(context, 'm', {
-      ...draft,
-      id: 'copy',
-      frames: { 60: frame(20) },
-    })
-    expect(changed.dataHash).not.toBe(saved.dataHash)
-    expect((await readSubjectTrack(context, 'm', saved)).frames[60].box[0]).toBe(10)
-    files.delete(path)
-    await expect(readSubjectTrack(context, 'm', saved)).rejects.toThrow('Missing')
-    files.set(path, new Blob([new Uint8Array(45)]))
-    await expect(readSubjectTrack(context, 'm', saved)).rejects.toThrow('checksum')
-    vi.mocked(fs.writeFile).mockResolvedValueOnce(undefined)
-    await expect(writeSubjectTrack(context, 'm', draft)).rejects.toThrow('verification')
-    await expect(writeSubjectTrack(context, 'm', draft)).resolves.toEqual(saved)
-    context.assertActive.mockImplementationOnce(() => {
-      throw new Error('stale project')
-    })
-    await expect(readSubjectTrack(context, 'm', saved)).rejects.toThrow('stale')
-  })
-
-  it('uses one file for 600 frames, including the first frame of the right clip', async () => {
-    const frames: Frames = {}
-    for (let i = 599; i >= 0; i--) frames[i] = frame(i, i === 240)
-    const original = await writeSubjectTrack(context, 'm', { ...track, frames })
-    for (const span of [
-      { start: 0, end: 240 },
-      { start: 240, end: 600 },
-    ]) {
-      const data = await readSubjectTrack(context, 'm', original, span)
-      expect(data.stats).toMatchObject({ ...span, count: span.end - span.start })
-      expect(data.frames).toEqual({})
-    }
-    expect(files.size).toBe(1)
-    expect((await readSubjectTrack(context, 'm', original)).frames[240].confirmed).toBe(true)
-  })
-
-  it('filters sparse intersections and limits the review count to the clip', async () => {
-    const frames: Frames = {}
-    for (let i = 60; i < 150; i++) if (i < 100 || i >= 120) frames[i] = frame(i)
-    frames[70].score = 0.1
-    const saved = await writeSubjectTrack(context, 'm', { ...track, frames })
-    for (const [start, end, count] of [
-      [80, 130, 30],
-      [100, 120, 0],
-      [120, 121, 1],
-      [150, 180, 0],
-    ]) {
-      const span = { start, end }
-      const { stats, intervals } = await readSubjectTrack(context, 'm', saved, span)
-      expect(stats).toMatchObject({ count, reviewCount: 0 })
-      expect(intervals.some((run) => intersects(run, span))).toBe(Boolean(count))
-    }
-  })
-})
-
-describe('clip subject tracking', () => {
+describe('source video subject tracking', () => {
   it.each([
     { modelId: 'tgtrack-s224', template: 112, search: 224, interval: 70, score: 0.81 },
     { modelId: 'tgtrack-b384', template: 192, search: 384, interval: 40, score: 0.76 },
@@ -314,76 +122,77 @@ describe('clip subject tracking', () => {
   })
 
   it.each([60, 120, 299])('keeps 240 exact source positions starting at %i', async (pivot) => {
-    const { visited, options, result } = setup({ pivot })
+    const { visited, options } = setup({ pivot })
     const clip = { timeRange } as UnifiedTimelineItemData
     expect(timelineFrameToSourceFrame(clip, 130)).toBe(120)
     expect(timelineFrameToSourceFrame(clip, 220)).toBeUndefined()
-    await runTracking(options)
+    const rows = await runTracking(options)
     expect(visited).toHaveLength(240)
     expect(new Set(visited).size).toBe(240)
-    expect(Object.keys(result).map(Number)).toEqual(Array.from({ length: 240 }, (_, i) => i + 60))
+    expect(rows.map((row) => row.frame)).toEqual(Array.from({ length: 240 }, (_, i) => i + 60))
     expect(options.createTracker).toHaveBeenCalledTimes(pivot === 120 ? 2 : 1)
-    expect(summarize(result, options.span).anchors).toEqual([pivot])
+    expect(rows[pivot - timeRange.clipStartTime]).toEqual({ frame: pivot, ...options.seed })
   })
-  it('starts both sweeps at 150 and protects confirmations at 100 and 200 even across gaps', async () => {
-    const clip = { start: 1, end: 301 }
-    const before = {
-      1: frame(1, true),
-      100: frame(2, true),
-      150: frame(3, true),
-      200: frame(4, true),
-    }
-    const ranges = trackingRanges(clip, 150, summarize(before, clip).anchors)
-    expect(ranges).toEqual({
-      backward: { start: 101, end: 151 },
-      forward: { start: 150, end: 200 },
-      both: { start: 101, end: 200 },
-    })
-    const { options, visited, initialize, result } = setup({ pivot: 150, span: ranges.both })
-    await runTracking(options)
-    expect(visited).toEqual([
-      ...Array.from({ length: 50 }, (_, i) => 150 + i),
-      ...Array.from({ length: 49 }, (_, i) => 149 - i),
-    ])
-    expect(options.createTracker).toHaveBeenCalledTimes(2)
+  it('starts both sweeps from the same seed, emitting it only once', async () => {
+    const { options, visited, initialize } = setup({ span: { start: 118, end: 123 } })
+    const rows = await runTracking(options)
+    expect(rows.map((row) => row.frame)).toEqual([118, 119, 120, 121, 122])
+    expect(visited).toEqual([120, 121, 122, 119, 118])
     expect(initialize.mock.calls.map(([, box]) => box)).toEqual([
       options.seed.box,
       options.seed.box,
     ])
-    expect(result[150]).toBe(options.seed)
-    expect(result[100]).toBeUndefined()
-    expect(result[200]).toBeUndefined()
   })
-  it('replaces wrong boxes and fills the untracked tail in the same forward sweep', async () => {
-    const clip = { start: 1, end: 301 }
-    const frames = { 1: frame(1, true), 100: frame(2), 120: frame(3) }
-    const { forward } = trackingRanges(clip, 100, summarize(frames, clip).anchors)
-    const { options, visited, result } = setup({ pivot: 100, span: forward })
-    await runTracking(options)
-    expect(visited).toHaveLength(201)
-    expect(result[100].confirmed).toBe(true)
-    expect(result[120].box).not.toEqual(frames[120].box)
-    expect(visited.at(-1)).toBe(300)
+  it('stops each sweep after three consecutive low scores and keeps the boundary samples', async () => {
+    // Reproduce the low-score runs on either side of the football seed.
+    const { options, visited, track } = setup(
+      { pivot: 96, span: { start: 1, end: 192 } },
+      { 34: 0.062, 35: 0.19, 36: 0.29, 60: 0.34, 111: 0.34, 112: 0.34, 113: 0.28 },
+    )
+    const rows = await runTracking(options)
+    expect(rows.map((r) => r.frame)).toEqual(Array.from({ length: 80 }, (_, i) => i + 34))
+    expect(rows.slice(0, 3).map((r) => r.score)).toEqual([0.062, 0.19, 0.29])
+    expect(rows.slice(-3).map((r) => r.score)).toEqual([0.34, 0.34, 0.28])
+    expect(visited.slice(16, 20)).toEqual([112, 113, 95, 94])
+    expect(track).toHaveBeenCalledTimes(79)
   })
-  it('tracks back to the trimmed start without turning an automatic seed into a confirmation', async () => {
-    const { backward } = trackingRanges(clipSpan(timeRange), 120, [200])
-    const { options, visited, result } = setup({ span: backward, seed: frame(5) })
+  it('resets at the threshold and never carries a short dip into the other sweep', async () => {
+    const { options, visited } = setup(
+      { span: { start: 115, end: 123 }, stopBelow: 0.6 },
+      { 122: 0.4, 121: 0.4, 119: 0.4, 118: 0.4, 117: 0.6, 116: 0.4, 115: 0.4 },
+    )
     await runTracking(options)
-    expect(visited[0]).toBe(120)
-    expect(visited.at(-1)).toBe(60)
-    expect(result[120]).toBe(options.seed)
-    expect(summarize(result, backward).anchors).toEqual([])
+    expect(visited).toEqual([120, 121, 122, 119, 118, 117, 116, 115])
   })
-  it('confirms only the pivot between adjacent anchors without loading a tracker', async () => {
-    const { both } = trackingRanges(clipSpan(timeRange), 120, [119, 121])
-    const { options, result, visited } = setup({ span: both })
-    await runTracking(options)
+  it.each([
+    { start: 120, end: 126, stopBelow: 0.6, frames: [120, 121, 122, 123] },
+    { start: 115, end: 121, stopBelow: 0.6, frames: [117, 118, 119, 120] },
+    {
+      start: 115,
+      end: 126,
+      stopBelow: 0,
+      frames: [115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125],
+    },
+  ])(
+    'respects stopBelow=$stopBelow for [$start,$end)',
+    async ({ start, end, stopBelow, frames }) => {
+      const { options } = setup(
+        { span: { start, end }, stopBelow },
+        { 117: 0, 118: 0, 119: 0, 121: 0.4, 122: 0.4, 123: 0.4 },
+      )
+      expect((await runTracking(options)).map((row) => row.frame)).toEqual(frames)
+    },
+  )
+  it('returns the pivot alone without loading a tracker for a single frame', async () => {
+    const both = { start: 120, end: 121 }
+    const { options, visited } = setup({ span: both })
+    const rows = await runTracking(options)
     expect(visited).toEqual([120])
     expect(options.createTracker).not.toHaveBeenCalled()
-    expect(result[120]).toBe(options.seed)
+    expect(rows).toEqual([{ frame: 120, ...options.seed }])
   })
   it('rejects late frames, incomplete streams and failures without mutating the original', async () => {
-    const before = { 120: frame(5, true) }
+    const before = { 120: frame(5) }
     const controller = new AbortController()
     const { options, visited } = setup({
       seed: before[120],
@@ -403,7 +212,7 @@ describe('clip subject tracking', () => {
       runTracking({
         ...next.options,
         read: async function* () {
-          yield { index: 120, image: {} as ImageData }
+          yield { index: 120, image: 120 }
         },
       }),
     ).rejects.toThrow('Incomplete')
@@ -415,176 +224,6 @@ describe('clip subject tracking', () => {
         },
       }),
     ).rejects.toThrow('offline')
-    expect(before).toEqual({ 120: frame(5, true) })
-  })
-  it('navigates between flagged ranges in both directions and wraps at either end', () => {
-    const low = { ...frame(10), score: 0.2 }
-    const span = { start: 60, end: 80 }
-    const summary = summarize({ 62: low, 63: low, 70: low, 76: low }, span)
-    expect(checkTarget(summary, 63, 'previous')).toBe(76)
-    expect(checkTarget(summary, 63, 'next')).toBe(70)
-    expect(checkTarget(summary, 70, 'previous')).toBe(62)
-    expect(checkTarget(summary, 76, 'next')).toBe(62)
-    expect(checkTarget(summary, 75, 'previous')).toBe(70)
-    expect(checkTarget(summary, 75, 'next')).toBe(76)
-    expect(checkTarget(summarize({}, span), 65, 'previous')).toBeUndefined()
-  })
-  it('breaks the motion path across untracked frames and only flags low-confidence results', () => {
-    const frames = { 2: frame(0), 5: frame(9), 6: { ...frame(10), score: 0.2 } }
-    expect(motionPath(frames, { start: 2, end: 6 })).toBe('M4 7M13 7')
-    expect(summarize(frames, { start: 2, end: 7 })).toMatchObject({ count: 3, checks: [6] })
-    expect(summarize(frames, { start: 2, end: 6 }).status).toBe('partial')
-    expect(summarize(frames, { start: 5, end: 6 }).status).toBe('done')
-  })
-  it('expands each side independently while retaining real confirmations', () => {
-    const frames: Frames = {}
-    for (let i = 0; i < 300; i++) frames[i] = frame(i)
-    const clip = { start: 100, end: 200 }
-    const extent = trackExtent(frames, clip)
-    expect(extent).toEqual({ start: 0, end: 300, before: 100, after: 100 })
-    for (const before of [false, true])
-      for (const after of [false, true]) {
-        const range = editRange(clip, extent, before, after)
-        const { anchors } = summarize(frames, range, extent)
-        expect(anchors).toEqual([...(before ? [] : [100]), ...(after ? [] : [199])])
-        expect(trackingRanges(range, 149, anchors).both).toEqual({
-          start: before ? 0 : 101,
-          end: after ? 300 : 199,
-        })
-      }
-    expect(frames[100].confirmed).toBe(false)
-    frames[99].confirmed = frames[199].confirmed = true
-    const { anchors } = summarize(frames, extent, extent)
-    expect(trackingRanges(extent, 149, anchors).both).toEqual({ start: 100, end: 199 })
-    expect(summarize(frames, clip, extent).temporary).toEqual(new Set([100]))
-  })
-  it('protects only existing boxes, including coincident single-frame edges', () => {
-    const clip = { start: 5, end: 6 }
-    const frames: Frames = { 0: frame(0), 20: frame(1) }
-    const extent = trackExtent(frames, clip)
-    expect(extent).toMatchObject({ before: 1, after: 1 })
-    expect(summarize(frames, clip, extent).anchors).toEqual([])
-    frames[5] = { ...frame(5), score: 0.1 }
-    expect(summarize(frames, clip, extent).anchors).toEqual([5])
-    expect(summarize(frames, clip).checks).toEqual([5])
-    frames[5] = frame(5, true)
-    expect(summarize(frames, clip, extent).temporary.size).toBe(0)
-    expect(summarize(frames, extent).anchors).toEqual([5])
-  })
-  it('requires unique IDs and rejects embedded runtime data', () => {
-    expect(() => validateSubjectTracks([track])).not.toThrow()
-    expect(() => validateSubjectTracks([track, track])).toThrow()
-    expect(() => validateSubjectTracks([{ ...track, source }])).toThrow()
-  })
-})
-
-describe('adaptive Kalman and RTS track smoothing', () => {
-  async function solve(frames: Frames) {
-    const { blob, stats } = encodeTrack(frames)
-    const index = indexTrackData(await blob.arrayBuffer(), stats, stats)
-    const candidates = smoothTrack(index.copySamples())
-    const boxAt = (i: number, positionSmoothing = 100, sizeSmoothing = 100) => {
-      const raw = index.boxAt(i)
-      return (
-        raw && mixBox(raw, candidates, index.sampleIndex(i)!, { positionSmoothing, sizeSmoothing })
-      )
-    }
-    return { index, candidates, boxAt }
-  }
-  async function axis(offset: (t: number) => number, score = 1, confirmed = false) {
-    const frames: Frames = {}
-    for (let i = 0; i < 41; i++)
-      frames[i] = {
-        box: [450 + offset(i - 20), 450, 100, 100],
-        score: i === 20 ? score : 1,
-        confirmed: i === 20 && confirmed,
-      }
-    const result = await solve(frames)
-    return (t: number, strength = 100) => result.boxAt(t + 20, strength, 0)![0] - 450
-  }
-
-  it('matches the independent double-precision reference sequences', async () => {
-    const jitter = await axis((t) => [0, 2, -2, 1, -1, 2, -2, 1, -1, 0][(t + 20) % 10])
-    const rms = Math.sqrt(
-      Array.from({ length: 20 }, (_, i) => jitter(i - 10) ** 2).reduce((a, b) => a + b) / 20,
-    )
-    expect(rms).toBeCloseTo(0.026, 2)
-    expect((await axis((t) => 8 * t))(0)).toBeCloseTo(0, 2)
-    const stop = await axis((t) => 8 * Math.min(t, 0))
-    expect(stop(0)).toBeCloseTo(-0.995, 2)
-    expect(Math.max(...Array.from({ length: 20 }, (_, i) => stop(i + 1)))).toBeCloseTo(0.265, 2)
-    const bounce = await axis((t) => -8 * Math.abs(t))
-    expect(bounce(0)).toBeCloseTo(-1.823, 2)
-    expect(bounce(1)).toBeCloseTo(-7.304, 2)
-    const bump = (t: number) => (t ? 0 : 5)
-    expect((await axis(bump))(0)).toBeCloseTo(1.522, 2)
-    expect((await axis(bump, 0.1))(0)).toBeCloseTo(0.869, 2)
-    const spike = (t: number) => (t ? 0 : 40)
-    const filtered = await axis(spike, 0.1)
-    expect(filtered(0)).toBe(0)
-    expect(filtered(0, 60)).toBe(16)
-    expect(filtered(0, 0)).toBe(40)
-    expect((await axis(spike, 0.1, true))(0)).toBe(40)
-  })
-
-  it('keeps sparse offsets, shared hard endpoints, short runs and original review flags intact', async () => {
-    const frames: Frames = { 2: frame(1), 10: frame(2), 11: frame(3), 1000000: frame(4) }
-    for (let i = 40; i < 52; i++) frames[i] = frame(i % 2, [40, 44, 45, 51].includes(i))
-    const { index, candidates, boxAt } = await solve(frames)
-    expect(index.frames).toEqual({})
-    expect(candidates.length).toBe(Object.keys(frames).length * 4)
-    for (const i of [2, 11, 45, 40, 1000000, 10, 44, 51, 40])
-      expect(boxAt(i)).toEqual(frames[i].box)
-    expect(boxAt(12)).toBeUndefined()
-    frames[42].box[0] += 1
-    expect((await solve(frames)).boxAt(46)).toEqual(boxAt(46))
-    expect(index.boxAt(42)).toEqual(frame(0).box)
-  })
-
-  it('skips a size spike independently and respects jumps and consecutive low scores', async () => {
-    const frames: Frames = {}
-    for (let i = 0; i < 21; i++) frames[i] = { box: [450, 450, 100, 100], score: 1 }
-    frames[10] = { box: [403, 400, 200, 200], score: 0.1 }
-    const { boxAt, index } = await solve(frames)
-    expect(index.needsReview(10)).toBe(true)
-    expect(boxAt(10)![2]).toBeCloseTo(100, 3)
-    expect(boxAt(10)![0]).toBeGreaterThan(450)
-    expect(boxAt(10, 0, 50)![2]).toBeCloseTo(Math.sqrt(20000), 3)
-    expect(boxAt(10, 0, 0)).toEqual(frames[10].box)
-    frames[11].score = 0.1
-    expect((await solve(frames)).boxAt(10)).toEqual(frames[10].box)
-    frames[10] = { box: [600, 450, 100, 100], score: 1 }
-    expect((await solve(frames)).boxAt(10)).toEqual(frames[10].box)
-    frames[11].score = 1
-    frames[10] = { box: [492, 449, 100, 102], score: 0.1 }
-    const corrected = (await solve(frames)).boxAt(10)!
-    expect(corrected[0]).toBeCloseTo(450, 3)
-    expect(corrected[3]).toBeGreaterThan(100)
-  })
-
-  it('clamps only enabled components, handles tiny boxes and drops an entire overflowing segment', async () => {
-    const values = new Float32Array([1, 99, Math.log(200), Math.log(200)])
-    const bounds = { width: 100, height: 100 }
-    expect(
-      mixBox([0, 0, 10, 10], values, 0, { positionSmoothing: 0, sizeSmoothing: 70 }, bounds),
-    ).toEqual([0, 0, 10, 10])
-    expect(
-      mixBox([0, 0, 10, 10], values, 0, { positionSmoothing: 100, sizeSmoothing: 0 }, bounds),
-    ).toEqual([0, 90, 10, 10])
-    expect(
-      mixBox([0, 0, 10, 10], values, 0, { positionSmoothing: 60, sizeSmoothing: 100 }, bounds),
-    ).toEqual([0, 0, 100, 100])
-    const tiny: TrackFrame = { box: [0, 0, 1e-30, 1e-30], score: 1 }
-    expect((await solve({ 0: tiny, 1: tiny, 2: tiny })).boxAt(1)![2]).toBeGreaterThan(0)
-    const huge: TrackFrame = { box: [0, 3e38, 10, 3e38], score: 1 }
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    try {
-      const { candidates, boxAt, index } = await solve({ 0: huge, 1: huge, 2: huge })
-      expect(candidates.every(Number.isNaN)).toBe(true)
-      expect(boxAt(1)).toEqual(index.boxAt(1))
-      expect(warn).toHaveBeenCalledOnce()
-    } finally {
-      warn.mockRestore()
-    }
+    expect(before).toEqual({ 120: frame(5) })
   })
 })

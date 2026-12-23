@@ -40,8 +40,7 @@ export function resolveEffectParams(
 
   for (const [key, definition] of Object.entries(definitions)) {
     const coerced = coerceCustomEffectParamValue(definition, raw?.[key])
-    resolved[key] =
-      coerced ?? (definition.type === 'subjectTrack' ? null : (definition.default ?? ''))
+    resolved[key] = coerced ?? definition.default ?? ''
   }
 
   for (const [key, value] of Object.entries(raw ?? {})) {

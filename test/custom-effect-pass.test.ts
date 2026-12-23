@@ -143,38 +143,3 @@ describe('CustomEffectPass', () => {
     expect(render.mock.calls[0][1].slots.states.from.width).toBe(640)
   })
 })
-
-it('passes the last active timeline frame to subject sampling and keeps references out of JavaScript params', async () => {
-  const item = createCustomEffectTimelineItem({
-    effectDirectoryId: 'dir',
-    trackId: 'effect',
-    startFrame: 19,
-    durationFrames: 1,
-    effectParams: {
-      target: { clipId: 'a' },
-      removed: { clipId: 'old' },
-      slot: 'texture',
-      scale: 1.2,
-    },
-  })
-  item.runtime.subjectTrackParamKeys = ['target']
-  const render = vi.fn()
-  const resolve = vi.fn(() => ({
-    current: { target: { assigned: false, active: false } as const },
-    sampleAt: vi.fn(),
-  }))
-  const pass = new CustomEffectPass(
-    item,
-    { render } as unknown as CustomEffectRegistry,
-    { bindSlots: vi.fn() },
-    resolve,
-  )
-  const { ctx } = createContext()
-  await pass.render(ctx)
-  expect(resolve).toHaveBeenCalledWith(ctx, 19)
-  expect(render.mock.calls[0][1].params).toEqual({ slot: 'texture', scale: 1.2 })
-  expect(render.mock.calls[0][1].subjectTracks.current.target).toEqual({
-    assigned: false,
-    active: false,
-  })
-})

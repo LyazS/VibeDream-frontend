@@ -1,39 +1,22 @@
+import type { Pixels } from '@/core/asset/files/pixels'
 import type { Sam2PromptPoint } from './segment'
 import type { Tier } from './tiers'
-import type { Box, Span, TrackFrame, TrackSource } from './track'
-
-export interface TrackingInput {
-  file: File
-  source: TrackSource
-  clip: Span
-}
+import type { Box, Span, SubjectSample, TrackSource } from './track'
 
 export type TrackingJob =
-  | { type: 'segment'; index: number; points: Sam2PromptPoint[] }
+  | { type: 'segment'; image: Pixels; points: Sam2PromptPoint[] }
   | {
       type: 'track'
-      pivot: number
-      seed: TrackFrame
+      file: File
+      source: TrackSource
       tier: Tier
+      pivot: number
+      box: Box
       span: Span
+      stopBelow?: number
     }
 
-export type TrackingRequest =
-  | { type: 'init'; input: TrackingInput }
-  | { type: 'start'; job: TrackingJob }
-  | { type: 'cancel' }
-  | { type: 'painted' }
-
-export interface TrackingBatch {
-  type: 'batch'
-  results: { index: number; frame: TrackFrame }[]
-  preview?: VideoFrame
-}
-
-export type Segmentation = { box: Box; mask: ImageData }
 export type TrackingReply =
-  | TrackingBatch
-  | { type: 'loading'; percent?: number }
-  | { type: 'segmenting' }
-  | { type: 'done'; selection?: Segmentation }
-  | { type: 'error'; index: number; message: string }
+  | { type: 'progress'; percent: number }
+  | { type: 'done'; result: Box | null | SubjectSample[] }
+  | { type: 'error'; message: string }

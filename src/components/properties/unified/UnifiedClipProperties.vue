@@ -18,12 +18,6 @@
       v-if="selectedTimelineItem && hasAudioProperties(selectedTimelineItem)"
       :selected-timeline-item="selectedTimelineItem"
     />
-
-    <MotionFollowProperties
-      v-if="selectedTimelineItem && hasVisualProperties(selectedTimelineItem)"
-      :key="selectedTimelineItem.id"
-      :clip="selectedTimelineItem"
-    />
   </div>
 </template>
 
@@ -37,7 +31,6 @@ import {
 } from '@/core/timelineitem/queries'
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
 
-import MotionFollowProperties from '@/components/tracking/MotionFollowProperties.vue'
 import PlaybackSettingsSection from './PlaybackSettingsSection.vue'
 import VisualPropertiesGroup from '../groups/VisualPropertiesGroup.vue'
 import AudioPropertiesGroup from '../groups/AudioPropertiesGroup.vue'

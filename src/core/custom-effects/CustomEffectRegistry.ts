@@ -1,6 +1,5 @@
 import { isEqual } from 'lodash'
 import { markRaw } from 'vue'
-import { getSubjectTrackParamKeys } from './config'
 import type {
   CustomEffectCompileResult,
   CustomEffectPackage,
@@ -187,8 +186,6 @@ export class CustomEffectRegistry {
     item.runtime.effectInstance = undefined
     item.runtime.error = undefined
     item.runtime.slotParamKeys = undefined
-    item.runtime.subjectTrackParamKeys = undefined
-    item.runtime.pinnedSubjectTracks = undefined
     if (instance)
       void instance.dispose().catch((error) => {
         console.error(`[custom-effect] 释放实例失败: ${item.id}`, error)
@@ -217,7 +214,6 @@ export class CustomEffectRegistry {
       await instance.ensureCompiled()
       if (!this.isCurrent(entry) || entry.instance !== instance) throw new Error('效果实例已失效')
       item.runtime.slotParamKeys = getCustomEffectSlotParamKeys(pkg.config.params)
-      item.runtime.subjectTrackParamKeys = getSubjectTrackParamKeys(pkg.config.params)
       item.runtime.effectInstance = instance
       item.timelineStatus = 'ready'
       return instance

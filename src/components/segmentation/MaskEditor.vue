@@ -39,13 +39,13 @@
           ><component :is="IconComponents.REDO" size="16px"
         /></HoverButton>
         <HoverButton variant="small" @click="maximized = !maximized">{{
-          ui(maximized ? 'restore' : 'maximize')
+          t(maximized ? 'restore' : 'maximize')
         }}</HoverButton>
       </div>
     </template>
     <div class="layout editor" :inert="saving || discard">
       <div class="workspace">
-        <TrackingCanvas
+        <MaskCanvas
           :source="{ width, height, rotation: 0 }"
           :mode="mode"
           :right-click-exclude="object"
@@ -55,7 +55,6 @@
           :boxes="showPrompts ? boxes.slice(0, -1) : []"
           :candidate="showPrompts ? boxes.at(-1) : undefined"
           :confirmed="confirmed && !dirty"
-          path=""
           @ready="canvas = $event"
           @select="selectBox"
           @prompt="addPoint"
@@ -73,7 +72,7 @@
               @click.exact.stop="removePoint(i)"
             />
           </template>
-        </TrackingCanvas>
+        </MaskCanvas>
         <aside class="property-section">
           <MaskProgress
             v-if="busy && busy !== 'seek' && busy !== 'init'"
@@ -91,10 +90,10 @@
               class="action"
               :disabled="stop"
               @click="stop = true"
-              >{{ ui('stopKeep') }}</HoverButton
+              >{{ t('stopKeep') }}</HoverButton
             >
             <HoverButton v-if="busy === 'preview'" class="action" @click="cancelPreview">{{
-              ui('stop')
+              t('stop')
             }}</HoverButton>
           </MaskProgress>
           <template v-else>
@@ -126,7 +125,7 @@
                 >{{ t('preview') }}</HoverButton
               >
               <div v-if="dirty || correcting" class="row edit-actions">
-                <HoverButton :disabled="locked" @click="seek(index)">{{ ui('back') }}</HoverButton>
+                <HoverButton :disabled="locked" @click="seek(index)">{{ t('back') }}</HoverButton>
                 <HoverButton
                   v-if="candidate"
                   class="action"
@@ -173,7 +172,7 @@
             </template>
             <h4>{{ t('inspect') }}</h4>
             <div v-if="video" class="row frame-info">
-              <span>{{ ui('frame', { number: index + 1 }) }}</span
+              <span>{{ t('frame', { number: index + 1 }) }}</span
               ><span class="space" />
               <span :class="{ confirmed, done: covered && !confirmed }">{{
                 busy && scrubTarget === undefined
@@ -181,7 +180,7 @@
                   : dirty
                     ? t('pendingFrame')
                     : confirmed
-                      ? ui('confirmed')
+                      ? t('confirmed')
                       : covered
                         ? t('done')
                         : t('missing')
@@ -226,10 +225,9 @@
           </template>
         </aside>
       </div>
-      <TrackingTimeline
+      <MaskTimeline
         v-if="video && first < end"
         :clip="bounds"
-        :bounds="bounds"
         :index="scrubTarget ?? index"
         :playing="playing"
         :locked="dirty || (!!busy && busy !== 'seek')"
@@ -241,7 +239,7 @@
     </div>
     <template #footer>
       <div class="row">
-        <span v-if="video">{{ ui('processed', { done: count, total: end - first }) }}</span>
+        <span v-if="video">{{ t('processed', { done: count, total: end - first }) }}</span>
         <span class="details"
           >{{ width }} × {{ height }} <template v-if="backend"> · {{ backend }}</template></span
         >
@@ -270,9 +268,9 @@
     v-if="discard"
     show
     :z-index="1010"
-    :title="ui('discardTitle')"
-    :cancel-text="ui('stay')"
-    :confirm-text="ui('discard')"
+    :title="t('discardTitle')"
+    :cancel-text="t('stay')"
+    :confirm-text="t('discard')"
     @close="discard = false"
     @confirm="emit('close')"
     >{{ t('discardHint') }}</UniversalModal
@@ -282,9 +280,8 @@
 import { computed, watch, ref, shallowReactive, shallowRef, onMounted, onBeforeUnmount } from 'vue'
 import HoverButton from '@/components/base/HoverButton.vue'
 import SearchableSelect from '@/components/base/SearchableSelect.vue'
-import TrackingCanvas from '@/components/tracking/TrackingCanvas.vue'
-import TrackingTimeline from '@/components/tracking/TrackingTimeline.vue'
-import { useTrackingText } from '@/components/tracking/text'
+import MaskCanvas from './MaskCanvas.vue'
+import MaskTimeline from './MaskTimeline.vue'
 import { IconComponents } from '@/constants/iconComponents'
 import type { Sam2PromptPoint } from '@/core/tracking/segment'
 import type { Box } from '@/core/tracking/track'
@@ -332,7 +329,6 @@ const props = defineProps<
 >()
 const emit = defineEmits<{ close: [] }>()
 const t = useMaskText()
-const ui = useTrackingText()
 const maximized = ref(false)
 const discard = ref(false)
 const playing = ref(false)
@@ -412,7 +408,7 @@ const summary = computed(() => {
     }
     if (at < part.end) runs.push({ start: at, end: part.end, status: 'done' })
   }
-  return { runs, anchors: anchors.value, temporary: new Set<number>() }
+  return { runs, anchors: anchors.value }
 })
 const range = computed(() =>
   object
@@ -1196,7 +1192,7 @@ onBeforeUnmount(() => {
   for (const layer of layers) void layer.dispose().catch(console.warn)
 })
 </script>
-<style scoped src="../tracking/analysisModal.css"></style>
+<style scoped src="./analysisModal.css"></style>
 <style scoped>
 .editor {
   --keep-point-color: var(--color-accent-primary);

@@ -1,7 +1,7 @@
 import { ref, type Ref } from 'vue'
 import type { ModuleRegistry } from './ModuleRegistry'
 
-export type PropertyTabKey = 'basic' | 'tracking' | 'segmentation'
+export type PropertyTabKey = 'basic' | 'segmentation'
 export type LibrarySectionKey = 'media'
 export type AIPanelTabKey = 'agent' | 'media-search-test'
 

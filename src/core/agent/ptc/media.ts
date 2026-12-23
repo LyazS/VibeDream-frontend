@@ -1,5 +1,4 @@
 import type { Pixels, createAssetFileService } from '@/core/asset/files'
-import { resolveLibraryEntry } from '@/core/asset/files/libraryFileView'
 import { pixelCount, rgba } from '@/core/asset/files/pixels'
 import { useUnifiedStore } from '@/core/unifiedStore'
 import { AgentSessionStore } from '../runtime/AgentSessionStore'
@@ -77,16 +76,7 @@ export async function readVisual(
     }
     if (typeof src === 'string') {
       check(src.startsWith('/'), '需要工程绝对路径', 'path_invalid')
-      fs.stat(src)
-      const item = resolveLibraryEntry(src)
-      check(
-        item.kind === 'asset' &&
-          'mediaType' in item.asset &&
-          ['image', 'video'].includes(item.asset.mediaType),
-        '仅支持图片和视频',
-        'unsupported_asset_type',
-      )
-      const asset = item.asset
+      const { asset } = fs.visualFile(src)
       check(asset.mediaType === 'video' ? timed : at === undefined, '仅视频需要源帧序号')
       await store.ensureMediaReady(asset.id)
       verify()
@@ -95,9 +85,8 @@ export async function readVisual(
       const version = mediaVersion(asset)
       const data = await fs.frame(src, timed ? at : 0)
       verify()
-      const current = resolveLibraryEntry(src)
       check(
-        current.kind === 'asset' && current.asset === asset && mediaVersion(asset) === version,
+        fs.visualFile(src).asset === asset && mediaVersion(asset) === version,
         '素材读取时发生变化',
         'clip_changed',
       )

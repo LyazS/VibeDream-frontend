@@ -8,14 +8,13 @@ import type { CustomEffectTimelineItemData } from '@/core/custom-effects/types'
 import { getSupportedClipPropertyGroups } from '@/core/property-system/catalog'
 import { readClipGroup, resolveEffectParams } from '@/core/property-system/clipSnapshot'
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
-import { clipSpan } from '@/core/tracking/track'
 import { areUnifiedTimeRangesEqual } from '@/core/types/timeRange'
 import { useUnifiedStore } from '@/core/unifiedStore'
 import { resolveClipCut, resolveSplitCuts, sourceSceneCuts } from '@/core/utils/clipCut'
 import { detectSceneCuts } from '@/core/utils/sceneDetection'
 import { startSceneDetectionProgress } from '../tools/sceneDetectionProgress'
 import { check, PtcError, record } from './protocol'
-import type { Change, ClipRef, ClipGroup, SceneCuts, SubjectTrackRef } from './sdk.generated'
+import type { Change, ClipRef, ClipGroup, SceneCuts } from './sdk.generated'
 
 type Store = ReturnType<typeof useUnifiedStore>
 type Item = UnifiedTimelineItemData | CustomEffectTimelineItemData
@@ -197,18 +196,6 @@ export function createSnapshots() {
       const props = readClipGroup(item, group)
       check(props, '片段属性尚未就绪', 'clip_not_ready')
       Object.assign(value, { [group]: props })
-    }
-    if (item.mediaType === 'video') {
-      const subjectTracks: SubjectTrackRef[] = []
-      if (media?.metadata?.subjectTracks?.length) {
-        const { trackIntersectsClip } = await import('@/core/tracking/trackCache')
-        for (const track of media.metadata.subjectTracks) {
-          if (await trackIntersectsClip(media, track, clipSpan(snapshot.range)))
-            subjectTracks.push({ id: track.id, name: track.name, reviewCount: track.reviewCount })
-        }
-        current(store, snapshot)
-      }
-      Object.assign(value, { subjectTracks })
     }
     link(store, value, ref, opts)
     originals.set(ref, snapshot)

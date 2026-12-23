@@ -178,6 +178,10 @@ const usage: Record<keyof Sdk, string> = {
     '默认读取片段的全部适用属性，groups: [] 只取基础字段。片段缺失抛 clip_not_found。请保留原对象作为快照。\n示例 state.c = clip.get(options.clipId)',
   'clip.split':
     '使用原始快照。切点为源或工程绝对帧，非空，去重排序，换算后两侧均须在片段内部且严格递增。可一次撤销。错误包括 invalid_snapshot、clip_changed、invalid_split_time。\n示例 print(clip.split(state.c, {timeBase:"timeline", frames:[60]}))',
+  'ai.subjectBox':
+    '用 SAM2 对 Frame 或 Mat 点选主体。点按原图左上角像素，label 默认 1 为前景，0 为排除，至少一个前景点。返回 [x,y,width,height]，未识别返回 null。用原素材帧选框才能直接跟踪。\n示例 const img=media.readVisual("/影片.mp4",60); print(ai.subjectBox(img,[{x:320,y:180}]))',
+  'ai.trackSubject':
+    '在资产库视频上从 frame 的 box=[x,y,width,height] 跟踪。左上原点，旋转校正后的原图像素。30 fps 源帧区间 [start,stop) 默认整个视频，必须包含 frame。direction 默认 both，从该帧分别向两侧跟踪，forward 向 stop-1，backward 向 start。model 默认 tgtrack-s224，可选 tgtrack-b384。stopBelow 取值 0 到 1，默认 0.35，0 关闭。每个方向连续 3 帧 score < stopBelow 时独立停止，达到阈值就重新计数。按帧升序返回连续的 {frame,box,score} 数组，保留触发停止的 3 帧，起点仅一次且 score=1。检查首尾 frame 和 score，按需重新选框。自行处理平滑、映射和保存。可用 fs.write 写入效果包清单声明的 JSON，效果 setup 用 rg.loadJSON 读取。\n示例 const rows=ai.trackSubject("/影片.mp4",{frame:60,box:[100,50,80,120],start:0,stop:120}); print(rows[0].frame,rows.at(-1).frame)',
   'ai.detectScenes':
     '只分析视频快照，返回有序源帧。无切点返回空数组。片段变化抛 clip_changed，检测失败抛 analysis_failed。\n示例 const c=clip.get(options.clipId); const cuts=ai.detectScenes(c); if(cuts.frames.length) print(clip.split(c,cuts))',
 }

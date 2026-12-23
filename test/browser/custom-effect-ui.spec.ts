@@ -573,66 +573,16 @@ test('transition preset renders texture slots and writes the slot value through 
   await expect(properties.getByText('Drop a video or image clip')).toHaveCount(2)
 })
 
-test('subject spotlight binds a video without takeover and survives save, capture and scaled export', async ({
+test('setup loads PTC-written JSON for a spotlight across save, capture and scaled export', async ({
   page,
 }) => {
   await openWorkspace(page)
   await callHarness(page, 'createEffectProject')
   await expect.poll(() => callHarness(page, 'projectReady')).toBe(true)
   const id = await callHarness<string>(page, 'createSpotlightFixture')
-  const field = page.locator('.custom-effect-properties .subject-track')
-  const drop = field.locator('.dropzone')
-  const binding = () => callHarness(page, 'effectParamValue', [id, 'target'])
-  await drop.scrollIntoViewIfNeeded()
-  await page.locator('[data-timeline-item-id="tracking"]').dragTo(drop)
-  await expect(drop).toContainText('red.webm')
-  expect(await binding()).toEqual({ positionSmoothing: 60, sizeSmoothing: 70, clipId: 'tracking' })
-  await expect(field.getByRole('slider')).toHaveCount(2)
-  await expect(field.getByRole('slider').first()).toBeDisabled()
-  await field.locator('.n-select').click()
-  await page.locator('.n-base-select-option').filter({ hasText: 'Runner' }).click()
-  const original = {
-    positionSmoothing: 60,
-    sizeSmoothing: 70,
-    clipId: 'tracking',
-    subjectTrackId: 'runner',
-  }
-  await expect.poll(binding).toEqual(original)
-  const position = field.getByRole('slider', { name: 'Position smoothing' })
-  const size = field.getByRole('slider', { name: 'Size smoothing' })
-  await expect(size).toBeEnabled()
-  await expect(field.getByRole('checkbox')).toHaveCount(0)
-  await position.hover()
-  const rect = (await position.boundingBox())!
-  const drag = async () => {
-    await page.mouse.move(rect.x + 0.6 * rect.width, rect.y + rect.height / 2)
-    await page.mouse.down()
-    await page.mouse.move(rect.x + rect.width, rect.y + rect.height / 2, { steps: 6 })
-  }
-  await drag()
-  await expect(position).toHaveValue('100')
-  expect(await binding()).toEqual(original)
-  await page.keyboard.press('Escape')
-  await page.mouse.up()
-  await expect(position).toHaveValue('60')
-  expect(await binding()).toEqual(original)
-  await drag()
-  await page.mouse.up()
-  await expect.poll(binding).toMatchObject({ positionSmoothing: 100 })
-  await callHarness(page, 'undo')
-  await expect.poll(binding).toEqual(original)
-  await size.press('Home')
-  const bound = { ...original, positionSmoothing: 60, sizeSmoothing: 0 }
-  await expect.poll(binding).toEqual(bound)
-  await expect(field).toContainText('Needs review')
-  await field.locator('.remove').click()
-  expect(await binding()).toBeUndefined()
-  await callHarness(page, 'undo')
-  expect(await binding()).toEqual(bound)
   await callHarness(page, 'saveAndReadEffectRange', [id])
   await page.reload()
   await expect.poll(() => callHarness(page, 'projectReady')).toBe(true)
-  expect(await binding()).toEqual(bound)
   for (const exportMp4 of [false, true]) {
     expect(await callHarness(page, 'spotlightPixels', [exportMp4])).toEqual([
       [true, false, false],
@@ -641,12 +591,6 @@ test('subject spotlight binds a video without takeover and survives save, captur
       [true, true, true],
     ])
   }
-  expect(await callHarness(page, 'spotlightNeighbourPixels', [id])).toEqual([
-    [true, true, true],
-    [true, true, true],
-    [true, false, false],
-    [true, true, true],
-  ])
 })
 
 test('isolates an unsupported manifest and stops affected captures and exports on JS frame errors', async ({

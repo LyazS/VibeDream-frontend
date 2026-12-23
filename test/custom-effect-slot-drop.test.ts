@@ -1,5 +1,4 @@
 import { describe, expect, it, vi } from 'vitest'
-import { EffectSubjectTrackTargetHandler } from '@/core/drag/targets/EffectSubjectTrackTargetHandler'
 import { EffectParamSlotTargetHandler } from '@/core/drag/targets/EffectParamSlotTargetHandler'
 import { DropTargetType, DragSourceType } from '@/core/types/drag'
 import type {
@@ -129,53 +128,4 @@ describe('EffectParamSlotTargetHandler', () => {
     expect((await handler.handleDrop(event, assetDrag, targetInfo)).success).toBe(false)
     expect(setParams).not.toHaveBeenCalled()
   })
-})
-
-it('preserves a subject on re-drop, clears only its track on replacement and rejects other sources', async () => {
-  const effect = {
-    ...effectItem,
-    effectParams: {
-      from: '',
-      target: {
-        positionSmoothing: 0,
-        sizeSmoothing: 45,
-        clipId: videoItem.id,
-        subjectTrackId: 'runner',
-      },
-    },
-    runtime: { isInitialized: true, subjectTrackParamKeys: ['target'] },
-  }
-  const setParams = vi.fn()
-  const target = {
-    targetType: DropTargetType.EFFECT_SUBJECT_TRACK,
-    targetId: effect.id,
-    paramKey: 'target',
-  } as const
-  const handler = new EffectSubjectTrackTargetHandler(
-    {
-      getTimelineItem: (id) =>
-        ({
-          ...videoItem,
-          id,
-          timelineStatus: 'ready',
-          mediaType: id === 'photo' ? 'image' : 'video',
-        }) as UnifiedTimelineItemData,
-      getCustomEffectItem: () => effect,
-    },
-    { setParams, getSlotParamKeys: async () => [] },
-  )
-  expect(await handler.handleDrop(event, timelineDrag(videoItem.id), target)).toEqual({
-    success: true,
-  })
-  expect(handler.handleDragOver(event, timelineDrag('photo'), target)).toBe(false)
-  expect(
-    (await handler.handleDrop(event, timelineDrag('new'), { ...target, paramKey: 'from' })).success,
-  ).toBe(false)
-  expect(setParams).not.toHaveBeenCalled()
-  await handler.handleDrop(event, timelineDrag('new'), target)
-  expect(setParams).toHaveBeenCalledWith(
-    effect.id,
-    { from: '', target: { positionSmoothing: 0, sizeSmoothing: 45, clipId: 'new' } },
-    effect.effectParams,
-  )
 })

@@ -1,6 +1,6 @@
 # JavaScript v3 自定义效果包
 
-在 LightCut 中，效果包是类型为 `custom-effect` 的资产目录。在 `run_js` 中先查 `print(help("effect-js"))`，用 `fs.mkdir(root, { type: "custom-effect" })` 建包，再用 `timeline.insert` 把包根目录插入 `effect` 轨道。默认 `blank` 原样输出上游画面。示例预设有 `parameter-demo`、`crossfade-transition`、`subject-spotlight`。
+在 LightCut 中，效果包是类型为 `custom-effect` 的资产目录。在 `run_js` 中先查 `print(help("effect-js"))`，用 `fs.mkdir(root, { type: "custom-effect" })` 建包，再用 `timeline.insert` 把包根目录插入 `effect` 轨道。默认 `blank` 原样输出上游画面。示例预设有 `parameter-demo`、`crossfade-transition`。
 
 [效果包 JavaScript · Effect Runtime]
 
@@ -32,7 +32,6 @@
 | `boolean`、`text` | 默认值分别为布尔值和字符串 |
 | `enum` | `options` 包含字符串或 `{value, label}`，默认值必须在其中 |
 | `texture` | 省略默认值或填空串。绑定视频或图片片段，不能使用 `MAIN_INPUT` 或双下划线前缀 |
-| `subjectTrack` | 不得填写默认值。绑定视频中保存的主体轨迹，视频仍按原轨道合成 |
 
 ## 2. 模块与生命周期
 
@@ -81,25 +80,12 @@ export function render(ctx, { draw }) {
 | `time`、`duration` | 局部时间和总时长，单位为秒 |
 | `progress` | 单帧为 1，多帧为 `frame / (durationFrames - 1)` |
 | `width`、`height` | 当前输出画布的像素尺寸 |
-| `params` | 参数键对应的数字、布尔值和字符串。纹理参数值为片段 ID，轨迹绑定对象不会传入 |
+| `params` | 参数键对应的数字、布尔值和字符串。纹理参数值为片段 ID |
 | `slots[key]` | `{assigned, active, width, height}`。未激活时采样到 1×1 透明黑 |
-| `subjectTracks[key]` | 当前轨迹样本及本帧有效的 `sample(delta)`、`sampleAt(timelineFrame)` |
 
 用 `ctx.progress` 驱动转场，用 `ctx.time` 驱动固定频率动画。按当前帧直接计算结果，确保跳帧、倒放和导出一致。纹理槽位可接管来源片段，使用 `rg.externalTexture('from')` 等同名纹理，按 `active` 设置回退画面。
 
-轨迹的 `assigned` 表示已绑定，只有 `active` 为真时才能读取几何数据。中心 `u, v` 采用左下原点 UV，允许越界。`width, height` 为沿框自身轴的输出像素边长，`rotation` 为画布顺时针角度。缺帧时要显式隐藏图形或重置 uniform。
-
-```js
-const target = ctx.subjectTracks.target
-const prev = target.sample(-1)
-const next = target.sampleAt(ctx.timelineFrame + 1)
-const light = target.active
-  ? [target.u, target.v, Math.hypot(target.width, target.height) * (ctx.params.scale ?? 1.2) / 2]
-  : [0, 0, 0]
-draw.setUniform('u_light', { type: 'vec3', value: light })
-```
-
-两个查询均接受安全整数，返回独立样本，可以跨越效果区间。所有轨迹每次 render 共用 256 个额外采样点，同一参数同一帧重复查询只计一次。不要把查询函数留给下一帧使用。
+用 `ai.subjectBox` 在原素材画面上点选主体，也可直接用已知矩形框。用 `ai.trackSubject` 得到原素材逐帧数组。跟踪可能因连续低分提前停止并保留低分样本，先检查首尾的 `frame` 和 `score`。按需自行处理平滑、帧和画布映射，将结果写入效果包内的 JSON 文件，在 config.json 的 files 中声明。在 setup 中调用 `rg.loadJSON('points.json')` 并把数据放进返回对象，在 render 中按效果局部帧 `ctx.frame` 取值。
 
 ## 4. `rg` 资源 API
 

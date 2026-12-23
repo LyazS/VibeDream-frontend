@@ -4,8 +4,6 @@
  */
 
 import type { SubjectMask } from '@/core/segmentation/mask'
-import type { TrackingCacheEntry } from '@/core/tracking/trackCache'
-import type { SubjectTrack } from '@/core/tracking/track'
 import { reactive } from 'vue'
 import type { Raw } from 'vue'
 import type { UnifiedDataSourceData } from '@/core/datasource/core/DataSourceTypes'
@@ -67,7 +65,6 @@ export interface UnifiedMediaItemData extends LibraryAssetBase {
   // ==================== 运行时对象（状态相关） ====================
   runtime: {
     bunny?: BunnyObjects
-    trackingCache?: Raw<Map<string, TrackingCacheEntry>>
   }
 
   // ==================== 元数据（状态相关） ====================
@@ -80,12 +77,6 @@ export interface UnifiedMediaItemData extends LibraryAssetBase {
  */
 export interface UnifiedMediaItemMetadata {
   info?: import('@/core/asset/files/probe').MediaInfo
-  /**
-   * 视频素材拥有的主体轨迹摘要列表，随素材写入 .meta。
-   * 时间轴片段通过 mediaItemId 共享此列表，只显示素材入出点范围内有记录的轨迹。
-   * 逐帧跟踪框、置信度和主体确认标记保存在工程的 tracking/<mediaItemId>-<dataHash>.bin 中。
-   */
-  subjectTracks?: SubjectTrack[]
   /** 工程素材共享的主体蒙版，像素存放在独立 WebM 文件中。 */
   subjectMasks?: SubjectMask[]
   /** 素材 AI 索引结果 */

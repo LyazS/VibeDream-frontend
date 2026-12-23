@@ -56,20 +56,8 @@ export function getResolvedRenderConfig<T extends MediaType>(
   }
 }
 
-/** Only composition and picking use world coordinates. Drag/resize sessions apply local deltas. */
 export function getCanvasVisual(
   item: UnifiedTimelineItemData<'image'> | UnifiedTimelineItemData<'video'>,
 ) {
-  const visual = getResolvedRenderConfig(item).visual
-  const origin = item.runtime.motion?.origin
-  const scale = item.runtime.motion?.scale ?? 1
-  return origin
-    ? {
-        ...visual,
-        x: visual.x + origin.x,
-        y: visual.y + origin.y,
-        width: visual.width * scale,
-        height: visual.height * scale,
-      }
-    : visual
+  return getResolvedRenderConfig(item).visual
 }

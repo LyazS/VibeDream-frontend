@@ -43,7 +43,7 @@ function video() {
   } as UnifiedTimelineItemData<'video'>)
 }
 
-it('isolates live edits from same-ID copies made before and during editing without tracking', () => {
+it('isolates live edits from same-ID copies made before and during editing', () => {
   const original = video()
   const before = cloneTimelineItem(original)
   setVisualPositionOverlay(original, { x: 0 })
@@ -60,7 +60,6 @@ it('isolates live edits from same-ID copies made before and during editing witho
   for (const copy of [before, during]) {
     expect(copy.id).toBe(original.id)
     expect(copy.runtime.overlay).toBeUndefined()
-    expect(copy.runtime.motion).toBeUndefined()
     expect(getResolvedRenderConfig(copy)).toEqual(original.baseRenderConfig)
   }
   setVisualPositionOverlay(during, { x: 25 })

@@ -127,18 +127,15 @@ const searchMediaExecutionState = useSearchMediaExecutionState(props.item.tool_c
 const progressState = computed(
   () => readMediaExecutionState.value ?? searchMediaExecutionState.value,
 )
-const sceneProgress = computed(() => {
+const analysisProgress = computed(() => {
   const { status, tool_name, tool_call_id } = props.item
   if (status !== 'running') return undefined
   if (tool_name === 'detect_scenes') return getSceneDetectionProgress(tool_call_id)
-  if (tool_name === 'run_js') {
-    const subcallId = getPtcProgress(tool_call_id)
-    if (subcallId) return getSceneDetectionProgress(subcallId)
-  }
+  if (tool_name === 'run_js') return getPtcProgress(tool_call_id)
   return undefined
 })
-const hasProgressState = computed(() => !!sceneProgress.value || !!progressState.value)
-const isProgressActive = computed(() => !!sceneProgress.value || !!progressState.value?.active)
+const hasProgressState = computed(() => !!analysisProgress.value || !!progressState.value)
+const isProgressActive = computed(() => !!analysisProgress.value || !!progressState.value?.active)
 
 const canCancelToolExecution = computed(() => {
   if (
@@ -178,7 +175,7 @@ watch(
 )
 
 const progressPercent = computed(() => {
-  if (sceneProgress.value) return sceneProgress.value.percent
+  if (analysisProgress.value) return analysisProgress.value.percent
 
   const readState = readMediaExecutionState.value
   if (readState) {

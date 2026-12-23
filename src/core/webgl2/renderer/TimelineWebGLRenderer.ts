@@ -8,7 +8,6 @@ import type {
 } from '@/core/custom-effects/types'
 import type { VisualFrame } from '@/core/timelineitem/runtime/TimelineClipRuntime'
 import { isCustomEffectItemVisibleAtFrame } from '@/core/custom-effects/timing'
-import { resolveEffectSubjectTracks } from '@/core/custom-effects/subjectTracks'
 import { CustomEffectRegistry } from '@/core/custom-effects/CustomEffectRegistry'
 import {
   CustomEffectCompilationError,
@@ -335,14 +334,7 @@ export class TimelineWebGLRenderer {
   private getEffectPass(item: CustomEffectTimelineItemData): CustomEffectPass {
     const existing = this.effectPasses.get(item.id)
     if (existing) return existing
-    const pass = new CustomEffectPass(item, this.effectRegistry, this.slotBinder, (ctx, frame) =>
-      resolveEffectSubjectTracks(item, frame, ctx.getTimelineItem, this.options.getMediaItem, {
-        canvasWidth: ctx.projectSize?.width ?? ctx.canvasWidth,
-        canvasHeight: ctx.projectSize?.height ?? ctx.canvasHeight,
-        outputWidth: ctx.canvasWidth,
-        outputHeight: ctx.canvasHeight,
-      }),
-    )
+    const pass = new CustomEffectPass(item, this.effectRegistry, this.slotBinder)
     this.effectPasses.set(item.id, pass)
     return pass
   }
