@@ -46,6 +46,8 @@ export interface ReleasePreviewResourcesOptions {
 
 /** 单次渲染使用的视觉帧快照。 */
 export interface VisualFrame {
+  /** 独立灰度素材的原始 Y 值，与片段另行绑定的主体蒙版相互独立。 */
+  readonly grayPlane?: MaskPlane
   readonly maskPlane?: MaskPlane
   /** 创建这份视觉帧时对应的片段时间范围。 */
   readonly timeRange: Readonly<UnifiedTimeRange>

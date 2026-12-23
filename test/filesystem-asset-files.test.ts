@@ -161,5 +161,5 @@ it('rejects wrong layouts and unavailable video encoders', async () => {
   expect(() =>
     rgba({ width: 2, height: 2, data: new Uint8Array(4), layout: 'rgba8' }, 1000),
   ).toThrow()
-  await expect(supportsVideo('media.mp4', 64, 48)).resolves.toBe(false)
+  await expect(supportsVideo(64, 48)).resolves.toBe(false)
 })

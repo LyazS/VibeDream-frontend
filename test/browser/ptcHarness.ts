@@ -61,17 +61,17 @@ export async function prepareClip(originalSpeed = false) {
     memory: () => 128 * 1024 ** 2,
     storage: () => 512 * 1024 ** 2,
   })
-  const writer = await fs.createVideo('/cuts.mp4', { width: 96, height: 64, fps: 30 })
+  const writer = await fs.createVideo('/cuts.webm', { width: 96, height: 64, fps: 30 })
   for (let n = 0; n < 90; n++) {
     const data = new Uint8Array(96 * 64 * 4)
-    // 选用纯色，避免 AVC 量化后轻微的颜色变化在镜头内部产生额外色相峰值。
+    // 选用纯色，避免 VP9 量化后轻微的颜色变化在镜头内部产生额外色相峰值。
     const color = n < 30 ? [255, 0, 0, 255] : n < 60 ? [0, 255, 0, 255] : [0, 0, 255, 255]
     for (let i = 0; i < data.length; i += 4) data.set(color, i)
     await writer.write({ data, width: 96, height: 64, layout: 'rgba8' })
   }
   await writer.finish()
   await fs.close()
-  const file = resolveLibraryEntry('/cuts.mp4')
+  const file = resolveLibraryEntry('/cuts.webm')
   if (file.kind !== 'asset') throw Error('missing movie')
   const track = store.tracks.find((t) => t.type === 'video')!
   const start = originalSpeed ? 15 : 100
@@ -203,7 +203,7 @@ export async function seedImages() {
   return ids
 }
 
-export async function interruptWriter(reason: 'cancelled' | 'worker_lost') {
+export async function interruptWriter(reason: 'cancelled' | 'worker_lost' | 'timeout') {
   const Native = window.Worker
   let simulateLoss: (() => void) | undefined
   window.Worker = class extends Native {
@@ -222,7 +222,7 @@ export async function interruptWriter(reason: 'cancelled' | 'worker_lost') {
     w.write(frame);show("首帧",frame)
     save("/"+options.reason+".json",options);while(true){}
    `,
-      timeoutMs: 20000,
+      timeoutMs: reason === 'timeout' ? 4000 : 20000,
     })
     const store = useUnifiedStore()
     let done = false
@@ -232,9 +232,14 @@ export async function interruptWriter(reason: 'cancelled' | 'worker_lost') {
     while (!done && !store.getAllAssets().some((a) => a.name === reason + '.json'))
       await new Promise((resolve) => setTimeout(resolve, 10))
     if (reason === 'cancelled') entry.stop()
-    else simulateLoss?.()
+    else if (reason === 'worker_lost') simulateLoss?.()
     return await result
   } finally {
     window.Worker = Native
   }
+}
+
+export async function stagingFiles() {
+  const { fileSystemService } = await import('@/core/managers/filesystem/fileSystemService')
+  return fileSystemService.listDirectory('.lightcut-staging')
 }

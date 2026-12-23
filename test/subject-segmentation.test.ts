@@ -7,7 +7,7 @@ import {
   processedRanges,
   reverseBatches,
 } from '@/core/segmentation/direction'
-import { readMaskPlane } from '@/core/segmentation/frames'
+import { readLumaPlane, readMaskPlane } from '@/core/segmentation/frames'
 import {
   anchorLogits,
   applyCorrection,
@@ -120,13 +120,13 @@ it.each(['I420', 'NV12'])(
     const plane = await readMaskPlane(frame as unknown as VideoFrame)
     expect([...plane.alpha]).toEqual([0, 16, 235, 255, 42, 128])
     expect(frame.copyTo).toHaveBeenCalledWith(expect.any(Uint8Array), { rect: frame.visibleRect })
-    await expect(readMaskPlane(fakeFrame(format, true) as unknown as VideoFrame)).rejects.toThrow(
-      '色彩范围',
-    )
+    const fullRange = fakeFrame(format, true) as unknown as VideoFrame
+    expect(await readLumaPlane(fullRange)).toEqual(plane)
+    await expect(readMaskPlane(fullRange)).rejects.toThrow('色彩范围')
   },
 )
 
-function createMaskRuntime(timestamp: number, frame = fakeFrame('I420')) {
+function createMaskRuntime(timestamp: number, frame = fakeFrame('I420'), gray8 = false) {
   const sample = {
     timestamp,
     clone: () => ({ ...sample }),
@@ -137,6 +137,8 @@ function createMaskRuntime(timestamp: number, frame = fakeFrame('I420')) {
   const media = {
     ready: Promise.resolve(),
     durationN: 3n,
+    isWriterVideo: gray8,
+    gray8,
     clockwiseRotation: 0,
     videoSamplesAtTimestamps: () =>
       async function* (timestamps: Iterable<number>) {
@@ -154,10 +156,25 @@ function createMaskRuntime(timestamp: number, frame = fakeFrame('I420')) {
       clipStartTime: 0,
       clipEndTime: 3,
     },
-    true,
+    !gray8,
   )
   return { runtime, sample, read }
 }
+
+it('samples a stretched Gray8 clip at the source frame midpoint without binding a subject mask', async () => {
+  const { runtime, read } = createMaskRuntime(0.067, fakeFrame('I420'), true)
+  runtime.setTimeRange({
+    timelineStartTime: 0,
+    timelineEndTime: 6,
+    clipStartTime: 0,
+    clipEndTime: 3,
+  })
+  const frame = await runtime.waitVisualFrame(5)
+  expect(frame?.maskPlane).toBeUndefined()
+  expect(frame?.grayPlane?.alpha).toEqual(Uint8Array.of(0, 16, 235, 255, 42, 128))
+  expect(read).toHaveBeenCalledWith(2.5 / 30)
+  await runtime.dispose()
+})
 
 it('rejects stale samples for exact and batch reads, even if the requested frame exists', async () => {
   const { runtime, sample, read } = createMaskRuntime(0.033)

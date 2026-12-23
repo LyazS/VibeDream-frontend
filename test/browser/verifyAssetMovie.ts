@@ -3,13 +3,8 @@ import { writeFileSync } from 'node:fs'
 import { expect, type TestInfo } from '@playwright/test'
 
 /** 只在显式启用的互操作测试中调用本机 ffprobe 和 ffmpeg。输入是工程重开后读到的原始文件。 */
-export function verifyAssetMovie(
-  info: TestInfo,
-  ext: 'mp4' | 'webm',
-  bytes: number[],
-  numbered = false,
-) {
-  const file = info.outputPath('clip.' + ext)
+export function verifyAssetMovie(info: TestInfo, bytes: number[], numbered = false) {
+  const file = info.outputPath('clip.webm')
   writeFileSync(file, Buffer.from(bytes))
   const probe = JSON.parse(
     execFileSync(
@@ -31,7 +26,7 @@ export function verifyAssetMovie(
   const [stream] = probe.streams
   expect(stream).toMatchObject({
     codec_type: 'video',
-    codec_name: ext === 'mp4' ? 'h264' : 'vp9',
+    codec_name: 'vp9',
     width: numbered ? 1280 : 64,
     height: numbered ? 720 : 48,
     nb_read_frames: '90',
@@ -86,7 +81,7 @@ export function verifyAssetMovie(
     expect(rgb[offset + 3 * (42 * 64 + 6) + 1]).toBeLessThan(60)
   }
   expect(maxTimingError).toBeLessThan(0.002)
-  console.log('FFmpeg', ext, {
+  console.log('FFmpeg WebM', {
     ...stream,
     numbered,
     bytes: bytes.length,

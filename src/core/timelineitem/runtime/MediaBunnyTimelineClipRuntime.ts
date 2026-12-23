@@ -1,3 +1,4 @@
+import { sourceFrameAt } from '@/core/segmentation/binding'
 import { assertMaskSample, decodeMaskSample, sampleTime } from '@/core/segmentation/frames'
 import {
   AUDIO_ANOMALY_THRESHOLD,
@@ -197,7 +198,7 @@ export class MediaBunnyTimelineClipRuntime implements TimelineClipRuntime {
       return null
     }
     let maskPlane
-    if (this.mask) {
+    if (this.mask || this.bunnyMedia.gray8) {
       try {
         maskPlane = await decodeMaskSample(videoSample, this.maskIndex(timelineFrame))
         throwIfAborted(options.signal)
@@ -212,7 +213,7 @@ export class MediaBunnyTimelineClipRuntime implements TimelineClipRuntime {
     }
 
     const visualFrame: VisualFrame = {
-      ...(maskPlane ? { maskPlane } : {}),
+      ...(this.bunnyMedia.gray8 ? { grayPlane: maskPlane } : maskPlane && { maskPlane }),
       timeRange: reader.timeRange,
       frameNumber: timelineFrame,
       videoSample,
@@ -237,7 +238,7 @@ export class MediaBunnyTimelineClipRuntime implements TimelineClipRuntime {
     const readAtTimestamps = this.videoSamplesAtTimestamps
     if (readAtTimestamps) {
       const timestamps = requestedFrames
-        .map((frame) => sampleTime(frame, this.mask))
+        .map((frame) => sampleTime(frame, this.mask || this.bunnyMedia.isWriterVideo))
         [Symbol.iterator]()
       const iterator = readAtTimestamps(timestamps)[Symbol.asyncIterator]()
       let index = 0
@@ -288,7 +289,9 @@ export class MediaBunnyTimelineClipRuntime implements TimelineClipRuntime {
 
     for (const clipFrame of requestedFrames) {
       throwIfAborted(options.signal)
-      const sample = await this.videoGetSample(sampleTime(clipFrame, this.mask))
+      const sample = await this.videoGetSample(
+        sampleTime(clipFrame, this.mask || this.bunnyMedia.isWriterVideo),
+      )
       if (options.signal?.aborted) {
         sample?.close()
         throwIfAborted(options.signal)
@@ -521,7 +524,7 @@ export class MediaBunnyTimelineClipRuntime implements TimelineClipRuntime {
       const resourceVersion = this.previewResourceVersion
       const decoded = await this.findPreviewVideoSample()
       let maskPlane
-      if (decoded && this.mask) {
+      if (decoded && (this.mask || this.bunnyMedia.gray8)) {
         try {
           maskPlane = await decodeMaskSample(
             decoded.videoSample,
@@ -562,7 +565,7 @@ export class MediaBunnyTimelineClipRuntime implements TimelineClipRuntime {
       }
 
       this.replacePreviewVisualFrame({
-        ...(maskPlane ? { maskPlane } : {}),
+        ...(this.bunnyMedia.gray8 ? { grayPlane: maskPlane } : maskPlane && { maskPlane }),
         timeRange: cloneTimeRange(this.range),
         frameNumber: decoded.frameNumber,
         videoSample: decoded.videoSample,
@@ -668,7 +671,10 @@ export class MediaBunnyTimelineClipRuntime implements TimelineClipRuntime {
   ): Generator<number> {
     const timelineEnd = BigInt(range.timelineEndTime)
     for (let timelineFrame = startFrame; timelineFrame < timelineEnd; timelineFrame++) {
-      yield sampleTime(this.getClipFrameForRange(timelineFrame, range), this.mask)
+      const clipFrame = this.bunnyMedia.isWriterVideo
+        ? sourceFrameAt(range, Number(timelineFrame))
+        : this.getClipFrameForRange(timelineFrame, range)
+      yield sampleTime(clipFrame, this.mask || this.bunnyMedia.isWriterVideo)
     }
   }
 
@@ -731,7 +737,9 @@ export class MediaBunnyTimelineClipRuntime implements TimelineClipRuntime {
   }
 
   private maskIndex(frame: number) {
-    return Math.round(this.getClipFrameForTimelineFrame(BigInt(frame)))
+    return this.bunnyMedia.gray8
+      ? sourceFrameAt(this.range, frame)
+      : Math.round(this.getClipFrameForTimelineFrame(BigInt(frame)))
   }
 
   /** 将时间轴帧映射到指定时间范围内的素材帧位置。 */

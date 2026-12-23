@@ -1,3 +1,4 @@
+import type { MaskPlane } from '@/core/segmentation/frames'
 import type { TextureResource } from '@/core/webgl2/types'
 
 type UploadSource = TexImageSource
@@ -132,8 +133,32 @@ export class TextureManager {
     return resource
   }
 
+  /** LUMINANCE 将原始 Y 复制到 RGB，alpha 恒为 1，绕过浏览器的视频色阶转换。 */
+  uploadGray(id: string, { width, height, alpha }: MaskPlane) {
+    const resource = this.ensureTexture2D(id, width, height)
+    const gl = this.gl
+    gl.bindTexture(gl.TEXTURE_2D, resource.texture)
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
+    try {
+      gl.texImage2D(
+        gl.TEXTURE_2D,
+        0,
+        gl.LUMINANCE,
+        width,
+        height,
+        0,
+        gl.LUMINANCE,
+        gl.UNSIGNED_BYTE,
+        alpha,
+      )
+      return resource
+    } finally {
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4)
+    }
+  }
+
   private readonly maskFrames = new WeakMap<WebGLTexture, WeakRef<Uint8Array>>()
-  uploadMask(id: string, { width, height, alpha }: import('@/core/segmentation/frames').MaskPlane) {
+  uploadMask(id: string, { width, height, alpha }: MaskPlane) {
     const resource = this.ensureTexture2D(id, width, height)
     const cached = this.maskFrames.get(resource.texture)
     if (cached?.deref() === alpha) return

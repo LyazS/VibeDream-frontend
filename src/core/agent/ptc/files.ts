@@ -14,6 +14,7 @@ import type { Change, RunFailure, TextRead } from './sdk.generated'
 
 const codes: Record<string, RunFailure['code']> = {
   invalid_arguments: 'invalid_arguments',
+  writer_closed: 'invalid_handle',
   invalid_path: 'path_invalid',
   invalid_name: 'path_invalid',
   invalid_target: 'path_invalid',
@@ -237,10 +238,17 @@ export function createFiles(
     }
     if (writer) {
       const active = writers.get(writer.id)
+      if (!active && writer.action === 'abort') return { value: undefined }
       check(name === 'fs.createVideo' && active, '写入器已关闭或不属于本次调用', 'invalid_handle')
       if (writer.action === 'write') {
         check(pixels?.length === 1, '需要完整图像', 'invalid_content_type')
-        await active.write(pixels[0]!)
+        try {
+          await active.write(pixels[0]!)
+        } catch (error) {
+          writers.delete(writer.id)
+          await active.abort()
+          throw error
+        }
         return { value: undefined }
       }
       writers.delete(writer.id)
@@ -289,15 +297,17 @@ export function createFiles(
     if (name === 'fs.writeText' || name === 'fs.write' || name === 'save')
       return { value: await write(name, first, second) }
     if (name === 'fs.createVideo') {
-      record(second, ['width', 'height', 'fps'])
-      const { width, height, fps } = second
+      record(second, ['width', 'height', 'fps', 'pixelFormat'])
+      const { width, height, fps, pixelFormat = 'rgba' } = second
+      check(first.toLowerCase().endsWith('.webm'), '视频只支持 .webm', 'unsupported_extension')
+      check(pixelFormat === 'rgba' || pixelFormat === 'gray8', 'pixelFormat 仅支持 rgba 或 gray8')
       check(
         typeof width === 'number' && typeof height === 'number' && fps === 30,
         '视频使用 30 fps 和整数尺寸',
       )
       await refresh()
       const id = crypto.randomUUID()
-      writers.set(id, await fs.createVideo(first, { width, height, fps }))
+      writers.set(id, await fs.createVideo(first, { width, height, fps, pixelFormat }))
       return { value: null, writerId: id }
     }
     const opts = second === undefined ? {} : second

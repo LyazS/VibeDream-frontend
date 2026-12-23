@@ -153,7 +153,7 @@ export function createCompute(call: (request: Request) => Promise<Response>) {
           '图像超过可用资源',
           'memory_exceeded',
         )
-        return { resources: pack(response.pixels, true) }
+        return { resources: pack(response.pixels, response.pixels.layout === 'rgba8') }
       }
       if (response.array) {
         check(

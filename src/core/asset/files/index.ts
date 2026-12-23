@@ -61,7 +61,7 @@ export interface AssetFileHost extends AssetContentContext {
 }
 
 const images = ['media.png', 'media.jpg', 'media.webp']
-const video = ['media.mp4', 'media.webm'] as const
+const writableVideo = 'media.webm'
 const readableImages = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg', 'tiff'].map(
   (ext) => 'media.' + ext,
 )
@@ -434,18 +434,18 @@ export function createAssetFileService(host: AssetFileHost) {
       return fail('unsupported_format', '需要可读图片或视频')
     return { asset, path: actual }
   }
-  async function frame(path: string, index = 0) {
+  async function frame(path: string, index = 0, pixelFormat?: 'gray8') {
     const { asset, path: actual } = visualFile(path)
     await store.ensureMediaReady(asset.id)
     checkRead(asset, actual)
-    const pixels = await readFrame(asset, index, host.memory())
+    const pixels = await readFrame(asset, index, host.memory(), pixelFormat)
     checkRead(asset, actual)
     return pixels
   }
   async function createVideo(path: string, options: VideoOptions) {
-    const target = output(path, video, 'video')
+    const target = output(path, [writableVideo], 'video')
     const { width, height } = options
-    const writer = await openVideoWriter(target.format.id as (typeof video)[number], options, {
+    const writer = await openVideoWriter(options, {
       ...context,
       memory: () => host.memory(),
       storage: () => host.storage(),
@@ -575,11 +575,9 @@ export function createAssetFileService(host: AssetFileHost) {
       !internal(path) &&
       !!assetRegistry.getFormat(format) &&
       host.allow('write', path, format, input)
-    const videos = [],
-      image = []
-    for (const format of video)
-      if (allowed('video')(format) && (await supportsVideo(format, width, height)))
-        videos.push(format)
+    const videos =
+      allowed('video')(writableVideo) && (await supportsVideo(width, height)) ? [writableVideo] : []
+    const image = []
     for (const format of images)
       if (
         allowed('image')(format) &&

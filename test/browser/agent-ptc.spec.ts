@@ -324,12 +324,13 @@ test('compares real green-tone frames with an independent full-pixel calculation
   expect(result.failure).toBeUndefined()
   expect(result.shown).toHaveLength(1)
   const item = JSON.parse(printed(result))
-  expect(item).toMatchObject({
-    meanA: expect.closeTo(37, 0),
-    meanB: expect.closeTo(127, 0),
-    mad: expect.closeTo(90, 0),
-    brighter: 'B',
-  })
+  // 彩色视频转 RGBA 时，Chromium 软件渲染与 Metal 在蓝色帧上相差一级。
+  // 先核对样片特征，再与当前解码器输出的独立逐像素计算精确比较。
+  expect([
+    [37, 127, 90],
+    [38, 127, 89],
+  ]).toContainEqual([item.meanA, item.meanB, item.mad].map(Math.round))
+  expect(item.brighter).toBe('B')
   for (const [key, value] of Object.entries(expected))
     expect(item).toMatchObject({ [key]: expect.closeTo(value as number, 2) })
   expect(result.changes).toEqual([])
@@ -564,10 +565,10 @@ test('searches text, performs ordered moves and previews recursive deletion, bui
   )
 })
 
-test('aborts a live video writer on cancellation and Worker loss, preserving only committed changes', async ({
+test('aborts a live video writer on cancellation, timeout and Worker loss, preserving only committed changes', async ({
   page,
 }) => {
-  for (const reason of ['cancelled', 'worker_lost']) {
+  for (const reason of ['cancelled', 'worker_lost', 'timeout']) {
     const result = await invoke(page, 'interruptWriter', reason)
     expect(result).toMatchObject({
       failure: { code: reason },
@@ -576,6 +577,7 @@ test('aborts a live video writer on cancellation and Worker loss, preserving onl
       shown: [{ type: 'image', attachmentIndex: 0 }],
     })
     await invoke(page, 'end')
+    expect(await invoke(page, 'stagingFiles')).toEqual([])
     const fresh = await run(
       page,
       `
@@ -590,13 +592,13 @@ test('aborts a live video writer on cancellation and Worker loss, preserving onl
   }
 })
 
-test('writes a numbered silent MP4, reloads all image formats, stitches sampled frames and inserts the movie', async ({
+test('writes a numbered silent WebM, reloads all image formats, stitches sampled frames and inserts the movie', async ({
   page,
 }) => {
   const saved = await run(
     page,
     `
- const w=fs.createVideo('/movie.mp4',{width:64,height:48,fps:30})
+ const w=fs.createVideo('/movie.webm',{width:64,height:48,fps:30,pixelFormat:'rgba'})
  for(let i=0;i<90;i++){
    const gray=cv.asMat(np.full([48,64],i<30?40:i<60?120:210,'uint8'))
    if(i===15)for(const ext of ['png','jpg','webp'])fs.write('/still.'+ext,gray)
@@ -693,14 +695,14 @@ state.fn.run(state.rows[0],state.config)`,
   })
 })
 
-test('subject tracking accepts a video without timeline clips, validates source coordinates and writes nothing', async ({
+test('subject tracking accepts an imported MP4 without timeline clips, validates source coordinates and writes nothing', async ({
   page,
 }) => {
-  await invoke(page, 'importVideo')
+  await invoke(page, 'importVideo', 'track-30.mp4')
   const result = await run(
     page,
     `
-    const path = "/red.webm"
+    const path = "/track-30.mp4"
     const img = media.readVisual(path, 6)
     for (const f of [
       () => ai.subjectBox(img,[{x:64,y:12}]),
@@ -741,7 +743,7 @@ test('local SAM2 selection and TGTrack return ordered samples across both sweeps
   const fixture = await run(
     page,
     `
-    const writer = fs.createVideo("/moving.mp4", {width:64,height:48,fps:30})
+    const writer = fs.createVideo("/moving.webm", {width:64,height:48,fps:30})
     const background = media.readVisual("/red.webm", 0)
     for (let i=0;i<13;i++) {
       const x = 8 + i*2
@@ -754,7 +756,7 @@ test('local SAM2 selection and TGTrack return ordered samples across both sweeps
   const result = await run(
     page,
     `
-    const path = "/moving.mp4"
+    const path = "/moving.webm"
     const img = media.readVisual(path, 6)
     const box = ai.subjectBox(img, [{x:32,y:24}])
     if (!box || box[2] < 10 || box[3] < 10) throw Error("missing selected box")
@@ -782,4 +784,173 @@ test('local SAM2 selection and TGTrack return ordered samples across both sweeps
     'true',
     '64',
   ])
+})
+
+test('reopens lossless Gray8 as exact Mat bytes and samples Y in an effect texture', async ({
+  page,
+}) => {
+  const pixels = `const pixels = i => Array.from({ length: 64 }, (_, y) =>
+    Array.from({ length: 64 }, (_, x) => (64 * y + x + 37 * i) % 256))`
+  const written = await run(
+    page,
+    `
+    ${pixels}
+    const w = fs.createVideo('/gray.webm', {
+      width:64, height:64, fps:30, pixelFormat:'gray8'
+    })
+    for(let i=0;i<3;i++){
+      const a=np.array(pixels(i),'uint8')
+      const mat=cv.asMat(a)
+      w.write(mat)
+      cv.release(mat)
+      np.release(a)
+    }
+    print(w.close())
+    w.abort()
+  `,
+  )
+  expect(written.failure).toBeUndefined()
+  expect(written.changes).toHaveLength(1)
+  expect(JSON.parse(printed(written))).toMatchObject({
+    path: '/gray.webm',
+    format: 'media.webm',
+    family: 'media',
+  })
+  await invoke(page, 'end')
+  await page.reload()
+  await expect.poll(() => invoke(page, 'projectReady')).toBe(true)
+  const read = await run(
+    page,
+    `
+    ${pixels}
+    for(let i=0;i<3;i++){
+      const mat=media.readVisual('/gray.webm',i,{pixelFormat:'gray8'})
+      const a=np.asarray(mat)
+      debug.assert(debug.inspect(mat).type==='Mat' && JSON.stringify(np.tolist(a))===JSON.stringify(pixels(i)), 'gray frame '+i)
+      np.release(a)
+      cv.release(mat)
+    }
+    const free=debug.memory().mediaBytes
+    const rgba=media.readVisual('/gray.webm',1)
+    print(free,debug.inspect(rgba).type)
+    const invalid=fs.createVideo('/invalid.webm',{width:64,height:64,fps:30,pixelFormat:'gray8'})
+    for(const op of [()=>invalid.write(rgba),()=>invalid.close()])try{op()}catch(e){print(e.code)}
+    cv.release(rgba)
+    try{media.readVisual('/gray.webm',3,{pixelFormat:'gray8'})}catch(e){print(e.code)}
+  `,
+  )
+  expect(read.failure).toBeUndefined()
+  expect(read.changes).toEqual([])
+  expect(read.shown.map((_, i) => printed(read, i))).toEqual([
+    '0 Frame',
+    'invalid_content_type',
+    'invalid_handle',
+    'time_out_of_range',
+  ])
+  expect(await invoke(page, 'stagingFiles')).toEqual([])
+  // 直接采样四个亮度边界，避免画布缩放对测试值做插值。
+  const effect = await run(
+    page,
+    `
+    project.update(project.get(),{canvas:{width:480,height:270}})
+    const v=timeline.insert('/gray.webm',{trackId:timeline.tracks({type:'video'})[0].id,start:0})
+    fs.mkdir('/fx',{type:'custom-effect'})
+    const config=JSON.parse(fs.readText('/fx/config.json').content)
+    config.params={mask:{type:'texture'}}
+    fs.write('/fx/config.json',config)
+    fs.writeText('/fx/main.js',fs.readText('/fx/main.js').content.replace('MAIN_INPUT','mask'))
+    fs.writeText('/fx/shaders/effect.frag',options.fragment)
+    const fx=timeline.insert('/fx',{trackId:timeline.addTrack('effect').id,start:0,duration:3})
+    clip.update(clip.get(fx.id),{'effect.mask':v.id})
+    const compiled=effects.compile('/fx')
+    debug.assert(compiled.compiledItemCount===1 && !compiled.failures.length,JSON.stringify(compiled))
+    for(let i=0;i<3;i++){
+      const a=np.asarray(media.readVisual(media.TIMELINE,i))
+      print(np.tolist(np.slice(a,'20','60:480:120','0')))
+    }
+  `,
+    {
+      options: {
+        fragment: `#version 300 es
+precision highp float;
+in vec2 v_uv;
+uniform sampler2D u_input;
+out vec4 outColor;
+void main(){
+  int i = int(v_uv.x*4.0);
+  int p = i==0 ? 0 : i==1 ? 16 : i==2 ? 235 : 255;
+  float y = texelFetch(u_input,ivec2(p%64,63-p/64),0).r;
+  outColor=vec4(y,y,y,1.);
+}`,
+      },
+    },
+  )
+  expect(effect.failure).toBeUndefined()
+  for (let i = 0; i < 3; i++)
+    expect(JSON.parse(printed(effect, i))).toEqual([0, 16, 235, 255].map((v) => (v + i * 37) % 256))
+})
+
+test('hides video writing without VP9, rejects unsupported sizes and never falls back from lossless', async ({
+  page,
+}) => {
+  await page.evaluate(() => {
+    const supported = VideoEncoder.isConfigSupported.bind(VideoEncoder)
+    VideoEncoder.isConfigSupported = async (config) =>
+      config.codec.startsWith('vp09') ? { supported: false, config } : supported(config)
+  })
+  const hidden = await run(
+    page,
+    `
+    print(help().includes('fs.createVideo'))
+    for(const key of ['fs.createVideo','VideoWriter.close'])try{help(key)}catch(e){print(e.code)}
+  `,
+  )
+  expect(hidden.shown).toMatchObject(
+    ['false', 'unavailable', 'unavailable'].map((text) => ({ text: text + '\n' })),
+  )
+  await page.reload()
+  await expect.poll(() => invoke(page, 'projectReady')).toBe(true)
+  await page.evaluate(() => {
+    const supported = VideoEncoder.isConfigSupported.bind(VideoEncoder)
+    VideoEncoder.isConfigSupported = async (config) =>
+      config.width === 94 ? { supported: false, config } : supported(config)
+    // 让编解码器真实往返，但自测读回的首个字节错误。
+    const copy = VideoFrame.prototype.copyTo
+    VideoFrame.prototype.copyTo = async function (dest, opts) {
+      const layout = await copy.call(this, dest, opts)
+      if (dest instanceof Uint8Array) dest[layout[0]!.offset] = 17
+      return layout
+    }
+  })
+  const failed = await run(
+    page,
+    `
+    const cfg={width:64,height:48,fps:30}
+    for(const opt of [
+      {width:94},{pixelFormat:'gray8'},{pixelFormat:'rgba8'},
+      {pixelFormat:'gray8',lossless:true},{codec:'vp9'},{format:'webm'}
+    ]){
+      try{fs.createVideo('/bad.webm',{...cfg,...opt})}catch(e){print(e.code)}
+    }
+    try{fs.createVideo('/bad.mp4',cfg)}catch(e){print(e.code)}
+    for(const src of [media.TIMELINE,{attachmentId:'test'}]){
+      try{media.readVisual(src,0,{pixelFormat:'gray8'})}catch(e){print(e.code)}
+    }
+    fs.createVideo('/ok.webm',cfg).abort()
+  `,
+  )
+  expect(failed.failure).toBeUndefined()
+  expect(failed.changes).toEqual([])
+  expect(failed.shown.map((_, i) => printed(failed, i))).toEqual([
+    'unavailable',
+    'unavailable',
+    'invalid_arguments',
+    'invalid_arguments',
+    'invalid_arguments',
+    'invalid_arguments',
+    'unsupported_extension',
+    'invalid_arguments',
+    'invalid_arguments',
+  ])
+  expect(await invoke(page, 'stagingFiles')).toEqual([])
 })

@@ -3,9 +3,7 @@ import {
   canEncodeVideo,
   EncodedPacketSink,
   Input,
-  MP4,
   WEBM,
-  Mp4OutputFormat,
   WebMOutputFormat,
   StreamTarget,
   Output,
@@ -14,15 +12,17 @@ import {
   VideoSample,
 } from 'mediabunny'
 import { fileSystemService } from '@/core/managers/filesystem/fileSystemService'
+import { GRAY_TRACK_30, VIDEO_TRACK_30 } from '@/core/mediabunny/constant'
+import { createMaskSampler, maskEncoding, probeMaskCodec } from '@/core/segmentation/codec'
 import { AssetFileError, checkBudget } from './errors'
 import { pixelCount, rgba, type Pixels } from './pixels'
 import type { AssetContentContext } from '../types'
 
-type VideoFormat = 'media.mp4' | 'media.webm'
 export interface VideoOptions {
   width: number
   height: number
   fps: 30
+  pixelFormat?: 'rgba' | 'gray8'
 }
 interface VideoHost<T> extends AssetContentContext {
   memory(): number
@@ -30,32 +30,47 @@ interface VideoHost<T> extends AssetContentContext {
   publish(file: Blob, count: number): Promise<T>
 }
 
-export async function supportsVideo(format: VideoFormat, width: number, height: number) {
+const standardEncoding = {
+  codec: 'vp9',
+  quality: QUALITY_HIGH,
+  latencyMode: 'realtime',
+  keyFrameInterval: 1,
+  hardwareAcceleration: 'no-preference',
+} as const
+
+export async function supportsVideo(
+  width: number,
+  height: number,
+  config: typeof standardEncoding | ReturnType<typeof maskEncoding> = standardEncoding,
+) {
   if (typeof VideoEncoder === 'undefined') return false
-  return canEncodeVideo(format === 'media.mp4' ? 'avc' : 'vp9', {
+  return canEncodeVideo('vp9', {
     width,
     height,
-    quality: QUALITY_HIGH,
-    latencyMode: 'realtime',
+    quality: config.quality,
+    latencyMode: config.latencyMode,
+    hardwareAcceleration: config.hardwareAcceleration,
   })
 }
 
 async function verify(
   blob: Blob,
-  format: VideoFormat,
+  trackName: string,
   options: VideoOptions,
   count: number,
   check: () => void,
 ) {
   const input = new Input({
     source: new BlobSource(blob),
-    formats: [format === 'media.mp4' ? MP4 : WEBM],
+    formats: [WEBM],
   })
   const fail = () => new AssetFileError('invalid_data', '视频封装、尺寸、帧数或时长不符')
   try {
     const track = await input.getPrimaryVideoTrack()
     if (
       !track ||
+      (await track.getCodec()) !== 'vp9' ||
+      (await track.getName()) !== trackName ||
       (await input.getTracks()).length !== 1 ||
       (await track.getDisplayWidth()) !== options.width ||
       (await track.getDisplayHeight()) !== options.height ||
@@ -83,21 +98,23 @@ function gate() {
   return { promise, release }
 }
 
-export async function openVideoWriter<T>(
-  format: VideoFormat,
-  options: VideoOptions,
-  host: VideoHost<T>,
-) {
-  const { width, height, fps } = options
+export async function openVideoWriter<T>(options: VideoOptions, host: VideoHost<T>) {
+  const { width, height, fps, pixelFormat = 'rgba' } = options
+  if (pixelFormat !== 'rgba' && pixelFormat !== 'gray8')
+    throw new AssetFileError('input_mismatch', 'pixelFormat 仅支持 rgba 或 gray8')
+  const gray = pixelFormat === 'gray8'
   const size = pixelCount(width, height) * 4
   if (fps !== 30) throw new AssetFileError('input_mismatch', '视频仅支持 30 fps')
   checkBudget(size * 6, host.memory())
   checkBudget(1, host.storage())
-  if (!(await supportsVideo(format, width, height)))
-    throw new AssetFileError('encoder_unavailable', '目标视频编码器不可用')
-  const mp4 = format === 'media.mp4'
+  const trackName = gray ? GRAY_TRACK_30 : VIDEO_TRACK_30
+  const config = gray ? await probeMaskCodec().then(maskEncoding, () => null) : standardEncoding
+  if (!config || !(await supportsVideo(width, height, config)))
+    throw new AssetFileError('encoder_unavailable', gray ? '无损 VP9 编码不可用' : 'VP9 编码不可用')
+  const source = new VideoSampleSource(config)
+  let sampleAt: ReturnType<typeof createMaskSampler> | undefined
   const dir = '.lightcut-staging'
-  const path = dir + '/' + crypto.randomUUID() + (mp4 ? '.mp4' : '.webm')
+  const path = dir + '/' + crypto.randomUUID() + '.webm'
   let state: 'open' | 'finishing' | 'aborted' | 'closed' = 'open'
   let count = 0,
     bytes = 0,
@@ -112,12 +129,6 @@ export async function openVideoWriter<T>(
   check()
   await fileSystemService.createDirectory(dir, host)
   check()
-  const source = new VideoSampleSource({
-    codec: mp4 ? 'avc' : 'vp9',
-    quality: QUALITY_HIGH,
-    latencyMode: 'realtime',
-    keyFrameInterval: 1,
-  })
   let failure: unknown
   // 暂存流保持打开，编码器逐块定位写，直到 finish 或 abort。每次只编码一帧。
   const stream = fileSystemService
@@ -137,9 +148,9 @@ export async function openVideoWriter<T>(
         )
         const output = new Output({
           target,
-          format: mp4 ? new Mp4OutputFormat({ fastStart: false }) : new WebMOutputFormat(),
+          format: new WebMOutputFormat(),
         })
-        output.addVideoTrack(source, { frameRate: 30 })
+        output.addVideoTrack(source, { frameRate: 30, name: trackName })
         try {
           await output.start()
           ready.release()
@@ -163,6 +174,7 @@ export async function openVideoWriter<T>(
   let pending = Promise.resolve()
   let cleanup: Promise<void> | undefined
   function remove() {
+    sampleAt = undefined
     host.signal?.removeEventListener('abort', cancel)
     return (cleanup ??= stream.then(async () => {
       if (fileSystemService.workspaceKey === host.workspaceKey)
@@ -204,14 +216,22 @@ export async function openVideoWriter<T>(
       check()
       if (frame.width !== width || frame.height !== height)
         throw new AssetFileError('input_mismatch', '帧尺寸与视频不符')
-      const data = rgba(frame, host.memory() - size * 2)
-      const sample = new VideoSample(data, {
-        format: 'RGBA',
-        codedWidth: width,
-        codedHeight: height,
-        timestamp: count / 30,
-        duration: 1 / 30,
-      })
+      if (
+        gray &&
+        (frame.layout !== 'gray8' ||
+          !(frame.data instanceof Uint8Array || frame.data instanceof Uint8ClampedArray) ||
+          frameBytes !== width * height)
+      )
+        throw new AssetFileError('input_mismatch', '无损视频只接受完整的单通道 Gray8 画面')
+      const sample = gray
+        ? (sampleAt ??= createMaskSampler(width, height))(frame.data, count)
+        : new VideoSample(rgba(frame, host.memory() - size * 2), {
+            format: 'RGBA',
+            codedWidth: width,
+            codedHeight: height,
+            timestamp: count / 30,
+            duration: 1 / 30,
+          })
       try {
         await source.add(sample)
         check()
@@ -241,7 +261,7 @@ export async function openVideoWriter<T>(
       check()
       const file = await fileSystemService.readFileAsBlob(path)
       if (file.size !== bytes) throw new AssetFileError('invalid_data', '暂存视频长度不符')
-      await verify(file, format, { width, height, fps }, count, check)
+      await verify(file, trackName, { width, height, fps }, count, check)
       check()
       return await host.publish(file, count)
     } finally {

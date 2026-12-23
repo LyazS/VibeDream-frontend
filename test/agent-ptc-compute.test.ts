@@ -289,7 +289,7 @@ it('names bad parameters and dimensions and keeps array views and image metadata
     print(debug.inspect(np.arange(101)))
   `)
     expect(shown).toMatchObject([
-      { value: { type: 'Frame', width: 192, height: 192, layout: 'gray8' } },
+      { value: { type: 'Mat', width: 192, height: 192, layout: 'gray8' } },
       { value: { type: 'Mat', width: 192, height: 192, layout: 'rgba8' } },
       { value: { type: 'NDArray', shape: [2, 2], size: 4, sample: [1, 3, 2, 4] } },
       { value: { images: 3, arrays: 1 } },
@@ -324,7 +324,7 @@ it('names bad parameters and dimensions and keeps array views and image metadata
       ['np.zeros([2,-1])', { parameter: 'shape[1]', received: -1 }],
       ['np.mean(state.a,2)', { parameter: 'axis', received: 2 }],
       ['np.slice(state.a,":","::0")', { parameter: 'slices[1]' }],
-      ['print({frame:state.f})', { parameter: 'arguments[0].frame', received: 'Frame' }],
+      ['print({frame:state.f})', { parameter: 'arguments[0].frame', received: 'Mat' }],
       ['print([state.a])', { parameter: 'arguments[0][0]', received: 'NDArray' }],
       [
         'cv.release(state.small);cv.clone(state.small)',

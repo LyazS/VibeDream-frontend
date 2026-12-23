@@ -8,8 +8,8 @@ export interface MaskPlane {
 }
 
 /** WebM 以毫秒记录时间，向上舍入时按帧起点查询会取到上一帧。 */
-export function sampleTime(frame: number, mask: boolean) {
-  return (frame + (mask ? 0.5 : 0)) / RENDERER_FPS
+export function sampleTime(frame: number, midpoint: boolean) {
+  return (frame + (midpoint ? 0.5 : 0)) / RENDERER_FPS
 }
 
 export function assertMaskSample(
@@ -22,8 +22,13 @@ export function assertMaskSample(
 }
 
 export async function readMaskPlane(frame: VideoFrame): Promise<MaskPlane> {
-  if (frame.format !== 'I420' && frame.format !== 'NV12') throw new Error('不支持的蒙版像素格式')
   if (frame.colorSpace.fullRange !== false) throw new Error('蒙版色彩范围错误')
+  return readLumaPlane(frame)
+}
+
+/** 原样读取 8 位亮度，普通视频可使用全范围或有限范围。 */
+export async function readLumaPlane(frame: VideoFrame): Promise<MaskPlane> {
+  if (frame.format !== 'I420' && frame.format !== 'NV12') throw new Error('不支持的亮度平面格式')
   const rect = frame.visibleRect
   if (!rect || rect.width !== frame.displayWidth || rect.height !== frame.displayHeight) {
     throw new Error('蒙版显示区域错误')

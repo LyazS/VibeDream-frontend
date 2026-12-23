@@ -115,7 +115,7 @@ const writing =
 const usage: Record<keyof Sdk, string> = {
   show: '每次展示一张 Frame 或 Mat，必须提供非空图注。预览长边至多 2048，图注紧随图片。\n示例 show("原始画面",frame)',
   'media.readVisual':
-    '资产图片和 {attachmentId} 不传帧号。视频须传 30 fps 源帧。时间轴使用 media.TIMELINE 和工程帧。\n示例 const f=media.readVisual("/影片.mp4",15); show("第 15 帧",f)',
+    '资产图片和 {attachmentId} 不传帧号。视频须传 30 fps 源帧。默认返回 RGBA Frame。仅未旋转的原尺寸资产库视频可传第三参 {pixelFormat:"gray8"}，从 I420 或 NV12 原样读取 Y 平面为 Gray8 Mat。时间轴使用 media.TIMELINE 和工程帧。\n示例 const f=media.readVisual("/影片.mp4",15); show("第 15 帧",f)',
   'fs.glob':
     '相对目录匹配 *、?、**、{a,b}，模式最长 200 字符。默认从 / 递归，include 默认 files，limit 为 1–500，默认 100。\n示例 print(fs.glob("**/*"))',
   'fs.grep':
@@ -129,7 +129,7 @@ const usage: Record<keyof Sdk, string> = {
   'fs.delete':
     '直接删除，非空目录需 recursive:true。媒体和递归删除可能不可撤销。\n示例 print(fs.delete("/old",{dryRun:true}))',
   'fs.createVideo':
-    '新建无声视频，30 fps，偶数宽高，逐帧写入同尺寸画面。必须本次脚本内 close 提交，否则自动中止。\n示例 const w=fs.createVideo("/a.webm",{width:640,height:360,fps:30});w.write(frame);print(w.close())',
+    '只新建 .webm 无声视频，VP9、30 fps，逐帧写入同尺寸画面。pixelFormat 默认 "rgba"，普通视频采用高质量有损编码。保存蒙版用 "gray8"，自动无损编码，只接受单通道 Gray8 Mat。尺寸或模式不可用时抛 unavailable。必须本次脚本内 close 提交，否则自动中止。\n示例 const w=fs.createVideo("/a.webm",{width:640,height:360,fps:30});w.write(frame);print(w.close())',
   'fs.readArray': '读取 NPY 成独立数组。\n示例 print(np.mean(fs.readArray("/x.npy")))',
   'project.get': '读取工程名、描述和画布设置。\n示例 print(project.get())',
   'time.code2frame':
@@ -193,7 +193,8 @@ export function sdkHelp(allow: Authorize, codecs?: Codecs) {
     (name) =>
       name === 'print' ||
       name === 'help' ||
-      (allow(name) && (name !== 'fs.createVideo' || !codecs || codecs.video.length > 0)),
+      (allow(name) &&
+        (name !== 'fs.createVideo' || !codecs || codecs.video.includes('media.webm'))),
   )
   const pages: Record<string, string> = Object.create(null)
   const local = addComputeHelp(pages, allow)
@@ -229,14 +230,6 @@ export function sdkHelp(allow: Authorize, codecs?: Codecs) {
         codecs.image.map((f) => f.slice(6) + '、').join(''),
       )
     }
-    if (codecs && name === 'fs.createVideo') {
-      const ext = codecs.video[0]!.slice(6)
-      description = description.replace('/a.webm', '/a.' + ext)
-      declarations.VideoWriter = declarations.VideoWriter!.replace(
-        /'media\.mp4'[^>]+/,
-        codecs.video.map((f) => "'" + f + "'").join(' | '),
-      )
-    }
     for (const [key, definition] of Object.entries(declarations)) pages[key] ??= definition
     pages[name] = [...methods, description, ...Object.values(declarations)].join('\n')
     if (name.includes('.')) {
@@ -249,10 +242,10 @@ export function sdkHelp(allow: Authorize, codecs?: Codecs) {
       '读取时间轴画面的只读常量，帧号为工程绝对帧。\n示例 const frame=media.readVisual(media.TIMELINE,0)'
   if (pages.VideoWriter) {
     pages['VideoWriter.write'] =
-      'writer.write(frame: DisplayImage): void\n传入与创建尺寸相同的一帧。仅当前脚本内有效。\n示例 writer.write(frame)\n' +
+      'writer.write(frame: DisplayImage): void\n传入与创建尺寸相同的一帧。pixelFormat 为 "gray8" 时只接受 Gray8 Mat。仅当前脚本内有效。\n示例 writer.write(frame)\n' +
       pages.DisplayImage
     pages['VideoWriter.close'] =
-      'writer.close()\n提交视频并返回编码结果。\n示例 print(writer.close())\n' +
+      'writer.close()\n提交 WebM / VP9 视频并返回编码结果。\n示例 print(writer.close())\n' +
       pages.VideoWriter +
       '\n' +
       pages.EncodedWriteResult

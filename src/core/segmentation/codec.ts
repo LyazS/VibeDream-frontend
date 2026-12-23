@@ -33,6 +33,38 @@ function timeUs(i: number) {
   return Math.round((i * 1_000_000) / RENDERER_FPS)
 }
 
+export function maskEncoding(hardwareAcceleration: Acceleration) {
+  return {
+    codec: 'vp9',
+    quality: new Quality({ quantizer: 0 }),
+    latencyMode: 'quality',
+    keyFrameInterval: 0.5,
+    hardwareAcceleration,
+  } as const
+}
+
+/** 复用 I420 暂存区。VideoFrame 在构造时复制像素，后续帧只需覆盖 Y 平面。 */
+export function createMaskSampler(width: number, height: number) {
+  const size = width * height
+  const data = new Uint8Array(size + 2 * Math.ceil(width / 2) * Math.ceil(height / 2))
+  data.fill(128, size)
+  return (alpha: Uint8Array | Uint8ClampedArray, index: number) => {
+    if (alpha.length !== size) throw new Error('蒙版像素数错误')
+    data.set(alpha)
+    const timestamp = timeUs(index)
+    return new VideoSample(
+      new VideoFrame(data, {
+        format: 'I420',
+        codedWidth: width,
+        codedHeight: height,
+        timestamp,
+        duration: timeUs(index + 1) - timestamp,
+        colorSpace: { matrix: 'bt709', primaries: 'bt709', transfer: 'bt709', fullRange: false },
+      }),
+    )
+  }
+}
+
 async function encode(
   target: BufferTarget | StreamTarget,
   { width, height, count }: MaskDimensions,
@@ -44,37 +76,18 @@ async function encode(
 ) {
   if (![width, height, count].every((n) => Number.isSafeInteger(n) && n > 0))
     throw new Error('蒙版尺寸或帧数无效')
-  const source = new VideoSampleSource({
-    codec: 'vp9',
-    quality: new Quality({ quantizer: 0 }),
-    latencyMode: 'quality',
-    keyFrameInterval: 0.5,
-    hardwareAcceleration,
-  })
+  const source = new VideoSampleSource(maskEncoding(hardwareAcceleration))
   const output = new Output({ format: new WebMOutputFormat(), target })
   // 显式写入 WebM DefaultDuration，否则末帧没有时长，单帧图片会被判为空片段。
   output.addVideoTrack(source, { frameRate: RENDERER_FPS })
-  const size = width * height
-  const data = new Uint8Array(size + 2 * Math.ceil(width / 2) * Math.ceil(height / 2))
-  data.fill(128, size)
+  const sampleAt = createMaskSampler(width, height)
   let index = 0
   await output.start()
   try {
     for await (const alpha of frames) {
       signal?.throwIfAborted()
-      if (index >= count || alpha.length !== size) throw new Error('蒙版帧数或像素数错误')
-      data.set(alpha)
-      const timestamp = timeUs(index++)
-      const sample = new VideoSample(
-        new VideoFrame(data, {
-          format: 'I420',
-          codedWidth: width,
-          codedHeight: height,
-          timestamp,
-          duration: timeUs(index) - timestamp,
-          colorSpace: { matrix: 'bt709', primaries: 'bt709', transfer: 'bt709', fullRange: false },
-        }),
-      )
+      if (index >= count) throw new Error('蒙版帧数或像素数错误')
+      const sample = sampleAt(alpha, index++)
       try {
         await source.add(sample)
         report?.({ stage: 'encode', done: index, total: count })
@@ -190,6 +203,13 @@ async function probeCodec(): Promise<Acceleration> {
 
 let probe: Promise<Acceleration> | undefined
 
+export function probeMaskCodec() {
+  return (probe ??= probeCodec().catch((error) => {
+    probe = undefined
+    throw error
+  }))
+}
+
 export async function encodeMaskWebM(
   write: Parameters<StreamProducer>[0],
   dimensions: MaskDimensions,
@@ -199,10 +219,7 @@ export async function encodeMaskWebM(
   report?: ReportMaskWrite,
 ) {
   signal?.throwIfAborted()
-  const mode = await (probe ??= probeCodec().catch((error) => {
-    probe = undefined
-    throw error
-  }))
+  const mode = await probeMaskCodec()
   signal?.throwIfAborted()
   const target = new StreamTarget(
     new WritableStream({

@@ -266,7 +266,7 @@ it('reports only available encoder formats in this invocation', () => {
   const subset = sdkHelp(() => true, { image: ['media.webp'], video: ['media.mp4'] })
   expect(subset.pages['fs.write']).toContain('media.webp')
   expect(subset.pages['fs.write']).not.toContain('media.jpg')
-  expect(subset.pages['fs.createVideo']).not.toContain('webm')
+  expect(subset.pages['fs.createVideo']).toBeUndefined()
 })
 
 it('formats each print once and keeps completed previews when a later statement fails', async () => {

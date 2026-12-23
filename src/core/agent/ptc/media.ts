@@ -46,10 +46,17 @@ export async function readVisual(
   verify: () => void,
 ) {
   const store = useUnifiedStore()
-  const [src, at] = req.args
+  const [src, at, options] = req.args
   const { signal } = context
   const timed = typeof at === 'number' && Number.isSafeInteger(at) && at >= 0
   try {
+    if (options !== undefined) {
+      record(options, ['pixelFormat'])
+      check(
+        !req.timeline && typeof src === 'string' && timed && options.pixelFormat === 'gray8',
+        '仅资产库视频支持 pixelFormat: "gray8"',
+      )
+    }
     if (req.timeline) {
       check(timed, '需要工程帧')
       check(at < store.totalDurationFrames, '工程帧越界', 'time_out_of_range')
@@ -83,7 +90,7 @@ export async function readVisual(
       check(asset.mediaStatus === 'ready', '素材不可用', 'asset_not_ready')
       if (timed) check(at < (asset.duration ?? 0), '源帧越界', 'time_out_of_range')
       const version = mediaVersion(asset)
-      const data = await fs.frame(src, timed ? at : 0)
+      const data = await fs.frame(src, timed ? at : 0, options ? 'gray8' : undefined)
       verify()
       check(
         fs.visualFile(src).asset === asset && mediaVersion(asset) === version,

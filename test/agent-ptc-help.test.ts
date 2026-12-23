@@ -67,7 +67,7 @@ it('retrieves the actual permitted pages in QuickJS without calling the editor o
       deadline: Date.now() + 5000,
     })
   try {
-    const full = sdkHelp(() => true, { image: ['media.webp'], video: ['media.mp4'] })
+    const full = sdkHelp(() => true, { image: ['media.webp'], video: ['media.webm'] })
     const keys = [
       'list',
       'types',
@@ -80,6 +80,7 @@ it('retrieves the actual permitted pages in QuickJS without calling the editor o
       'np.random.randint',
       'state',
       'options',
+      'fs.createVideo',
       'VideoWriter',
       'VideoWriter.close',
     ]
@@ -97,7 +98,13 @@ it('retrieves the actual permitted pages in QuickJS without calling the editor o
         text,
       })),
     )
-    expect(full.pages.VideoWriter).not.toContain('webm')
+    for (const key of ['fs.createVideo', 'VideoWriter.close']) {
+      expect(full.pages[key]).toContain('media.webm')
+      expect(full.pages[key]).not.toContain('mp4')
+    }
+    expect(full.pages['fs.createVideo']).toContain("pixelFormat?: 'rgba' | 'gray8'")
+    expect(full.pages['fs.createVideo']).not.toContain('lossless')
+    expect(full.pages['media.readVisual']).toContain("pixelFormat: 'gray8'")
     const limited = sdkHelp((n) => n === 'np.mean' || n === 'fs.write' || n === 'fs.createVideo', {
       image: [],
       video: [],

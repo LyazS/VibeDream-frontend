@@ -1,4 +1,7 @@
 export const RENDERER_FPS = 30
+// 写入 WebM 轨道名称，工程重开或改名后仍能识别固定帧率和原始灰度语义。
+export const VIDEO_TRACK_30 = 'LightCut Video 30fps'
+export const GRAY_TRACK_30 = 'LightCut Gray8 30fps'
 // ==================== 音频相关常量 ====================
 
 /** 音频提前调度时间（秒） - 确保音频能够连续播放 */

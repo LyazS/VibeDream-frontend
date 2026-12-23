@@ -12,7 +12,7 @@ test.beforeEach(async ({ page }) => {
   await run(page, 'createProject')
   await expect.poll(() => run(page, 'projectReady')).toBe(true)
 })
-test('reopens text, JSON, NPY, marked images and 90-frame silent movies', async ({
+test('reopens text, JSON, NPY, marked images and 90-frame silent WebM and lossless Gray8', async ({
   page,
 }, info) => {
   const formats = await run(page, 'writeSamples')
@@ -40,22 +40,23 @@ test('reopens text, JSON, NPY, marked images and 90-frame silent movies', async 
     expect(meta.seconds).toBeCloseTo(3, 2)
     for (const [i, v] of [40, 120, 210].entries()) expect(Math.abs(reds[i] - v)).toBeLessThan(12)
   }
-  expect(formats).toEqual(['media.mp4', 'media.webm'])
+  expect(samples.gray).toMatchObject({ width: 65, height: 47, frames: 3, fps: 30, hasAudio: false })
+  expect(formats).toEqual(['media.webm'])
   if (process.env.LIGHTCUT_VERIFY_FFMPEG === '1') {
-    const files = await run(page, 'persistedMovieSamples')
-    for (const ext of ['mp4', 'webm'] as const) verifyAssetMovie(info, ext, files[ext])
+    const bytes = await run(page, 'persistedMovieSample')
+    verifyAssetMovie(info, bytes)
   }
 })
 if (process.env.LIGHTCUT_VERIFY_FFMPEG === '1') {
-  test('FFmpeg reads all numbered frames in order from reopened 720p movies', async ({
+  test('FFmpeg reads all numbered frames in order from a reopened 720p WebM', async ({
     page,
   }, info) => {
     test.setTimeout(120000)
-    await run(page, 'writeNumberedMovies')
+    await run(page, 'writeNumberedMovie')
     await page.reload()
     await expect.poll(() => run(page, 'projectReady')).toBe(true)
-    const files = await run(page, 'persistedMovieSamples')
-    for (const ext of ['mp4', 'webm'] as const) verifyAssetMovie(info, ext, files[ext], true)
+    const bytes = await run(page, 'persistedMovieSample')
+    verifyAssetMovie(info, bytes, true)
   })
 }
 
@@ -112,6 +113,9 @@ test('cleans incomplete writes, rejects quotas and preserves concurrent targets'
   page,
 }) => {
   expect(await run(page, 'writeFailures')).toEqual({
+    extension: 'unsupported_format',
+    channel: 'input_mismatch',
+    length: 'input_mismatch',
     emptyError: 'invalid_data',
     mismatch: 'input_mismatch',
     again: 'writer_closed',

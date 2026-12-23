@@ -13,7 +13,7 @@ import {
   type WrappedAudioBuffer,
   type AudioSample,
 } from 'mediabunny'
-import { RENDERER_FPS } from './constant'
+import { RENDERER_FPS, GRAY_TRACK_30, VIDEO_TRACK_30 } from './constant'
 /**
  * 媒体播放器核心类 - 统一管理视频和音频播放状态
  */
@@ -36,6 +36,8 @@ export class BunnyMedia {
   public width: number = 0
   public height: number = 0
   public clockwiseRotation: number = 0
+  public isWriterVideo = false
+  public gray8 = false
 
   constructor(file: File) {
     this.oriFile = file
@@ -80,6 +82,11 @@ export class BunnyMedia {
           rotation,
         })
 
+        if (codec === 'vp9' && !this.audioTrack && rotation === 0) {
+          const name = await this.videoTrack.getName()
+          this.gray8 = name === GRAY_TRACK_30
+          this.isWriterVideo = this.gray8 || name === VIDEO_TRACK_30
+        }
         this.width = width
         this.height = height
         this.clockwiseRotation = rotation
@@ -109,7 +116,9 @@ export class BunnyMedia {
       }
 
       this.duration = videoDuration || (await this.input.computeDuration())
-      this.durationN = BigInt(Math.ceil(this.duration * RENDERER_FPS))
+      // WebM 的毫秒舍入可能让 ceil 多出一帧。只对保存器标记的 30 fps 轨道取整。
+      const frames = this.duration * RENDERER_FPS
+      this.durationN = BigInt(this.isWriterVideo ? Math.round(frames) : Math.ceil(frames))
 
       console.log(`✅ 文件加载完成，总时长: ${this.duration.toFixed(2)}s`)
     } catch (error) {

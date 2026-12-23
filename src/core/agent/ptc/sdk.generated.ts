@@ -467,7 +467,7 @@ export type RunOutput = {
 }
 export interface VideoWriter {
   write(frame: DisplayImage): void
-  close(): EncodedWriteResult<'media', 'media.mp4' | 'media.webm'>
+  close(): EncodedWriteResult<'media', 'media.webm'>
   abort(): void
 }
 export interface Sdk {
@@ -508,7 +508,7 @@ export interface Sdk {
   'fs.delete'(path: Path, opts?: { dryRun?: false; recursive?: boolean }): DeleteResult
   'fs.createVideo'(
     path: Path,
-    options: { width: PositiveInt; height: PositiveInt; fps: 30 },
+    options: { width: PositiveInt; height: PositiveInt; fps: 30; pixelFormat?: 'rgba' | 'gray8' },
   ): VideoWriter
   'fs.readArray'(path: Path): NDArrayRef
   'timeline.tracks'(opts: TrackQuery & { includeClips: true }): TrackWithClips[]
@@ -535,6 +535,7 @@ export interface Sdk {
   'effects.compile'(path: Path): CompileResult
   'media.readVisual'(source: Path): Frame
   'media.readVisual'(source: Path, at: FrameNo): Frame
+  'media.readVisual'(source: Path, at: FrameNo, options: { pixelFormat: 'gray8' }): ImageMat
   'media.readVisual'(source: ImageAttachment): Frame
   'media.readVisual'(source: TimelineSource, at: FrameNo): Frame
   'ai.detectScenes'(clip: VideoClip): SceneCuts
@@ -774,7 +775,7 @@ export const signatures = {
     min: 2,
     max: 2,
     signatures: [
-      '(path: Path, options: { width: PositiveInt, height: PositiveInt, fps: 30 }): VideoWriter',
+      "(path: Path, options: { width: PositiveInt, height: PositiveInt, fps: 30, pixelFormat?: 'rgba' | 'gray8' }): VideoWriter",
     ],
     types: [
       'Path',
@@ -1160,10 +1161,11 @@ export const signatures = {
   },
   'media.readVisual': {
     min: 1,
-    max: 2,
+    max: 3,
     signatures: [
       '(source: Path): Frame',
       '(source: Path, at: FrameNo): Frame',
+      "(source: Path, at: FrameNo, options: { pixelFormat: 'gray8' }): ImageMat",
       '(source: ImageAttachment): Frame',
       '(source: TimelineSource, at: FrameNo): Frame',
     ],
@@ -1174,6 +1176,7 @@ export const signatures = {
       'Int',
       'FrameNo',
       'Nat',
+      'ImageMat',
       'ImageAttachment',
       'AttachmentId',
       'TimelineSource',
@@ -1324,7 +1327,7 @@ export const definitions: Record<string, string> = {
   DeleteResult:
     'type DeleteResult = {\n  deleted: DeleteEntry\n  undoable: boolean\n  removedTimelineClips: Nat\n  warning?: string\n}',
   VideoWriter:
-    "interface VideoWriter {\n  write(frame: DisplayImage): void\n  close(): EncodedWriteResult<'media', 'media.mp4' | 'media.webm'>\n  abort(): void\n}",
+    "interface VideoWriter {\n  write(frame: DisplayImage): void\n  close(): EncodedWriteResult<'media', 'media.webm'>\n  abort(): void\n}",
   TrackQuery: 'type TrackQuery = RangeFilter & { type?: TrackType, includeClips?: boolean }',
   RangeFilter:
     'type RangeFilter = {\n  trackIds?: NonEmpty<TrackId>\n  start?: FrameNo\n  stop?: FrameNo\n}',

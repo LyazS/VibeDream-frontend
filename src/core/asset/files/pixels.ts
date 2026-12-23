@@ -1,3 +1,4 @@
+import { readLumaPlane, sampleTime, assertMaskSample } from '@/core/segmentation/frames'
 import type { UnifiedMediaItemData } from '@/core/mediaitem/types'
 import { AssetFileError, checkBudget } from './errors'
 
@@ -65,6 +66,7 @@ export async function readFrame(
   media: UnifiedMediaItemData,
   index: number,
   available: number,
+  pixelFormat?: 'gray8',
 ): Promise<Pixels> {
   const bunny = media.runtime.bunny
   const { imageClip, bunnyMedia, originalWidth: width, originalHeight: height } = bunny ?? {}
@@ -77,21 +79,34 @@ export async function readFrame(
   )
     throw new AssetFileError('input_mismatch', '帧序号越界')
   checkBudget(pixelCount(width, height) * 12, available)
-  const canvas = new OffscreenCanvas(width, height)
-  const ctx = canvas.getContext('2d')!
+  if (pixelFormat && imageClip)
+    throw new AssetFileError('input_mismatch', '只有视频支持原始 Y 平面')
+  const sample = imageClip ? null : await bunnyMedia?.videoGetSample()?.(sampleTime(index, true))
+  if (!imageClip && !sample) throw new AssetFileError('not_ready', '无法解码视频帧')
   try {
-    if (imageClip) ctx.drawImage(imageClip, 0, 0)
-    else {
-      const sample = await bunnyMedia?.videoGetSample()?.((index + 0.5) / 30)
-      if (!sample) throw new AssetFileError('not_ready', '无法解码视频帧')
+    if (pixelFormat === 'gray8' && sample) {
+      if (bunnyMedia?.isWriterVideo) assertMaskSample(sample, index)
+      const frame = sample.toVideoFrame()
       try {
-        sample.draw(ctx, 0, 0, width, height)
+        const plane = await readLumaPlane(frame)
+        if (plane.width !== width || plane.height !== height || bunnyMedia?.clockwiseRotation)
+          throw new AssetFileError('unsupported_format', '原始 Y 平面要求未旋转的原尺寸视频')
+        // 去掉共享缓冲区中的色度数据，跨 Worker 只复制并计量实际像素。
+        return { width, height, layout: 'gray8', data: plane.alpha.slice() }
       } finally {
-        sample.close()
+        frame.close()
       }
     }
-    return { width, height, layout: 'rgba8', data: ctx.getImageData(0, 0, width, height).data }
+    const canvas = new OffscreenCanvas(width, height)
+    try {
+      const ctx = canvas.getContext('2d')!
+      if (imageClip) ctx.drawImage(imageClip, 0, 0)
+      else sample!.draw(ctx, 0, 0, width, height)
+      return { width, height, layout: 'rgba8', data: ctx.getImageData(0, 0, width, height).data }
+    } finally {
+      canvas.width = canvas.height = 0
+    }
   } finally {
-    canvas.width = canvas.height = 0
+    sample?.close()
   }
 }

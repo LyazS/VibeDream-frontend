@@ -49,28 +49,36 @@ export async function writeSamples() {
     data: new Uint8Array(64 * 48).fill(88),
   })
   const capabilities = await fs.available('/', 64, 48)
-  for (const ext of ['mp4', 'webm']) {
-    if (!capabilities.video.includes('media.' + ext)) {
-      if (
-        (await failure(() =>
-          fs.createVideo('/clip.' + ext, { width: 64, height: 48, fps: 30 }),
-        )) !== 'encoder_unavailable'
-      )
-        throw Error('Missing encoder error')
-      continue
-    }
-    const writer = await fs.createVideo('/clip.' + ext, { width: 64, height: 48, fps: 30 })
-    for (let i = 0; i < 90; i++) await writer.write(picture(i < 30 ? 40 : i < 60 ? 120 : 210))
-    await writer.finish()
-    await writer.abort()
-    if ((await failure(() => writer.finish())) !== 'writer_closed') throw Error('double finish')
-  }
+  const writer = await fs.createVideo('/clip.webm', {
+    width: 64,
+    height: 48,
+    fps: 30,
+    pixelFormat: 'rgba',
+  })
+  for (let i = 0; i < 90; i++) await writer.write(picture(i < 30 ? 40 : i < 60 ? 120 : 210))
+  await writer.finish()
+  await writer.abort()
+  if ((await failure(() => writer.finish())) !== 'writer_closed') throw Error('double finish')
+  const gray = await fs.createVideo('/gray.webm', {
+    width: 65,
+    height: 47,
+    fps: 30,
+    pixelFormat: 'gray8',
+  })
+  for (let i = 0; i < 3; i++)
+    await gray.write({
+      layout: 'gray8',
+      width: 65,
+      height: 47,
+      data: Uint8Array.from({ length: 65 * 47 }, (_, j) => j + 37 * i),
+    })
+  await gray.finish()
   await save()
   await fs.close()
   return capabilities.video
 }
 // 用七个黑白色块写入帧号。解码器可以独立判断重复帧、丢帧和顺序错误。
-export async function writeNumberedMovies() {
+export async function writeNumberedMovie() {
   const fs = service()
   const width = 1280,
     height = 720
@@ -78,26 +86,24 @@ export async function writeNumberedMovies() {
   const ctx = canvas.getContext('2d', { willReadFrequently: true })!
   ctx.scale(width / 64, height / 48)
   try {
-    for (const ext of ['mp4', 'webm']) {
-      const writer = await fs.createVideo('/clip.' + ext, { width, height, fps: 30 })
-      for (let index = 0; index < 90; index++) {
-        ctx.fillStyle = 'rgb(' + (index < 30 ? 40 : index < 60 ? 120 : 210) + ',20,30)'
-        ctx.fillRect(0, 0, 64, 48)
-        ctx.fillStyle = '#00f000'
-        ctx.fillRect(0, 0, 16, 16)
-        for (let bit = 0; bit < 7; bit++) {
-          ctx.fillStyle = index & (1 << bit) ? 'white' : 'black'
-          ctx.fillRect(4 + bit * 8, 32, 7, 8)
-        }
-        await writer.write({
-          width,
-          height,
-          layout: 'rgba8',
-          data: ctx.getImageData(0, 0, width, height).data,
-        })
+    const writer = await fs.createVideo('/clip.webm', { width, height, fps: 30 })
+    for (let index = 0; index < 90; index++) {
+      ctx.fillStyle = 'rgb(' + (index < 30 ? 40 : index < 60 ? 120 : 210) + ',20,30)'
+      ctx.fillRect(0, 0, 64, 48)
+      ctx.fillStyle = '#00f000'
+      ctx.fillRect(0, 0, 16, 16)
+      for (let bit = 0; bit < 7; bit++) {
+        ctx.fillStyle = index & (1 << bit) ? 'white' : 'black'
+        ctx.fillRect(4 + bit * 8, 32, 7, 8)
       }
-      await writer.finish()
+      await writer.write({
+        width,
+        height,
+        layout: 'rgba8',
+        data: ctx.getImageData(0, 0, width, height).data,
+      })
     }
+    await writer.finish()
     await save()
   } finally {
     await fs.close()
@@ -105,16 +111,13 @@ export async function writeNumberedMovies() {
 }
 
 // 仅限小型测试样片，独立解码器需要读取落盘后的容器字节。
-export async function persistedMovieSamples() {
-  async function read(path: string) {
-    const entry = resolveLibraryEntry(path)
-    if (entry.kind !== 'asset') throw Error('Missing sample ' + path)
-    const { content } = await assetPersistenceService.readContent(entry.asset)
-    if (content.kind !== 'binary' || content.value.size !== entry.asset.content.byteLength)
-      throw Error('Invalid movie ' + path)
-    return Array.from(new Uint8Array(await content.value.arrayBuffer()))
-  }
-  return { mp4: await read('/clip.mp4'), webm: await read('/clip.webm') }
+export async function persistedMovieSample() {
+  const entry = resolveLibraryEntry('/clip.webm')
+  if (entry.kind !== 'asset') throw Error('Missing WebM sample')
+  const { content } = await assetPersistenceService.readContent(entry.asset)
+  if (content.kind !== 'binary' || content.value.size !== entry.asset.content.byteLength)
+    throw Error('Invalid WebM sample')
+  return Array.from(new Uint8Array(await content.value.arrayBuffer()))
 }
 
 export async function inspectSamples() {
@@ -131,6 +134,16 @@ export async function inspectSamples() {
       bottom: data[4 * (64 * 42 + 6) + 1],
     })
   }
+  const gray = fs.stat('/gray.webm')
+  for (const i of [2, 0, 1]) {
+    const { layout, data } = await fs.frame('/gray.webm', i, 'gray8')
+    if (
+      layout !== 'gray8' ||
+      data.length !== 65 * 47 ||
+      data.some((v, j) => v !== (j + 37 * i) % 256)
+    )
+      throw Error('Gray8 mismatch at ' + i)
+  }
   const videos = []
   for (const item of fs.list('/').filter((i) => i.path.startsWith('/clip.'))) {
     const reds = []
@@ -139,6 +152,7 @@ export async function inspectSamples() {
   }
   return {
     images,
+    gray,
     videos,
     dtype: a.dtype,
     shape: a.shape,
@@ -311,6 +325,14 @@ export async function authorization() {
 export async function writeFailures() {
   const fs = service()
   const cfg = { width: 64, height: 48, fps: 30 as const }
+  const extension = await failure(() => fs.createVideo('/clip.mp4', cfg))
+  const gray = { ...cfg, pixelFormat: 'gray8' } as const
+  const badChannel = await fs.createVideo('/channel.webm', gray)
+  const channel = await failure(() => badChannel.write(picture(0)))
+  const badLength = await fs.createVideo('/length.webm', gray)
+  const length = await failure(() =>
+    badLength.write({ ...picture(0), layout: 'gray8', data: new Uint8Array(64 * 48 - 1) }),
+  )
   const empty = await fs.createVideo('/empty.webm', cfg)
   const emptyError = await failure(() => empty.finish())
   const writer = await fs.createVideo('/bad.webm', cfg)
@@ -355,6 +377,9 @@ export async function writeFailures() {
     .map((i) => i.path)
     .sort()
   return {
+    extension,
+    channel,
+    length,
     emptyError,
     mismatch,
     again,

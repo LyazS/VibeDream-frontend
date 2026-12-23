@@ -132,27 +132,31 @@ export class SourceTextureUploader {
     }
 
     const textureId = getSourceTextureId(item.id)
-    const videoFrame = visualFrame.videoSample.toVideoFrame()
-    try {
-      const resource = this.runtime.textures.uploadSource(
-        textureId,
-        videoFrame,
-        videoFrame.displayWidth,
-        videoFrame.displayHeight,
-      )
-      this.entries.set(item.id, {
-        resource,
-        sourceKind: 'video',
-        frameNumber: visualFrame.frameNumber,
-        timeRange: { ...visualFrame.timeRange },
-        width: videoFrame.displayWidth,
-        height: videoFrame.displayHeight,
-      })
-      return textureId
-    } finally {
-      // VideoFrame 生命周期很短，上传结束立即 close，避免积累浏览器底层视频资源。
-      videoFrame.close()
+    let resource: TextureResource
+    if (visualFrame.grayPlane) {
+      resource = this.runtime.textures.uploadGray(textureId, visualFrame.grayPlane)
+    } else {
+      const videoFrame = visualFrame.videoSample.toVideoFrame()
+      try {
+        resource = this.runtime.textures.uploadSource(
+          textureId,
+          videoFrame,
+          videoFrame.displayWidth,
+          videoFrame.displayHeight,
+        )
+      } finally {
+        videoFrame.close()
+      }
     }
+    this.entries.set(item.id, {
+      resource,
+      sourceKind: 'video',
+      frameNumber: visualFrame.frameNumber,
+      timeRange: { ...visualFrame.timeRange },
+      width: resource.width,
+      height: resource.height,
+    })
+    return textureId
   }
 
   /**
