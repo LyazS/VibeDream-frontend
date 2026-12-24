@@ -29,6 +29,7 @@
       "draftSubmitFailed": "消息保存失败，请重新发送",
       "draftQuotaExceeded": "浏览器存储空间不足，请释放空间后重新发送",
       "image": "对话图片",
+      "imageCountExceeded": "当前有 {count} 张图片，每条消息最多 {limit} 张，请移除 {excess} 张后再发送。",
       "imageCountLimit": "每条消息最多添加 {count} 张图片",
       "imageInvalid": "请选择有效的 JPEG、PNG 或 WebP 图片",
       "imagePixelLimit": "图片不能超过 4000 万像素",

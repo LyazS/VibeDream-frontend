@@ -7,7 +7,7 @@ import {
   retainAgentAttachment,
 } from '../services/agentImageService'
 import { emptyAgentDraft, type AgentDraftImage, type AgentImage, type AgentSession } from '../types'
-import { prepareMessage } from './agentInput'
+import { prepareMessage, type QueuedInput } from './agentInput'
 
 /** 任务持有编码和清理所需的资源。图片的展示状态直接写在会话草稿的 item 上。 */
 interface ImageTask {
@@ -137,7 +137,7 @@ export function createAgentDrafts({ current, canEdit, canSend, draftSubmitting }
     const session = current.value
     const { images } = session.draft
     // 排队、处理中和失败待重试的图片都占用名额。
-    const available = AGENT_MAX_IMAGE_COUNT - images.length
+    const available = Math.max(0, AGENT_MAX_IMAGE_COUNT - images.length)
     for (const input of files.slice(0, available)) {
       const id = crypto.randomUUID()
       const item = reactive<AgentDraftImage>({ id, status: 'queued' })
@@ -157,7 +157,12 @@ export function createAgentDrafts({ current, canEdit, canSend, draftSubmitting }
   function removeDraftImage(id: string) {
     const task = tasks.get(id)
     // 切换会话后，旧界面的点击事件仍可能携带原会话的图片 ID。
-    if (draftSubmitting.value || task?.session !== current.value) return
+    if (
+      draftSubmitting.value ||
+      task?.session !== current.value ||
+      !draft.value.images.includes(task.item)
+    )
+      return
     void releaseTask(task)
     draft.value.images = draft.value.images.filter((item) => item.id !== id)
     processNext()
@@ -170,6 +175,31 @@ export function createAgentDrafts({ current, canEdit, canSend, draftSubmitting }
     task.item.error = undefined
     task.item.status = 'queued'
     processNext()
+  }
+
+  // 排队只移交草稿，保留图片任务与原图保护，提交成功或撤回时才释放。
+  function detach() {
+    current.value.draft = emptyAgentDraft()
+  }
+
+  /** 恢复草稿时复用原来的图片任务和原图保护。恢复不截断附件，发送时再检查总数。 */
+  function restore(session: AgentSession, pending: readonly QueuedInput[]) {
+    if (!pending.length) return
+    const { text, images } = session.draft
+    session.draft = {
+      text: [...pending.map((item) => item.text), text].filter((part) => part.trim()).join('\n\n'),
+      images: [
+        ...pending.flatMap((item) => item.images.map((image) => tasks.get(image.id)!.item)),
+        ...images,
+      ],
+    }
+  }
+
+  function releaseImages(images: readonly AgentImage[]) {
+    for (const image of images) {
+      const task = tasks.get(image.id)
+      if (task) void releaseTask(task)
+    }
   }
 
   /** 一次移除该会话的所有任务，再推进其他会话，防止清理过程中启动即将丢弃的图片。 */
@@ -193,6 +223,9 @@ export function createAgentDrafts({ current, canEdit, canSend, draftSubmitting }
 
   return {
     preparedInput,
+    detach,
+    restore,
+    releaseImages,
     protectImages,
     discard,
     reset,

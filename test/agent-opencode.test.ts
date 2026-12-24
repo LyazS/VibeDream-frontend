@@ -69,6 +69,21 @@ it('uses the configured budget for JSON and the upload copy', async () => {
   ).toBe(0)
 })
 
+it('protects every image in the current steering batch and only omits older images', async () => {
+  const session = {
+    messages: [group('old', 1), group('first', 1), group('second', 1)],
+    latestModelCall: { queuedInputCount: 2 },
+  } as AgentSession
+  const budget = { ...opencode, max_json_bytes: 3 * 1024 * 1024 }
+  const selected = await selectImages(session, store(1048576), signal, budget, image_upload)
+  expect(selected.omitted).toBe(1)
+  expect(selected.protectedIds).toEqual(new Set(['first', 'second']))
+  budget.max_json_bytes = 2 * 1024 * 1024
+  await expect(selectImages(session, store(1048576), signal, budget, image_upload)).rejects.toThrow(
+    'AGENT_IMAGE_BUDGET_EXCEEDED',
+  )
+})
+
 it('budgets the compact run_js response while still counting printed data', async () => {
   const budget = { ...opencode, max_json_bytes: 1024 }
   const entry = { prompt: '', definitions: [] }

@@ -134,7 +134,7 @@ export function createAgentSessions(
       return false
     const message = 'message' in entry ? entry.message : toolResultMessage(entry.part, entry.result)
     const { id, userId, projectId, createdAt, updatedAt: previousUpdatedAt } = session
-    // 排队前固定父节点。即使上一条回复仍在后台提交，也只能接在它后面。
+    // 写入前固定父节点。即使上次中断时的部分回复仍在后台提交，也只能接在它后面。
     const parentId = session.messages.at(-1)?.id ?? null
     const updatedAt = new Date().toISOString()
     function publish() {
@@ -193,25 +193,20 @@ export function createAgentSessions(
       await commitMessage(session, { message })
       return
     }
-    const message = userMessage(input, captureContext())
+    const message = userMessage(input, input.kind === 'queued' ? input.context : captureContext())
     if (runtime) message.jsRuntime = runtime
     await commitMessage(session, { message, images: input.images })
     if (input.images.length && owns(session))
       rememberAgentImages(sessionStore, session, input.images)
   }
 
-  /** 最终回复排入同一写入队列即可释放输入框，失败由 commitMessage 记录到当前工程。 */
-  function commitFinalReply(session: AgentSession, message: AgentMessage) {
-    void commitMessage(session, { message }).catch(() => {})
-  }
-
-  /** 以模型完整响应为准，先提交原始工具调用，再允许任何工具修改工程。 */
+  /** 正常回复统一等本地写入成功，再交给循环执行工具、消费队列或结束运行。 */
   async function completeCall(
     session: AgentSession,
     call: AgentModelCall,
     message: AssistantMessage,
     context: ToolSubmission['context'],
-  ): Promise<AgentToolBatch | undefined> {
+  ): Promise<AgentToolBatch | 'final'> {
     const { assistant } = call
     assistant.reasoning_content = message.reasoning_content
     assistant.parts = [
@@ -225,12 +220,12 @@ export function createAgentSessions(
     ]
     assistant.modelCallStatus = 'completed'
     const calls = toolCalls(assistant)
-    if (!calls.length) {
-      commitFinalReply(session, assistant)
-      return
+    // 先登记工具状态，确保写入期间停止时也能清理。写入失败由外层统一恢复未提交的输入。
+    if (calls.length) {
+      call.pendingTools = new Map(calls.map((part) => [part.tool_call_id, 'queued' as const]))
     }
-    call.pendingTools = new Map(calls.map((part) => [part.tool_call_id, 'queued' as const]))
     await commitMessage(session, { message: assistant })
+    if (!call.pendingTools) return 'final'
     return {
       modelCallId: call.id,
       calls,
@@ -240,7 +235,7 @@ export function createAgentSessions(
     }
   }
 
-  /** 工具开始后助手消息已提交，停止只清空队列。生成中断时保留已有内容或失败原因。 */
+  /** 完整回复已由 completeCall 负责写入，停止时不能重复提交。生成中断才保存已有内容或失败原因。 */
   function interruptCall(
     session: AgentSession,
     call: AgentModelCall,
@@ -258,7 +253,8 @@ export function createAgentSessions(
     } else if (!assistant.reasoning_content?.trim() && !getMessageText(assistant).trim()) {
       return
     }
-    commitFinalReply(session, assistant)
+    // 中断时立即释放运行权，部分回复在后台写入，存储错误由 commitMessage 记录。
+    void commitMessage(session, { message: assistant }).catch(() => {})
   }
 
   /** 模型历史使用发送时的工程快照和已保存的图片，不包含正在生成的回复。 */
@@ -478,6 +474,7 @@ export function createAgentSessions(
     owns,
     reset,
     load,
+    captureContext,
     commitInput,
     completeCall,
     interruptCall,

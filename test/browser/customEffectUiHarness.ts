@@ -328,6 +328,15 @@ export async function sampleEffectTiming(itemId: string) {
   }
 }
 
+export async function createClipTitleFixture() {
+  const { importVideo, selectTrackingClip } = await import('./opfsHarness')
+  const { mediaId } = await importVideo()
+  await selectTrackingClip(mediaId, 28, 90)
+  await createSelectedEffectItem('blank', 'Long effect name for timeline scrolling', 5)
+  const store = useUnifiedStore()
+  store.setZoomLevel(store.totalDurationFrames / 90, store.TimelineContentWidth)
+}
+
 export async function createSpotlightFixture() {
   const { importVideo, selectTrackingClip } = await import('./opfsHarness')
   const { run } = await import('./ptcHarness')

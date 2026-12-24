@@ -41,7 +41,8 @@
   border-radius: var(--clip-border-radius);
   cursor: pointer;
   user-select: none;
-  transition: all var(--clip-transition-duration) ease;
+  /* 滚动和缩放时，片段位置与标题偏移必须同步更新。 */
+  transition: border-color var(--clip-transition-duration) ease;
   z-index: 10;
   width: auto;
   height: auto;
@@ -288,7 +289,8 @@
 .clip-name-overlay {
   position: absolute;
   top: 1px;
-  left: 4px;
+  left: calc(var(--clip-hidden-left) + 4px);
+  right: calc(var(--clip-hidden-right) + 4px);
   font-size: 9px;
   font-weight: 500;
   color: white;
@@ -296,15 +298,12 @@
   padding: 0;
   border-radius: 0;
   z-index: 10;
-  max-width: 80%;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   pointer-events: none;
-  line-height: 1;
+  line-height: 12px;
   height: 12px;
-  display: flex;
-  align-items: center;
   text-shadow: 1px 1px 2px rgba(0, 0, 0, 0.8);
 }
 

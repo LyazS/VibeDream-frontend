@@ -34,6 +34,7 @@
 
 <script setup lang="ts">
 import { computed, onUnmounted, ref } from 'vue'
+import { getClipHorizontalStyle } from './clipLayout'
 import { useUnifiedStore } from '@/core/unifiedStore'
 import { useAppI18n } from '@/core/composables/useI18n'
 import { DEFAULT_TRACK_PADDING } from '@/constants/TrackConstants'
@@ -97,8 +98,7 @@ const clipStyle = computed(() => {
   const right = unifiedStore.frameToPixel(end, props.timelineWidth)
 
   return {
-    left: `${left}px`,
-    width: `${Math.max(right - left, 20)}px`,
+    ...getClipHorizontalStyle(left, right, props.timelineWidth),
     height: `${Math.max(20, props.track.height - DEFAULT_TRACK_PADDING * 2)}px`,
     top: `${DEFAULT_TRACK_PADDING}px`,
   }

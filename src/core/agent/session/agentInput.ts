@@ -10,13 +10,26 @@ import {
 import { textMessage } from './messages'
 
 /** 输入仅包含提交所需的内容。来源决定保存后是否清空草稿。 */
-interface MessageInput {
+export interface MessageInput {
   kind: 'draft' | 'direct'
   text: string
   images: readonly AgentImage[]
 }
 
+export type QueueMode = 'steer' | 'followUp'
+
+export interface QueuedInput {
+  kind: 'queued'
+  mode: QueueMode
+  id: string
+  text: string
+  images: readonly AgentImage[]
+  context: BackgroundContextPart
+  createdAt: string
+}
+
 export type AgentInput =
+  | QueuedInput
   | MessageInput
   | { kind: 'answer'; toolCallId: string; text: string; via: InteractionSubmittedVia }
 
@@ -36,8 +49,12 @@ export function prepareMessage(
 }
 
 /** 只为用户消息采集一次工程上下文，图片、文本和快照的顺序即模型看到的顺序。 */
-export function userMessage(input: MessageInput, context: BackgroundContextPart) {
+export function userMessage(input: MessageInput | QueuedInput, context: BackgroundContextPart) {
   const message = textMessage(AgentMessageRole.USER, input.text)
+  if (input.kind === 'queued') {
+    message.id = input.id
+    message.created_at = input.createdAt
+  }
   message.parts.unshift(
     ...input.images.map((image) => ({
       type: MessagePartType.IMAGE as const,

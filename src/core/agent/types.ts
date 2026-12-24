@@ -175,6 +175,8 @@ export type AgentModelCall = {
   id: string
   /** 本次请求前的最后一条消息，可能是用户输入，也可能是上一批工具的最后一条结果。 */
   inputMessageId: string
+  /** 本次请求前连续追加的队列消息数，供图片预算保护整批输入。 */
+  queuedInputCount?: number
   /** 只跟踪这一批尚未完成的调用，刷新后不会重建执行队列。 */
   pendingTools?: Map<string, PendingToolStatus>
   /** 与会话历史共用同一条助手消息，状态、思考内容和错误都在该消息上更新。 */

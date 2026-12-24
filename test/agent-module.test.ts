@@ -3728,36 +3728,39 @@ describe('text Agent orchestration', () => {
     },
   )
 
-  it.each(['completed', 'failed'] as const)(
-    'releases a %s run before its final chat save completes',
-    async (outcome) => {
-      const release = deferred()
-      const entered = deferred()
-      if (outcome === 'failed') transport.calls.mockRejectedValueOnce(new Error('MODEL_FAILED'))
-      const save = vi
-        .spyOn(AgentSessionStore.prototype, 'append')
-        .mockImplementation(function (input) {
-          const pending = appendMessage.call(this, input)
-          backgroundWrites.push(pending)
-          const final = input.message.modelCallStatus === outcome
-          if (final) {
-            entered.resolve()
-            return release.promise.then(() => pending)
-          }
-          return pending
-        })
-      const first = agent.send(outcome)
-      await entered.promise
-      await first
-      expect(agent.busy.value).toBe(false)
-      if (outcome === 'completed')
-        expect(agent.currentMessages.value[1].parts).toEqual([
-          { type: 'text', text: 'complete reply' },
-        ])
-      release.resolve()
-      save.mockRestore()
-    },
-  )
+  it('keeps the run busy until the final reply is saved even with both queues empty', async () => {
+    const release = deferred()
+    vi.mocked(AgentSessionStore.prototype.append)
+      .mockImplementationOnce(appendMessage)
+      .mockImplementationOnce(async function (input, signal) {
+        await release.promise
+        await appendMessage.call(this, input, signal)
+      })
+    const task = agent.send('start')
+    await vi.waitFor(() => expect(agent.latestModelCall.value?.status).toBe('completed'))
+    expect(agent.currentMessages.value[1].parts).toEqual([{ type: 'text', text: 'complete reply' }])
+    expect(agent.queuedMessages.value).toEqual([])
+    expect(agent.busy.value).toBe(true)
+    expect(await agent.send('blocked')).toBe(false)
+    release.resolve()
+    await task
+    expect(agent.busy.value).toBe(false)
+    const [saved] = await readSessions(new AgentSessionStore(), 'u1', 'p1')
+    expect(saved.messages.map((m) => m.role)).toEqual(['user', 'assistant'])
+  })
+
+  it('releases a failed model run while its failure record is saving', async () => {
+    const release = deferred()
+    transport.calls.mockRejectedValueOnce(new Error('MODEL_FAILED'))
+    const save = vi
+      .mocked(AgentSessionStore.prototype.append)
+      .mockImplementationOnce(appendMessage)
+      .mockReturnValueOnce(release.promise)
+    await agent.send('fail')
+    expect(save.mock.lastCall?.[0].message.modelCallStatus).toBe('failed')
+    expect(agent.busy.value).toBe(false)
+    release.resolve()
+  })
 
   it('deletes a stopped session before its tool returns and ignores late settlements and tool errors', async () => {
     const tool = deferred<{ success: boolean; output: string }>()
@@ -4342,6 +4345,681 @@ describe('PTC tool selection and session lifetime', () => {
     execute.mockResolvedValue({ success: true, output: '{"shown":[]}' })
   })
   afterEach(() => vi.doUnmock('@/core/agent/ptc/turn'))
+
+  describe('PTC message queue', () => {
+    function holdReply() {
+      const final = deferred<Completion>()
+      transport.calls.mockImplementationOnce(async (request: StreamParams) =>
+        output(request, final.promise),
+      )
+      return {
+        finish: (calls?: Completion['message']['tool_calls']) =>
+          final.resolve({
+            modelCallId: transport.calls.mock.lastCall![0].modelCallId,
+            message: { role: 'assistant', content: calls ? '' : 'done', tool_calls: calls },
+            usage: null,
+          }),
+        fail: final.reject,
+      }
+    }
+    async function queue(text: string, mode = 'steer') {
+      if (agent.queueMode.value !== mode) agent.toggleQueueMode()
+      agent.setDraftText(text)
+      expect(agent.draftSendable.value).toBe(true)
+      expect(await agent.sendDraft()).toBe(true)
+      expect(agent.draft.value).toEqual(emptyAgentDraft())
+      return agent.queuedMessages.value.find((item) => item.text === text)!
+    }
+    // 放行助手回复，暂停紧随其后的队列输入写入，让测试可以在事务完成前操作。
+    function holdQueuedWrite() {
+      const release = deferred()
+      vi.mocked(AgentSessionStore.prototype.append)
+        .mockImplementationOnce(appendMessage)
+        .mockImplementationOnce(async function (input, signal) {
+          await release.promise
+          await appendMessage.call(this, input, signal)
+        })
+      return release
+    }
+    async function waitForQueuedWrite(id: string) {
+      await vi.waitFor(() => expect(agent.currentMessages.value.at(-1)?.id).toBe(id))
+      expect(agent.queuedMessages.value.some((item) => item.id === id)).toBe(false)
+      expect(agent.withdrawQueued(id)).toBe(false)
+    }
+    const requests = () =>
+      transport.calls.mock.calls.map(([params]) => (params as StreamParams).messages)
+    const waitForStream = () =>
+      vi.waitFor(() =>
+        expect(agent.currentMessages.value.at(-1)?.parts[0]).toMatchObject({
+          text: 'partial draft',
+        }),
+      )
+
+    it('finishes the whole tool batch, sends all steering together and takes follow-ups one by one', async () => {
+      const first = deferred<{ success: boolean; output: string }>()
+      execute.mockReturnValueOnce(first.promise)
+      reportMemory(MiB, 2 * MiB)
+      mockDraftImages()
+      const upload = vi.spyOn(agentProvider, 'uploadAgentImage').mockResolvedValue({
+        providerId: 'dashscope',
+        reference: 'oss://dashscope-instant/queued.webp',
+        expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+      })
+      batchReply([script('a'), script('b')])
+      batchReply([script('c')])
+      const task = agent.send('开始')
+      await vi.waitFor(() => expect(execute).toHaveBeenCalledOnce())
+      expect(agent.queueMode.value).toBe('steer')
+      agent.addDraftImages([new Blob(['image'])])
+      await vi.waitFor(() => expect(agent.draftSendable.value).toBe(true))
+      await queue('C', 'followUp')
+      selection.selectedClipTimelineItemIds.value = ['snapshot']
+      currentFrame.value = 90
+      const a = await queue('A')
+      selection.selectedClipTimelineItemIds.value = ['later']
+      currentFrame.value = 120
+      const b = await queue('B')
+      await queue('D', 'followUp')
+      expect(agent.queuedMessages.value.map((item) => item.text)).toEqual(['A', 'B', 'C', 'D'])
+      expect(transport.calls).toHaveBeenCalledOnce()
+      expect(agent.callStats.value.model.total).toBe(1)
+      first.resolve({ success: true, output: 'first' })
+      await task
+      expect(execute.mock.calls.map(([, ctx]) => ctx.toolCallId)).toEqual(['a', 'b', 'c'])
+      expect(created).toHaveBeenCalledOnce()
+      expect(disposed).not.toHaveBeenCalled()
+      expect(requests()[1]?.slice(-5)).toMatchObject([
+        { role: 'assistant' },
+        { role: 'tool', tool_call_id: 'a' },
+        { role: 'tool', tool_call_id: 'b' },
+        { role: 'user', content: userContent('A') },
+        { role: 'user', content: userContent('B') },
+      ])
+      expect(requests()[2]?.at(-1)).toMatchObject({ role: 'tool', tool_call_id: 'c' })
+      expect(
+        requests()
+          .slice(3)
+          .map((messages) => messages.at(-1)?.content.slice(-2)),
+      ).toEqual(['C', 'D'].map(userContent))
+      expect(upload).toHaveBeenCalledOnce()
+      expect(requests()[3]?.at(-1)?.content[0]).toMatchObject({ type: 'image' })
+      const saved = agent.currentMessages.value.filter((m) => m.id === a.id)
+      expect(saved).toHaveLength(1)
+      expect(saved[0]?.created_at).toBe(a.createdAt)
+      expect(saved[0]?.jsRuntime).toEqual({ jsBytes: MiB, mediaBytes: 2 * MiB })
+      expect(saved[0]?.parts[1]).toMatchObject({
+        text: expect.stringContaining('"selected_clip_ids":["snapshot"]'),
+      })
+      expect(saved[0]?.parts[1]).toMatchObject({ text: expect.stringContaining('00:00:03') })
+      const second = agent.currentMessages.value.find((m) => m.id === b.id)
+      expect(second?.parts[1]).toMatchObject({
+        text: expect.stringContaining('"selected_clip_ids":["later"]'),
+      })
+      expect(second?.parts[1]).toMatchObject({ text: expect.stringContaining('00:00:04') })
+      expect(agent.queuedMessages.value).toEqual([])
+      expect(agent.callStats.value.model.total).toBe(5)
+    })
+
+    it('waits for natural completion across tool-only turns and keeps the selected follow-up', async () => {
+      const reply = holdReply()
+      const slot = deferred()
+      transport.idle
+        .mockResolvedValueOnce(undefined)
+        .mockResolvedValueOnce(undefined)
+        .mockReturnValueOnce(slot.promise)
+      const task = agent.send('start')
+      await waitForStream()
+      await queue('next', 'followUp')
+      reply.finish([script('a')])
+      await vi.waitFor(() => expect(transport.idle).toHaveBeenCalledTimes(3))
+      expect(requests()[1]?.at(-1)?.role).toBe('tool')
+      await queue('late')
+      slot.resolve()
+      await task
+      expect(
+        requests()
+          .slice(2)
+          .map((messages) => messages.at(-1)?.content),
+      ).toEqual(['next', 'late'].map(userContent))
+    })
+
+    it('finishes a follow-up’s tools and steering before starting the next follow-up', async () => {
+      const initial = holdReply()
+      const firstTask = holdReply()
+      const task = agent.send('start')
+      await waitForStream()
+      await queue('first', 'followUp')
+      await queue('second', 'followUp')
+      initial.finish()
+
+      await vi.waitFor(() => expect(transport.calls).toHaveBeenCalledTimes(2))
+      expect(lastMessages().at(-1)?.content).toEqual(userContent('first'))
+      await queue('adjust first')
+      firstTask.finish([script('inspect')])
+      await task
+
+      expect(requests()[2]?.slice(-2)).toMatchObject([
+        { role: 'tool', tool_call_id: 'inspect' },
+        { role: 'user', content: userContent('adjust first') },
+      ])
+      expect(requests().map((messages) => messages.at(-1)?.content)).toEqual(
+        ['start', 'first', 'adjust first', 'second'].map(userContent),
+      )
+      expect(agentProvider.getAgentProvider).toHaveBeenCalledTimes(3)
+      expect(agent.queuedMessages.value).toEqual([])
+      expect(agent.busy.value).toBe(false)
+    })
+
+    it('rechecks after slot preparation but never rewrites a request during image upload', async () => {
+      const slot = deferred()
+      transport.idle.mockReturnValueOnce(slot.promise)
+      const upload = deferred<Awaited<ReturnType<typeof agentProvider.uploadAgentImage>>>()
+      const uploading = vi.spyOn(agentProvider, 'uploadAgentImage').mockReturnValue(upload.promise)
+      const task = agent.send('image', [agentImageFixture()])
+      await vi.waitFor(() => expect(transport.idle).toHaveBeenCalledOnce())
+      await queue('before')
+      await queue('also before')
+      slot.resolve()
+      await vi.waitFor(() => expect(uploading).toHaveBeenCalledOnce())
+      await queue('after')
+      upload.resolve({
+        providerId: 'dashscope',
+        reference: 'oss://dashscope-instant/test.webp',
+        expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+      })
+      await task
+      expect(requests()).toHaveLength(2)
+      expect(
+        requests()[0]
+          ?.slice(-2)
+          .map((message) => message.content),
+      ).toEqual(['before', 'also before'].map(userContent))
+      expect(requests()[1]?.at(-1)?.content).toEqual(userContent('after'))
+      expect(uploading).toHaveBeenCalledOnce()
+    })
+
+    it('restores a failed steering message picked after waiting for a slot to its original session', async () => {
+      const slot = deferred()
+      transport.idle.mockReturnValueOnce(slot.promise)
+      const session = agent.currentSessionId.value
+      const task = agent.send('start')
+      await vi.waitFor(() => expect(transport.idle).toHaveBeenCalledOnce())
+      const first = await queue('first')
+      await queue('second')
+      await queue('later', 'followUp')
+      const write = deferred()
+      vi.mocked(AgentSessionStore.prototype.append).mockReturnValueOnce(write.promise)
+      slot.resolve()
+      await waitForQueuedWrite(first.id)
+      agent.newChat()
+      write.reject(Error('disk full'))
+      await task
+      expect(agent.draft.value).toEqual(emptyAgentDraft())
+      await agent.selectSession(session)
+      expect(agent.draft.value.text).toBe('first\n\nsecond\n\nlater')
+      expect(agent.queuedMessages.value).toEqual([])
+      expect(transport.calls).not.toHaveBeenCalled()
+    })
+
+    it('keeps both queues attached to a background session until the user answers', async () => {
+      const session = agent.currentSessionId.value
+      const reply = holdReply()
+      const task = agent.send('start')
+      await waitForStream()
+      await queue('later', 'followUp')
+      await queue('now')
+      await queue('also now')
+      const removed = await queue('withdraw')
+      agent.newChat()
+      expect(agent.queuedMessages.value).toEqual([])
+      expect(agent.withdrawQueued(removed.id)).toBe(false)
+      expect(await agent.sendDraft()).toBe(false)
+      reply.finish([ask])
+      await task
+      await agent.selectSession(session)
+      expect(agent.pendingInteraction.value?.interaction_id).toBe('question')
+      expect(agent.withdrawQueued(removed.id)).toBe(true)
+      expect(transport.calls).toHaveBeenCalledOnce()
+      agent.setDraftText('unrelated')
+      expect(await agent.sendDraft()).toBe(false)
+      await agent.answerQuestion('answer')
+      expect(requests()).toHaveLength(3)
+      expect(requests()[1]?.slice(-3)).toMatchObject([
+        {
+          role: 'tool',
+          tool_call_id: 'question',
+          content: [{ type: 'text', text: '[ASK_RESULT]\nanswer' }],
+        },
+        { role: 'user', content: userContent('now') },
+        { role: 'user', content: userContent('also now') },
+      ])
+      expect(lastMessages().at(-1)?.content).toEqual(userContent('later'))
+      expect(agent.draft.value.text).toBe('unrelated')
+      expect(agent.queuedMessages.value).toEqual([])
+    })
+
+    it.each(['stop', 'model failure'])(
+      'restores all queued images in order on %s and lets the user choose which to remove',
+      async (reason) => {
+        mockDraftImages()
+        const upload = vi.spyOn(agentProvider, 'uploadAgentImage').mockResolvedValue({
+          providerId: 'dashscope',
+          reference: 'oss://dashscope-instant/restored.webp',
+          expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+        })
+        const reply = holdReply()
+        const task = agent.send('start')
+        await waitForStream()
+        async function addImages(count: number) {
+          agent.addDraftImages(Array.from({ length: count }, () => new Blob(['image'])))
+          await vi.waitFor(() => expect(agent.draftSendable.value).toBe(true))
+          return [...agent.draft.value.images]
+        }
+        const later = await addImages(5)
+        await queue('later', 'followUp')
+        const first = await addImages(4)
+        await queue('first')
+        await queue('second')
+        const onlyImages = await addImages(1)
+        await queue('', 'followUp')
+        const draft = await addImages(2)
+        agent.setDraftText('draft')
+        if (reason === 'stop') {
+          agent.stop()
+          reply.finish()
+        } else reply.fail(Error('offline'))
+        await task
+
+        const all = [...first, ...later, ...onlyImages, ...draft]
+        expect(agent.queuedMessages.value).toEqual([])
+        expect(agent.draft.value.text).toBe('first\n\nsecond\n\nlater\n\ndraft')
+        expect(agent.draft.value.images).toEqual(all)
+        expect(agent.addDraftImages(Array.from({ length: 5 }, () => new Blob(['extra'])))).toEqual({
+          exceededLimit: true,
+        })
+        expect(imageService.processAgentImage).toHaveBeenCalledTimes(12)
+        expect(agent.draftSendable.value).toBe(false)
+        expect(await agent.sendDraft()).toBe(false)
+        expect(transport.calls).toHaveBeenCalledOnce()
+        expect(upload).not.toHaveBeenCalled()
+        await imageService.reclaimAgentImageOrphans('p1', new AgentSessionStore(), () => true)
+        for (const item of all) expect(agentFiles.has(item.image!.original.relativePath)).toBe(true)
+        const removed = [first[1]!, later[2]!, draft[0]!]
+        for (const item of removed) {
+          expect(agent.draftSendable.value).toBe(false)
+          agent.removeDraftImage(item.id)
+        }
+        const kept = all.filter((item) => !removed.includes(item))
+        expect(agent.draft.value.images).toEqual(kept)
+        expect(agent.draftSendable.value).toBe(true)
+        expect(await agent.sendDraft()).toBe(true)
+        expect(transport.calls).toHaveBeenCalledTimes(2)
+        expect(agent.currentMessages.value.at(-2)?.parts.slice(0, 9)).toEqual(
+          kept.map((item) => ({ type: 'image', attachmentId: item.id })),
+        )
+        for (const item of all)
+          expect(agentFiles.has(item.image!.original.relativePath)).toBe(kept.includes(item))
+      },
+    )
+
+    it('restores only uncommitted inputs to their original session on a later model failure', async () => {
+      const session = agent.currentSessionId.value
+      const first = holdReply()
+      const second = holdReply()
+      const task = agent.send('start')
+      await waitForStream()
+      const saved = await queue('already saved')
+      await queue('later', 'followUp')
+      first.finish()
+      await vi.waitFor(() => expect(transport.calls).toHaveBeenCalledTimes(2))
+      await queue('new direction')
+      agent.setDraftText('work in progress')
+      agent.newChat()
+      second.fail(Error('offline'))
+      await task
+      expect(agent.draft.value).toEqual(emptyAgentDraft())
+      await agent.selectSession(session)
+      expect(agent.queuedMessages.value).toEqual([])
+      expect(agent.draft.value.text).toBe('new direction\n\nlater\n\nwork in progress')
+      expect(agent.currentMessages.value.filter((m) => m.id === saved.id)).toHaveLength(1)
+      expect(agent.latestModelCall.value?.status).toBe('failed')
+      expect(transport.calls).toHaveBeenCalledTimes(2)
+      agent.setDraftText('edited')
+      expect(await agent.sendDraft()).toBe(true)
+      expect(lastMessages().at(-1)?.content).toEqual(userContent('edited'))
+      expect(transport.calls).toHaveBeenCalledTimes(3)
+    })
+
+    it.each(['steer', 'followUp'])(
+      'dequeues the %s head before saving and allows withdrawals from either queue',
+      async (mode) => {
+        const reply = holdReply()
+        const task = agent.send('start')
+        await waitForStream()
+        const writing = await queue('writing', mode)
+        const removeLater = await queue('remove later', 'followUp')
+        await queue('later', 'followUp')
+        const release = holdQueuedWrite()
+        reply.finish()
+        await waitForQueuedWrite(writing.id)
+        const removeNow = await queue('remove now')
+        await queue('first')
+        await queue('second')
+        expect(agent.withdrawQueued(writing.id)).toBe(false)
+        expect(agent.withdrawQueued(removeLater.id)).toBe(true)
+        expect(agent.withdrawQueued(removeNow.id)).toBe(true)
+        expect(agent.withdrawQueued(removeNow.id)).toBe(false)
+        const pending = ['first', 'second', 'later']
+        expect(agent.queuedMessages.value.map((item) => item.text)).toEqual(pending)
+        release.resolve()
+        await task
+        expect(
+          requests()
+            .slice(1)
+            .map((messages) => messages.at(-1)?.content),
+        ).toEqual(['writing', 'second', 'later'].map(userContent))
+        expect(
+          requests()[2]
+            ?.slice(-2)
+            .map((m) => m.content),
+        ).toEqual(['first', 'second'].map(userContent))
+        expect(agent.queuedMessages.value).toEqual([])
+      },
+    )
+
+    it.each(['fail', 'stop', 'stop and fail'])(
+      'restores the unsaved part of a steering batch in front of new arrivals on %s',
+      async (action) => {
+        mockDraftImages()
+        const reply = holdReply()
+        const task = agent.send('start')
+        await waitForStream()
+        const first = await queue('first')
+        async function withImage(text: string) {
+          agent.addDraftImages([new Blob([text])])
+          await vi.waitFor(() => expect(agent.draftSendable.value).toBe(true))
+          return queue(text)
+        }
+        const second = await withImage('second')
+        const third = await withImage('third')
+        await queue('later', 'followUp')
+        // 放行最终回复和第一条插队消息，暂停第二条的写入。
+        vi.mocked(AgentSessionStore.prototype.append).mockImplementationOnce(appendMessage)
+        const write = holdQueuedWrite()
+        reply.finish()
+        await waitForQueuedWrite(second.id)
+        expect(agent.withdrawQueued(third.id)).toBe(false)
+        expect(agent.queuedMessages.value.map((m) => m.text)).toEqual(['later'])
+        await queue('new')
+        agent.setDraftText('draft')
+        if (action !== 'fail') agent.stop()
+        expect(agent.busy.value).toBe(true)
+        const savedSecond = action === 'stop'
+        if (savedSecond) write.resolve()
+        else write.reject(Error('disk full'))
+        await task
+        const unsaved = savedSecond ? [third] : [second, third]
+        expect(agent.draft.value.text).toBe(
+          [...unsaved.map((m) => m.text), 'new', 'later', 'draft'].join('\n\n'),
+        )
+        expect(agent.draft.value.images.map((item) => item.id)).toEqual(
+          unsaved.map((m) => m.images[0]!.id),
+        )
+        expect(agent.currentMessages.value.filter((m) => m.id === first.id)).toHaveLength(1)
+        expect(agent.currentMessages.value.some((m) => m.id === second.id)).toBe(savedSecond)
+        expect(agent.currentMessages.value.some((m) => m.id === third.id)).toBe(false)
+        await imageService.reclaimAgentImageOrphans('p1', new AgentSessionStore(), () => true)
+        for (const item of [second, third])
+          expect(agentFiles.has(item.images[0]!.original.relativePath)).toBe(true)
+        expect(agent.queuedMessages.value).toEqual([])
+        expect(transport.calls).toHaveBeenCalledOnce()
+      },
+    )
+
+    it('restores a failed follow-up and its image ahead of later follow-ups without retrying', async () => {
+      mockDraftImages()
+      vi.spyOn(agentProvider, 'uploadAgentImage').mockResolvedValue({
+        providerId: 'dashscope',
+        reference: 'oss://dashscope-instant/test.webp',
+        expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+      })
+      const reply = holdReply()
+      const task = agent.send('start')
+      await waitForStream()
+      agent.addDraftImages([new Blob(['image'])])
+      expect(await agent.sendDraft()).toBe(false)
+      await vi.waitFor(() => expect(agent.draftSendable.value).toBe(true))
+      const item = await queue('picture', 'followUp')
+      const image = item.images[0]!
+      agent.removeDraftImage(image.id)
+      await imageService.reclaimAgentImageOrphans('p1', new AgentSessionStore(), () => true)
+      expect(agentFiles.has(image.original.relativePath)).toBe(true)
+      const write = holdQueuedWrite()
+      reply.finish()
+      await waitForQueuedWrite(item.id)
+      expect((await agent.getImage(image.id)).fileName).toBe(image.original.fileName)
+      await queue('correction')
+      await queue('later', 'followUp')
+      agent.setDraftText('draft')
+      write.reject(Error('disk full'))
+      await task
+      expect(agent.queuedMessages.value).toEqual([])
+      expect(agent.draft.value.text).toBe('correction\n\npicture\n\nlater\n\ndraft')
+      expect(agent.draft.value.images[0]?.image?.id).toBe(image.id)
+      expect(agent.currentMessages.value.some((m) => m.id === item.id)).toBe(false)
+      expect(transport.calls).toHaveBeenCalledOnce()
+      expect(agent.storageError.value).toBeNull()
+      await imageService.reclaimAgentImageOrphans('p1', new AgentSessionStore(), () => true)
+      expect(agentFiles.has(image.original.relativePath)).toBe(true)
+      agent.setDraftText('edited picture')
+      expect(await agent.sendDraft()).toBe(true)
+      expect(agent.draft.value).toEqual(emptyAgentDraft())
+      expect(agent.currentMessages.value.at(-2)?.parts[1]).toMatchObject({ text: 'edited picture' })
+      expect(lastMessages().at(-1)?.content[0]).toMatchObject({ type: 'image' })
+      expect(agentFiles.has(image.original.relativePath)).toBe(true)
+    })
+
+    it.each(['continue', 'stop', 'fail'])(
+      'accepts steering while saving a final reply with empty queues and writes it only once on %s',
+      async (action) => {
+        const reply = holdReply()
+        const task = agent.send('start')
+        await waitForStream()
+        const release = deferred()
+        const append = vi
+          .mocked(AgentSessionStore.prototype.append)
+          .mockImplementationOnce(async function (input, signal) {
+            await release.promise
+            await appendMessage.call(this, input, signal)
+          })
+        reply.finish()
+        await vi.waitFor(() => expect(agent.latestModelCall.value?.status).toBe('completed'))
+        const id = agent.currentMessages.value.at(-1)!.id
+        expect(agent.queuedMessages.value).toEqual([])
+        expect(agent.busy.value).toBe(true)
+        await queue('first')
+        const removed = await queue('remove')
+        await queue('second')
+        expect(agent.withdrawQueued(removed.id)).toBe(true)
+        expect(append).toHaveBeenCalledTimes(2)
+        expect(transport.calls).toHaveBeenCalledOnce()
+        if (action === 'stop') agent.stop()
+        if (action === 'fail') release.reject(Error('save failed'))
+        else release.resolve()
+        await task
+        expect(append.mock.calls.filter(([input]) => input.message.id === id)).toHaveLength(1)
+        expect(agent.queuedMessages.value).toEqual([])
+        expect(agent.busy.value).toBe(false)
+        if (action !== 'continue') {
+          expect(agent.storageError.value).toBe(action === 'fail' ? 'save failed' : null)
+          expect(agent.draft.value.text).toBe('first\n\nsecond')
+          expect(transport.calls).toHaveBeenCalledOnce()
+        } else {
+          expect(requests()).toHaveLength(2)
+          expect(requests()[1]?.slice(-3)).toMatchObject([
+            { role: 'assistant', content: [{ type: 'text', text: 'done' }] },
+            { role: 'user', content: userContent('first') },
+            { role: 'user', content: userContent('second') },
+          ])
+        }
+      },
+    )
+
+    it('keeps the queue withdrawable while the assistant reply is saving and restores the rest on storage failure', async () => {
+      const reply = holdReply()
+      const task = agent.send('start')
+      await waitForStream()
+      const first = await queue('first')
+      await queue('second')
+      const write = deferred()
+      vi.mocked(AgentSessionStore.prototype.append).mockReturnValueOnce(write.promise)
+      reply.finish()
+      await vi.waitFor(() => expect(agent.latestModelCall.value?.status).toBe('completed'))
+      expect(agent.queuedMessages.value[0]?.id).toBe(first.id)
+      expect(agent.withdrawQueued(first.id)).toBe(true)
+      await queue('late')
+      await queue('later', 'followUp')
+      agent.setDraftText('draft')
+      write.reject(new Error('save failed'))
+      await task
+      expect(agent.storageError.value).toBe('save failed')
+      expect(AgentSessionStore.prototype.append).toHaveBeenCalledTimes(2)
+      expect(agent.queuedMessages.value).toEqual([])
+      expect(agent.draft.value.text).toBe('second\n\nlate\n\nlater\n\ndraft')
+      agent.setDraftText('editable')
+      expect(agent.draft.value.text).toBe('editable')
+      expect(await agent.sendDraft()).toBe(false)
+      expect(transport.calls).toHaveBeenCalledOnce()
+    })
+
+    it.each([true, false])(
+      'restores only unsaved items when stopping during a write (success=%s)',
+      async (success) => {
+        const reply = holdReply()
+        const task = agent.send('start')
+        await waitForStream()
+        const selected = await queue('selected', 'followUp')
+        const release = holdQueuedWrite()
+        reply.finish()
+        await waitForQueuedWrite(selected.id)
+        await queue('waiting')
+        agent.stop()
+        expect(agent.busy.value).toBe(true)
+        agent.setDraftText('keep')
+        expect(await agent.sendDraft()).toBe(false)
+        if (success) release.resolve()
+        else release.reject(Error('disk full'))
+        await task
+        expect(agent.draft.value.text).toBe(
+          success ? 'waiting\n\nkeep' : 'waiting\n\nselected\n\nkeep',
+        )
+        expect(agent.currentMessages.value.some((message) => message.id === selected.id)).toBe(
+          success,
+        )
+        expect(transport.calls).toHaveBeenCalledOnce()
+        expect(agent.queuedMessages.value).toEqual([])
+      },
+    )
+
+    it.each(['user', 'project', 'leave'])(
+      'ignores a late queued write failure after %s reset and releases the original image',
+      async (action) => {
+        mockDraftImages()
+        const reply = holdReply()
+        const task = agent.send('start')
+        await waitForStream()
+        agent.addDraftImages([new Blob(['image'])])
+        await vi.waitFor(() => expect(agent.draftSendable.value).toBe(true))
+        const selected = await queue('old')
+        const path = selected.images[0]!.original.relativePath
+        const write = holdQueuedWrite()
+        reply.finish()
+        await waitForQueuedWrite(selected.id)
+        if (action === 'user') user.currentUser.value = { id: 'u2', balance: '0' }
+        if (action === 'project') config.projectId.value = 'p2'
+        if (action === 'leave') agent.leaveProject()
+        await vi.waitFor(() => expect(agent.ready.value).toBe(true))
+        agent.setDraftText('new')
+        expect(agentFiles.has(path)).toBe(true)
+        write.reject(Error('late failure'))
+        await task
+        await vi.waitFor(() => expect(agentFiles.has(path)).toBe(false))
+        expect(agent.queuedMessages.value).toEqual([])
+        expect(agent.draft.value).toEqual({ text: 'new', images: [] })
+        expect(agent.storageError.value).toBeNull()
+        expect(transport.calls).toHaveBeenCalledOnce()
+      },
+    )
+
+    it('preserves an encoding draft and restores only the stopped session after a script settles', async () => {
+      const scriptResult = deferred<{ success: boolean; output: string }>()
+      execute.mockReturnValueOnce(scriptResult.promise)
+      batchReply([script('stop')])
+      const session = agent.currentSessionId.value
+      const task = agent.send('start')
+      await vi.waitFor(() => expect(execute).toHaveBeenCalledOnce())
+      await queue('queued')
+      const image = deferred<AgentImage>()
+      vi.spyOn(imageService, 'processAgentImage').mockReturnValueOnce(image.promise)
+      agent.addDraftImages([new Blob(['draft'])])
+      const id = agent.draft.value.images[0]!.id
+      agent.setDraftText('unfinished')
+      agent.stop()
+      agent.newChat()
+      scriptResult.resolve({ success: false, output: 'cancelled' })
+      await task
+      expect(agent.draft.value).toEqual(emptyAgentDraft())
+      await agent.selectSession(session)
+      expect(agent.draft.value.text).toBe('queued\n\nunfinished')
+      expect(agent.draft.value.images[0]?.status).toBe('processing')
+      image.resolve(agentImageFixture(id))
+      await vi.waitFor(() => expect(agent.draftSendable.value).toBe(true))
+      expect(agent.draft.value.images[0]?.id).toBe(id)
+      expect(agent.queuedMessages.value).toEqual([])
+    })
+
+    it('accepts a last input during final publication and closes intake before releasing the run', async () => {
+      const submissions: Promise<boolean>[] = []
+      const unwatch = watch(
+        () => agent.currentMessages.value.at(-1)?.modelCallStatus,
+        (status) => {
+          if (status !== 'completed' || submissions.length) return
+          agent.setDraftText('last')
+          submissions.push(agent.sendDraft())
+        },
+        { flush: 'sync' },
+      )
+      await agent.send('start')
+      unwatch()
+      expect(await Promise.all(submissions)).toEqual([true])
+      expect(lastMessages().at(-1)?.content).toEqual(userContent('last'))
+      expect(agent.queuedMessages.value).toHaveLength(0)
+      expect(agent.busy.value).toBe(false)
+    })
+
+    it.each(['withdraw', 'delete', 'user', 'project'])(
+      'releases an image-only message on %s',
+      async (action) => {
+        mockDraftImages()
+        const reply = holdReply()
+        const task = agent.send('start')
+        await waitForStream()
+        agent.addDraftImages([new Blob(['image'])])
+        await vi.waitFor(() => expect(agent.draftSendable.value).toBe(true))
+        const item = await queue('')
+        const path = item.images[0]!.original.relativePath
+        expect(agentFiles.has(path)).toBe(true)
+        if (action === 'withdraw') agent.withdrawQueued(item.id)
+        if (action === 'user') user.currentUser.value = { id: 'u2', balance: '0' }
+        if (action === 'project') config.projectId.value = 'p2'
+        reply.finish([ask])
+        await task
+        if (action === 'delete') await agent.deleteSession(agent.currentSessionId.value)
+        await vi.waitFor(() => expect(agentFiles.has(path)).toBe(false))
+        expect(agent.queuedMessages.value).toEqual([])
+      },
+    )
+  })
 
   it('lazily shares the environment across questions, final replies and new inputs', async () => {
     const legacy = await import('../src/core/agent/runtime/ToolRuntime')

@@ -65,6 +65,17 @@
         }
       }
     },
+    "queue": {
+      "label": "运行时发送",
+      "toggle": "当前为{mode}，点击切换发送方式",
+      "steer": "插队",
+      "followUp": "排队",
+      "steerHint": "Enter 插队，当前轮结束后处理",
+      "followUpHint": "Enter 排队，当前任务结束后处理",
+      "pending": "待处理消息",
+      "images": "{count} 张图片",
+      "withdraw": "撤回"
+    },
     "usage": {
       "label": "会话调用、Token 用量和费用",
       "session": "会话累计",

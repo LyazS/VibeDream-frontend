@@ -49,19 +49,16 @@ async function streamReply(run: AgentRun, services: LoopServices, call: AgentMod
   if (!isCurrent()) return
   const { message } = await stream.finalCompletion()
   if (!isCurrent()) return
-  // 会话模块提交完整回复。只有可执行的工具批次才会返回给循环。
   return sessions.completeCall(session, call, message, { signal, isCurrent })
 }
 
 /** 每次请求使用新的调用 ID，并关联触发请求的用户消息或工具结果。 */
-export async function callModel(run: AgentRun, services: LoopServices) {
-  // 本地停止可立即发起新运行，旧请求仍需等服务端释放 WebSocket 调用槽。
-  await services.client.waitForIdle()
-  if (!services.isCurrent(run)) return
+export async function callModel(run: AgentRun, services: LoopServices, queuedInputCount = 0) {
   const { session } = run
   session.latestModelCall = {
     id: crypto.randomUUID(),
     inputMessageId: session.messages.at(-1)!.id,
+    queuedInputCount,
     assistant: { ...textMessage(AgentMessageRole.ASSISTANT, ''), modelCallStatus: 'running' },
   }
   run.call = session.latestModelCall

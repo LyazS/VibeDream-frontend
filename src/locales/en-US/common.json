@@ -29,6 +29,7 @@
       "draftSubmitFailed": "Unable to save the message. Try sending again.",
       "draftQuotaExceeded": "Browser storage is full. Free up space and try sending again.",
       "image": "Conversation image",
+      "imageCountExceeded": "This draft has {count} images. The limit is {limit}. Remove {excess} to send.",
       "imageCountLimit": "Up to {count} images per message",
       "imageInvalid": "Choose a valid JPEG, PNG or WebP image",
       "imagePixelLimit": "Images cannot exceed 40 megapixels",

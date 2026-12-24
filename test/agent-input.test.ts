@@ -6,10 +6,12 @@ import MessageList from '../src/components/agent/MessageList.vue'
 import InteractionCard from '../src/components/agent/InteractionCard.vue'
 import AgentMessageDisplay from '../src/components/agent/AgentMessage.vue'
 import AgentInput from '../src/components/agent/AgentInput.vue'
+import AgentQueuedMessages from '../src/components/agent/AgentQueuedMessages.vue'
 import ToolCallDisplay from '../src/components/agent/ToolCallDisplay.vue'
 import { startPtcProgress } from '@/core/agent/ptc/progress'
 import { startSceneDetectionProgress } from '@/core/agent/tools/sceneDetectionProgress'
 import AgentImagePreview from '../src/components/agent/AgentImage.vue'
+import { AGENT_MAX_IMAGE_COUNT } from '../src/core/agent/constants/visual'
 import type * as agentImageService from '../src/core/agent/services/agentImageService'
 import type { AgentDraft, AgentImage, AgentMessage } from '../src/core/agent/types'
 import en from '../src/locales/en-US/common.json'
@@ -40,6 +42,7 @@ const mocks = vi.hoisted(() => ({
     agentDraftSubmitting: false,
     agentDraftEditable: true,
     agentDraftSendable: false,
+    agentQueueMode: 'steer',
     setAgentDraftText: vi.fn(),
     addAgentDraftImages: vi.fn(),
     messageWarning: vi.fn(),
@@ -175,10 +178,11 @@ async function selectFiles(count = 1) {
   ;(input.props.onChange as (event: unknown) => void)({ target: { files, value: 'selected' } })
   await nextTick()
 }
-function pressEnter() {
+function pressEnter(options: Partial<KeyboardEvent> = {}) {
   ;(textarea().props.onKeydown as (event: unknown) => void)({
     key: 'Enter',
     shiftKey: false,
+    ...options,
     preventDefault: vi.fn(),
   })
 }
@@ -201,6 +205,7 @@ beforeEach(() => {
     agentBusy: false,
     agentRunning: false,
     agentSessionId: 'session',
+    agentQueueMode: 'steer',
     agentDraft: { text: '', images: [] },
     agentDraftSubmitting: false,
     get agentDraftEditable() {
@@ -208,8 +213,9 @@ beforeEach(() => {
     },
     get agentDraftSendable() {
       return (
-        !this.agentBusy &&
+        (!this.agentBusy || this.agentRunning) &&
         !this.agentDraftSubmitting &&
+        this.agentDraft.images.length <= AGENT_MAX_IMAGE_COUNT &&
         this.agentDraft.images.every((item) => item.status === 'ready') &&
         Boolean(this.agentDraft.text.trim() || this.agentDraft.images.length)
       )
@@ -494,15 +500,148 @@ it('keeps failed images visible and blocks sending until removal or retry succee
   expect(mocks.store.removeAgentDraftImage).toHaveBeenCalledWith('failed')
 })
 
+it('keeps the textarea focusable through an Enter submission and restores editing after saving', async () => {
+  const input = textarea()
+  await typeText('first')
+  mocks.store.sendAgentDraft.mockImplementationOnce(() => {
+    mocks.store.agentBusy = true
+    mocks.store.agentRunning = true
+    mocks.store.agentDraftSubmitting = true
+  })
+  pressEnter()
+  await nextTick()
+  expect(textarea()).toBe(input)
+  expect(input.props).toMatchObject({ disabled: false, readonly: true })
+  pressEnter()
+  expect(mocks.store.sendAgentDraft).toHaveBeenCalledOnce()
+  expect(mocks.store.stopAgent).not.toHaveBeenCalled()
+
+  mocks.store.agentDraft = { text: '', images: [] }
+  mocks.store.agentDraftSubmitting = false
+  await nextTick()
+  expect(textarea()).toBe(input)
+  expect(input.props).toMatchObject({ disabled: false, readonly: false })
+  await typeText('next')
+  expect(input.value).toBe('next')
+  mocks.store.agentRunning = false
+  await nextTick()
+  expect(input.props.disabled).toBe(true)
+})
+
+it('shows one action and switches between stop and send for text and image-only drafts', async () => {
+  const action = () => {
+    const actions = findNode((node) => node.props.class === 'chat-input-actions')
+    const buttons = actions.children.filter((node) => node.props.class === 'chat-send-button')
+    expect(buttons).toHaveLength(1)
+    return buttons[0]!.props['aria-label']
+  }
+  expect(action()).toBe('Send')
+  expect(sendButton().props.disabled).toBe(true)
+  mocks.store.agentBusy = true
+  mocks.store.agentRunning = true
+  await typeText('  ')
+  expect(action()).toBe('Stop')
+  pressEnter()
+  expect(mocks.store.stopAgent).not.toHaveBeenCalled()
+  await typeText('new instruction')
+  expect(action()).toBe('Steer')
+  await typeText('')
+  expect(action()).toBe('Stop')
+  mocks.store.agentQueueMode = 'followUp'
+  mocks.store.agentDraft.images = [{ id: 'one', status: 'ready', image: image('one') }]
+  await nextTick()
+  expect(action()).toBe('Follow-up')
+  ;(sendButton().props.onClick as () => void)()
+  expect(mocks.store.sendAgentDraft).toHaveBeenCalledOnce()
+  mocks.store.agentDraft.images = []
+  await nextTick()
+  expect(action()).toBe('Stop')
+})
+
+it('uses the running mode for both Enter and send, without stopping or submitting IME input', async () => {
+  mocks.store.agentBusy = true
+  mocks.store.agentRunning = true
+  await typeText('scope')
+  expect(textarea().props.placeholder).toContain('Enter to steer')
+  pressEnter({ shiftKey: true })
+  pressEnter({ isComposing: true })
+  pressEnter({ keyCode: 229 })
+  ;(textarea().props.onCompositionstart as () => void)()
+  pressEnter()
+  ;(textarea().props.onCompositionend as () => void)()
+  expect(mocks.store.sendAgentDraft).not.toHaveBeenCalled()
+  pressEnter()
+  expect(mocks.store.sendAgentDraft).toHaveBeenCalledOnce()
+  mocks.store.agentQueueMode = 'followUp'
+  i18n.global.locale.value = 'zh-CN'
+  await nextTick()
+  expect(textarea().props.placeholder).toContain('Enter 排队')
+  const send = findNode((node) => node.props['aria-label'] === '排队')
+  expect(send.props.disabled).toBe(false)
+  ;(send.props.onClick as () => void)()
+  expect(mocks.store.sendAgentDraft).toHaveBeenCalledTimes(2)
+  expect(mocks.store.stopAgent).not.toHaveBeenCalled()
+})
+
+it('shows image counts and allows withdrawal of each queued message', () => {
+  app.unmount()
+  const store = {
+    agentQueuedMessages: [
+      { id: '1', mode: 'steer', text: 'first', images: [] },
+      { id: '2', mode: 'followUp', text: '', images: [{}] },
+    ],
+    withdrawAgentQueued: vi.fn(),
+  }
+  mocks.listStore = store
+  app = renderer.createApp(AgentQueuedMessages)
+  app.mount(root)
+  const row = (text: string) => findNode((n) => n.value === text).parent!.parent!
+  for (const text of ['first', 'Images × 1']) {
+    const button = findNode((n) => n.value === 'Withdraw', row(text))
+    expect(button.props.disabled).toBeFalsy()
+    ;(button.props.onClick as () => void)()
+  }
+  expect(store.withdrawAgentQueued.mock.calls).toEqual([['1'], ['2']])
+})
+
 it('keeps stop available while a draft image is processing', async () => {
   mocks.store.agentBusy = true
   mocks.store.agentRunning = true
   mocks.store.agentDraft.images = [{ id: 'processing', status: 'processing' }]
   await selectFiles()
+  expect(sendButton().props['aria-label']).toBe('Stop')
+  pressEnter()
   expect(sendButton().props.disabled).toBe(false)
   ;(sendButton().props.onClick as () => void)()
   expect(mocks.store.stopAgent).toHaveBeenCalledOnce()
   expect(mocks.store.sendAgentDraft).not.toHaveBeenCalled()
+})
+
+it('shows all restored images and updates the overflow warning until the user removes enough', async () => {
+  const images = Array.from({ length: 11 }, (_, index) => ({
+    id: String(index),
+    status: 'ready' as const,
+    image: image(String(index)),
+  }))
+  mocks.store.agentDraft.images = images
+  await nextTick()
+  const warning = () => findOptional((node) => node.props.role === 'alert', root)
+  expect(warning()?.value).toBe('This draft has 11 images. The limit is 9. Remove 2 to send.')
+  expect(mocks.createPreview).toHaveBeenCalledTimes(11)
+  expect(sendButton().props.disabled).toBe(true)
+  pressEnter()
+  expect(mocks.store.sendAgentDraft).not.toHaveBeenCalled()
+  i18n.global.locale.value = 'zh-CN'
+  mocks.store.agentDraft.images.splice(3, 1)
+  await nextTick()
+  expect(warning()?.value).toBe('当前有 10 张图片，每条消息最多 9 张，请移除 1 张后再发送。')
+  expect(sendButton().props.disabled).toBe(true)
+  mocks.store.agentDraft.images.splice(0, 1)
+  await nextTick()
+  expect(warning()).toBeUndefined()
+  expect(sendButton().props.disabled).toBe(false)
+  pressEnter()
+  expect(mocks.store.sendAgentDraft).toHaveBeenCalledOnce()
 })
 
 it('shows the image limit warning only for the current action in the current language', async () => {
@@ -573,7 +712,7 @@ it('keeps individual image errors inline and locks removal during submission', a
   mocks.store.agentDraftSubmitting = true
   mocks.store.agentDraft.images = [{ id: 'failed', status: 'failed', error: 'imageInvalid' }]
   await nextTick()
-  expect(textarea().props.disabled).toBe(true)
+  expect(textarea().props.readonly).toBe(true)
   expect(findNode((node) => node.props.class === 'remove-image').props.disabled).toBe(true)
   const notice = findNode((node) => node.props.role === 'alert')
   expect(notice.value).toBe('Choose a valid JPEG, PNG or WebP image')

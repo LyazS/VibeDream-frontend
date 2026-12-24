@@ -76,6 +76,8 @@ export async function selectImages(
   })
   let batch = lastTool
   while (batch > lastUser && messages[batch - 1]?.role === 'tool') batch--
+  // 同一轮可能追加多条插队消息，前几条的图片也属于本轮输入，不能当作历史图片省略。
+  const queuedStart = messages.length - (session.latestModelCall?.queuedInputCount ?? 0)
   const protectedIds = new Set<string>()
   const sizes = new Map<string, number>()
   const images = new Map<string, ResolvedAgentImage>()
@@ -117,7 +119,10 @@ export async function selectImages(
           )
         }
       }
-      const keep = index === lastUser || (batch > lastUser && index >= batch && index <= lastTool)
+      const keep =
+        index >= queuedStart ||
+        index === lastUser ||
+        (batch > lastUser && index >= batch && index <= lastTool)
       if (keep) protectedIds.add(id)
       const image = images.get(id)
       if (image?.kind !== 'image') continue

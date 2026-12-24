@@ -5,10 +5,13 @@
       type="button"
       class="agent-usage-button"
       :aria-label="`${t('aiPanel.usage.label')} · ${t('aiPanel.usage.context')} ${percentage}`"
-      :aria-describedby="show ? tooltipId : undefined"
+      aria-haspopup="dialog"
+      :aria-expanded="show"
+      :aria-controls="show ? tooltipId : undefined"
       @focus="open"
       @blur="scheduleClose"
-      @click="open"
+      @click="focusMode"
+      @keydown.tab="onTriggerTab"
     >
       <svg class="usage-ring" viewBox="0 0 24 24" aria-hidden="true">
         <circle class="usage-ring-track" cx="12" cy="12" r="9" />
@@ -30,7 +33,10 @@
           :id="tooltipId"
           ref="tooltip"
           class="agent-usage-detail"
-          role="tooltip"
+          role="dialog"
+          :aria-label="t('aiPanel.usage.label')"
+          @focusin="open"
+          @focusout="scheduleClose"
           :style="position"
           @mouseenter="open"
           @mouseleave="scheduleClose"
@@ -90,6 +96,21 @@
               </div>
             </dl>
           </div>
+          <div v-if="store.agentQueueMode" class="usage-mode">
+            <span>{{ t('aiPanel.queue.label') }}</span>
+            <button
+              ref="modeButton"
+              type="button"
+              :aria-label="
+                t('aiPanel.queue.toggle', { mode: t(`aiPanel.queue.${store.agentQueueMode}`) })
+              "
+              @click="store.toggleAgentQueueMode()"
+              @keydown.tab="onModeTab"
+            >
+              {{ t(`aiPanel.queue.${store.agentQueueMode}`) }}
+              <span aria-hidden="true">⇄</span>
+            </button>
+          </div>
         </div>
       </Transition>
     </Teleport>
@@ -97,7 +118,16 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
+import {
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  useId,
+  watch,
+  type CSSProperties,
+} from 'vue'
 import { useUnifiedStore } from '@/core/unifiedStore'
 import { useAppI18n } from '@/core/composables/useI18n'
 import type { UsageTotal } from '@/core/agent/runtime/AgentUsage'
@@ -109,7 +139,8 @@ const tooltipId = useId()
 const show = ref(false)
 const trigger = ref<HTMLButtonElement>()
 const tooltip = ref<HTMLDivElement>()
-const position = ref({ left: '0px', top: '0px', visibility: 'hidden' as 'hidden' | 'visible' })
+const modeButton = ref<HTMLButtonElement>()
+const position = ref<CSSProperties>({ visibility: 'hidden' })
 let closeTimer: ReturnType<typeof setTimeout> | undefined
 const context = computed(() => store.agentContextUsage)
 const memory = computed(() =>
@@ -157,17 +188,37 @@ function updatePosition() {
     12,
     Math.min(button.right - detail.width, window.innerWidth - detail.width - 12),
   )
-  const above = button.top - detail.height - 8
-  const top =
-    above >= 12
-      ? above
-      : Math.max(12, Math.min(button.bottom + 8, window.innerHeight - detail.height - 12))
-  position.value = { left: `${left}px`, top: `${top}px`, visibility: 'visible' }
+  // 矮窗口中让统计内容滚动，浮层不能盖住圆环和停止按钮。
+  const above = button.top - 20
+  const below = window.innerHeight - button.bottom - 20
+  position.value = {
+    left: `${left}px`,
+    ...(above >= below
+      ? { bottom: `${window.innerHeight - button.top + 8}px` }
+      : { top: `${button.bottom + 8}px` }),
+    maxHeight: `${Math.max(above, below)}px`,
+    visibility: 'visible',
+  }
 }
 function open() {
   clearTimeout(closeTimer)
   if (!show.value) position.value.visibility = 'hidden'
   show.value = true
+}
+async function focusMode() {
+  open()
+  await nextTick()
+  modeButton.value?.focus()
+}
+// 浮层挂载在 body，Tab 顺序仍跟随输入框内的圆环。
+function onTriggerTab(event: KeyboardEvent) {
+  if (event.shiftKey || !show.value || !modeButton.value) return
+  event.preventDefault()
+  modeButton.value.focus()
+}
+function onModeTab(event: KeyboardEvent) {
+  if (event.shiftKey) event.preventDefault()
+  trigger.value?.focus()
 }
 function close() {
   clearTimeout(closeTimer)
@@ -175,8 +226,11 @@ function close() {
 }
 function scheduleClose() {
   clearTimeout(closeTimer)
-  if (document.activeElement === trigger.value) return
-  closeTimer = setTimeout(close, 120)
+  closeTimer = setTimeout(() => {
+    if (trigger.value?.matches(':hover, :focus') || tooltip.value?.matches(':hover, :focus-within'))
+      return
+    close()
+  }, 120)
 }
 function handlePointerDown(event: PointerEvent) {
   if (
@@ -186,16 +240,14 @@ function handlePointerDown(event: PointerEvent) {
     close()
 }
 function handleKeydown(event: KeyboardEvent) {
-  if (event.key === 'Escape') close()
+  if (!show.value || event.key !== 'Escape') return
+  if (tooltip.value?.contains(document.activeElement)) trigger.value?.focus()
+  close()
 }
-watch(
-  [show, () => store.agentUsage, context, calls, memory],
-  async () => {
-    await nextTick()
-    updatePosition()
-  },
-  { deep: true },
-)
+watch([show, () => store.agentUsage, context, calls, memory], updatePosition, {
+  deep: true,
+  flush: 'post',
+})
 onMounted(() => {
   window.addEventListener('resize', updatePosition)
   window.addEventListener('scroll', updatePosition, true)
@@ -331,10 +383,40 @@ dd {
 .usage-incomplete {
   margin-top: 8px;
 }
+.usage-mode,
 .usage-memory {
   margin-top: 10px;
   padding-top: 10px;
   border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+.usage-mode {
+  position: sticky;
+  bottom: -14px;
+  margin-bottom: -14px;
+  padding-bottom: 14px;
+  background: var(--color-bg-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.usage-mode button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.05);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.usage-mode button:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+.usage-mode button:focus-visible {
+  outline: 2px solid var(--color-accent-secondary);
 }
 .usage-memory dl {
   grid-template-columns: minmax(0, 1fr);
@@ -372,6 +454,9 @@ dd {
   transition:
     opacity 120ms ease,
     transform 120ms ease;
+}
+.usage-tooltip-leave-active {
+  pointer-events: none;
 }
 .usage-tooltip-enter-from,
 .usage-tooltip-leave-to {

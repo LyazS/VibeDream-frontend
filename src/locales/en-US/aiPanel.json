@@ -65,6 +65,17 @@
         }
       }
     },
+    "queue": {
+      "label": "Send while running",
+      "toggle": "Current mode is {mode}. Switch sending mode",
+      "steer": "Steer",
+      "followUp": "Follow-up",
+      "steerHint": "Enter to steer after this turn",
+      "followUpHint": "Enter to queue a follow-up after this task",
+      "pending": "Pending messages",
+      "images": "Images × {count}",
+      "withdraw": "Withdraw"
+    },
     "usage": {
       "label": "Session calls, token usage and cost",
       "session": "Session total",

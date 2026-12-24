@@ -52,6 +52,15 @@
           </button>
         </div>
       </div>
+      <div v-if="draftImages.length > AGENT_MAX_IMAGE_COUNT" class="image-error" role="alert">
+        {{
+          t('common.chat.imageCountExceeded', {
+            count: draftImages.length,
+            limit: AGENT_MAX_IMAGE_COUNT,
+            excess: draftImages.length - AGENT_MAX_IMAGE_COUNT,
+          })
+        }}
+      </div>
       <div v-for="draft in failedImages" :key="draft.id" class="image-error" role="alert">
         {{ t(`common.chat.${draft.error}`) }}
       </div>
@@ -62,7 +71,8 @@
           :placeholder="inputPlaceholder"
           :style="textareaStyle"
           autocomplete="off"
-          :disabled="!store.agentDraftEditable"
+          :readonly="store.agentDraftSubmitting"
+          :disabled="!store.agentDraftEditable && !store.agentDraftSubmitting"
           @input="adjustTextareaHeight"
           @keydown.enter="handleEnterKey"
           @compositionstart="isComposing = true"
@@ -89,10 +99,18 @@
           </button>
           <AgentUsageIndicator />
           <ChatSendButton
-            :disabled="!hasProcessingMessage && !store.agentDraftSendable"
-            :title="hasProcessingMessage ? t('common.chat.stop') : t('common.chat.send')"
-            :icon="hasProcessingMessage ? IconComponents.STOP : IconComponents.SEND"
-            @click="hasProcessingMessage ? handleStop() : handleSend()"
+            v-if="store.agentRunning && !store.agentDraftSendable"
+            :disabled="false"
+            :title="t('common.chat.stop')"
+            :icon="IconComponents.STOP"
+            @click="store.stopAgent()"
+          />
+          <ChatSendButton
+            v-else
+            :disabled="!store.agentDraftSendable"
+            :title="runningMode ? t(`aiPanel.queue.${runningMode}`) : t('common.chat.send')"
+            :icon="IconComponents.SEND"
+            @click="handleSend"
           />
         </div>
       </div>
@@ -211,8 +229,7 @@ function handleDrop(event: DragEvent) {
 const isComposing = ref(false) // 跟踪输入法 composition 状态
 const textareaHeight = ref(72) // 初始高度 72px (3行 × 24px)
 
-// 检查是否有进行中的消息（使用响应式计算属性）
-const hasProcessingMessage = computed(() => store.agentRunning)
+const runningMode = computed(() => (store.agentRunning ? store.agentQueueMode : null))
 
 // 基础行高（字体大小 + 行间距）
 const LINE_HEIGHT = 24 // px
@@ -229,7 +246,9 @@ const textareaStyle = computed(() => ({
 }))
 
 const inputPlaceholder = computed(() => {
-  return t('common.chat.inputPlaceholder')
+  return runningMode.value
+    ? t(`aiPanel.queue.${runningMode.value}Hint`)
+    : t('common.chat.inputPlaceholder')
 })
 
 const adjustTextareaHeight = () => {
@@ -249,7 +268,7 @@ watch(inputMessage, adjustTextareaHeight, { immediate: true })
 
 const handleEnterKey = (event: KeyboardEvent) => {
   // 如果正在使用输入法，不处理 Enter 键
-  if (isComposing.value) {
+  if (isComposing.value || event.isComposing || event.keyCode === 229) {
     return
   }
 
@@ -277,12 +296,6 @@ const handleSend = async () => {
       t(quotaExceeded ? 'common.chat.draftQuotaExceeded' : 'common.chat.draftSubmitFailed'),
     )
   }
-}
-
-// 停止当前进行中的消息
-const handleStop = () => {
-  // 中止当前进行中的消息请求
-  store.stopAgent()
 }
 </script>
 
@@ -373,10 +386,12 @@ const handleStop = () => {
   display: none;
 }
 .draft-images {
+  max-height: min(28vh, 264px);
+  overflow-y: auto;
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
-  padding: 0 0 10px;
+  padding: 4px 4px 10px 0;
 }
 .draft-image {
   position: relative;

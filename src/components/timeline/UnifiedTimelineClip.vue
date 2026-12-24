@@ -56,6 +56,7 @@
 
 <script setup lang="ts">
 import { computed, ref, onUnmounted } from 'vue'
+import { getClipHorizontalStyle } from './clipLayout'
 import {
   createClipRenderFrame,
   type ContentTemplateProps,
@@ -179,13 +180,11 @@ const combinedStyles = computed(() => {
   const left = unifiedStore.frameToPixel(positionFrames, props.timelineWidth)
   const endFrames = positionFrames + durationFrames
   const right = unifiedStore.frameToPixel(endFrames, props.timelineWidth)
-  const width = Math.max(right - left, 20) // 最小宽度20px
 
   return {
     height: `${clipHeight}px`,
     top: `${clipTopOffset}px`,
-    left: `${left}px`,
-    width: `${width}px`,
+    ...getClipHorizontalStyle(left, right, props.timelineWidth),
   }
 })
 

@@ -95,6 +95,41 @@ test('selecting an effect clip shows properties without canvas box or in-clip bu
   await expect(page.getByTitle('Delete selected clip')).toHaveCount(1)
 })
 
+test('media and effect titles stay within the visible part of each clip', async ({ page }) => {
+  await openWorkspace(page)
+  await callHarness(page, 'createEffectProject')
+  await expect.poll(() => callHarness(page, 'projectReady')).toBe(true)
+  await callHarness(page, 'createClipTitleFixture')
+
+  const track = page.locator('.track-content[data-track-type="effect"]').first()
+  const effect = track.locator('.media-type-effect')
+  const title = effect.locator('.clip-name-overlay')
+  const videoTitle = page.locator('.media-type-video .clip-name-overlay')
+  const viewport = (await track.boundingBox())!
+  const initial = (await effect.boundingBox())!
+  expect(initial.x).toBeGreaterThan(viewport.x)
+  const inset = (await title.boundingBox())!.x - initial.x
+  expect(inset).toBeGreaterThanOrEqual(0)
+  expect(inset).toBeLessThan(10)
+  await expect(title).toBeInViewport({ ratio: 0.99 })
+
+  await track.dispatchEvent('wheel', { deltaX: viewport.width / 2 })
+  for (const label of [videoTitle, title]) {
+    await expect(label).toBeInViewport({ ratio: 0.99 })
+    expect((await label.boundingBox())!.x - viewport.x).toBeCloseTo(inset, 0)
+  }
+
+  const clip = (await effect.boundingBox())!
+  await track.dispatchEvent('wheel', { deltaX: clip.x + clip.width - viewport.x - 40 })
+  await expect(videoTitle).toBeHidden()
+  await expect(title).toBeInViewport({ ratio: 0.99 })
+  expect(await title.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true)
+  expect((await title.boundingBox())!.width).toBeLessThan(40)
+
+  await track.dispatchEvent('wheel', { deltaX: -2 * viewport.width })
+  expect((await title.boundingBox())!.x).toBeCloseTo(initial.x + inset, 0)
+})
+
 test('effect edge drags commit once, clamp to a frame, and save only the active interval', async ({
   page,
 }) => {
