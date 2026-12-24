@@ -1284,3 +1284,65 @@ test('writes both mask streams losslessly and rejects invalid prompts, masks and
   expect((await run(page, script, { timeoutMs: 1500 })).failure?.code).toBe('timeout')
   expect(await control.evaluate((c) => c.states.size)).toBe(0)
 })
+
+test('MediaPipe runs all six tasks on local frames and sampled video inside PTC', async ({
+  page,
+}) => {
+  test.skip(!existsSync('.model-assets/models/mp-holistic'), 'run npm run assets:prepare first')
+  test.setTimeout(180000)
+  const external: string[] = []
+  const headers: string[] = []
+  await page.context().route(/^https?:\/\/(?!127\.0\.0\.1:5183\/)/, async (route) => {
+    external.push(route.request().url())
+    await route.abort()
+  })
+  page.on('response', (response) => {
+    if (response.url().includes('mediapipe.worker.ts?worker_file'))
+      headers.push(response.headers()['content-security-policy'] ?? '')
+  })
+  await invoke(page, 'importVideo', 'track-30.mp4')
+  const result = await run(
+    page,
+    `
+    const path='/track-30.mp4', image=media.readVisual(path,2)
+    for (const name of ['detectFaces','detectObjects','faceLandmarks','poseLandmarks','handLandmarks','holisticLandmarks']) {
+      const options=name==='detectObjects'?{categories:['person']}:{}
+      const still=ai[name](image,options)
+      const stream=ai[name](path,{...options,start:2,stop:12,step:4})
+      const rows=[]
+      for (const {frame,items} of stream) {
+        debug.assert(Array.isArray(items))
+        rows.push(frame)
+      }
+      print(name,Array.isArray(still),stream.width,stream.height,stream.step,rows)
+    }
+    cv.release(image)
+  `,
+    { timeoutMs: 150000 },
+  )
+  expect(result.failure).toBeUndefined()
+  expect(result.changes).toEqual([])
+  expect(result.shown.map((_, i) => printed(result, i))).toEqual(
+    [
+      'detectFaces',
+      'detectObjects',
+      'faceLandmarks',
+      'poseLandmarks',
+      'handLandmarks',
+      'holisticLandmarks',
+    ].map((name) => name + ' true 64 48 4 [2,6,10]'),
+  )
+  expect(headers.length).toBeGreaterThanOrEqual(12)
+  expect(new Set(headers)).toEqual(new Set(["connect-src 'self' blob:"]))
+  expect(external).toEqual([])
+  const started = headers.length
+  const repeated = await run(
+    page,
+    `
+    const rows = ai.detectFaces('/track-30.mp4',{start:2,stop:12,step:4})
+    print([...rows].map(row=>row.frame))
+  `,
+  )
+  expect(printed(repeated)).toBe('[2,6,10]')
+  expect(headers).toHaveLength(started)
+})

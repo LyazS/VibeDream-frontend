@@ -54,8 +54,11 @@
       >
         <div
           class="tool-progress-fill"
-          :class="{ 'tool-progress-fill--active': isProgressActive }"
-          :style="{ width: `${progressPercent}%` }"
+          :class="{
+            'tool-progress-fill--active': isProgressActive,
+            'tool-progress-fill--indeterminate': progressPercent === undefined,
+          }"
+          :style="progressPercent === undefined ? undefined : { width: `${progressPercent}%` }"
         ></div>
       </div>
     </div>
@@ -449,6 +452,25 @@ const handleCancelToolExecution = async () => {
 .tool-progress-fill--active {
   background-size: 200% 100%;
   animation: tool-progress-pulse 1.4s linear infinite;
+}
+
+.tool-progress-fill--indeterminate {
+  width: 35%;
+  animation: tool-progress-slide 1.2s ease-in-out infinite alternate;
+}
+
+@keyframes tool-progress-slide {
+  to {
+    transform: translateX(185%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tool-progress-fill--indeterminate {
+    animation: none;
+    width: 100%;
+    opacity: 0.5;
+  }
 }
 
 @keyframes tool-progress-pulse {

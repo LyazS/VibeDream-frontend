@@ -30,7 +30,7 @@ async function collectFiles(directory) {
 function contentType(filePath) {
   if (filePath.endsWith('.json')) return 'application/json'
   if (filePath.endsWith('.wasm')) return 'application/wasm'
-  if (filePath.endsWith('.mjs')) return 'application/javascript'
+  if (filePath.endsWith('.mjs') || filePath.endsWith('.js')) return 'application/javascript'
   return 'application/octet-stream'
 }
 

@@ -219,7 +219,7 @@ it('releases temporary handles through 200 strict bodies and discards their retu
       { type: 'json', value: 200 },
       {
         type: 'text',
-        text: 'ai.detectScenes、ai.selectSubject、ai.segmentPortrait、ai.segmentSubject、ai.trackSubject',
+        text: 'ai.detectScenes、ai.selectSubject、ai.segmentPortrait、ai.segmentSubject、ai.trackSubject、ai.detectFaces、ai.detectObjects、ai.faceLandmarks、ai.poseLandmarks、ai.handLandmarks、ai.holisticLandmarks',
       },
     ])
   } finally {
@@ -310,5 +310,61 @@ it('keeps stream identifiers private, releases only delivered Mats and closes on
     })
   } finally {
     vm.dispose()
+  }
+})
+
+it('only advertises permitted vision tasks and keeps sampled streams private to one script', async () => {
+  const { createPtcEntry } = await import('@/core/agent/ptc/entry')
+  const entry = createPtcEntry((name) => name === 'ai.detectFaces')
+  for (const text of [
+    entry.prompt,
+    entry.definitions.find((t) => t.name === 'run_js')!.description,
+  ]) {
+    expect(text).toContain('ai.detectFaces')
+    expect(text).not.toContain('ai.faceLandmarks')
+  }
+  const actions: string[] = []
+  const vm = await createVm(
+    async (req) => {
+      if (req.name === 'media.readVisual')
+        return {
+          value: null,
+          pixels: { width: 1, height: 1, layout: 'gray8', data: Uint8Array.of(42) },
+        }
+      if (req.pixels) {
+        expect(req.args).toEqual([null])
+        return { value: [{ score: 0.8 }] }
+      }
+      if (req.stream) {
+        actions.push(req.stream.action)
+        return { value: { frame: 2, items: [] } }
+      }
+      return { value: { width: 1, height: 1, start: 2, stop: 10, step: 3 }, streamId: 'secret' }
+    },
+    () => {},
+  )
+  const run = (source: string) =>
+    vm.run({ source, options: {}, filename: '@raw', deadline: Date.now() + 5000 })
+  try {
+    expect(
+      await run(`
+      const f=media.readVisual("/a",0)
+      debug.assert(ai.detectFaces(f)[0].score===0.8)
+      cv.release(f)
+      for(const bad of [f,null,{},[f]]) {
+        try { ai.detectFaces(bad); throw Error("accepted") }
+        catch(e) {debug.assert(e.code==="invalid_handle")}
+      }
+      const s=ai.poseLandmarks('/a',{start:2,stop:10,step:3})
+      debug.assert(Object.isFrozen(s) && !('id' in s) && s.step===3)
+      for(const row of s){debug.assert(!('mask' in row));break}
+      state.pending=ai.faceLandmarks('/a')
+    `),
+    ).toEqual({ closed: false })
+    expect(actions).toEqual(['next', 'return'])
+    expect(await run('state.pending.next()')).toMatchObject({ failure: { code: 'invalid_handle' } })
+  } finally {
+    vm.dispose()
+    entry.dispose()
   }
 })

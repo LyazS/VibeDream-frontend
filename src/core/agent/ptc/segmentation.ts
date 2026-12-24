@@ -1,3 +1,6 @@
+import { reactive } from 'vue'
+import type { ToolExecutionContext } from '../tools/types'
+import { startPtcProgress } from './progress'
 import { rgba, pixelCount } from '@/core/asset/files/pixels'
 import { MaskInference, type MaskPrompt, type Model } from '@/core/segmentation/inference'
 import { MediaBunnyTimelineClipRuntime } from '@/core/timelineitem/runtime/MediaBunnyTimelineClipRuntime'
@@ -181,7 +184,7 @@ class ReverseMasks {
 async function* masks(
   { source, media, current }: Source,
   { range, model, subject }: ReturnType<typeof options>,
-  signal: AbortSignal,
+  { signal, toolCallId }: Pick<ToolExecutionContext, 'signal' | 'toolCallId'>,
 ) {
   const { start, stop, width, height } = range
   const single = stop === start + 1
@@ -201,6 +204,12 @@ async function* masks(
   canvas.height = height
   const ctx = canvas.getContext('2d')!
   ctx.globalCompositeOperation = 'copy'
+  // 首帧推理完成前模型可能仍在加载。只统计实际推理，倒推缓存按序交付时不重复计数。
+  const progress = reactive<{ percent: number | undefined }>({ percent: undefined })
+  let completed = 0
+  function frameDone() {
+    progress.percent = (++completed / (stop - start)) * 100
+  }
   async function* sweep(first: number, last: number, restart = false) {
     for await (const { image, index } of readFrames(runtime, source, first, last, signal)) {
       current()
@@ -210,9 +219,11 @@ async function* masks(
         engine.infer(canvas, [], init, signal, undefined, restart && index === first)
       const data = await (init ? initialize(engine, current, run) : run())
       current()
+      frameDone()
       yield data
     }
   }
+  const release = startPtcProgress(toolCallId, progress, signal)
   try {
     if (!subject) {
       yield* sweep(start, stop - 1)
@@ -227,6 +238,7 @@ async function* masks(
         engine.infer(canvas, [], true, signal, { kind: 'anchor', alpha }),
       )
       current()
+      frameDone()
     }
     if (start < anchor) {
       const buffer = new ReverseMasks(width * height)
@@ -236,13 +248,18 @@ async function* masks(
     yield alpha
     if (anchor + 1 < stop) yield* sweep(anchor + 1, stop - 1, start < anchor)
   } finally {
+    release()
     engine.dispose()
     canvas.width = canvas.height = 0
     await runtime.dispose()
   }
 }
 
-export function createMaskStreams(visualFile: VisualFile, signal: AbortSignal, verify: () => void) {
+export function createMaskStreams(
+  visualFile: VisualFile,
+  context: Pick<ToolExecutionContext, 'signal' | 'toolCallId'>,
+  verify: () => void,
+) {
   const streams = new Map<
     string,
     {
@@ -273,7 +290,7 @@ export function createMaskStreams(visualFile: VisualFile, signal: AbortSignal, v
         stop,
         width,
         height,
-        iterator: masks(video, config, signal),
+        iterator: masks(video, config, context),
       })
       return { value: config.range, streamId: id }
     }

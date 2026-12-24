@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
+import { models, runtime } from './mediapipe-assets.mjs'
 
 const projectRoot = process.cwd()
 const assetsDir = path.resolve(
@@ -8,6 +9,16 @@ const assetsDir = path.resolve(
 )
 const manifestPath = path.join(assetsDir, 'manifests', 'models', 'latest.json')
 const manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8'))
+for (const { id, sha256 } of models) {
+  const model = manifest.models[id]
+  if (model?.sha256 !== sha256) throw Error('Missing or outdated model ' + id)
+  const hash = createHash('sha256')
+  for (const chunk of model.chunks) hash.update(await fs.readFile(path.join(assetsDir, chunk.path)))
+  if (hash.digest('hex') !== sha256) throw Error('Invalid model ' + id)
+}
+for (const { id, sha256 } of runtime) {
+  if (manifest.wasm[id]?.sha256 !== sha256) throw Error('Missing or outdated runtime ' + id)
+}
 const entries = [
   ...Object.values(manifest.models).flatMap((model) => model.chunks),
   ...Object.values(manifest.wasm),

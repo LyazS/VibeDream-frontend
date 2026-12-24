@@ -224,9 +224,11 @@ function _install(request, emit, input, manifest, drop, readHelp, installDebug, 
       const id = response.streamId,
         created = epoch
       const { width, height, start, stop } = response.value
+      const sampled = hasOwn(response.value, 'step')
+      const step = sampled ? response.value.step : 1
       let done = false
       function checkEpoch() {
-        if (created !== epoch) fail('invalid_handle', '分割流已过期', name)
+        if (created !== epoch) fail('invalid_handle', '分析流已过期', name)
       }
       function finish() {
         checkEpoch()
@@ -236,19 +238,20 @@ function _install(request, emit, input, manifest, drop, readHelp, installDebug, 
         }
         return { done: true }
       }
-      const masks = freeze({
+      const sequence = freeze({
         width,
         height,
         start,
         stop,
-        [iterator]: () => masks,
+        ...(sampled ? { step } : {}),
+        [iterator]: () => sequence,
         return: finish,
         next() {
           checkEpoch()
           if (done) return { done: true }
           try {
             const value = invoke(name, [], undefined, { id, action: 'next' })
-            done = value.frame + 1 === stop
+            done = value.frame + step >= stop
             return { done: false, value }
           } catch (error) {
             // Mat 预算不足等错误也可能发生在宿主取帧成功之后。
@@ -261,7 +264,7 @@ function _install(request, emit, input, manifest, drop, readHelp, installDebug, 
           }
         },
       })
-      return masks
+      return sequence
     }
     if (hasOwn(response, 'writerId')) {
       const id = response.writerId,

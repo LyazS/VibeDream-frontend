@@ -1,3 +1,4 @@
+import { labels } from '../../mediapipe/catalog'
 import type { NumericArray, Pixels } from '@/core/asset/files'
 import { cvConstants, type LocalMethod } from './computeManifest'
 import { addComputeHelp } from './computeHelp'
@@ -115,6 +116,8 @@ export function record(value: unknown, keys: string[]): asserts value is Record<
 
 const writing =
   '父目录必须存在。文本或 JSON 新建或整篇覆盖，最多 1 MiB。对象和数组只能写 .json。不检查版本，工程撤销无法找回。错误包括 invalid_content_type、text_too_large、unsupported_extension。'
+const visionHelp =
+  '传 Frame 或 Mat 返回数组，传资产库视频绝对路径返回一次性同步流。30 fps 源帧 [start,stop) 默认全片，step 默认 1。逐个读取 {frame,items}，无目标时数组为空。左上原点，旋正输入像素，z 保留相对深度。无跨帧身份保证。'
 const usage: Record<keyof Sdk, string> = {
   show: '每次展示一张 Frame 或 Mat，必须提供非空图注。预览长边至多 2048，图注紧随图片。\n示例 show("原始画面",frame)',
   'media.readVisual':
@@ -181,6 +184,26 @@ const usage: Record<keyof Sdk, string> = {
     '默认读取片段的全部适用属性，groups: [] 只取基础字段。片段缺失抛 clip_not_found。请保留原对象作为快照。\n示例 state.c = clip.get(options.clipId)',
   'clip.split':
     '使用原始快照。切点为源或工程绝对帧，非空，去重排序，换算后两侧均须在片段内部且严格递增。可一次撤销。错误包括 invalid_snapshot、clip_changed、invalid_split_time。\n示例 print(clip.split(state.c, {timeBase:"timeline", frames:[60]}))',
+  'ai.detectFaces':
+    visionHelp +
+    '短距人脸检测，minScore 默认 0.5，范围 0–1。按分数降序返回框和面部定位点。\n示例 const f=media.readVisual("/影片.mp4",0); try{print(ai.detectFaces(f)[0]?.box ?? null)}finally{cv.release(f)}',
+  'ai.detectObjects':
+    visionHelp +
+    '按分数降序返回物体框，可交给 ai.trackSubject。index 为模型标签表中的原始索引，未知为 -1。minScore 默认 0.5，范围 0–1。maxResults 默认 10。categories 默认全部，可选标签 ' +
+    labels.join('、') +
+    '。\n示例 for(const {frame,items} of ai.detectObjects("/影片.mp4",{categories:["person"],step:10})){print(frame,items.length);break}',
+  'ai.faceLandmarks':
+    visionHelp +
+    '每张脸 478 点。maxFaces 默认 1。blendshapes 和 transformationMatrix 默认关闭，可选表情系数和变换矩阵。\n示例 const f=media.readVisual("/照片.png"); try{print(ai.faceLandmarks(f,{blendshapes:true})[0]?.blendshapes?.[0] ?? null)}finally{cv.release(f)}',
+  'ai.poseLandmarks':
+    visionHelp +
+    '每人 33 点。maxPoses 默认 1，world 默认关闭，开启后返回米制世界坐标。\n示例 for(const {frame,items} of ai.poseLandmarks("/影片.mp4",{step:5})){print(frame,items[0]?.points[0] ?? null);break}',
+  'ai.handLandmarks':
+    visionHelp +
+    '每只手 21 点。maxHands 默认 2，world 默认关闭，开启后返回米制世界坐标。左右手按人物自身，镜像素材会反转，分类可能缺失。\n示例 for(const {items} of ai.handLandmarks("/影片.mp4")){print(items[0]?.points[8] ?? null);break}',
+  'ai.holisticLandmarks':
+    visionHelp +
+    '单人联动，face、pose、leftHand、rightHand 缺失时为 null。blendshapes 和 world 默认关闭，可选表情系数及身体、双手各自的米制坐标。\n示例 for(const {frame,items} of ai.holisticLandmarks("/影片.mp4")){print(frame,items[0]?.rightHand?.points[8] ?? null);break}',
   'ai.selectSubject':
     '在 Frame 或 Mat 上用原图像素点选。至少一个前景点（label 默认 1）或 [x,y,width,height] 框，可加排除点（label 0）。fast 默认 Tiny，precise 用 B+。返回原尺寸二值 Gray8 mask、候选 score 和可空 box。跟踪时使用旋正原素材帧。即使 box 为空也要释放 mask。\n示例 const img=media.readVisual("/影片.mp4",60); const {box,mask}=ai.selectSubject(img,{points:[{x:320,y:180}]}); cv.release(mask); cv.release(img); print(box)',
   'ai.segmentPortrait':

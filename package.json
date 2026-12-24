@@ -41,6 +41,7 @@
     "@jitl/quickjs-wasmfile-release-asyncify": "0.32.0",
     "@jitl/quickjs-wasmfile-release-sync": "0.32.0",
     "@mediabunny/mp3-encoder": "^1.55.7",
+    "@mediapipe/tasks-vision": "1.5.0",
     "@noble/hashes": "2.4.0",
     "@playcanvas/msdfgen-wasm": "^0.1.1",
     "@remixicon/vue": "^4.7.0",

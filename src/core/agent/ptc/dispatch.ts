@@ -1,3 +1,6 @@
+import { isVisionMethod } from '@/core/mediapipe/catalog'
+import { VisionCache } from '@/core/mediapipe/cache'
+import type { createVisionStreams } from './mediapipe'
 import type { SelectionCache, createMaskStreams } from './segmentation'
 import { show } from './media'
 import type { ToolAttachmentRef } from '../tools/types'
@@ -17,14 +20,17 @@ import {
 } from './protocol'
 import { signatures, type RunOutput } from './sdk.generated'
 
+export type AnalysisCache = SelectionCache & { vision?: VisionCache }
+
 export function createDispatcher(
   context: ToolExecutionContext,
   output: RunOutput,
   snapshots: ReturnType<typeof createSnapshots>,
   allow: Authorize,
-  selection?: SelectionCache,
+  sessionCache?: AnalysisCache,
 ) {
-  const cache = selection ?? {}
+  const cache = sessionCache ?? {}
+  let vision: ReturnType<typeof createVisionStreams> | undefined
   let streams: ReturnType<typeof createMaskStreams> | undefined
   const store = useUnifiedStore()
   const { signal, toolCallId } = context
@@ -77,7 +83,7 @@ export function createDispatcher(
     const { min, max } = signatures[name]
     if (req.stream)
       check(
-        (name === 'ai.segmentPortrait' || name === 'ai.segmentSubject') &&
+        (name === 'ai.segmentPortrait' || name === 'ai.segmentSubject' || isVisionMethod(name)) &&
           !args.length &&
           !req.writer,
       )
@@ -87,6 +93,15 @@ export function createDispatcher(
     const [first, second] = args
     if (name.startsWith('fs.') || name === 'save' || name === 'media.readVisual')
       return files.invoke(req)
+    if (isVisionMethod(name)) {
+      const { createVisionStreams } = await import('./mediapipe')
+      assertActive()
+      cache.vision ??= new VisionCache()
+      vision ??= createVisionStreams(files.visualFile, context, assertActive, cache.vision)
+      const response = await vision.invoke(req)
+      assertActive()
+      return response
+    }
     switch (name) {
       case 'show':
         check(typeof first === 'string' && first.trim(), 'show 需要非空字符串 caption')
@@ -98,13 +113,18 @@ export function createDispatcher(
       case 'ai.selectSubject': {
         const { selectSubject } = await import('./segmentation')
         assertActive()
-        return selectSubject(req, cache, signal, assertActive)
+        const release = startPtcProgress(toolCallId, { percent: undefined }, signal)
+        try {
+          return await selectSubject(req, cache, signal, assertActive)
+        } finally {
+          release()
+        }
       }
       case 'ai.segmentPortrait':
       case 'ai.segmentSubject': {
         const { createMaskStreams } = await import('./segmentation')
         assertActive()
-        streams ??= createMaskStreams(files.visualFile, signal, assertActive)
+        streams ??= createMaskStreams(files.visualFile, context, assertActive)
         return streams.invoke(req)
       }
       case 'ai.trackSubject': {
@@ -131,7 +151,10 @@ export function createDispatcher(
       counts.succeeded++
       return response
     } catch (error) {
-      if (request.stream) await streams?.close(request.stream.id)
+      if (request.stream) {
+        const group = isVisionMethod(request.name) ? vision : streams
+        await group?.close(request.stream.id)
+      }
       counts.failed++
       const failure = asFailure(error)
       if (failure.code === 'workspace_changed' || failure.code === 'cancelled') throw error
@@ -142,7 +165,8 @@ export function createDispatcher(
     }
   }
   async function close() {
-    if (!selection) cache.engine?.dispose()
+    if (!sessionCache) cache.engine?.dispose()
+    await vision?.dispose()
     await streams?.dispose()
     await files.close()
   }

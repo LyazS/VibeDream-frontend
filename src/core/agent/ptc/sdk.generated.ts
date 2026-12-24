@@ -364,6 +364,43 @@ export type TrackingOptions = {
   stopBelow?: number
 }
 export type SubjectSample = { frame: FrameNo; box: SubjectBox; score: number }
+export type VisionRange = SourceRange & { step?: PositiveInt }
+export type VisionStream<T> = Iterable<{ frame: FrameNo; items: T[] }> & {
+  readonly width: PositiveInt
+  readonly height: PositiveInt
+  readonly start: FrameNo
+  readonly stop: FrameNo
+  readonly step: PositiveInt
+}
+export type VisionPoint = Point & { z: number; visibility?: number; presence?: number }
+export type VisionWorldPoint = { x: number; y: number; z: number }
+export type VisionShape = { name: string; score: number }
+export type VisionMatrix = { rows: number; columns: number; data: number[] }
+export type FaceHit = { box: SubjectBox; score: number; keypoints: Point[] }
+export type ObjectHit = { box: SubjectBox; score: number; category: string; index: number }
+export type FaceMesh = { points: VisionPoint[]; blendshapes?: VisionShape[]; matrix?: VisionMatrix }
+export type BodyPart = { points: VisionPoint[]; world?: VisionWorldPoint[] }
+export type HandMesh = BodyPart & { side: 'Left' | 'Right' | null; sideScore: number | null }
+export type HolisticPerson = {
+  face: Omit<FaceMesh, 'matrix'> | null
+  pose: BodyPart | null
+  leftHand: BodyPart | null
+  rightHand: BodyPart | null
+}
+export type FaceDetectOptions = { minScore?: number }
+export type ObjectDetectOptions = {
+  minScore?: number
+  maxResults?: PositiveInt
+  categories?: NonEmpty<string>
+}
+export type FaceMeshOptions = {
+  maxFaces?: PositiveInt
+  blendshapes?: boolean
+  transformationMatrix?: boolean
+}
+export type PoseMeshOptions = { maxPoses?: PositiveInt; world?: boolean }
+export type HandMeshOptions = { maxHands?: PositiveInt; world?: boolean }
+export type HolisticOptions = { blendshapes?: boolean; world?: boolean }
 export type SdkErrorCode =
   | 'unavailable'
   | 'invalid_arguments'
@@ -570,6 +607,24 @@ export interface Sdk {
   'ai.segmentPortrait'(path: Path, options?: PortraitOptions): MaskStream
   'ai.segmentSubject'(path: Path, options: SubjectOptions): MaskStream
   'ai.trackSubject'(path: Path, options: TrackingOptions): SubjectSample[]
+  'ai.detectFaces'(image: DisplayImage, options?: FaceDetectOptions): FaceHit[]
+  'ai.detectFaces'(path: Path, options?: FaceDetectOptions & VisionRange): VisionStream<FaceHit>
+  'ai.detectObjects'(image: DisplayImage, options?: ObjectDetectOptions): ObjectHit[]
+  'ai.detectObjects'(
+    path: Path,
+    options?: ObjectDetectOptions & VisionRange,
+  ): VisionStream<ObjectHit>
+  'ai.faceLandmarks'(image: DisplayImage, options?: FaceMeshOptions): FaceMesh[]
+  'ai.faceLandmarks'(path: Path, options?: FaceMeshOptions & VisionRange): VisionStream<FaceMesh>
+  'ai.poseLandmarks'(image: DisplayImage, options?: PoseMeshOptions): BodyPart[]
+  'ai.poseLandmarks'(path: Path, options?: PoseMeshOptions & VisionRange): VisionStream<BodyPart>
+  'ai.handLandmarks'(image: DisplayImage, options?: HandMeshOptions): HandMesh[]
+  'ai.handLandmarks'(path: Path, options?: HandMeshOptions & VisionRange): VisionStream<HandMesh>
+  'ai.holisticLandmarks'(image: DisplayImage, options?: HolisticOptions): HolisticPerson[]
+  'ai.holisticLandmarks'(
+    path: Path,
+    options?: HolisticOptions & VisionRange,
+  ): VisionStream<HolisticPerson>
 }
 export const signatures = {
   help: { min: 0, max: 1, signatures: ['(name?: string): string'], types: [] },
@@ -1295,6 +1350,166 @@ export const signatures = {
     signatures: ['(path: Path, options: TrackingOptions): SubjectSample[]'],
     types: ['Path', 'TrackingOptions', 'FrameNo', 'Nat', 'Int', 'SubjectBox', 'SubjectSample'],
   },
+  'ai.detectFaces': {
+    min: 1,
+    max: 2,
+    signatures: [
+      '(image: DisplayImage, options?: FaceDetectOptions): FaceHit[]',
+      '(path: Path, options?: FaceDetectOptions & VisionRange): VisionStream<FaceHit>',
+    ],
+    types: [
+      'DisplayImage',
+      'Frame',
+      'PositiveInt',
+      'Int',
+      'ImageMat',
+      'FaceDetectOptions',
+      'FaceHit',
+      'SubjectBox',
+      'Point',
+      'Path',
+      'VisionRange',
+      'SourceRange',
+      'FrameNo',
+      'Nat',
+      'VisionStream',
+    ],
+  },
+  'ai.detectObjects': {
+    min: 1,
+    max: 2,
+    signatures: [
+      '(image: DisplayImage, options?: ObjectDetectOptions): ObjectHit[]',
+      '(path: Path, options?: ObjectDetectOptions & VisionRange): VisionStream<ObjectHit>',
+    ],
+    types: [
+      'DisplayImage',
+      'Frame',
+      'PositiveInt',
+      'Int',
+      'ImageMat',
+      'ObjectDetectOptions',
+      'NonEmpty',
+      'ObjectHit',
+      'SubjectBox',
+      'Path',
+      'VisionRange',
+      'SourceRange',
+      'FrameNo',
+      'Nat',
+      'VisionStream',
+    ],
+  },
+  'ai.faceLandmarks': {
+    min: 1,
+    max: 2,
+    signatures: [
+      '(image: DisplayImage, options?: FaceMeshOptions): FaceMesh[]',
+      '(path: Path, options?: FaceMeshOptions & VisionRange): VisionStream<FaceMesh>',
+    ],
+    types: [
+      'DisplayImage',
+      'Frame',
+      'PositiveInt',
+      'Int',
+      'ImageMat',
+      'FaceMeshOptions',
+      'FaceMesh',
+      'VisionPoint',
+      'Point',
+      'VisionShape',
+      'VisionMatrix',
+      'Path',
+      'VisionRange',
+      'SourceRange',
+      'FrameNo',
+      'Nat',
+      'VisionStream',
+    ],
+  },
+  'ai.poseLandmarks': {
+    min: 1,
+    max: 2,
+    signatures: [
+      '(image: DisplayImage, options?: PoseMeshOptions): BodyPart[]',
+      '(path: Path, options?: PoseMeshOptions & VisionRange): VisionStream<BodyPart>',
+    ],
+    types: [
+      'DisplayImage',
+      'Frame',
+      'PositiveInt',
+      'Int',
+      'ImageMat',
+      'PoseMeshOptions',
+      'BodyPart',
+      'VisionPoint',
+      'Point',
+      'VisionWorldPoint',
+      'Path',
+      'VisionRange',
+      'SourceRange',
+      'FrameNo',
+      'Nat',
+      'VisionStream',
+    ],
+  },
+  'ai.handLandmarks': {
+    min: 1,
+    max: 2,
+    signatures: [
+      '(image: DisplayImage, options?: HandMeshOptions): HandMesh[]',
+      '(path: Path, options?: HandMeshOptions & VisionRange): VisionStream<HandMesh>',
+    ],
+    types: [
+      'DisplayImage',
+      'Frame',
+      'PositiveInt',
+      'Int',
+      'ImageMat',
+      'HandMeshOptions',
+      'HandMesh',
+      'BodyPart',
+      'VisionPoint',
+      'Point',
+      'VisionWorldPoint',
+      'Path',
+      'VisionRange',
+      'SourceRange',
+      'FrameNo',
+      'Nat',
+      'VisionStream',
+    ],
+  },
+  'ai.holisticLandmarks': {
+    min: 1,
+    max: 2,
+    signatures: [
+      '(image: DisplayImage, options?: HolisticOptions): HolisticPerson[]',
+      '(path: Path, options?: HolisticOptions & VisionRange): VisionStream<HolisticPerson>',
+    ],
+    types: [
+      'DisplayImage',
+      'Frame',
+      'PositiveInt',
+      'Int',
+      'ImageMat',
+      'HolisticOptions',
+      'HolisticPerson',
+      'FaceMesh',
+      'VisionPoint',
+      'Point',
+      'VisionShape',
+      'VisionMatrix',
+      'BodyPart',
+      'VisionWorldPoint',
+      'Path',
+      'VisionRange',
+      'SourceRange',
+      'FrameNo',
+      'Nat',
+      'VisionStream',
+    ],
+  },
 }
 export const definitions: Record<string, string> = {
   JsonValue: 'type JsonValue = string | number | boolean | null | JsonObject | JsonValue[]',
@@ -1459,4 +1674,28 @@ export const definitions: Record<string, string> = {
   TrackingOptions:
     "type TrackingOptions = {\n  frame: FrameNo, box: SubjectBox, start?: FrameNo, stop?: FrameNo\n  direction?: 'both' | 'forward' | 'backward'\n  model?: 'tgtrack-s224' | 'tgtrack-b384'\n  stopBelow?: number\n}",
   SubjectSample: 'type SubjectSample = { frame: FrameNo, box: SubjectBox, score: number }',
+  FaceDetectOptions: 'type FaceDetectOptions = { minScore?: number }',
+  FaceHit: 'type FaceHit = { box: SubjectBox, score: number, keypoints: Point[] }',
+  VisionRange: 'type VisionRange = SourceRange & { step?: PositiveInt }',
+  VisionStream:
+    'type VisionStream<T> = Iterable<{ frame: FrameNo, items: T[] }> & {\n  readonly width: PositiveInt\n  readonly height: PositiveInt\n  readonly start: FrameNo\n  readonly stop: FrameNo\n  readonly step: PositiveInt\n}',
+  ObjectDetectOptions:
+    'type ObjectDetectOptions = { minScore?: number, maxResults?: PositiveInt, categories?: NonEmpty<string> }',
+  ObjectHit: 'type ObjectHit = { box: SubjectBox, score: number, category: string, index: number }',
+  FaceMeshOptions:
+    'type FaceMeshOptions = { maxFaces?: PositiveInt, blendshapes?: boolean, transformationMatrix?: boolean }',
+  FaceMesh:
+    'type FaceMesh = { points: VisionPoint[], blendshapes?: VisionShape[], matrix?: VisionMatrix }',
+  VisionPoint: 'type VisionPoint = Point & { z: number, visibility?: number, presence?: number }',
+  VisionShape: 'type VisionShape = { name: string, score: number }',
+  VisionMatrix: 'type VisionMatrix = { rows: number, columns: number, data: number[] }',
+  PoseMeshOptions: 'type PoseMeshOptions = { maxPoses?: PositiveInt, world?: boolean }',
+  BodyPart: 'type BodyPart = { points: VisionPoint[], world?: VisionWorldPoint[] }',
+  VisionWorldPoint: 'type VisionWorldPoint = { x: number, y: number, z: number }',
+  HandMeshOptions: 'type HandMeshOptions = { maxHands?: PositiveInt, world?: boolean }',
+  HandMesh:
+    "type HandMesh = BodyPart & { side: 'Left' | 'Right' | null, sideScore: number | null }",
+  HolisticOptions: 'type HolisticOptions = { blendshapes?: boolean, world?: boolean }',
+  HolisticPerson:
+    "type HolisticPerson = {\n  face: Omit<FaceMesh, 'matrix'> | null\n  pose: BodyPart | null\n  leftHand: BodyPart | null\n  rightHand: BodyPart | null\n}",
 }

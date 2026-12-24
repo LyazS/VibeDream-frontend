@@ -1,3 +1,4 @@
+import { getPtcProgress } from '@/core/agent/ptc/progress'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type * as trackingReader from '@/core/tracking/reader'
 import { createMaskStreams } from '@/core/agent/ptc/segmentation'
@@ -69,13 +70,14 @@ beforeEach(() => {
   visualFile.mockReturnValue({ asset })
   vi.stubGlobal('document', { createElement: () => ({ getContext: () => ctx }) })
   infer.mockResolvedValue(new Uint8Array(15).fill(255))
-  streams = createMaskStreams(visualFile, controller.signal, () => {
+  streams = createMaskStreams(visualFile, { signal: controller.signal, toolCallId: 'mask' }, () => {
     controller.signal.throwIfAborted()
     if (!allowed) throw new PtcError('unavailable', 'denied')
   })
 })
 afterEach(async () => {
   await streams.dispose()
+  expect(getPtcProgress('mask')).toBeUndefined()
   vi.unstubAllGlobals()
 })
 async function open(options: Record<string, unknown>, pixels?: Request['pixels']) {
@@ -109,7 +111,9 @@ it.each(['cancelled', 'worker_lost', 'unavailable'])(
     await expect(next()).resolves.toMatchObject({ value: { frame: 60 } })
     if (code === 'unavailable') allowed = false
     else controller.abort(new PtcError(code as 'cancelled' | 'worker_lost', code))
+    if (controller.signal.aborted) expect(getPtcProgress('mask')).toBeUndefined()
     await expect(next()).rejects.toMatchObject({ code })
+    expect(getPtcProgress('mask')).toBeUndefined()
     expect(infer).toHaveBeenCalledTimes(3)
     expect(dispose).toHaveBeenCalledOnce()
     expect(release).toHaveBeenCalledOnce()
@@ -160,4 +164,31 @@ it('rejects mismatched, nonbinary and empty masks', async () => {
     open({ frame: 0, mask: null }, [{ ...seed, data: new Uint8Array(15) }]),
   ).rejects.toThrow()
   expect(infer).not.toHaveBeenCalled()
+})
+
+it('counts the anchor and both sweeps once, including before the first mask is delivered', async () => {
+  const next = await open({ start: 60, frame: 62, mask: null }, [seed])
+  expect(getPtcProgress('mask')).toBeUndefined()
+  const seen: (number | undefined)[] = []
+  infer.mockImplementation(() => {
+    seen.push(getPtcProgress('mask')!.percent)
+    return new Uint8Array(15).fill(255)
+  })
+  for (const percent of [60, 60, 60, 80, undefined]) {
+    await next()
+    expect(getPtcProgress('mask')?.percent).toBe(percent)
+  }
+  expect(seen).toEqual([undefined, 20, 40, 60, 80])
+  expect(getPtcProgress('mask')).toBeUndefined()
+})
+
+it('clears portrait progress on early iterator return', async () => {
+  const name = 'ai.segmentPortrait'
+  const res = await streams.invoke({ name, refs: [], args: ['/a.mp4', { start: 61 }] })
+  if (!('streamId' in res) || !res.streamId) throw Error('no stream')
+  const id = res.streamId
+  await streams.invoke({ name, refs: [], args: [], stream: { id, action: 'next' } })
+  expect(getPtcProgress('mask')?.percent).toBe(25)
+  await streams.invoke({ name, refs: [], args: [], stream: { id, action: 'return' } })
+  expect(getPtcProgress('mask')).toBeUndefined()
 })

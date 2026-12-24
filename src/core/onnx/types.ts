@@ -8,6 +8,7 @@ export interface OnnxModelCacheOptions {
 }
 
 export interface OnnxModelChunk {
+  sha256?: string
   path: string
   size: number
 }

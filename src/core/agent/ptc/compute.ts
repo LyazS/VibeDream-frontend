@@ -1,3 +1,4 @@
+import { isVisionMethod } from '../../mediapipe/catalog'
 import type { Pixels } from '@/core/asset/files'
 import type { NDArrayCore } from 'numpy-ts/core'
 import { check, PtcError, type Request, type Response } from './protocol'
@@ -123,7 +124,23 @@ export function createCompute(call: (request: Request) => Promise<Response>) {
           : { resources: packed }
       }
       const req: Request = { name: name as Request['name'], args, refs, ...options }
-      if (name === 'ai.selectSubject') {
+      if (
+        isVisionMethod(name) &&
+        !options.stream &&
+        (inputs.length || typeof args[0] !== 'string')
+      ) {
+        const image = args[0]
+        check(
+          inputs.length === 1 &&
+            slots[0]?.path.length === 1 &&
+            slots[0].path[0] === '0' &&
+            isImage(image),
+          '需要 Frame、Mat 或视频路径',
+          'invalid_handle',
+        )
+        req.pixels = [image]
+        req.args = [null, ...args.slice(1)]
+      } else if (name === 'ai.selectSubject') {
         const [image, prompt] = args
         check(
           inputs.length === 1 && isImage(image),

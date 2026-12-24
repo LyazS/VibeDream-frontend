@@ -1436,6 +1436,27 @@ it('hides transient progress in the group header without delaying individual too
   }
 })
 
+it('shows indeterminate selection progress and restores an enclosing mask stream', async () => {
+  vi.useFakeTimers()
+  const parts = reactive([toolPart(1), toolPart(2), toolPart(3, 'running')])
+  mountChat([{ id: 'a', role: 'assistant', parts }])
+  const finish = startPtcProgress('3', { percent: 40 })
+  const selected = startPtcProgress('3', { percent: undefined })
+  await nextTick()
+  await vi.advanceTimersByTimeAsync(300)
+  const bar = findNode((node) => node.props.role === 'progressbar')
+  expect(bar.props['aria-valuenow']).toBeUndefined()
+  expect(
+    findNode((node) => String(node.props.class).includes('tool-progress-fill--indeterminate')),
+  ).toBeDefined()
+  selected()
+  await nextTick()
+  expect(bar.props['aria-valuenow']).toBe(40)
+  finish()
+  await nextTick()
+  expect(findOptional((node) => node.props.role === 'progressbar', root)).toBeUndefined()
+})
+
 it('keeps script progress visible across toggles without extra text under the title', async () => {
   const item = reactive({
     type: 'tool_call',

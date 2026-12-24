@@ -2,8 +2,14 @@ import { fileURLToPath, URL } from 'node:url'
 import { existsSync } from 'node:fs'
 import { readFile, rm } from 'node:fs/promises'
 
-import { defaultClientConditions, defineConfig, type Plugin } from 'vite'
-import { wasmManifest } from './src/generated/model-manifest'
+import {
+  defaultClientConditions,
+  defineConfig,
+  type Plugin,
+  type ViteDevServer,
+  type PreviewServer,
+} from 'vite'
+import { modelManifest, wasmManifest } from './src/generated/model-manifest'
 import vue from '@vitejs/plugin-vue'
 import vueDevTools from 'vite-plugin-vue-devtools'
 import removeConsole from 'vite-plugin-remove-console'
@@ -29,14 +35,17 @@ function isPackage(packageName: string, names: readonly string[]): boolean {
 
 // 开发服务器默认会改写 .mjs 并追加 sourcemap，破坏运行库的内容摘要。
 // 只透传清单指定的外置模块，保持本地和发布资源逐字节一致。
-function serveLocalOrtModule(): Plugin {
-  const path = '/.model-assets/' + wasmManifest.ortMjs.path
+function serveLocalModules(): Plugin {
+  const paths = [wasmManifest.ortMjs, wasmManifest.mpJs].map(
+    (entry) => '/.model-assets/' + entry.path,
+  )
   return {
-    name: 'serve-local-ort-module',
+    name: 'serve-local-modules',
     apply: 'serve',
     configureServer(server) {
       server.middlewares.use((request, response, next) => {
-        if (request.url !== path) return next()
+        const path = request.url?.split('?')[0]
+        if (!path || !paths.includes(path)) return next()
         readFile(new URL('.' + path, import.meta.url)).then((bytes) => {
           response.setHeader('Content-Type', 'text/javascript')
           response.end(bytes)
@@ -44,6 +53,22 @@ function serveLocalOrtModule(): Plugin {
       })
     },
   }
+}
+
+// 生产环境由 Pages 的 public/_headers 设置相同策略。宿主验证下载内容后才传入 Worker。
+function mediaPipeHeaders(): Plugin {
+  function headers(server: ViteDevServer | PreviewServer) {
+    server.middlewares.use((request, response, next) => {
+      const path = request.url?.split('?')[0]
+      if (
+        path === '/src/core/mediapipe/mediapipe.worker.ts' ||
+        path?.startsWith('/assets/mediapipe.worker-')
+      )
+        response.setHeader('Content-Security-Policy', "connect-src 'self' blob:")
+      next()
+    })
+  }
+  return { name: 'mediapipe-headers', configureServer: headers, configurePreviewServer: headers }
 }
 
 function excludeR2HostedModelChunks() {
@@ -63,6 +88,13 @@ function excludeR2HostedModelChunks() {
 // https://vite.dev/config/
 export default defineConfig({
   define: {
+    'import.meta.env.LOCAL_MEDIAPIPE_MODELS': [
+      wasmManifest.mpJs,
+      wasmManifest.mpWasm,
+      ...Object.entries(modelManifest).flatMap(([id, entry]) =>
+        id.startsWith('mp-') ? [...entry.chunks] : [],
+      ),
+    ].every((entry) => existsSync(new URL('./.model-assets/' + entry.path, import.meta.url))),
     'import.meta.env.LOCAL_TRACKING_MODELS': existsSync(
       fileURLToPath(new URL('./.model-assets/models/tgtrack-s224', import.meta.url)),
     ),
@@ -74,7 +106,8 @@ export default defineConfig({
     vue(),
     vueDevTools(),
     removeConsole(), // 移除所有console打印
-    serveLocalOrtModule(),
+    serveLocalModules(),
+    mediaPipeHeaders(),
     excludeR2HostedModelChunks(),
   ],
   resolve: {
@@ -148,7 +181,12 @@ export default defineConfig({
     },
   },
   optimizeDeps: {
-    include: ['@jitl/quickjs-wasmfile-release-asyncify', '@techstark/opencv-js', 'numpy-ts/core'],
+    include: [
+      '@mediapipe/tasks-vision',
+      '@jitl/quickjs-wasmfile-release-asyncify',
+      '@techstark/opencv-js',
+      'numpy-ts/core',
+    ],
     // 这些包用 import.meta.url 定位同目录 wasm，预打包会破坏相对路径。
     exclude: ['worker_threads', 'harfbuzzjs', '@playcanvas/msdfgen-wasm'],
   },

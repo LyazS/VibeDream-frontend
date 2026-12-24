@@ -1,6 +1,9 @@
 import type { OnnxModelConfig, OnnxModelLoadOptions, OnnxModelLoadProgress } from './types'
 import { resolveAssetUrl } from '@/config/runtimeConfig'
 
+// 只负责按版本加载字节，ONNX 和 MediaPipe 共用同一份不可变资源清单。
+type ModelBytesConfig = Pick<OnnxModelConfig, 'modelId' | 'version' | 'sha256' | 'chunks' | 'cache'>
+
 const MODEL_CACHE_NAME = 'lightcut-onnx-models-v1'
 const MODEL_CACHE_PREFIX = '/__onnx_model_cache__'
 const MODEL_CHUNK_RETRY_COUNT = 3
@@ -13,7 +16,7 @@ function getCacheKey(config: Pick<OnnxModelConfig, 'modelId' | 'version'>): stri
   return `${MODEL_CACHE_PREFIX}/${config.modelId}/${config.version}`
 }
 
-function isModelCacheEnabled(config: OnnxModelConfig): boolean {
+function isModelCacheEnabled(config: ModelBytesConfig): boolean {
   return config.cache?.enabled !== false
 }
 
@@ -50,7 +53,7 @@ async function fetchChunkResponse(
   return response
 }
 
-async function pruneOldModelVersions(config: OnnxModelConfig): Promise<void> {
+async function pruneOldModelVersions(config: ModelBytesConfig): Promise<void> {
   if (!canUseCacheStorage()) {
     return
   }
@@ -76,7 +79,7 @@ async function readChunkResponseAsUint8Array(
   chunkProgress: number[],
   totalBytes: number,
   options?: OnnxModelLoadOptions,
-): Promise<Uint8Array> {
+): Promise<Uint8Array<ArrayBuffer>> {
   const reader = response.body?.getReader()
 
   if (!reader) {
@@ -143,7 +146,7 @@ function mergeChunkArrays(chunks: readonly Uint8Array[]): ArrayBuffer {
 }
 
 async function fetchChunkedModelBytes(
-  config: OnnxModelConfig,
+  config: ModelBytesConfig,
   options?: OnnxModelLoadOptions,
 ): Promise<ArrayBuffer> {
   const chunks = config.chunks
@@ -170,13 +173,18 @@ async function fetchChunkedModelBytes(
 
       try {
         const response = await fetchChunkResponse(chunkPath, options?.signal)
-        return await readChunkResponseAsUint8Array(
+        const bytes = await readChunkResponseAsUint8Array(
           response,
           chunkIndex,
           chunkProgress,
           totalBytes,
           options,
         )
+        const chunk = chunks[chunkIndex]!
+        if (bytes.byteLength !== chunk.size) throw new Error('模型分片大小不匹配')
+        if (chunk.sha256 && (chunks.length > 1 || config.sha256 !== chunk.sha256))
+          await verifyOnnxBytes({ modelId: chunkPath, sha256: chunk.sha256 }, bytes.buffer)
+        return bytes
       } catch (error) {
         if (error instanceof Error && error.name === 'AbortError') {
           throw error
@@ -211,7 +219,7 @@ export async function verifyOnnxBytes(
 }
 
 async function loadModelBytesWithoutPersistentCache(
-  config: OnnxModelConfig,
+  config: ModelBytesConfig,
   options?: OnnxModelLoadOptions,
 ): Promise<ArrayBuffer> {
   if (!config.chunks || config.chunks.length === 0) {
@@ -221,8 +229,8 @@ async function loadModelBytesWithoutPersistentCache(
   return verifyOnnxBytes(config, await fetchChunkedModelBytes(config, options))
 }
 
-export async function loadCachedOnnxModelBytes(
-  config: OnnxModelConfig,
+export async function loadCachedModelBytes(
+  config: ModelBytesConfig,
   options?: OnnxModelLoadOptions,
 ): Promise<ArrayBuffer> {
   if (!isModelCacheEnabled(config) || !canUseCacheStorage()) {
@@ -233,7 +241,8 @@ export async function loadCachedOnnxModelBytes(
   reportProgress(options, {
     stage: 'checking-cache',
   })
-  const cache = await caches.open(MODEL_CACHE_NAME)
+  const cache = await caches.open(MODEL_CACHE_NAME).catch(() => undefined)
+  if (!cache) return loadModelBytesWithoutPersistentCache(config, options)
   const cacheKey = getCacheKey(config)
 
   try {
@@ -268,6 +277,8 @@ export async function loadCachedOnnxModelBytes(
 
   return modelBytes
 }
+
+export const loadCachedOnnxModelBytes = loadCachedModelBytes
 
 export async function clearOnnxModelStorageCache(modelId?: string): Promise<void> {
   if (!canUseCacheStorage()) {

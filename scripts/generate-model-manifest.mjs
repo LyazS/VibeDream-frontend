@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 
+import { models, prepareMediaPipe, runtime, runtimeDir, sourceDir } from './mediapipe-assets.mjs'
+
 const projectRoot = process.cwd()
 const modelSourcesDir = path.join(projectRoot, 'model-sources')
 const outputFile = path.join(projectRoot, 'src', 'generated', 'model-manifest.ts')
@@ -127,10 +129,16 @@ async function buildManifest() {
     .catch(() => false)
 
   if (hasModelSourcesDir) {
-    const modelFiles = await collectOnnxFiles(modelSourcesDir)
-    for (const filePath of modelFiles.sort()) {
-      const relativePath = path.relative(modelSourcesDir, filePath)
-      const modelId = toModelId(relativePath)
+    const modelFiles = (await collectOnnxFiles(modelSourcesDir))
+      .sort()
+      .map((filePath) => ({ filePath, modelId: toModelId(filePath) }))
+    for (const model of models) {
+      modelFiles.push({
+        filePath: path.join(sourceDir, path.basename(model.path)),
+        modelId: model.id,
+      })
+    }
+    for (const { filePath, modelId } of modelFiles) {
       // Older checkouts can leave retired tracking or segmentation exports in model-sources.
       if (
         (modelId.startsWith('tgtrack-') || modelId.startsWith('mask-')) &&
@@ -213,6 +221,15 @@ async function buildManifest() {
     throw new Error('缺少 DSP 或 ONNX Runtime Wasm 模块，请先运行 npm run assets:prepare')
   }
 
+  for (const { id, name } of runtime) {
+    await addWasmAsset(wasmManifest, id, path.join(runtimeDir, 'wasm', name), 'mediapipe', name)
+  }
+  const licenses = path.join(assetsDir, 'licenses', 'mediapipe', '1.5.0')
+  await fs.mkdir(licenses, { recursive: true })
+  for (const name of ['LICENSE', 'NOTICE']) {
+    await fs.copyFile(path.join(runtimeDir, name), path.join(licenses, name))
+  }
+
   return { manifest, wasmManifest }
 }
 
@@ -248,6 +265,7 @@ if (missing.length) {
     `缺少运行时模型: ${missing.join(', ')}。见 model-sources/tracking/README.md 和 model-sources/segmentation/README.md`,
   )
 }
+await prepareMediaPipe()
 await fs.rm(assetsDir, { recursive: true, force: true })
 const generated = await buildManifest()
 await writeManifestFiles(generated)

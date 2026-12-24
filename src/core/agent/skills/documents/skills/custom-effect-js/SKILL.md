@@ -87,6 +87,8 @@ export function render(ctx, { draw }) {
 
 人像分割用 ai.segmentPortrait。主体传播用 ai.segmentSubject(path,{frame,mask})，必须传入锚帧的原尺寸二值蒙版，点选或框选用 ai.selectSubject。同步迭代 {frame,mask}，每帧用完 cv.release(mask)，迭代结束再释放输入蒙版。需要保存才用 fs.createVideo 写 gray8。
 
+用 `ai.detectFaces`、`ai.detectObjects` 找框，或用 `ai.faceLandmarks`、`ai.poseLandmarks`、`ai.handLandmarks` 取关键点。单人多部位联动用 `ai.holisticLandmarks`。传入视频路径后按源帧迭代 `{frame,items}`，只保存所需点。检测框和点位以旋正后的原图像素为准，先映射裁切、变速和画布变换。缺失时隐藏或分段处理，数组下标不能标识同一人。跨镜头重新开流。
+
 用 `ai.selectSubject` 在原素材画面上点选主体，取出 box 后调用 `cv.release(mask)`，box 可能为 null，也可直接用已知矩形框。用 `ai.trackSubject` 得到原素材逐帧数组。跟踪可能因连续低分提前停止并保留低分样本，先检查首尾的 `frame` 和 `score`。按需自行处理平滑、帧和画布映射，将结果写入效果包内的 JSON 文件，在 config.json 的 files 中声明。在 setup 中调用 `rg.loadJSON('points.json')` 并把数据放进返回对象，在 render 中按效果局部帧 `ctx.frame` 取值。
 
 ## 4. `rg` 资源 API

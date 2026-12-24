@@ -1,0 +1,2 @@
+/assets/mediapipe.worker-*
+  Content-Security-Policy: connect-src 'self' blob:

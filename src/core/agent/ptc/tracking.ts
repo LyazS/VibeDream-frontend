@@ -53,7 +53,7 @@ export async function videoSource(path: unknown, visualFile: VisualFile, verify:
   }
   current()
   const { width, height, clockwiseRotation: rotation } = media
-  return { media, source: { width, height, rotation }, duration, current }
+  return { media, source: { width, height, rotation }, duration, version, current }
 }
 
 async function video(req: Request, visualFile: VisualFile, verify: () => void) {

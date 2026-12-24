@@ -25,6 +25,13 @@ export function resolveAssetUrl(path: string): string {
   const relativePath = path.replace(/^\/+/, '')
   if (
     import.meta.env.DEV &&
+    import.meta.env.LOCAL_MEDIAPIPE_MODELS &&
+    /^(models\/mp-|wasm\/mediapipe\/)/.test(relativePath)
+  ) {
+    return new URL('.model-assets/' + relativePath, getAppBaseUrl()).toString()
+  }
+  if (
+    import.meta.env.DEV &&
     import.meta.env.LOCAL_TRACKING_MODELS &&
     /^(models\/(mask-|tgtrack-|sam2\.)|wasm\/onnxruntime\/)/.test(relativePath)
   ) {
