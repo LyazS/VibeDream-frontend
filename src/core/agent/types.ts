@@ -10,6 +10,7 @@ export enum AgentMessageRole {
 export enum MessagePartType {
   TEXT = 'text',
   IMAGE = 'image',
+  DOODLE = 'doodle',
   BACKGROUND_CONTEXT = 'background_context',
   TOOL_CALL = 'tool_call',
 }
@@ -22,6 +23,31 @@ export interface TextPart {
 export interface ImagePart {
   type: MessagePartType.IMAGE
   attachmentId: string
+}
+
+export interface DoodleData {
+  frame: number
+  timeline: { start: number; end: number } | null
+  library?: {
+    path: string
+    items: readonly { name: string; directory?: boolean; selected?: boolean }[]
+  }
+  canvas: {
+    width: number
+    height: number
+    visible: readonly [left: number, top: number, right: number, bottom: number]
+  }
+  selectedClips: readonly { id: string; name: string }[]
+  annotations: readonly { number: number; text: string }[]
+}
+
+export interface DoodlePart extends DoodleData {
+  type: MessagePartType.DOODLE
+  attachmentId: string
+}
+
+export function isImagePart(part: AgentMessagePart): part is ImagePart | DoodlePart {
+  return part.type === MessagePartType.IMAGE || part.type === MessagePartType.DOODLE
 }
 
 export type AgentImageMimeType = 'image/png' | 'image/jpeg' | 'image/webp'
@@ -54,6 +80,7 @@ export type AgentAttachment = AgentAttachmentScope & {
 
 /** 用户原图的编码结果仅作为可释放的运行时缓存，不写入用户附件记录。 */
 export type AgentImage = AgentAttachment & {
+  doodle?: DoodleData
   blob: Blob
 }
 
@@ -109,7 +136,12 @@ export interface ToolCallPart {
   args: Record<string, unknown>
 }
 
-export type AgentMessagePart = TextPart | ImagePart | BackgroundContextPart | ToolCallPart
+export type AgentMessagePart =
+  | TextPart
+  | ImagePart
+  | DoodlePart
+  | BackgroundContextPart
+  | ToolCallPart
 
 export interface AgentMessage {
   id: string
@@ -194,6 +226,7 @@ export type AgentImageErrorCode =
 
 /** 草稿中的单张图片。编码成功后提供 image，失败后提供可翻译的错误码。 */
 export type AgentDraftImage = {
+  doodle?: DoodleData
   id: string
   status: 'queued' | 'processing' | 'ready' | 'failed'
   image?: AgentImage
@@ -265,5 +298,7 @@ export function getMessageText(message: AgentMessage): string {
 
 /** 限制列表预览长度，避免把长输入复制进会话元数据。 */
 export function sessionPreview(first?: AgentMessage): string {
-  return first?.role === AgentMessageRole.USER ? getMessageText(first).slice(0, 120) : ''
+  if (first?.role !== AgentMessageRole.USER) return ''
+  const doodle = first.parts.find((part) => part.type === MessagePartType.DOODLE)
+  return (getMessageText(first) || doodle?.annotations[0]?.text || '').slice(0, 120)
 }

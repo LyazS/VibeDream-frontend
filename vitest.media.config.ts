@@ -26,6 +26,7 @@ export default defineConfig({
       'test/subject-segmentation.test.ts',
       'test/clip-overlay.test.ts',
       'test/timeline-frame-capture.test.ts',
+      'test/timeline-divisions.test.ts',
       'test/video-thumbnail-runtime.test.ts',
       'test/library-name.test.ts',
       'test/timeline-layer-order.test.ts',

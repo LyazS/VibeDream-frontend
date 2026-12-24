@@ -17,8 +17,14 @@
       <RiFileDamageLine aria-hidden="true" />
     </span>
     <NSpin v-else :size="20" :aria-label="t('common.loading')" />
+    <DoodlePreview
+      v-if="showPreview && doodle && url"
+      :url="url"
+      :data="doodle"
+      @close="showPreview = false"
+    />
     <MediaPreview
-      v-if="showPreview && previewSource"
+      v-else-if="showPreview && previewSource"
       v-model:show="showPreview"
       :source="previewSource"
     />
@@ -36,7 +42,10 @@ import { getAgentErrorKey } from './agentErrorMessage'
 import MediaPreview from '@/components/preview/MediaPreview.vue'
 import type { MediaPreviewSource } from '@/components/preview/mediaPreview'
 
-const props = defineProps<{ attachmentId: string }>()
+import DoodlePreview from './doodle/DoodlePreview.vue'
+import type { DoodleData } from '@/core/agent/types'
+
+const props = defineProps<{ attachmentId: string; doodle?: DoodleData }>()
 const store = useUnifiedStore()
 const { t } = useAppI18n()
 const url = ref('')

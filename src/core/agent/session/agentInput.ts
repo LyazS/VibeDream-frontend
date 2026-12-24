@@ -56,10 +56,11 @@ export function userMessage(input: MessageInput | QueuedInput, context: Backgrou
     message.created_at = input.createdAt
   }
   message.parts.unshift(
-    ...input.images.map((image) => ({
-      type: MessagePartType.IMAGE as const,
-      attachmentId: image.id,
-    })),
+    ...input.images.map(({ id: attachmentId, doodle }) =>
+      doodle
+        ? { ...doodle, type: MessagePartType.DOODLE as const, attachmentId }
+        : { type: MessagePartType.IMAGE as const, attachmentId },
+    ),
   )
   message.parts.push(context)
   return message

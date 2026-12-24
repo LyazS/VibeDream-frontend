@@ -6,7 +6,13 @@ import {
   processAgentImage,
   retainAgentAttachment,
 } from '../services/agentImageService'
-import { emptyAgentDraft, type AgentDraftImage, type AgentImage, type AgentSession } from '../types'
+import {
+  emptyAgentDraft,
+  type DoodleData,
+  type AgentDraftImage,
+  type AgentImage,
+  type AgentSession,
+} from '../types'
 import { prepareMessage, type QueuedInput } from './agentInput'
 
 /** 任务持有编码和清理所需的资源。图片的展示状态直接写在会话草稿的 item 上。 */
@@ -77,7 +83,7 @@ export function createAgentDrafts({ current, canEdit, canSend, draftSubmitting }
         return
       }
       task.input = undefined
-      item.image = image
+      item.image = item.doodle ? { ...image, doodle: item.doodle } : image
       item.status = 'ready'
     } catch (error) {
       if (controller.signal.aborted) return
@@ -132,7 +138,7 @@ export function createAgentDrafts({ current, canEdit, canSend, draftSubmitting }
   }
 
   /** 按剩余名额接收图片，超限只通知本次调用方，不写入会话草稿。 */
-  function addDraftImages(files: readonly Blob[]) {
+  function enqueue(files: readonly Blob[], doodle?: DoodleData) {
     if (!draftEditable.value) return
     const session = current.value
     const { images } = session.draft
@@ -140,7 +146,7 @@ export function createAgentDrafts({ current, canEdit, canSend, draftSubmitting }
     const available = Math.max(0, AGENT_MAX_IMAGE_COUNT - images.length)
     for (const input of files.slice(0, available)) {
       const id = crypto.randomUUID()
-      const item = reactive<AgentDraftImage>({ id, status: 'queued' })
+      const item = reactive<AgentDraftImage>({ id, status: 'queued', ...(doodle && { doodle }) })
       tasks.set(id, {
         session,
         item,
@@ -234,7 +240,8 @@ export function createAgentDrafts({ current, canEdit, canSend, draftSubmitting }
       draftEditable,
       draftSendable,
       setDraftText,
-      addDraftImages,
+      addDraftImages: (files: readonly Blob[]) => enqueue(files),
+      addDraftDoodle: (file: File, doodle: DoodleData) => enqueue([file], doodle),
       removeDraftImage,
       retryDraftImage,
       clearDraft,

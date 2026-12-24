@@ -235,7 +235,9 @@ async function handleTabDrop(event: DragEvent, tabId: string): Promise<void> {
 /* 展开状态 */
 .library-tabs.expanded {
   width: 132px; /* 展开宽度 */
-  box-shadow: 2px 0 4px rgba(0, 0, 0, 0.16), 8px 0 16px rgba(0, 0, 0, 0.1);
+  box-shadow:
+    2px 0 4px rgba(0, 0, 0, 0.16),
+    8px 0 16px rgba(0, 0, 0, 0.1);
 }
 
 .tab-item {
@@ -267,12 +269,13 @@ async function handleTabDrop(event: DragEvent, tabId: string): Promise<void> {
   display: flex;
   align-items: center;
   justify-content: center;
-  transition-property: color;
+  opacity: 0.6;
+  transition-property: opacity;
   transition-duration: var(--transition-fast);
 }
 
 .tab-item.active .tab-icon {
-  color: var(--color-success);
+  opacity: 1;
 }
 
 .tab-label {

@@ -3,7 +3,7 @@ import { isAgentToolImage } from '../services/agentImageValidation'
 import { indexedDBService } from '@/core/storage/IndexedDBService'
 import {
   sessionPreview,
-  MessagePartType,
+  isImagePart,
   type AgentAttachment,
   type AgentAttachmentRecord,
   type ProviderUpload,
@@ -93,11 +93,7 @@ function prepareAttachments(
   images: NonNullable<AppendMessageInput['images']>,
   session: AgentSessionInfo,
 ) {
-  const refs = new Set(
-    message.parts
-      .filter((part) => part.type === MessagePartType.IMAGE)
-      .map((part) => part.attachmentId),
-  )
+  const refs = new Set(message.parts.filter(isImagePart).map((part) => part.attachmentId))
   const kind =
     message.role === 'user' ? 'user_attachment' : message.role === 'tool' ? 'tool_image' : null
   const ids = new Set<string>()
@@ -366,9 +362,7 @@ export class AgentSessionStore {
               (!!message.toolCallId &&
                 (message.toolSuccess === true ||
                   (message.toolName === 'run_js' && message.toolSuccess === false)))) &&
-            message.parts.some(
-              (part) => part.type === MessagePartType.IMAGE && part.attachmentId === id,
-            )
+            message.parts.some((part) => isImagePart(part) && part.attachmentId === id)
           )
             found = image
         }

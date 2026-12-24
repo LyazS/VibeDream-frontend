@@ -4,8 +4,8 @@ import type { PtcMemory } from '../../ptc/memory'
 import type { AgentSessionStore } from '../../runtime/AgentSessionStore'
 import { agentTools } from '../../runtime/toolDefinitions'
 import type { ResolvedAgentImage } from '../../services/agentImageService'
-import { buildModelHistory, toolImageDescription } from '../../session/modelHistory'
-import { MessagePartType, type AgentSession } from '../../types'
+import { buildModelHistory, describeDoodle, toolImageDescription } from '../../session/modelHistory'
+import { isImagePart, MessagePartType, type AgentSession } from '../../types'
 
 export type ModelEntry = { definitions: typeof agentTools; prompt?: string; memory?: PtcMemory }
 
@@ -87,7 +87,7 @@ export async function selectImages(
   for (const [index, m] of messages.entries()) {
     if (m.role === 'assistant') continue
     for (const [i, p] of m.parts.entries()) {
-      if (p.type !== MessagePartType.IMAGE) continue
+      if (!isImagePart(p)) continue
       signal.throwIfAborted()
       const id = p.attachmentId
       if (!sizes.has(id)) {
@@ -130,6 +130,10 @@ export async function selectImages(
       encoded += length
       if (!keep)
         removable.push(() => {
+          if (p.type === MessagePartType.DOODLE) {
+            m.parts[i] = { type: MessagePartType.TEXT, text: describeDoodle(p, 'omitted') }
+            return length
+          }
           const label =
             image.recordKind === 'tool_image'
               ? m.toolName === 'run_js'

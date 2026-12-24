@@ -809,6 +809,7 @@ export const useUnifiedStore = defineStore('unified', () => {
     agentPendingInteraction: unifiedAgentModule.pendingInteraction,
     answerAgentQuestion: unifiedAgentModule.answerQuestion,
     agentConnection: unifiedAgentModule.connection,
+    addAgentDraftDoodle: unifiedAgentModule.addDraftDoodle,
     sendAgentMessage: unifiedAgentModule.send,
     agentDraft: unifiedAgentModule.draft,
     agentDraftSubmitting: unifiedAgentModule.draftSubmitting,
@@ -1070,6 +1071,7 @@ export const useUnifiedStore = defineStore('unified', () => {
 
     // MediaBunny截帧功能
     createTimelineFrameCaptureSession: unifiedMediaBunnyModule.createFrameCaptureSession,
+    copyPreviewFrame: unifiedMediaBunnyModule.copyPreviewFrame,
     captureTimelineFrame: unifiedMediaBunnyModule.captureTimelineFrame,
     captureTimelineFrames: unifiedMediaBunnyModule.captureTimelineFrames,
     captureCanvasFrame: unifiedMediaBunnyModule.captureCanvasFrame,
@@ -1248,6 +1250,7 @@ export const useUnifiedStore = defineStore('unified', () => {
 
     // ==================== 工具函数导出 ====================
     getThumbnailUrl: unifiedVideoThumbnailModule.getThumbnailUrl,
+    cachedThumbnails: unifiedVideoThumbnailModule.cachedThumbnails,
 
     // ==================== 统一吸附模块状态和方法 ====================
 

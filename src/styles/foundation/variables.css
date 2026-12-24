@@ -122,6 +122,17 @@
   --color-surface: #2a2a2a;
   --color-surface-variant: #333;
 
-  /* 轨道控制宽度 */
+  /* 编辑器和涂鸦共用的时间轴样式 */
   --track-control-width: 150px;
+  --timeline-major-tick: 15px;
+  --timeline-minor-tick: 8px;
+  --timeline-grid-opacity: 0.5;
+  --timeline-frame-opacity: 0.3;
+  --timeline-track-icon: #9ca3af;
+  --timeline-video-start: #5a6d90;
+  --timeline-video-end: #4a5d80;
+  --timeline-audio-start: #5d905d;
+  --timeline-audio-end: #4d804d;
+  --timeline-effect-start: #7c5a90;
+  --timeline-effect-end: #634a80;
 }

@@ -98,7 +98,7 @@ let viewport: {
 function userContent(text: string) {
   return [
     { type: 'text', text },
-    { type: 'text', text: expect.stringMatching(/^\[BACKGROUND_CONTEXT\]\n/) },
+    { type: 'text', text: expect.stringMatching(/^# 工程上下文\n/) },
   ]
 }
 
@@ -153,14 +153,20 @@ function mountAgent() {
     directories,
     currentDir: currentDirectory,
     getDirectory: (id: string) => directories.value.get(id),
-    getAssetDirectoryId: (id: string) => (id === 'media1' ? 'dir_video' : null),
+  })
+  registry.register('timeline', {
+    getTimelineItem: (id: string) =>
+      id === 'clip1' || id === 'clip2' ? { id, mediaItemId: 'media1' } : undefined,
+    getCustomEffectItem: (id: string) =>
+      id === 'effect1' ? { id, effectDirectoryId: 'dir_effect' } : undefined,
   })
   registry.register('asset', {
     getAsset: (id: string) =>
       id === 'media1'
         ? {
             id,
-            name: 'Video',
+            name: 'Video.mp4',
+            parentDirectoryId: 'dir_video',
             family: 'media',
             format: 'media.mp4',
             content: { storageKind: 'binary', extension: '.mp4', byteLength: 0 },
@@ -890,6 +896,152 @@ describe('per-session Agent draft', () => {
     indexedDBService.transaction<AgentAttachmentRecord[]>('agentAttachments', 'readonly', (store) =>
       store.getAll(),
     )
+
+  it('keeps each doodle intact through draft processing, local storage and model conversion', async () => {
+    mockDraftImages()
+    const upload = vi.spyOn(agentProvider, 'uploadAgentImage').mockResolvedValue({
+      providerId: 'dashscope',
+      reference: 'oss://dashscope-instant/doodle.webp',
+      expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+    })
+    const doodle = {
+      frame: 375,
+      timeline: { start: 150, end: 1050 },
+      canvas: { width: 1920, height: 1080, visible: [288, 108, 1632, 972] },
+      selectedClips: [{ id: 'clip_abc123', name: '球员.webm' }],
+      library: { path: '/比赛/', items: [{ name: '球员.webm', selected: true }] },
+      annotations: [
+        { number: 1, text: '这里\n加光圈' },
+        { number: 3, text: '到这里结束' },
+      ],
+    } as const
+    const inkOnly = {
+      frame: doodle.frame,
+      canvas: doodle.canvas,
+      timeline: doodle.timeline,
+      selectedClips: [],
+      annotations: [],
+    }
+    const file = new File(['picture'], 'doodle.png')
+    agent.setDraftText('additional text')
+    agent.addDraftDoodle(file, doodle)
+    agent.addDraftImages([file])
+    agent.addDraftDoodle(file, inkOnly)
+    await vi.waitFor(() => expect(agent.draftSendable.value).toBe(true))
+    expect(transport.calls).not.toHaveBeenCalled()
+    expect(upload).not.toHaveBeenCalled()
+    expect(agent.currentMessages.value).toHaveLength(0)
+    const ids = agent.draft.value.images.map((i) => i.id)
+    expect(await agent.sendDraft()).toBe(true)
+    const [record] = await readSessions(new AgentSessionStore(), 'u1', 'p1')
+    expect(record.messages[0].parts).toEqual([
+      { type: 'doodle', attachmentId: ids[0], ...doodle },
+      { type: 'image', attachmentId: ids[1] },
+      { type: 'doodle', attachmentId: ids[2], ...inkOnly },
+      { type: 'text', text: 'additional text' },
+      expect.objectContaining({ type: 'background_context' }),
+    ])
+    expect((await storedImages()).length).toBe(3)
+    const heading = '# 涂鸦上下文\n\n'
+    const missing = heading + '用户涂鸦（图片不可用）。\n\n'
+    const info = [
+      '- 播放头位置：00:12+15（帧号 375）',
+      '- 时间轴可视范围：00:05+00 ~ 00:35+00',
+      '- 画布分辨率：1920 × 1080',
+      '- 画布可视范围（左、上、右、下）：[288, 108, 1632, 972]',
+    ].join('\n')
+    const intro = '上图为用户在画面和时间轴上的涂鸦，以下信息对应图片定稿时的状态。'
+    const notes = [
+      info,
+      '- 选中片段：',
+      '  - 球员.webm (`clip_abc123`)',
+      '- 资产库目录：`/比赛/`',
+      '- 可见资产（从左到右、从上到下）：',
+      '  - `球员.webm`（已选中）',
+      '',
+      '## 标记注释',
+      '',
+      '### 标记 1',
+      '',
+      '这里\n加光圈',
+      '',
+      '### 标记 3',
+      '',
+      '到这里结束',
+    ].join('\n')
+    const picture = { type: 'image', image: expect.any(Object) }
+    expect(transport.calls.mock.calls[0]![0].messages[1].content).toEqual([
+      picture,
+      {
+        type: 'text',
+        text:
+          heading +
+          '上图为用户在资产库、画面和时间轴上的涂鸦，以下信息对应图片定稿时的状态。\n\n' +
+          notes,
+      },
+      picture,
+      {
+        type: 'text',
+        text: `[ATTACHMENT attachmentId=${ids[1]}, name=source.png, original=available]`,
+      },
+      picture,
+      { type: 'text', text: heading + intro + '\n\n' + info + '\n- 选中片段：无' },
+      ...userContent('additional text'),
+    ])
+    const history = buildModelHistory(record.messages, new Map())
+    expect(history[0]!.content).toEqual([
+      { type: 'text', text: missing + notes },
+      { type: 'text', text: expect.stringContaining(ids[1]) },
+      { type: 'text', text: missing + info + '\n- 选中片段：无' },
+      ...userContent('additional text'),
+    ])
+    expect(upload).toHaveBeenCalledTimes(3)
+  })
+
+  it('sends only the picture and its full Markdown when a doodle has no accompanying text', () => {
+    const message = textMessage(AgentMessageRole.USER, '')
+    message.parts.unshift({
+      type: MessagePartType.DOODLE,
+      frame: 108001,
+      timeline: { start: 108000, end: 108150 },
+      canvas: { width: 1920, height: 1080, visible: [0, 0, 1920, 1080] },
+      selectedClips: [],
+      attachmentId: 'doodle',
+      annotations: [{ number: 4, text: '裁掉这一段' }],
+    })
+    const upload = { providerId: 'lightcut', reference: 'stored', expiresAt: '2099-01-01' }
+    const image = {
+      kind: 'image',
+      recordKind: 'user_attachment',
+      source: 'available',
+      upload,
+      url: '',
+      fileName: 'doodle.png',
+    } as const
+    expect(buildModelHistory([message], new Map([['doodle', image]]))[0]!.content).toEqual([
+      { type: 'image', image: upload },
+      {
+        type: 'text',
+        text: [
+          '# 涂鸦上下文',
+          '',
+          '上图为用户在画面和时间轴上的涂鸦，以下信息对应图片定稿时的状态。',
+          '',
+          '- 播放头位置：01:00:00+01（帧号 108001）',
+          '- 时间轴可视范围：01:00:00+00 ~ 01:00:05+00',
+          '- 画布分辨率：1920 × 1080',
+          '- 画布可视范围（左、上、右、下）：[0, 0, 1920, 1080]',
+          '- 选中片段：无',
+          '',
+          '## 标记注释',
+          '',
+          '### 标记 4',
+          '',
+          '裁掉这一段',
+        ].join('\n'),
+      },
+    ])
+  })
 
   it('uses one normalized draft for the button and the submitted text', async () => {
     agent.setDraftText('  \n ')
@@ -2641,7 +2793,7 @@ describe('persisted Agent sessions', () => {
 })
 
 describe('text Agent orchestration', () => {
-  it('stores a full background snapshot and sends it as a part of the same user message', async () => {
+  it('stores and sends one Markdown snapshot with media and effect clip names and IDs', async () => {
     const root: VirtualDirectory = {
       id: 'dir_root',
       name: 'Root',
@@ -2660,59 +2812,93 @@ describe('text Agent orchestration', () => {
     }
     directories.value.set(root.id, root)
     directories.value.set(folder.id, folder)
+    directories.value.set('dir_effect', { ...folder, id: 'dir_effect', name: '跟踪标记' })
     currentDirectory.value = folder
-    selection.selectedLibraryAssetIds.value = new Set(['dir_video', 'media1', 'missing'])
-    currentFrame.value = 315
+    selection.selectedClipTimelineItemIds.value = ['clip1', 'effect1']
+    currentFrame.value = 375
+    viewport.TimelineContentWidth.value = 900
     viewport.zoomLevel.value = 2
-    viewport.scrollOffset.value = 400
+    viewport.scrollOffset.value = 150
 
     await agent.send(' move selected clip ')
     const request = transport.calls.mock.calls[0][0] as StreamParams
     const part = agent.currentMessages.value[0].parts[1]
     expect(part.type).toBe(MessagePartType.BACKGROUND_CONTEXT)
     if (part.type !== MessagePartType.BACKGROUND_CONTEXT) throw new Error('Missing snapshot')
-    expect(JSON.parse(part.text)).toEqual({
-      captured_at: expect.any(String),
-      project_id: 'p1',
-      project_name: 'Test',
-      fps: 30,
-      current_library_directory: { dir_id: 'dir_video', path: '/Videos/' },
-      selected_library_items: [
-        {
-          type: 'directory',
-          id: 'dir_video',
-          name: 'Videos',
-          parent_dir_id: 'dir_root',
-          parent_path: '/',
-          path: '/Videos/',
-        },
-        {
-          type: 'media',
-          id: 'media1',
-          name: 'Video',
-          parent_dir_id: 'dir_video',
-          parent_path: '/Videos/',
-        },
-        { type: 'unknown', id: 'missing', name: null, parent_dir_id: null, parent_path: null },
-      ],
-      selected_clip_ids: ['clip1'],
-      playhead_time: '00:00:10+15',
-      visible_time_range: { start: '00:00:15+00', end: '00:00:45+00' },
-    })
+    expect(part.text).toBe(
+      [
+        '# 工程上下文',
+        '',
+        '以下是用户发送消息时的编辑器状态。',
+        '',
+        '- 播放头位置：00:12+15（帧号 375）',
+        '- 时间轴可视范围：00:05+00 ~ 00:35+00',
+        '- 资产库目录：`/Videos/`',
+        '- 选中片段：',
+        '  - Video.mp4 (`clip1`)',
+        '  - 跟踪标记 (`effect1`)',
+      ].join('\n'),
+    )
     expect(request.messages).toEqual([
       { role: 'system', content: systemPrompt },
       {
         role: 'user',
         content: [
           { type: 'text', text: 'move selected clip' },
-          {
-            type: 'text',
-            text: `[BACKGROUND_CONTEXT]\n用户发送时的工程上下文快照：\n${part.text}`,
-          },
+          { type: 'text', text: part.text },
         ],
       },
     ])
     expect(agent.sessionHistory.value[0].preview).toBe('move selected clip')
+  })
+
+  it('uses absolute library paths, including nested folders, without internal asset IDs', async () => {
+    const root: VirtualDirectory = {
+      id: 'dir_root',
+      name: 'Root',
+      type: 'base',
+      parentId: null,
+      createdAt: '2026-10-12T00:00:00Z',
+      childDirIds: ['dir_video'],
+    }
+    const video = {
+      ...root,
+      id: 'dir_video',
+      name: '视频',
+      parentId: root.id,
+      childDirIds: ['dir_sub'],
+    }
+    directories.value.set(root.id, root)
+    directories.value.set(video.id, video)
+    directories.value.set('dir_sub', {
+      ...video,
+      id: 'dir_sub',
+      parentId: video.id,
+      name: '备`选',
+      childDirIds: [],
+    })
+    currentDirectory.value = root
+    selection.selectedClipTimelineItemIds.value = []
+    selection.selectedLibraryAssetIds.value = new Set(['media1', 'dir_sub', 'missing'])
+    currentFrame.value = 108001
+    await agent.send('查看选择')
+    const part = agent.currentMessages.value[0].parts[1]
+    if (part.type !== MessagePartType.BACKGROUND_CONTEXT) throw new Error('Missing snapshot')
+    expect(part.text).toBe(
+      [
+        '# 工程上下文',
+        '',
+        '以下是用户发送消息时的编辑器状态。',
+        '',
+        '- 播放头位置：01:00:00+01（帧号 108001）',
+        '- 时间轴可视范围：00:00+00 ~ 01:00+00',
+        '- 资产库目录：`/`',
+        '- 选中资产：',
+        '  - `/视频/Video.mp4`',
+        '  - `` /视频/备`选/ ``',
+        '  - 不可用',
+      ].join('\n'),
+    )
   })
 
   it('keeps per-input snapshots unchanged across state changes and a session reload', async () => {
@@ -2730,12 +2916,9 @@ describe('text Agent orchestration', () => {
     const saved = await readSessions(new AgentSessionStore(), 'u1', 'p1')
     const part = saved.find((session) => session.id === sessionId)!.messages[2].parts[1]
     if (part.type !== MessagePartType.BACKGROUND_CONTEXT) throw new Error('Missing snapshot')
-    expect(JSON.parse(part.text)).toMatchObject({
-      project_name: 'Renamed',
-      selected_clip_ids: ['clip2'],
-      selected_library_items: [],
-      playhead_time: '00:00:02+00',
-    })
+    expect(part.text).toContain('- 播放头位置：00:02+00（帧号 60）')
+    expect(part.text).toContain('- 选中片段：\n  - Video.mp4 (`clip2`)')
+    expect(part.text).not.toContain('Renamed')
     const second = structuredClone(secondRequest.messages[3])
     scope.stop()
     selection.selectedClipTimelineItemIds.value = []
@@ -2748,7 +2931,7 @@ describe('text Agent orchestration', () => {
     expect(thirdRequest.messages[3]).toEqual(second)
     expect(thirdRequest.messages[5].content).toEqual([
       { type: 'text', text: 'third' },
-      { type: 'text', text: expect.stringContaining('"selected_clip_ids":[]') },
+      { type: 'text', text: expect.stringMatching(/- 当前选中：无$/) },
     ])
   })
 
@@ -2763,7 +2946,7 @@ describe('text Agent orchestration', () => {
     ])
   })
 
-  it('marks unavailable directory paths and invalid timeline positions as null', async () => {
+  it('marks unavailable directory paths and invalid timeline positions without inventing values', async () => {
     const folder: VirtualDirectory = {
       id: 'dir_broken',
       name: 'Broken',
@@ -2779,11 +2962,10 @@ describe('text Agent orchestration', () => {
     await agent.send('hello')
     const part = agent.currentMessages.value[0].parts[1]
     if (part.type !== MessagePartType.BACKGROUND_CONTEXT) throw new Error('Missing snapshot')
-    expect(JSON.parse(part.text)).toMatchObject({
-      current_library_directory: { dir_id: 'dir_broken', path: null },
-      playhead_time: null,
-      visible_time_range: null,
-    })
+    expect(part.text).toContain('- 资产库目录：不可用')
+    expect(part.text).toContain('- 播放头位置：不可用')
+    expect(part.text).toContain('- 时间轴可视范围：不可用')
+    expect(part.text).not.toMatch(/dir_broken|NaN|Infinity|null/)
   })
 
   it('preserves separate text parts and snapshots without sending UI parts or metadata', async () => {
@@ -4448,14 +4630,18 @@ describe('PTC tool selection and session lifetime', () => {
       expect(saved[0]?.created_at).toBe(a.createdAt)
       expect(saved[0]?.jsRuntime).toEqual({ jsBytes: MiB, mediaBytes: 2 * MiB })
       expect(saved[0]?.parts[1]).toMatchObject({
-        text: expect.stringContaining('"selected_clip_ids":["snapshot"]'),
+        text: expect.stringContaining('(`snapshot`)'),
       })
-      expect(saved[0]?.parts[1]).toMatchObject({ text: expect.stringContaining('00:00:03') })
+      expect(saved[0]?.parts[1]).toMatchObject({
+        text: expect.stringContaining('00:03+00（帧号 90）'),
+      })
       const second = agent.currentMessages.value.find((m) => m.id === b.id)
       expect(second?.parts[1]).toMatchObject({
-        text: expect.stringContaining('"selected_clip_ids":["later"]'),
+        text: expect.stringContaining('(`later`)'),
       })
-      expect(second?.parts[1]).toMatchObject({ text: expect.stringContaining('00:00:04') })
+      expect(second?.parts[1]).toMatchObject({
+        text: expect.stringContaining('00:04+00（帧号 120）'),
+      })
       expect(agent.queuedMessages.value).toEqual([])
       expect(agent.callStats.value.model.total).toBe(5)
     })
@@ -5150,7 +5336,7 @@ describe('PTC tool selection and session lifetime', () => {
         { type: 'text', text: '清理' },
         {
           type: 'text',
-          text: expect.stringMatching(/^\[BACKGROUND_CONTEXT\]/),
+          text: expect.stringMatching(/^# 工程上下文\n/),
         },
       ],
     })

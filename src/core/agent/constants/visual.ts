@@ -9,6 +9,9 @@ export const AGENT_MAX_IMAGE_EDGE = 2048
 /** 处理后图片允许的最大编码字节数。 */
 export const AGENT_MAX_IMAGE_ENCODED_BYTES = 1024 * 1024
 
+/** 涂鸦窗口、画幅留白和定稿图片共用的底色。 */
+export const DOODLE_BACKGROUND = '#141416'
+
 /** 时间范围观察至少抽取的帧数。 */
 export const AGENT_VIEW_MIN_FRAME_COUNT = 2
 /** 单个时间范围最多抽取的帧数。 */

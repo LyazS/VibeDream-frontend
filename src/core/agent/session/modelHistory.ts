@@ -1,3 +1,9 @@
+import {
+  pathText,
+  playheadLine,
+  selectedClipLine,
+  timelineRangeLine,
+} from '../prompts/contextMarkdown'
 import { executionSummary } from '../ptc/summary'
 import type { RunOutput } from '../ptc/sdk.generated'
 import { environmentReset, highMemorySummary, type PtcMemory } from '../ptc/memory'
@@ -7,6 +13,7 @@ import {
   AgentMessageRole,
   getMessageText,
   MessagePartType,
+  type DoodleData,
   type AgentMessage,
   type TextPart,
   type ToolCallPart,
@@ -156,6 +163,51 @@ export function inputRuntime(
   }
 }
 
+/** 只描述定稿时的视图。缺图时避免把注释误配到前一张图片。 */
+export function describeDoodle(data: DoodleData, image: 'attached' | 'missing' | 'omitted') {
+  const { frame, timeline, library, canvas, selectedClips, annotations } = data
+  const regions = library
+    ? timeline
+      ? '资产库、画面和时间轴'
+      : '资产库和画面'
+    : timeline
+      ? '画面和时间轴'
+      : '画面'
+  const intro = {
+    attached: `上图为用户在${regions}上的涂鸦，以下信息对应图片定稿时的状态。`,
+    missing: '用户涂鸦（图片不可用）。',
+    omitted: '用户涂鸦（本次未附图）。',
+  }
+  const lines = [
+    '# 涂鸦上下文',
+    '',
+    intro[image],
+    '',
+    playheadLine(frame),
+    ...(timeline ? [timelineRangeLine(timeline.start, timeline.end)] : []),
+    `- 画布分辨率：${canvas.width} × ${canvas.height}`,
+    `- 画布可视范围（左、上、右、下）：[${canvas.visible.join(', ')}]`,
+  ]
+  if (timeline) {
+    lines.push(selectedClips.length ? '- 选中片段：' : '- 选中片段：无')
+    for (const { name, id } of selectedClips) lines.push(selectedClipLine(id, name))
+  }
+  if (library) {
+    lines.push(`- 资产库目录：${pathText(library.path)}`)
+    lines.push(library.items.length ? '- 可见资产（从左到右、从上到下）：' : '- 可见资产：无')
+    for (const { name, directory, selected } of library.items) {
+      const title = name.replace(/[\r\n]+/g, ' ') || '未命名'
+      const path = directory ? `${title}/` : title
+      lines.push(`  - ${pathText(path)}${selected ? '（已选中）' : ''}`)
+    }
+  }
+  if (annotations.length) {
+    lines.push('', '## 标记注释')
+    for (const { number, text } of annotations) lines.push('', `### 标记 ${number}`, '', text)
+  }
+  return lines.join('\n')
+}
+
 /** 用户输入和工具结果均按消息部件的写入顺序发送。 */
 function messageContent(message: AgentMessage, images: Images): Content {
   const { role, parts, jsRuntime } = message
@@ -166,7 +218,19 @@ function messageContent(message: AgentMessage, images: Images): Content {
     return answer
   }
   return parts.flatMap((part): Content => {
-    if (part.type === MessagePartType.TEXT) return [{ type: 'text', text: part.text }]
+    if (part.type === MessagePartType.DOODLE && role === AgentMessageRole.USER) {
+      const image = images.get(part.attachmentId)
+      if (image?.kind !== 'image' || image.recordKind !== 'user_attachment')
+        return [{ type: 'text', text: describeDoodle(part, 'missing') }]
+      return [
+        { type: 'image', image: image.upload },
+        { type: 'text', text: describeDoodle(part, 'attached') },
+      ]
+    }
+    if (part.type === MessagePartType.TEXT) {
+      if (!part.text && parts.some((p) => p.type === MessagePartType.DOODLE)) return []
+      return [{ type: 'text', text: part.text }]
+    }
     if (
       part.type === MessagePartType.IMAGE &&
       part.attachmentId &&
@@ -183,10 +247,9 @@ function messageContent(message: AgentMessage, images: Images): Content {
       part.type === MessagePartType.BACKGROUND_CONTEXT &&
       part.text.trim()
     ) {
-      const context = `[BACKGROUND_CONTEXT]\n用户发送时的工程上下文快照：\n${part.text}`
       const runtime =
         jsRuntime === 'reset' ? environmentReset : jsRuntime && highMemorySummary(jsRuntime)
-      return [{ type: 'text', text: runtime ? context + '\n' + runtime : context }]
+      return [{ type: 'text', text: runtime ? part.text + '\n\n' + runtime : part.text }]
     }
     return []
   })

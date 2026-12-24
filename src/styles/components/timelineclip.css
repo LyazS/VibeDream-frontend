@@ -22,7 +22,10 @@
 
   /* Clip基础颜色变量 */
   --clip-bg-primary: #fafafa;
-  --clip-bg-media-type: linear-gradient(135deg, #666666, #555555);
+  --clip-bg-start: #666666;
+  --clip-bg-end: #555555;
+  --clip-bg-media-type: linear-gradient(135deg, var(--clip-bg-start), var(--clip-bg-end));
+  --clip-name-size: 9px;
   --clip-border-default: transparent;
   --clip-border-selected: #ffffff; /* 统一为白色 */
   --clip-border-hover: #ffffff; /* 统一为白色 */
@@ -291,7 +294,7 @@
   top: 1px;
   left: calc(var(--clip-hidden-left) + 4px);
   right: calc(var(--clip-hidden-right) + 4px);
-  font-size: 9px;
+  font-size: var(--clip-name-size);
   font-weight: 500;
   color: white;
   background: transparent;

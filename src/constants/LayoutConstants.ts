@@ -9,6 +9,7 @@
  * 轨道控制区域宽度 - 150px
  */
 export const TRACK_CONTROL_WIDTH = 150
+export const TIMELINE_RULER_HEIGHT = 32
 
 /**
  * 时间轴默认宽度 - 800px
@@ -20,5 +21,6 @@ export const TIMELINE_DEFAULT_WIDTH = 800
 export const LayoutConstants = {
   // 时间轴布局
   TRACK_CONTROL_WIDTH,
+  TIMELINE_RULER_HEIGHT,
   TIMELINE_DEFAULT_WIDTH,
 } as const

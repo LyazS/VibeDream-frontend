@@ -15,7 +15,7 @@ import type {
   AgentSession,
   ProviderUpload,
 } from '../types'
-import { MessagePartType } from '../types'
+import { isImagePart } from '../types'
 import type { AgentSessionStore } from '../runtime/AgentSessionStore'
 import {
   imageUploaderId,
@@ -660,7 +660,7 @@ export async function prepareAgentImages(
   const candidates = messages.flatMap((message) =>
     message.role === 'user' || message.role === 'tool'
       ? message.parts.flatMap((part) =>
-          part.type === MessagePartType.IMAGE && part.attachmentId ? [part.attachmentId] : [],
+          isImagePart(part) && part.attachmentId ? [part.attachmentId] : [],
         )
       : [],
   )
@@ -686,7 +686,7 @@ export async function invalidateAgentImageUploads(
   const ids = new Set(
     session.messages.flatMap((message) =>
       message.parts.flatMap((part) =>
-        part.type === MessagePartType.IMAGE && part.attachmentId ? [part.attachmentId] : [],
+        isImagePart(part) && part.attachmentId ? [part.attachmentId] : [],
       ),
     ),
   )

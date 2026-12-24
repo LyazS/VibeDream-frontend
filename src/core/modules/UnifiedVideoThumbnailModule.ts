@@ -352,6 +352,7 @@ export function createUnifiedVideoThumbnailModule(registry: ModuleRegistry) {
 
     // 工具函数导出
     getThumbnailUrl,
+    cachedThumbnails: () => Array.from(thumbnailCache.value.values()),
   }
 }
 

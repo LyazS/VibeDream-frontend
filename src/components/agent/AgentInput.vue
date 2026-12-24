@@ -12,10 +12,18 @@
             v-if="previews.get(draft.id)"
             type="button"
             class="draft-preview-trigger"
-            :aria-label="draft.image?.original.fileName || t('common.chat.image')"
+            :aria-label="
+              draft.doodle
+                ? t('aiPanel.doodle.preview', { n: draft.doodle.annotations.length })
+                : draft.image?.original.fileName || t('common.chat.image')
+            "
             @click="openDraftPreview(draft)"
           >
             <img :src="previews.get(draft.id)!.url" :alt="t('common.chat.image')" />
+            <span v-if="draft.doodle" class="doodle-badge" aria-hidden="true">
+              <RiSketching size="13px" />
+              {{ draft.doodle.annotations.length }}
+            </span>
           </button>
           <div
             v-else
@@ -74,7 +82,7 @@
           :readonly="store.agentDraftSubmitting"
           :disabled="!store.agentDraftEditable && !store.agentDraftSubmitting"
           @input="adjustTextareaHeight"
-          @keydown.enter="handleEnterKey"
+          @keydown="handleInputKeydown"
           @compositionstart="isComposing = true"
           @compositionend="isComposing = false"
         />
@@ -97,6 +105,17 @@
           >
             <component :is="IconComponents.IMAGE_SMALL" size="18px" aria-hidden="true" />
           </button>
+          <button
+            v-if="openDoodle"
+            type="button"
+            class="attach-image"
+            :title="t('aiPanel.doodle.entry')"
+            :aria-label="t('aiPanel.doodle.mode')"
+            :disabled="!store.agentDraftEditable || draftImages.length >= AGENT_MAX_IMAGE_COUNT"
+            @click="handleDoodleClick"
+          >
+            <RiSketching size="18px" />
+          </button>
           <AgentUsageIndicator />
           <ChatSendButton
             v-if="store.agentRunning && !store.agentDraftSendable"
@@ -115,6 +134,12 @@
         </div>
       </div>
     </div>
+    <DoodlePreview
+      v-if="selectedDoodle"
+      :url="selectedDoodle.url"
+      :data="selectedDoodle.data"
+      @close="selectedDoodle = null"
+    />
     <MediaPreview
       v-if="selectedPreview"
       :show="true"
@@ -125,8 +150,11 @@
 </template>
 
 <script setup lang="ts">
-import { ref, shallowRef, computed, nextTick, onBeforeUnmount, watch } from 'vue'
-import type { AgentDraftImage } from '@/core/agent/types'
+import { inject, ref, shallowRef, computed, nextTick, onBeforeUnmount, watch } from 'vue'
+import { RiSketching } from '@remixicon/vue'
+import DoodlePreview from './doodle/DoodlePreview.vue'
+import { openDoodleKey } from './doodle/openDoodle'
+import type { AgentDraftImage, DoodleData } from '@/core/agent/types'
 import {
   AGENT_MAX_IMAGE_COUNT,
   createAgentImagePreview,
@@ -142,8 +170,22 @@ import type { MediaPreviewSource } from '@/components/preview/mediaPreview'
 
 const { t } = useAppI18n()
 const store = useUnifiedStore()
+const openDoodle = inject(openDoodleKey, null)
+const selectedDoodle = shallowRef<{ url: string; data: DoodleData } | null>(null)
 const selectedPreview = shallowRef<MediaPreviewSource | null>(null)
+function handleDoodleClick(event: MouseEvent) {
+  // 弹窗会在关闭时恢复焦点。鼠标点击时先让画笔失焦，避免空格再次触发按钮。
+  if (event.detail > 0 && event.currentTarget instanceof HTMLButtonElement) {
+    event.currentTarget.blur()
+  }
+  openDoodle?.()
+}
 function openDraftPreview(draft: AgentDraftImage) {
+  if (draft.doodle) {
+    const preview = previews.value.get(draft.id)
+    if (preview) selectedDoodle.value = { url: preview.url, data: draft.doodle }
+    return
+  }
   if (draft.status === 'ready' && draft.image)
     selectedPreview.value = {
       type: 'image',
@@ -154,6 +196,7 @@ function openDraftPreview(draft: AgentDraftImage) {
 watch(
   () => store.agentSessionId,
   () => {
+    selectedDoodle.value = null
     selectedPreview.value = null
   },
 )
@@ -266,16 +309,23 @@ const adjustTextareaHeight = () => {
 }
 watch(inputMessage, adjustTextareaHeight, { immediate: true })
 
-const handleEnterKey = (event: KeyboardEvent) => {
-  // 如果正在使用输入法，不处理 Enter 键
-  if (isComposing.value || event.isComposing || event.keyCode === 229) {
+const handleInputKeydown = (event: KeyboardEvent) => {
+  // 组词时由输入法处理 Esc 取消候选、Enter 确认候选。
+  if (isComposing.value || event.isComposing || event.keyCode === 229) return
+
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    event.stopPropagation()
+    const input = event.currentTarget as HTMLTextAreaElement
+    input.blur()
     return
   }
 
+  if (event.key !== 'Enter') return
   if (!event.shiftKey) {
     event.preventDefault() // 只有普通Enter才阻止默认行为
     // 键盘和发送按钮共用草稿的可发送状态，回复期间按回车不能误触停止。
-    if (store.agentDraftSendable) void handleSend()
+    if (!event.repeat && store.agentDraftSendable) void handleSend()
   } else {
     // Shift+Enter 换行，允许默认行为，然后调整高度
     nextTick(() => {
@@ -483,6 +533,24 @@ const handleSend = async () => {
   display: flex;
   align-items: center;
   padding-right: var(--spacing-xxs);
+}
+.doodle-badge {
+  position: absolute;
+  left: 4px;
+  bottom: 4px;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 5px;
+  background: #171614eb;
+  color: #ffdc58;
+  font-size: 11px;
+  line-height: 14px;
+  white-space: nowrap;
+  border-radius: 5px;
+}
+.attach-image:has(+ .attach-image) {
+  margin-right: 0;
 }
 .attach-image {
   margin-right: auto;

@@ -33,7 +33,8 @@
     "test:filesystem": "vitest run --config vitest.filesystem.config.ts",
     "test:filesystem:browser": "playwright test --config playwright.filesystem.config.ts",
     "test:custom-effects:browser": "playwright test --config playwright.custom-effects.config.ts",
-    "generate:ptc-sdk": "node scripts/generate-ptc-sdk.mjs"
+    "generate:ptc-sdk": "node scripts/generate-ptc-sdk.mjs",
+    "test:doodle:browser": "playwright test --config playwright.doodle.config.ts"
   },
   "dependencies": {
     "@imengyu/vue3-context-menu": "^1.5.2",

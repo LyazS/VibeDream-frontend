@@ -65,7 +65,7 @@
       :style="{ width: computedRightPanelWidthPercent + '%' }"
       v-show="props.isAIChatPanelVisible"
     >
-      <AIPanel @close="handleCloseChatPanel" />
+      <AIPanel ref="aiPanel" @close="handleCloseChatPanel" />
     </div>
   </div>
 </template>
@@ -89,6 +89,9 @@ const emit = defineEmits<{
 }>()
 
 // 处理关闭聊天面板
+const aiPanel = ref<InstanceType<typeof AIPanel>>()
+defineExpose({ showAgent: () => aiPanel.value?.showAgent() })
+
 const handleCloseChatPanel = () => {
   emit('update:isAIChatPanelVisible', false)
 }

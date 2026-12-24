@@ -69,6 +69,40 @@ it('uses the configured budget for JSON and the upload copy', async () => {
   ).toBe(0)
 })
 
+it('preserves the doodle text without referring to the preceding image when omitting history', async () => {
+  const session = {
+    messages: [
+      {
+        role: 'user',
+        parts: [
+          {
+            type: 'doodle',
+            attachmentId: 'old',
+            frame: 60,
+            timeline: { start: 0, end: 180 },
+            canvas: { width: 640, height: 360, visible: [0, 0, 640, 360] },
+            selectedClips: [],
+            annotations: [{ number: 2, text: '淡出' }],
+          },
+        ],
+      },
+      group('latest', 1),
+    ],
+  } as AgentSession
+  const budget = { ...opencode, max_json_bytes: 2 * 1024 * 1024 }
+  const result = await selectImages(session, store(1048576), signal, budget, image_upload)
+  expect(result.omitted).toBe(1)
+  const [part] = result.messages[0]!.parts
+  expect(part).toEqual({
+    type: 'text',
+    text: expect.stringMatching(
+      /^# 涂鸦上下文\n\n用户涂鸦（本次未附图）。[\s\S]*00:02\+00（帧号 60）[\s\S]*\n### 标记 2\n\n淡出$/,
+    ),
+  })
+  expect(JSON.stringify(part)).not.toMatch(/上图|attachmentId|render.png|position/)
+  expect(session.messages[0]!.parts[0]!.type).toBe('doodle')
+})
+
 it('protects every image in the current steering batch and only omits older images', async () => {
   const session = {
     messages: [group('old', 1), group('first', 1), group('second', 1)],

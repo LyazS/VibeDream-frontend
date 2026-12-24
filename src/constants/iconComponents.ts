@@ -1,17 +1,14 @@
 /**
- * RemixIcon 组件映射
- * 用于集中管理所有使用的图标组件
+ * 集中管理编辑器图标和 RemixIcon 组件
  */
+import { h } from 'vue'
+import { EFFECT_ASSET_ICON, FOLDER_ICON, TRACK_ICONS, type IconPath } from './editorIconPaths'
 import {
-  // 轨道类型
-  RiVidiconLine,
-  RiVolumeUpLine,
-  RiText,
-
   // 控制按钮
   RiAddLine,
   RiEyeLine,
   RiEyeOffLine,
+  RiVolumeUpLine,
   RiVolumeMuteLine,
 
   // 播放控制
@@ -60,7 +57,6 @@ import {
   RiAlignItemBottomFill,
 
   // 文件夹操作
-  RiFolderFill,
   RiFolderOpenLine,
   RiFolderAddLine,
   RiFolder3Line,
@@ -88,6 +84,7 @@ import {
   RiInformationLine,
 
   // 工具图标
+  RiText,
   RiTranslate,
   RiLoader4Line,
   RiQuestionLine,
@@ -141,13 +138,31 @@ import {
   RiSaveLine,
 } from '@remixicon/vue'
 
+function editorIcon(paths: IconPath[], viewBox = '-8 -8 16 16') {
+  return ({ size = '16px' }: { size?: string }) =>
+    h(
+      'svg',
+      { viewBox, width: size, height: size, 'aria-hidden': true },
+      paths.map(({ d, color = 'currentColor', strokeWidth }) =>
+        h('path', {
+          d,
+          fill: strokeWidth ? 'none' : color,
+          stroke: strokeWidth ? color : undefined,
+          'stroke-width': strokeWidth,
+        }),
+      ),
+    )
+}
+
 /**
  * 图标组件映射对象
  */
 export const IconComponents = {
-  // 轨道类型
-  TRACK_VIDEO: RiVidiconLine,
-  TRACK_AUDIO: RiVolumeUpLine,
+  // 轨道和效果素材
+  TRACK_VIDEO: editorIcon(TRACK_ICONS.video),
+  TRACK_AUDIO: editorIcon(TRACK_ICONS.audio),
+  TRACK_EFFECT: editorIcon(TRACK_ICONS.effect),
+  EFFECT_ASSET: editorIcon(EFFECT_ASSET_ICON, '-12 -12 24 24'),
 
   // 控制按钮
   ADD: RiAddLine,
@@ -203,7 +218,7 @@ export const IconComponents = {
   ALIGN_ITEM_BOTTOM: RiAlignItemBottomFill,
 
   // 文件夹
-  FOLDER: RiFolderFill,
+  FOLDER: editorIcon(FOLDER_ICON, '-12 -12 24 24'),
   FOLDER_OPEN: RiFolderOpenLine,
   FOLDER_ADD: RiFolderAddLine,
   FOLDER_3: RiFolder3Line,
@@ -294,7 +309,7 @@ export function getTrackTypeIcon(type: 'video' | 'audio' | 'effect') {
   const map = {
     video: IconComponents.TRACK_VIDEO,
     audio: IconComponents.TRACK_AUDIO,
-    effect: IconComponents.MAGIC,
+    effect: IconComponents.TRACK_EFFECT,
   }
   return map[type] || IconComponents.TRACK_VIDEO
 }

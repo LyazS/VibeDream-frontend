@@ -1,37 +1,17 @@
-import { FRAME_RATE } from '@/constants/TimeConstants'
+import { buildCanonicalDirectoryPath } from '@/core/directory/directoryPath'
 import { MODULE_NAMES, type ModuleMap, type ModuleRegistry } from '@/core/modules/ModuleRegistry'
 import { calculateVisibleFrameRange } from '@/core/utils/timelineScaleUtils'
-import { framesToTimecode } from '@/core/utils/timeUtils'
-import { buildCanonicalDirectoryPath } from '@/core/directory/directoryPath'
 import { MessagePartType, type BackgroundContextPart } from '../types'
+import { pathText, playheadLine, selectedClipLine, timelineRangeLine } from './contextMarkdown'
 
-/** Capture synchronously on user input; tool continuations and reloads reuse the snapshot. */
+/** 发送或入队时固定 Markdown，工具续轮和历史回放都复用这份快照。 */
 export function captureBackgroundContext(registry: ModuleRegistry): BackgroundContextPart {
-  const config = registry.get<ModuleMap['config']>(MODULE_NAMES.CONFIG)
   const selection = registry.get<ModuleMap['selection']>(MODULE_NAMES.SELECTION)
   const directory = registry.get<ModuleMap['directory']>(MODULE_NAMES.DIRECTORY)
-  const assetModule = registry.get<ModuleMap['asset']>(MODULE_NAMES.ASSET)
+  const assets = registry.get<ModuleMap['asset']>(MODULE_NAMES.ASSET)
   const playback = registry.get<ModuleMap['playback']>(MODULE_NAMES.PLAYBACK)
   const viewport = registry.get<ModuleMap['viewport']>(MODULE_NAMES.VIEWPORT)
-  const directories = directory.directories.value
-  const path = (id: string | null) =>
-    id === null ? null : buildCanonicalDirectoryPath(id, directories)
-  const timecode = (frame: number) =>
-    Number.isSafeInteger(frame) && frame >= 0 ? framesToTimecode(frame) : null
-  const currentDirectory = directory.currentDir.value
-  const selectedLibraryItems = [...selection.selectedLibraryAssetIds.value].map((id) => {
-    const folder = directory.getDirectory(id)
-    const asset = folder ? undefined : assetModule.getAsset(id)
-    const parentId = folder ? folder.parentId : directory.getAssetDirectoryId(id)
-    return {
-      type: folder ? 'directory' : asset ? asset.family : 'unknown',
-      id,
-      name: folder?.name ?? asset?.name ?? null,
-      parent_dir_id: parentId,
-      parent_path: path(parentId),
-      ...(folder ? { path: path(id) } : {}),
-    }
-  })
+  const frame = playback.currentFrame.value
   const { startFrames, endFrames } = calculateVisibleFrameRange(
     viewport.TimelineContentWidth.value,
     viewport.totalDurationFrames.value,
@@ -39,25 +19,43 @@ export function captureBackgroundContext(registry: ModuleRegistry): BackgroundCo
     viewport.scrollOffset.value,
     viewport.maxVisibleDurationFrames.value,
   )
-  const visibleStart = timecode(startFrames)
-  const visibleEnd = timecode(endFrames)
-  return {
-    type: MessagePartType.BACKGROUND_CONTEXT,
-    text: JSON.stringify({
-      captured_at: new Date().toISOString(),
-      project_id: config.projectId.value,
-      project_name: config.projectName.value,
-      fps: FRAME_RATE,
-      current_library_directory: currentDirectory
-        ? { dir_id: currentDirectory.id, path: path(currentDirectory.id) }
-        : null,
-      selected_library_items: selectedLibraryItems,
-      selected_clip_ids: [...selection.selectedClipTimelineItemIds.value],
-      playhead_time: timecode(playback.currentFrame.value),
-      visible_time_range:
-        visibleStart !== null && visibleEnd !== null && endFrames >= startFrames
-          ? { start: visibleStart, end: visibleEnd }
-          : null,
-    }),
+  const path = (id: string) => buildCanonicalDirectoryPath(id, directory.directories.value)
+  const current = directory.currentDir.value
+  const lines = [
+    '# 工程上下文',
+    '',
+    '以下是用户发送消息时的编辑器状态。',
+    '',
+    playheadLine(frame),
+    timelineRangeLine(startFrames, endFrames),
+    `- 资产库目录：${pathText(current ? path(current.id) : null)}`,
+  ]
+
+  const clipIds = selection.selectedClipTimelineItemIds.value
+  const libraryIds = selection.selectedLibraryAssetIds.value
+  if (clipIds.length) {
+    const timeline = registry.get<ModuleMap['timeline']>(MODULE_NAMES.TIMELINE)
+    lines.push('- 选中片段：')
+    for (const id of clipIds) {
+      const clip = timeline.getTimelineItem(id)
+      const effect = clip ? undefined : timeline.getCustomEffectItem(id)
+      const name = clip
+        ? assets.getAsset(clip.mediaItemId)?.name
+        : effect && directory.getDirectory(effect.effectDirectoryId)?.name
+      lines.push(selectedClipLine(id, name))
+    }
+  } else if (libraryIds.size) {
+    lines.push('- 选中资产：')
+    for (const id of libraryIds) {
+      const folder = directory.getDirectory(id)
+      const asset = folder ? undefined : assets.getAsset(id)
+      const parent = asset && path(asset.parentDirectoryId)
+      const fullPath = folder ? path(id) : asset && parent ? parent + asset.name : null
+      lines.push(`  - ${pathText(fullPath)}`)
+    }
+  } else {
+    lines.push('- 当前选中：无')
   }
+
+  return { type: MessagePartType.BACKGROUND_CONTEXT, text: lines.join('\n') }
 }

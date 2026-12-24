@@ -1,0 +1,344 @@
+.surface {
+  --yellow: #ffdc58;
+  position: absolute;
+  inset: 0;
+  outline: none;
+  font-size: 12px;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+.surface::after {
+  position: absolute;
+  content: '';
+  inset: 0;
+  border-radius: 12px;
+  box-shadow: inset 0 0 0 2px #ffdc58bb;
+  pointer-events: none;
+}
+.panel {
+  position: absolute;
+  pointer-events: none;
+}
+.ruler,
+.library {
+  border-radius: 10px;
+  box-shadow:
+    0 0 0 1px #ffffff1c,
+    0 12px 40px #0007;
+}
+.paper {
+  position: absolute;
+  cursor: crosshair;
+}
+button {
+  position: relative;
+  padding: 0;
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  flex-shrink: 0;
+  height: 40px;
+  min-width: 40px;
+  color: #dddde1;
+  background: transparent;
+  border: none;
+  border-radius: 10px;
+  font: inherit;
+  cursor: pointer;
+}
+button svg {
+  width: 18px;
+  height: 18px;
+}
+button:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+button:focus-visible {
+  outline: 2px solid #96c8ff;
+  outline-offset: -2px;
+}
+button:not(.marker):not(.grip):enabled:active {
+  scale: 0.96;
+}
+button:not(.marker, .grip)::before {
+  content: '';
+  position: absolute;
+  inset: 4px;
+  border-radius: 8px;
+}
+button:enabled:hover::before {
+  background: #ffffff15;
+}
+.marker {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+}
+.drawing .marker,
+.editing .marker {
+  pointer-events: none;
+}
+.toolbar,
+.note,
+.bubble {
+  position: absolute;
+  background: #262629;
+  box-shadow:
+    0 0 0 1px #ffffff29,
+    0 3px 6px #0003,
+    0 9px 24px #0006;
+  border-radius: 12px;
+  max-width: calc(100vw - 16px);
+}
+.toolbar,
+.guide {
+  display: flex;
+  align-items: center;
+}
+.toolbar {
+  height: 40px;
+  justify-content: center;
+  z-index: 1;
+}
+.divider {
+  height: 18px;
+  width: 1px;
+  background: #ffffff26;
+}
+.panel-toggle[aria-expanded='true'] {
+  color: var(--yellow);
+}
+.panel-toggle[aria-expanded='true']::before {
+  background: #ffdc5821;
+}
+.panel-toggle[aria-expanded='true']:hover::before {
+  background: #ffdc5836;
+}
+.panel-toggle[aria-expanded='false'] .chevron {
+  transform-box: fill-box;
+  transform-origin: center;
+  transform: rotate(180deg);
+}
+@media (max-width: 392px) {
+  .toolbar button {
+    min-width: 0;
+    width: calc((100vw - 66px) / 8);
+  }
+}
+.grip {
+  cursor: grab;
+  color: #99999f;
+}
+.grip:active {
+  cursor: grabbing;
+}
+.toolbar .finish {
+  color: #251e00;
+  margin-left: 4px;
+}
+.toolbar .finish::before {
+  background: var(--yellow);
+}
+.toolbar .finish:hover::before {
+  background: #ffe885;
+}
+.toolbar .finish svg {
+  position: relative;
+}
+.toolbar button:is(:hover, :focus-visible)::after {
+  position: absolute;
+  top: calc(100% + 5px);
+  content: attr(aria-label);
+  border-radius: 6px;
+  box-shadow: 0 3px 10px #0006;
+  background: #151518;
+  color: white;
+  white-space: nowrap;
+  padding: 5px 8px;
+  pointer-events: none;
+}
+.toolbar.above button::after {
+  top: auto;
+  bottom: calc(100% + 5px);
+}
+.toolbar button:first-child::after {
+  left: 0;
+}
+.toolbar button:last-child::after {
+  right: 0;
+}
+.chrome {
+  transition: opacity 100ms ease-out;
+}
+.editing .chrome {
+  visibility: hidden;
+}
+.drawing .chrome,
+.editing .chrome {
+  opacity: 0;
+  pointer-events: none;
+}
+.retry {
+  position: absolute;
+  left: 50%;
+  top: 38%;
+  transform: translateX(-50%);
+  padding: 0 12px 0 16px;
+  background: #262629;
+  border-radius: 10px;
+}
+.retry button {
+  color: var(--yellow);
+  margin-left: 8px;
+}
+.guide {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: 16px;
+  padding-left: 14px;
+  border-radius: 11px;
+  background: rgb(15 15 18 / 52%);
+  box-shadow:
+    0 0 0 1px #ffffff19,
+    0 3px 12px #0003;
+  width: max-content;
+  max-width: calc(100% - 16px);
+  gap: 12px;
+  color: #eee;
+  pointer-events: none;
+}
+.guide span:nth-child(2) {
+  border-left: 1px solid #fff4;
+  padding-left: 12px;
+}
+.guide kbd {
+  font: inherit;
+  font-size: 11px;
+  padding: 2px 4px;
+  border-radius: 4px;
+  box-shadow: inset 0 0 0 1px #fff3;
+  background: #ffffff12;
+}
+.guide button {
+  margin-left: -7px;
+}
+.guide button::before {
+  border-radius: 50%;
+  inset: 8px;
+  background: #ffffff0c;
+}
+.chrome:not([inert]) .guide button {
+  pointer-events: auto;
+}
+.bubble {
+  pointer-events: none;
+  padding: 10px 12px;
+  width: max-content;
+  max-width: min(220px, calc(100vw - 16px));
+  box-sizing: border-box;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 13px;
+}
+.note {
+  width: 292px;
+  box-sizing: border-box;
+  padding: 4px 12px 10px;
+  background: #28282b;
+  max-height: calc(100% - 16px);
+  overflow: auto;
+}
+.note header,
+.note footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #ccccd1;
+}
+.note strong {
+  flex-shrink: 0;
+  color: var(--yellow);
+}
+.note header span {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.note header button {
+  margin-left: auto;
+  margin-right: -9px;
+}
+.note textarea {
+  display: block;
+  padding: 9px 10px;
+  width: 100%;
+  height: 62px;
+  border: none;
+  margin-bottom: 10px;
+  border-radius: 8px;
+  box-sizing: border-box;
+  background: #1c1c1e;
+  color: white;
+  font: inherit;
+  font-size: 13px;
+  resize: none;
+  user-select: text;
+}
+.note textarea:focus {
+  outline: 2px solid #96c8ff;
+}
+.note footer button:first-child {
+  margin-left: -6px;
+}
+.note small {
+  font-size: 11px;
+}
+.note .primary {
+  background: var(--yellow);
+  margin-left: auto;
+  color: #251e00;
+  padding: 0 10px;
+  gap: 6px;
+  font-weight: 600;
+  border-radius: 8px;
+}
+@media (max-width: 610px) {
+  .guide {
+    font-size: 11px;
+    gap: 6px;
+  }
+  .guide span:nth-child(n + 3) {
+    display: none;
+  }
+  .guide span:nth-child(2) {
+    padding-left: 6px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chrome {
+    transition: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .toolbar,
+  .guide {
+    animation: appear 160ms 150ms backwards;
+  }
+  @keyframes appear {
+    from {
+      opacity: 0;
+    }
+  }
+  .doodle.leaving .chrome,
+  .doodle.leaving .paper {
+    opacity: 0;
+    transition: opacity 100ms;
+  }
+}

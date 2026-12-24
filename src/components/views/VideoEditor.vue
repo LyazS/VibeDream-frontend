@@ -1,5 +1,5 @@
 <template>
-  <div class="video-editor-view">
+  <div ref="editor" class="video-editor-view">
     <!-- 顶部栏组件 -->
     <EditorTopBar ref="topBar" />
     <button v-if="isAgentEval" class="eval-workspace-export" @click="exportEvalWorkspace">
@@ -12,6 +12,7 @@
       :class="{ 'loading-hidden': unifiedStore.showProjectLoadingProgress || loadError !== '' }"
     >
       <VideoPreviewEngine
+        ref="engine"
         :isAIChatPanelVisible="unifiedStore.isChatPanelVisible"
         @update:isAIChatPanelVisible="unifiedStore.setChatPanelVisible"
       />
@@ -41,12 +42,21 @@
       </button>
     </div>
   </div>
+  <AgentDoodle
+    v-if="editor && isPtcEnabled() && !loadError"
+    :editor="editor"
+    ref="doodle"
+    @attached="focusAgent"
+  />
 </template>
 
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, useTemplateRef } from 'vue'
+import { nextTick, provide, onMounted, onUnmounted, ref, useTemplateRef } from 'vue'
 import { useRoute } from 'vue-router'
 import { useUnifiedStore } from '@/core/unifiedStore'
+import { openDoodleKey } from '@/components/agent/doodle/openDoodle'
+import AgentDoodle from '@/components/agent/doodle/AgentDoodle.vue'
+import { isPtcEnabled } from '@/core/agent/ptc/entry'
 import VideoPreviewEngine from '@/components/panels/VideoPreviewEngine.vue'
 import EditorTopBar from '@/components/panels/EditorTopBar.vue'
 import LoadingOverlay from '@/components/base/LoadingOverlay.vue'
@@ -75,6 +85,16 @@ function backToProjects() {
   window.location.href = '/'
 }
 
+const doodle = useTemplateRef('doodle')
+if (isPtcEnabled()) provide(openDoodleKey, () => doodle.value?.open())
+async function focusAgent() {
+  engine.value?.showAgent()
+  await nextTick()
+  editor.value?.querySelector<HTMLTextAreaElement>('.chat-textarea')?.focus({ preventScroll: true })
+}
+
+const editor = useTemplateRef('editor')
+const engine = useTemplateRef('engine')
 const topBar = useTemplateRef('topBar')
 const { removeSelectedTimelineItems } = useTimelineItemOperations()
 

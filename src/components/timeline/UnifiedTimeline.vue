@@ -17,6 +17,7 @@
       <div
         class="timeline-scale"
         ref="scaleContainer"
+        :style="{ height: LayoutConstants.TIMELINE_RULER_HEIGHT + 'px' }"
         @wheel="handleTimeScaleWheel"
         @click="handleTimeScaleClick"
         @mousedown="handleTimeScaleMouseDown"
@@ -25,14 +26,14 @@
       >
         <!-- 时间刻度标记 -->
         <div
-          v-for="mark in timeMarks"
+          v-for="mark in divisions.marks"
           :key="mark.time"
           class="time-mark"
           :style="{ left: mark.position + 'px' }"
         >
-          <div class="mark-line" :class="{ major: mark.isMajor }"></div>
-          <div v-if="mark.isMajor" class="mark-label">
-            {{ formatTime(mark.time) }}
+          <div class="mark-line" :class="{ major: mark.label }"></div>
+          <div v-if="mark.label" class="mark-label">
+            {{ mark.label }}
           </div>
         </div>
       </div>
@@ -139,7 +140,7 @@
                   :title="`${t('timeline.' + track.type + 'Track')}，${t('timeline.clips')} ${getClipCountForTrack(track.id)}`"
                 >
                   <div class="track-type-icon">
-                    <component :is="getTrackTypeIcon(track.type)" size="14px" />
+                    <component :is="getTrackTypeIcon(track.type)" size="16px" />
                   </div>
                   <div class="clip-count">
                     {{ getClipCountForTrack(track.id) }}
@@ -216,16 +217,11 @@
           <!-- 时间轴背景网格 -->
           <div class="timeline-grid">
             <div
-              v-for="line in gridLines"
+              v-for="line in divisions.grid"
               :key="line.time"
               class="grid-line"
               :class="{ 'frame-line': line.isFrame }"
-              :style="{
-                left:
-                  LayoutConstants.TRACK_CONTROL_WIDTH +
-                  unifiedStore.frameToPixel(line.time, unifiedStore.TimelineContentWidth) +
-                  'px',
-              }"
+              :style="{ left: LayoutConstants.TRACK_CONTROL_WIDTH + line.position + 'px' }"
             ></div>
           </div>
           <div v-if="marqueeRect" class="timeline-marquee-selection" :style="marqueeStyle"></div>
@@ -323,7 +319,6 @@ import { useTimelineTrackManagement } from '@/core/composables/useTimelineTrackM
 import { useTimelineContextMenu } from '@/core/composables/useTimelineContextMenu'
 import { useTimelineItemOperations } from '@/core/composables/useTimelineItemOperations'
 import { useTimelineEventHandlers } from '@/core/composables/useTimelineEventHandlers'
-import { useTimelineGridLines } from '@/core/composables/useTimelineGridLines'
 import { useTimelineTimeScale } from '@/core/composables/useTimelineTimeScale'
 import { useTimelineDragPreview } from '@/core/composables/useTimelineDragPreview'
 import { useTimelineSnap } from '@/core/composables/useTimelineSnap'
@@ -364,8 +359,7 @@ const scaleContainer = ref<HTMLElement>()
 
 // 初始化时间刻度模块
 const {
-  timeMarks,
-  formatTime,
+  divisions,
   updateContainerWidth,
   handleTimeScaleClick,
   handleTimeScaleMouseDown,
@@ -463,9 +457,6 @@ function handleTimelineRootClick(event: MouseEvent) {
 
   handleTimelineContainerClick(event)
 }
-
-// 初始化网格线模块
-const { gridLines } = useTimelineGridLines()
 
 // 初始化拖拽预览模块
 const { handleDragPreview, hidePreview } = useTimelineDragPreview({
@@ -755,7 +746,6 @@ onUnmounted(() => {
 
 .timeline-scale {
   flex: 1;
-  height: 32px;
   background-color: var(--color-bg-primary);
   border-bottom: 1px solid var(--color-bg-quaternary);
   position: relative;
@@ -766,21 +756,22 @@ onUnmounted(() => {
 .time-mark {
   position: absolute;
   top: 0;
+  width: 1px;
   height: 100%;
   pointer-events: none;
 }
 
 .mark-line {
+  position: absolute;
+  bottom: -1px;
   width: 1px;
   background-color: var(--color-border-secondary);
-  height: 8px;
-  margin-top: 24px;
+  height: var(--timeline-minor-tick);
 }
 
 .mark-line.major {
   background-color: var(--color-text-hint);
-  height: 15px;
-  margin-top: 17px;
+  height: var(--timeline-major-tick);
 }
 
 .mark-label {
@@ -788,8 +779,8 @@ onUnmounted(() => {
   top: 2px;
   left: 50%;
   transform: translateX(-50%);
-  font-size: 12px;
-  color: #ccc;
+  font-size: var(--font-size-base);
+  color: var(--color-text-secondary);
   white-space: nowrap;
   font-family: monospace;
 }
@@ -878,15 +869,15 @@ onUnmounted(() => {
 }
 
 .track-color-indicator.track-color-video {
-  background: linear-gradient(135deg, #5a6d90, #4a5d80);
+  background: linear-gradient(135deg, var(--timeline-video-start), var(--timeline-video-end));
 }
 
 .track-color-indicator.track-color-audio {
-  background: linear-gradient(135deg, #5d905d, #4d804d);
+  background: linear-gradient(135deg, var(--timeline-audio-start), var(--timeline-audio-end));
 }
 
 .track-color-indicator.track-color-effect {
-  background: linear-gradient(135deg, #7c5a90, #634a80);
+  background: linear-gradient(135deg, var(--timeline-effect-start), var(--timeline-effect-end));
 }
 
 .track-color-indicator.track-color-text {
@@ -958,7 +949,7 @@ onUnmounted(() => {
   height: 20px;
   border-radius: 0;
   background-color: rgba(156, 163, 175, 0.15);
-  color: #9ca3af;
+  color: var(--timeline-track-icon);
   flex-shrink: 0;
   border: none;
 }
@@ -1075,12 +1066,12 @@ onUnmounted(() => {
   bottom: 0;
   width: 1px;
   background-color: var(--color-bg-quaternary);
-  opacity: 0.5;
+  opacity: var(--timeline-grid-opacity);
 }
 
 .grid-line.frame-line {
   background-color: var(--color-border-secondary);
-  opacity: 0.3;
+  opacity: var(--timeline-frame-opacity);
   width: 1px;
 }
 

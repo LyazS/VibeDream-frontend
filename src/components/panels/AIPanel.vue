@@ -86,6 +86,14 @@ defineEmits<{
 // 是否显示历史记录面板
 const showHistory = ref(false)
 
+defineExpose({
+  showAgent() {
+    showHistory.value = false
+    unifiedStore.aiPanelActiveTab = 'agent'
+    unifiedStore.setChatPanelVisible(true)
+  },
+})
+
 const handleNewChat = () => {
   showHistory.value = false
   unifiedStore.newAgentChat()

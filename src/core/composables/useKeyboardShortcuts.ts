@@ -25,13 +25,17 @@ export function shortcutTitle(title: string, action: ShortcutAction) {
   return `${title} (${keys.filter(Boolean).join('+')})`
 }
 
-function isEditing(target: EventTarget | null) {
+export function isEditing(target: EventTarget | null) {
   if (!(target instanceof HTMLElement)) return false
   // 滑块调整后仍可直接撤销。
   return (
     target.isContentEditable ||
     target.matches('input:not([type="range"]), textarea, select, [role="textbox"]')
   )
+}
+
+export function editorShortcutsBlocked() {
+  return !!document.querySelector('[data-block-editor-shortcuts], dialog[open], [role="dialog"]')
 }
 
 export function useKeyboardShortcuts(handlers: ShortcutHandlers, enabled: () => boolean) {
@@ -48,7 +52,7 @@ export function useKeyboardShortcuts(handlers: ShortcutHandlers, enabled: () => 
     )
     if (!shortcut || isEditing(event.target)) return
     // 遮罩可能已打开但尚未获得焦点，包括挂载到 body 的弹窗。
-    if (document.querySelector('[data-block-editor-shortcuts], dialog[open]')) return
+    if (editorShortcutsBlocked()) return
 
     event.preventDefault()
     if (event.repeat) return

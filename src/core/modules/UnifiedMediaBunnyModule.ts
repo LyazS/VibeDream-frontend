@@ -181,6 +181,7 @@ export function createUnifiedMediaBunnyModule(
 
     // 停止渲染循环
     stopRenderLoop()
+    for (const copy of previewCopies) copy.cancel()
     mPlaybackListenersCleanup?.()
     mPlaybackListenersCleanup = null
 
@@ -489,6 +490,45 @@ export function createUnifiedMediaBunnyModule(
     }
   }
 
+  // WebGL 默认帧缓冲在合成后可能被清空。只在有请求时，于下一次预览提交后立即复制。
+  const previewCopies = new Set<{
+    frame: number
+    read: (source: HTMLCanvasElement) => void
+    cancel: () => void
+  }>()
+
+  function copyPreviewFrame(frame: number, signal: AbortSignal) {
+    return new Promise<HTMLCanvasElement>((resolve, reject) => {
+      signal.throwIfAborted()
+      if (!mCanvas || !mWebGLRenderer) throw Error('Preview unavailable')
+      function release() {
+        previewCopies.delete(copy)
+        signal.removeEventListener('abort', copy.cancel)
+      }
+      const copy = {
+        frame,
+        read(source: HTMLCanvasElement) {
+          release()
+          try {
+            const canvas = document.createElement('canvas')
+            canvas.width = source.width
+            canvas.height = source.height
+            canvas.getContext('2d')!.drawImage(source, 0, 0)
+            resolve(canvas)
+          } catch (error) {
+            reject(error)
+          }
+        },
+        cancel() {
+          release()
+          reject(signal.reason ?? Error('Preview closed'))
+        },
+      }
+      previewCopies.add(copy)
+      signal.addEventListener('abort', copy.cancel, { once: true })
+    })
+  }
+
   /** 将本次渲染需要的视觉帧快照传给 WebGL。渲染串行执行，过期帧直接丢弃。 */
   function renderToCanvasWrapper(
     timelineItems: UnifiedTimelineItemData<MediaType>[],
@@ -497,9 +537,29 @@ export function createUnifiedMediaBunnyModule(
     tailPreview: boolean,
   ): Promise<void> {
     if (!mCanvas || !mWebGLRenderer) return Promise.resolve()
-    const visualFrames = collectPreviewFrames(timelineItems, currentTimeN, tailPreview)
+    const frame = tailPreview ? currentTimeN + 1 : currentTimeN
+    const copies = previewCopies.size
+      ? [...previewCopies].filter((copy) => copy.frame === frame && !playback.isPlaying.value)
+      : undefined
+    const visualFrames = collectPreviewFrames(
+      timelineItems,
+      currentTimeN,
+      tailPreview || !!copies?.length,
+    )
     if (!visualFrames) return Promise.resolve()
-    return mWebGLRenderer.render(timelineItems, currentTimeN, visualFrames, customEffectItems)
+    const source = mCanvas
+    const rendered = mWebGLRenderer.render(
+      timelineItems,
+      currentTimeN,
+      visualFrames,
+      customEffectItems,
+    )
+    if (!copies?.length) return rendered
+    return rendered.then(() => {
+      for (const copy of copies) {
+        if (previewCopies.has(copy) && source === mCanvas) copy.read(source)
+      }
+    })
   }
 
   function requestCanvasRender(currentTimeN: number, tailPreview: boolean): void {
@@ -823,6 +883,7 @@ export function createUnifiedMediaBunnyModule(
     recompileCustomEffectPackage,
 
     // 截帧功能
+    copyPreviewFrame,
     createFrameCaptureSession,
     captureTimelineFrame,
     captureTimelineFrames,

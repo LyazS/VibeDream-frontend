@@ -77,12 +77,7 @@
                 <!-- 文件夹项目 -->
                 <template v-if="item.type === 'directory'">
                   <div class="item-icon directory-icon">
-                    <component
-                      v-if="isCustomEffectDirectory(item.id)"
-                      :is="IconComponents.MAGIC"
-                      :size="getIconSize()"
-                    />
-                    <FolderIcon v-else :size="getIconSize()" :is-list-view="false" />
+                    <component :is="getDirectoryIcon(item.id)" :size="getIconSize()" />
                   </div>
                 </template>
 
@@ -151,17 +146,12 @@
             >
               <!-- 图标列 -->
               <div class="list-item-icon">
-                <template v-if="item.type === 'directory'">
-                  <component
-                    v-if="isCustomEffectDirectory(item.id)"
-                    :is="IconComponents.MAGIC"
-                    size="20px"
-                  />
-                  <FolderIcon v-else size="20px" :is-list-view="true" />
-                </template>
-                <template v-else>
-                  <AssetThumbnail :asset-id="item.id" compact />
-                </template>
+                <component
+                  v-if="item.type === 'directory'"
+                  :is="getDirectoryIcon(item.id)"
+                  size="20px"
+                />
+                <AssetThumbnail v-else :asset-id="item.id" compact />
               </div>
 
               <!-- 名称列 -->
@@ -340,7 +330,6 @@ import CreateCustomEffectModal from '@/components/modals/CreateCustomEffectModal
 import RenameModal from '@/components/modals/RenameModal.vue'
 import AssetThumbnail from '@/components/panels/AssetThumbnail.vue'
 import MediaPreviewModal from '@/components/modals/MediaPreviewModal.vue'
-import FolderIcon from '@/components/utils/FolderIcon.vue'
 import LibraryBreadcrumb from './LibraryBreadcrumb.vue'
 import {
   MUSIC_ANALYSIS_MAX_DURATION_SECONDS,
@@ -675,7 +664,7 @@ const currentMenuItems = computed((): MenuItem[] => {
           },
           {
             label: t('media.newCustomEffect'),
-            icon: IconComponents.MAGIC,
+            icon: IconComponents.EFFECT_ASSET,
             onClick: () => {
               showCreateCustomEffectModal.value = true
               showContextMenu.value = false
@@ -1085,6 +1074,10 @@ function isDraggable(item: DisplayItem): boolean {
 
 function isCustomEffectDirectory(directoryId: string): boolean {
   return getDirectory(directoryId)?.type === CUSTOM_EFFECT_DIRECTORY_TYPE
+}
+
+function getDirectoryIcon(directoryId: string) {
+  return isCustomEffectDirectory(directoryId) ? IconComponents.EFFECT_ASSET : IconComponents.FOLDER
 }
 
 // 检查项目是否被选中
@@ -2549,17 +2542,6 @@ async function handleBatchDelete(): Promise<void> {
   overflow: hidden;
 }
 
-.directory-icon {
-  background-color: transparent;
-  color: var(--color-accent-primary);
-  border-radius: 8px;
-}
-
-.media-icon {
-  background-color: transparent;
-  border-radius: 8px;
-}
-
 .item-name {
   font-size: var(--font-size-xs);
   color: var(--color-text-primary);
@@ -2670,12 +2652,7 @@ async function handleBatchDelete(): Promise<void> {
 }
 
 .content-item.can-drop-folder .directory-icon {
-  color: #28a745;
   animation: pulse 1s ease-in-out infinite;
-}
-
-.content-item.cannot-drop-folder .directory-icon {
-  color: #dc3545;
 }
 
 @keyframes pulse {
