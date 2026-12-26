@@ -1,15 +1,28 @@
 import type { SnapshotStore } from './snapshotStore'
 import { isEqual } from 'lodash'
-import { useUnifiedStore } from '@/core/unifiedStore'
+import type { useUnifiedStore } from '@/core/unifiedStore'
 import { framesToTimecode, timecodeToFrames } from '@/core/utils/timeUtils'
 import {
+  getProjectResolutionPresetKey,
   resolveProjectResolutionFromCanvas,
   validateProjectCanvasDimensions,
 } from '@/core/utils/projectResolutionPresets'
-import { isValidAgentToolTimecode } from '../tools/utils/timecode'
-import { getCurrentProjectInfo } from '../tools/projectInfoShared'
 import { check, record, PtcError, type Request, type Response } from './protocol'
 import type { Change, Project } from './sdk.generated'
+
+function getCurrentProjectInfo(store: ReturnType<typeof useUnifiedStore>): Project {
+  const resolution = store.videoResolution
+
+  return {
+    name: store.projectName,
+    description: store.projectDescription,
+    canvas: {
+      width: resolution.width,
+      height: resolution.height,
+      presetKey: getProjectResolutionPresetKey(resolution),
+    },
+  }
+}
 
 export function frame(v: unknown): v is number {
   return typeof v === 'number' && Number.isSafeInteger(v) && v >= 0
@@ -17,7 +30,11 @@ export function frame(v: unknown): v is number {
 export function convertTime(name: string, v: unknown) {
   let n: number
   if (name.startsWith('time.code')) {
-    check(typeof v === 'string' && isValidAgentToolTimecode(v), '需要 HH:MM:SS+FF', 'invalid_time')
+    check(
+      typeof v === 'string' && /^\d{2}:[0-5]\d:[0-5]\d\+[0-2]\d$/.test(v),
+      '需要 HH:MM:SS+FF',
+      'invalid_time',
+    )
     n = timecodeToFrames(v)
   } else if (name.startsWith('time.second')) {
     check(typeof v === 'number' && v >= 0, '秒数应非负', 'invalid_time')
@@ -50,8 +67,8 @@ function canvas(v: unknown) {
 }
 export function createProjectSnapshots(snapshots: SnapshotStore) {
   const saved = snapshots.table<Project>()
-  function get() {
-    const value = getCurrentProjectInfo(),
+  function get(store: ReturnType<typeof useUnifiedStore>) {
+    const value = getCurrentProjectInfo(store),
       ref = snapshots.allocate()
     saved.set(ref, value)
     return { value, ref }
@@ -62,14 +79,14 @@ export function createProjectSnapshots(snapshots: SnapshotStore) {
     changes: Change[],
     verify: () => void,
   ): Promise<Response> {
-    if (req.name === 'project.get') return get()
+    if (req.name === 'project.get') return get(store)
     const base = saved.get(req.refs[0] ?? 0)
     check(base, '需要工程快照', 'invalid_snapshot')
     const v = req.args[1]
     record(v, ['name', 'description', 'canvas'])
     const keys = Object.keys(v) as (keyof Project)[]
     check(keys.length)
-    const before = getCurrentProjectInfo(),
+    const before = getCurrentProjectInfo(store),
       oldSize = store.videoResolution
     for (const key of keys) check(isEqual(base[key], before[key]), '工程信息已变化', 'match_failed')
     const { name, description } = v
@@ -81,7 +98,7 @@ export function createProjectSnapshots(snapshots: SnapshotStore) {
       if (name !== undefined) store.projectName = name.trim()
       if (description !== undefined) store.projectDescription = description
       if (v.canvas !== undefined) store.setVideoResolution(size)
-      const after = get()
+      const after = get(store)
       if (isEqual(after.value, before)) return after
       await store.saveCurrentProject({ configChanged: true })
       changes.push({ tool: req.name, summary: '修改工程信息', undoable: false })

@@ -10,7 +10,6 @@ const { infer, dispose, release, readerClosed } = vi.hoisted(() => ({
   release: vi.fn(),
   readerClosed: vi.fn(),
 }))
-vi.mock('@/core/agent/tools/viewShared', () => ({}))
 vi.mock('@/core/unifiedStore', () => ({
   useUnifiedStore: () => ({ ensureMediaReady: async () => {} }),
 }))

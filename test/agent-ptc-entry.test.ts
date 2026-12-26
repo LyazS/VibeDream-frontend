@@ -1,0 +1,72 @@
+import { expect, it } from 'vitest'
+import { createPtcEntry, validate } from '@/core/agent/ptc/entry'
+
+it('advertises run_js strings without single-character patterns to the model', () => {
+  const entry = createPtcEntry()
+  const runJs = entry.definitions.find((tool) => tool.name === 'run_js')
+  expect(entry.prompt).toContain('不要使用 await')
+  expect(entry.prompt).toContain('/__internal__/skills/segmentation/SKILL.md')
+  expect(entry.prompt).toContain('fs.readText')
+  expect(entry.prompt).not.toContain('multi-subject.md')
+  expect(runJs?.description).toContain('顶层 await')
+  expect(runJs?.parameters).toHaveProperty(
+    'properties.script.description',
+    expect.stringContaining('不要使用 await'),
+  )
+  for (const field of ['description', 'script']) {
+    expect(runJs?.parameters).toHaveProperty(`properties.${field}.minLength`, 1)
+    expect(runJs?.parameters).not.toHaveProperty(`properties.${field}.pattern`)
+  }
+  entry.dispose()
+})
+
+it('checks outer arguments and never falls back to the legacy tools', () => {
+  const check = (args: Record<string, unknown>) =>
+    validate({
+      name: 'run_js',
+      id: 'run',
+      args: { description: '操作', script: 'print(1)', ...args },
+    })
+  expect(() => check({})).not.toThrow()
+  const script = '\n  const a = 1\n  print(a)\n'
+  expect(check({ script })?.script).toBe(script)
+  expect(() =>
+    check({ mode: 'file', script: '/脚本/a.js', options: { v: [1, null, {}] } }),
+  ).not.toThrow()
+  for (const extra of [
+    { description: '' },
+    { description: ' ' },
+    { script: '' },
+    { script: ' \n\t' },
+    { mode: 'auto' },
+    { script: 'http://host/a.js', mode: 'file' },
+    { mode: 'file', script: '/../a.js' },
+    { mode: 'file', script: '/__internal__/sdk/main.js' },
+    { timeoutMs: 600001 },
+    { timeoutMs: 1.5 },
+    { options: null },
+    { options: [] },
+    { options: { v: Infinity } },
+    { options: { v: new Uint8Array() } },
+    { options: { v: [,] } },
+    { userId: 'x' },
+    { options: { v: undefined } },
+  ])
+    expect(() => check(extra)).toThrow('TOOL_ARGUMENTS_INVALID')
+  expect(() => validate({ id: 'x', name: 'split_clip', args: {} })).toThrow('TOOL_NOT_FOUND')
+})
+
+it('only appends authorized vision tasks to the system prompt and run_js description', () => {
+  const restricted = createPtcEntry((name) => name === 'ai.detectFaces')
+  const disabled = createPtcEntry(() => false)
+  expect(disabled.prompt).not.toMatch(/\r|\n\n|\n$/)
+  expect(restricted.prompt.startsWith(disabled.prompt + '\n')).toBe(true)
+  for (const entry of [restricted, disabled]) {
+    const runJs = entry.definitions.find((tool) => tool.name === 'run_js')!
+    for (const text of [entry.prompt, runJs.description]) {
+      expect(text.includes('ai.detectFaces')).toBe(entry === restricted)
+      expect(text).not.toContain('ai.faceLandmarks')
+    }
+    entry.dispose()
+  }
+})

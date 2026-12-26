@@ -8,7 +8,6 @@ const { run, terminate } = vi.hoisted(() => ({
   run: vi.fn<(job: TrackingJob, emit: (data: TrackingReply) => void) => void>(),
   terminate: vi.fn(),
 }))
-vi.mock('@/core/agent/tools/viewShared', () => ({}))
 vi.mock('@/core/unifiedStore', () => ({
   useUnifiedStore: () => ({ ensureMediaReady: async () => {} }),
 }))

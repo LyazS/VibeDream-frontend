@@ -6,46 +6,25 @@
         : ['tool-call-display', { 'tool-call-display--grouped': grouped }]
     "
   >
-    <div
-      v-if="!controlsOnly || canCancelToolExecution"
-      :class="!controlsOnly && 'tool-header tool-header--interactive'"
-      @click="!controlsOnly && toggleExpand()"
-    >
-      <template v-if="!controlsOnly">
-        <div class="status-dot" :data-status="item.status"></div>
-        <component v-if="!grouped" :is="IconComponents.TOOLS_FILL" size="16px" class="tool-icon" />
-        <button
-          type="button"
-          class="tool-title"
-          :aria-expanded="isExpanded"
-          :aria-label="`${displayName} · ${t(`aiPanel.toolStatus.${item.status}`)}`"
-        >
-          {{ displayName }}
-        </button>
-      </template>
+    <div v-if="!controlsOnly" class="tool-header tool-header--interactive" @click="toggleExpand">
+      <div class="status-dot" :data-status="item.status"></div>
+      <component v-if="!grouped" :is="IconComponents.TOOLS_FILL" size="16px" class="tool-icon" />
       <button
-        v-if="canCancelToolExecution"
         type="button"
-        class="tool-stop-button"
-        :title="t('aiPanel.toolsState.stop')"
-        :aria-label="t('aiPanel.toolsState.stop')"
-        @click.stop="handleCancelToolExecution"
+        class="tool-title"
+        :aria-expanded="isExpanded"
+        :aria-label="`${displayName} · ${t(`aiPanel.toolStatus.${item.status}`)}`"
       >
-        <component :is="IconComponents.STOP" size="12px" />
+        {{ displayName }}
       </button>
       <component
-        v-if="!controlsOnly"
         :is="isExpanded ? IconComponents.DROPDOWN : IconComponents.ARROW_RIGHT"
         size="14px"
         class="expand-icon"
       />
     </div>
 
-    <div
-      v-if="showProgress"
-      class="tool-progress"
-      :class="{ 'tool-progress--script': item.tool_name === 'run_js' }"
-    >
+    <div v-if="showProgress" class="tool-progress">
       <div
         class="tool-progress-track"
         role="progressbar"
@@ -53,9 +32,8 @@
         :aria-valuenow="progressPercent"
       >
         <div
-          class="tool-progress-fill"
+          class="tool-progress-fill tool-progress-fill--active"
           :class="{
-            'tool-progress-fill--active': isProgressActive,
             'tool-progress-fill--indeterminate': progressPercent === undefined,
           }"
           :style="progressPercent === undefined ? undefined : { width: `${progressPercent}%` }"
@@ -65,7 +43,6 @@
 
     <div v-if="isExpanded" class="tool-params-expanded">
       <p class="tool-status">{{ t(`aiPanel.toolStatus.${item.status}`) }}</p>
-      <IndexingRuntimeCard v-if="progressState" :state="progressState" />
       <ToolScriptPreview
         v-if="script !== undefined && item.args.mode !== 'file'"
         :source="script"
@@ -97,11 +74,6 @@ import { computed, ref, watch } from 'vue'
 import 'github-markdown-css/github-markdown.css'
 import { useAppI18n } from '@/core/composables/useI18n'
 import { IconComponents } from '@/constants/iconComponents'
-import IndexingRuntimeCard from './IndexingRuntimeCard.vue'
-import { useReadMediaExecutionState } from '@/core/agent/tools/readMedia'
-import { useSearchMediaExecutionState } from '@/core/agent/tools/searchMedia'
-import { getSceneDetectionProgress } from '@/core/agent/tools/sceneDetectionProgress'
-import { cancelToolExecution } from '@/core/agent/tools/cancellation'
 
 const props = defineProps<{
   item: ToolCallView
@@ -125,47 +97,18 @@ const script = computed(() => {
   return tool_name === 'run_js' && typeof args.script === 'string' ? args.script : undefined
 })
 const formattedArgs = computed(() => JSON.stringify(props.item.args, null, 2))
-const readMediaExecutionState = useReadMediaExecutionState(props.item.tool_call_id)
-const searchMediaExecutionState = useSearchMediaExecutionState(props.item.tool_call_id)
-const progressState = computed(
-  () => readMediaExecutionState.value ?? searchMediaExecutionState.value,
-)
-const analysisProgress = computed(() => {
+const progress = computed(() => {
   const { status, tool_name, tool_call_id } = props.item
-  if (status !== 'running') return undefined
-  if (tool_name === 'detect_scenes') return getSceneDetectionProgress(tool_call_id)
-  if (tool_name === 'run_js') return getPtcProgress(tool_call_id)
-  return undefined
+  return status === 'running' && tool_name === 'run_js' ? getPtcProgress(tool_call_id) : undefined
 })
-const hasProgressState = computed(() => !!analysisProgress.value || !!progressState.value)
-const isProgressActive = computed(() => !!analysisProgress.value || !!progressState.value?.active)
+const progressPercent = computed(() => progress.value?.percent)
 
-const canCancelToolExecution = computed(() => {
-  if (
-    props.item.tool_name === 'read_media' &&
-    !!readMediaExecutionState.value?.active &&
-    !!readMediaExecutionState.value?.canCancel
-  ) {
-    return true
-  }
-
-  if (
-    props.item.tool_name === 'search_media' &&
-    !!searchMediaExecutionState.value?.active &&
-    !!searchMediaExecutionState.value?.canCancel
-  ) {
-    return true
-  }
-
-  return false
-})
-
-// 快速完成的子调用不在组名下闪现进度条，手动展开和可停止的工具仍立即显示。
+// 快速完成的脚本不在组名下闪现进度条，手动展开时立即显示。
 const showProgress = ref(false)
 watch(
-  [hasProgressState, canCancelToolExecution],
-  ([hasProgress, canCancel], _, onCleanup) => {
-    if (!hasProgress || !props.controlsOnly || canCancel) {
+  () => !!progress.value,
+  (hasProgress, _, onCleanup) => {
+    if (!hasProgress || !props.controlsOnly) {
       showProgress.value = hasProgress
       return
     }
@@ -177,58 +120,16 @@ watch(
   { immediate: true },
 )
 
-const progressPercent = computed(() => {
-  if (analysisProgress.value) return analysisProgress.value.percent
-
-  const readState = readMediaExecutionState.value
-  if (readState) {
-    if (readState.totalCount <= 0) return 0
-    const resolvedCount = readState.completedCount + readState.failedCount
-    const ratio = resolvedCount / readState.totalCount
-    if (!readState.active) {
-      return Math.max(0, Math.min(100, ratio * 100))
-    }
-
-    return Math.max(12, Math.min(92, ratio * 100))
-  }
-
-  const searchState = searchMediaExecutionState.value
-  if (searchState) {
-    if (searchState.currentStage === 'indexing' && searchState.indexingTotalCount > 0) {
-      const ratio = searchState.indexingResolvedCount / searchState.indexingTotalCount
-      if (!searchState.active) {
-        return Math.max(0, Math.min(100, ratio * 100))
-      }
-
-      return Math.max(12, Math.min(92, ratio * 100))
-    }
-
-    if (searchState.totalSteps <= 0) return 0
-    const ratio = searchState.completedSteps / searchState.totalSteps
-    if (!searchState.active) {
-      return Math.max(0, Math.min(100, ratio * 100))
-    }
-
-    return Math.max(12, Math.min(92, ratio * 100))
-  }
-
-  return 0
-})
-
 const displayName = computed(() => toolDisplayName(props.item, t))
 
 const toggleExpand = () => {
   isExpanded.value = !isExpanded.value
   emit('update:expanded', isExpanded.value)
 }
-
-const handleCancelToolExecution = async () => {
-  await cancelToolExecution(props.item.tool_name, props.item.tool_call_id)
-}
 </script>
 
 <style scoped>
-/* 折叠时复用分组标题的空间，仅保留停止按钮与进度。 */
+/* 折叠时复用分组标题的空间，只显示脚本进度。 */
 .tool-activity {
   display: contents;
 }
@@ -368,66 +269,15 @@ const handleCancelToolExecution = async () => {
   text-wrap: pretty;
 }
 
-.tool-stop-button {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  border: none;
-  background: rgba(239, 68, 68, 0.12);
-  color: #fca5a5;
-  border-radius: 999px;
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  cursor: pointer;
-  box-shadow:
-    0 0 0 1px rgba(239, 68, 68, 0.2),
-    0 4px 10px rgba(0, 0, 0, 0.09);
-  transition:
-    transform var(--transition-fast),
-    box-shadow var(--transition-fast),
-    background-color var(--transition-fast),
-    color var(--transition-fast);
-}
-
-.tool-stop-button::after {
-  content: '';
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: 40px;
-  height: 40px;
-  transform: translate(-50%, -50%);
-}
-
-.tool-stop-button:hover {
-  background: rgba(239, 68, 68, 0.18);
-  color: #fecaca;
-  box-shadow:
-    0 0 0 1px rgba(239, 68, 68, 0.24),
-    0 7px 14px rgba(0, 0, 0, 0.12);
-}
-
-.tool-stop-button:active {
-  transform: scale(0.96);
-}
-
-.tool-progress {
-  margin-top: 5px;
-  padding: 0 10px;
-}
-
 /* 脚本内可能多次开始和结束分镜检测，进度条放在标题底部，不撑高卡片。 */
-.tool-progress--script {
+.tool-progress {
   position: relative;
   height: 0;
   margin-top: 0;
   pointer-events: none;
 }
 
-.tool-progress--script .tool-progress-track {
+.tool-progress .tool-progress-track {
   position: absolute;
   inset: auto 10px 1px;
   width: auto;

@@ -11,7 +11,6 @@ export interface LoopServices {
   sessions: AgentSessions
   isCurrent: (run: AgentRun) => boolean
   commitQueued: (run: AgentRun, batch: readonly QueuedInput[]) => Promise<void>
-  cancel: (run: AgentRun) => void
 }
 
 /**

@@ -92,8 +92,7 @@ export interface EvalImagePoint {
   y: number
 }
 
-export interface EvalToolImage {
-  imageId: string
+export interface EvalScriptImage {
   width: number
   height: number
   mimeType: string
@@ -110,11 +109,12 @@ export interface AgentEval {
   }): Promise<{ projectId: string; sessionId: string; snapshot: EvalSnapshot }>
   warmupIndex(): Promise<EvalIndexWarmupResult>
   exportWorkspace(): Promise<Array<{ path: string; base64: string }>>
-  executeLibraryTool(input: {
-    name: string
-    args: Record<string, unknown>
+  runScript(input: {
+    description: string
+    script: string
+    options?: Record<string, unknown>
     imagePoints?: EvalImagePoint[]
-  }): Promise<{ success: boolean; output: string; error?: string; images?: EvalToolImage[] }>
+  }): Promise<{ success: boolean; output: string; error?: string; images?: EvalScriptImage[] }>
   send(
     text: string,
     attachments?: Array<{ url: string; sha256?: string }>,

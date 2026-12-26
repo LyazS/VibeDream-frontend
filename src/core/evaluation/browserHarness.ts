@@ -2,50 +2,13 @@ import { isRef, toRaw } from 'vue'
 import router from '@/router'
 import { fileSystemService } from '@/core/managers'
 import { useUnifiedStore } from '@/core/unifiedStore'
-import type { EvalSnapshot, AgentEval, EvalImagePoint, EvalToolImage } from '@/types/global'
+import type { EvalSnapshot, AgentEval, EvalImagePoint, EvalScriptImage } from '@/types/global'
 import type { EvalIndexWarmupResult } from '@/types/global'
 import { verifyOnnxWasmAssets } from '@/core/onnx/loader'
 import { verifyTransNetV2Backend } from '@/core/utils/transnetv2/modelRunner'
-import { createToolRuntime } from '@/core/agent/runtime/ToolRuntime'
+import { createPtcEntry } from '@/core/agent/ptc/entry'
 import type { AgentToolImage } from '@/core/agent/types'
-import { MessagePartType } from '@/core/agent/types'
-import { AgentSessionStore } from '@/core/agent/runtime/AgentSessionStore'
 import { createToolImageStaging } from '@/core/agent/runtime/ToolImageStaging'
-import { toolResultMessage } from '@/core/agent/session/messages'
-import { toolImageDescription } from '@/core/agent/session/modelHistory'
-
-const READ_ONLY_EVAL_TOOLS = new Set([
-  'glob_files',
-  'read_file',
-  'grep_files',
-  'list_tracks',
-  'read_tracks',
-  'read_item',
-  'view_timeline',
-  'view_media',
-  'view_zoom',
-  'mark_point',
-])
-const WRITE_EVAL_TOOLS = new Set([
-  'compile_effect',
-  'write_file',
-  'edit_file',
-  'mkdir',
-  'rename',
-  'move',
-  'delete',
-  'move_clip',
-  'split_clip',
-  'remove_item',
-  'remove_track',
-  'add_track',
-  'move_track',
-  'update_track_properties',
-  'update_item',
-  'trim_clip',
-  'resize_effect',
-  'insert_asset',
-])
 
 const DEFAULT_TIMEOUT_MS = 120_000
 const POLL_INTERVAL_MS = 50
@@ -156,11 +119,11 @@ async function blobToBase64(blob: Blob): Promise<string> {
   return btoa(binary)
 }
 
-async function exportToolImage(
+async function exportScriptImage(
   image: AgentToolImage,
   points: EvalImagePoint[],
-): Promise<EvalToolImage> {
-  const samples: EvalToolImage['samples'] = []
+): Promise<EvalScriptImage> {
+  const samples: EvalScriptImage['samples'] = []
   if (points.length > 0) {
     const bitmap = await createImageBitmap(image.blob)
     try {
@@ -182,8 +145,7 @@ async function exportToolImage(
     width: image.width,
     height: image.height,
     mimeType: image.blob.type,
-    imageId: image.id,
-    description: toolImageDescription(image.id, image.description),
+    description: image.description,
     base64: await blobToBase64(image.blob),
     samples,
   }
@@ -229,10 +191,9 @@ export async function downloadEvalWorkspace(projectId: string): Promise<void> {
 function installBrowserHarness(): AgentEval {
   const store = useUnifiedStore()
   let preparedProjectId: string | undefined
-  const toolRuntime = createToolRuntime()
-  // 固定参数评测使用独立账户分区。通过生产暂存与事务保存观察，便于真实跨调用引用。
-  const evalSessions = new AgentSessionStore()
-  const leaves = new Map<string, string>()
+  // 固定脚本在专用工作区内共享 state，与真实模型的会话隔离。
+  const scripts = createPtcEntry()
+  let executing = false
 
   const api: AgentEval = {
     version: 1,
@@ -383,13 +344,14 @@ function installBrowserHarness(): AgentEval {
       )
       return collectWorkspaceFiles(fileSystemService.paths.getProjectPath(store.projectId))
     },
-    async executeLibraryTool({ name, args, imagePoints = [] }) {
-      const canWrite =
-        WRITE_EVAL_TOOLS.has(name) &&
-        preparedProjectId?.startsWith('eval-') &&
-        import.meta.env.VITE_FILE_SYSTEM_ADAPTER === 'opfs' &&
-        import.meta.env.VITE_OPFS_WORKSPACE_ID === 'agent-eval'
-      if (!READ_ONLY_EVAL_TOOLS.has(name) && !canWrite) throw new Error('EVAL_TOOL_NOT_ALLOWED')
+    async runScript({ imagePoints = [], ...args }) {
+      if (
+        !preparedProjectId?.startsWith('eval-') ||
+        import.meta.env.VITE_FILE_SYSTEM_ADAPTER !== 'opfs' ||
+        import.meta.env.VITE_OPFS_WORKSPACE_ID !== 'agent-eval'
+      ) {
+        throw new Error('EVAL_SCRIPT_NOT_ALLOWED')
+      }
       const { projectId, agentSessionId } = store
       if (
         !preparedProjectId ||
@@ -397,7 +359,8 @@ function installBrowserHarness(): AgentEval {
         !store.isProjectTimelineReady ||
         !store.agentReady ||
         !agentSessionId ||
-        store.agentBusy
+        store.agentBusy ||
+        executing
       ) {
         throw new Error('EVAL_PROJECT_NOT_READY')
       }
@@ -413,37 +376,16 @@ function installBrowserHarness(): AgentEval {
       }
       const staging = createToolImageStaging(context)
       try {
-        const result = await toolRuntime.execute(
-          { id, name, args },
+        executing = true
+        const result = await scripts.execute(
+          { id, name: 'run_js', args },
           { ...context, stageImage: staging.stageImage },
         )
         const stagedImages = staging.take(result)
         if (!stagedImages.length) return result
-        const message = toolResultMessage(
-          { type: MessagePartType.TOOL_CALL, tool_call_id: id, tool_name: name, args },
-          result,
-        )
-        const now = new Date().toISOString()
-        await evalSessions.append(
-          {
-            session: {
-              id: agentSessionId,
-              userId: context.userId,
-              projectId,
-              createdAt: now,
-              updatedAt: now,
-            },
-            message,
-            parentId: leaves.get(agentSessionId) ?? null,
-            images: stagedImages,
-            isCurrent: context.isCurrent,
-          },
-          context.signal,
-        )
-        leaves.set(agentSessionId, message.id)
         const images = await Promise.all(
           stagedImages.map((image, index) =>
-            exportToolImage(
+            exportScriptImage(
               image,
               imagePoints.filter((point) => point.index === index),
             ),
@@ -451,6 +393,7 @@ function installBrowserHarness(): AgentEval {
         )
         return { ...result, images }
       } finally {
+        executing = false
         staging.dispose()
       }
     },

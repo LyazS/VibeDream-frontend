@@ -550,7 +550,7 @@ export class AgentClient {
                 !/^[A-Za-z0-9_-]{1,64}$/.test(toolCall.name) ||
                 !call.params.tools?.some((tool) => tool.name === toolCall.name) ||
                 callIds.has(toolCall.id) ||
-                // 参数必须是非 null 的对象且不能是数组；具体工具的参数 schema 由 ToolRuntime 校验。
+                // 参数必须是非 null 的对象且不能是数组；具体工具的参数 schema 由执行入口校验。
                 !toolCall.args ||
                 typeof toolCall.args !== 'object' ||
                 Array.isArray(toolCall.args) ||

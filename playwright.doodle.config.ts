@@ -9,6 +9,7 @@ export default defineConfig({
   reporter: 'list',
   use: {
     browserName: 'chromium',
+    channel: process.env.PLAYWRIGHT_CHANNEL,
     baseURL: 'http://127.0.0.1:5192',
     locale: 'zh-CN',
     viewport: { width: 1360, height: 850 },
@@ -21,7 +22,7 @@ export default defineConfig({
       VITE_FILE_SYSTEM_ADAPTER: 'opfs',
       VITE_OPFS_WORKSPACE_ID: 'automation',
       VITE_API_BASE_URL: '',
-      VITE_API_CAPABILITIES: 'account,agent,agent.ptc',
+      VITE_API_CAPABILITIES: 'account,agent',
     },
   },
 })

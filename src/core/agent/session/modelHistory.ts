@@ -29,45 +29,10 @@ function missingToolResultText(call: ToolCallPart) {
 type Content = (TextContentPart | ImageContentPart)[]
 type Images = ReadonlyMap<string, ResolvedAgentImage>
 
-/** 后端要求历史调用仍在本次工具表内。切换入口时只调整发给模型的副本，
- * 在图片预算和上传前移除不再开放的调用及其结果，保留用户消息和助手正文。 */
-export function messagesForTools(
-  messages: AgentMessage[],
-  definitions: readonly { name: string }[],
-) {
-  const allowed = new Set(definitions.map((tool) => tool.name))
-  const filtered: AgentMessage[] = []
-  for (const message of messages) {
-    if (message.role === 'tool' && message.toolName && !allowed.has(message.toolName)) continue
-    if (message.role === 'assistant' && toolCalls(message).some((c) => !allowed.has(c.tool_name))) {
-      filtered.push({
-        ...message,
-        parts: [
-          ...message.parts.filter(
-            (p) => p.type !== MessagePartType.TOOL_CALL || allowed.has(p.tool_name),
-          ),
-          {
-            type: MessagePartType.TEXT,
-            text: '历史工具已停用，调用和结果已省略。操作可能已提交，请核对工程状态。',
-          },
-        ],
-      })
-    } else if (message.jsRuntime && !allowed.has('run_js')) {
-      filtered.push({ ...message, jsRuntime: undefined })
-    } else filtered.push(message)
-  }
-  return filtered
-}
-
-/** 已废弃的直接观察工具和评测入口仍通过图片 ID 引用历史画面。 */
-export function toolImageDescription(id: string, description: string) {
-  return `imageId=${id}  ${description}`
-}
-
 const missingPreview = '（历史预览图不可用）'
 
 /** 工具图携带观察描述，用户图携带附件标识和原图状态。图片缺失时仅替换对应部件。 */
-function imageContent(id: string, images: Images, source: 'tool' | 'user' | 'run_js'): Content {
+function imageContent(id: string, images: Images, source: 'user' | 'run_js'): Content {
   const image = images.get(id) ?? { kind: 'unavailable', reason: 'record_missing' }
   if (source !== 'user') {
     if (image.kind === 'unavailable' || image.recordKind !== 'tool_image')
@@ -76,10 +41,7 @@ function imageContent(id: string, images: Images, source: 'tool' | 'user' | 'run
       { type: 'image', image: image.upload },
       {
         type: 'text',
-        text:
-          source === 'run_js'
-            ? '上图：' + image.description
-            : toolImageDescription(id, image.description),
+        text: '上图：' + image.description,
       },
     ]
   }
@@ -114,7 +76,7 @@ function scriptResult(message: AgentMessage) {
     scriptResults.set(part, output)
     return output
   } catch {
-    // 旧记录、参数校验错误等可能不符合 RunOutput，原样发送。
+    // 参数校验等执行前错误直接使用原文。
     return
   }
 }
@@ -130,7 +92,7 @@ function scriptContent(message: AgentMessage, output: RunOutput, images: Images)
   }
   for (const item of output.shown) {
     if (item.type !== 'image') {
-      // 旧历史可能按参数分别保存 JSON，新记录每次 print 已带结尾换行。
+      // print 的文本已经包含结尾换行。
       printed += item.type === 'text' ? item.text : JSON.stringify(item.value) + '\n'
       continue
     }
@@ -236,11 +198,7 @@ function messageContent(message: AgentMessage, images: Images): Content {
       part.attachmentId &&
       role !== AgentMessageRole.ASSISTANT
     )
-      return imageContent(
-        part.attachmentId,
-        images,
-        message.toolName === 'run_js' ? 'run_js' : role,
-      )
+      return imageContent(part.attachmentId, images, role === 'tool' ? 'run_js' : role)
     // 使用发送该条消息时的工程快照，避免后续时间轴和选择变化改写历史语境。
     if (
       role === AgentMessageRole.USER &&

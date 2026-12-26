@@ -1,6 +1,6 @@
 import { timecodeToFrames } from '@/core/utils/timeUtils'
 import { resolveLibraryEntry, parseLibraryPath } from '@/core/asset/files/libraryFileView'
-import type { ToolExecutionContext } from '../tools/types'
+import type { ToolExecutionContext } from '../runtime/toolTypes'
 import type { Request, Response } from './protocol'
 import { original, readVisual } from './media'
 import { grep, glob, readDocument, stat } from './catalog'

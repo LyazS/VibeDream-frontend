@@ -1,4 +1,4 @@
-import { splitGrepLines } from '../tools/utils/grepPattern'
+import { splitGrepLines } from '@/core/asset/files/grepPattern'
 
 // 正则仅在可终止的专用 Worker 执行，超时不会阻塞编辑器。
 self.onmessage = ({

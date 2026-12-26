@@ -115,62 +115,6 @@ it('protects bindings, rejects lossy JSON, and exposes only implemented help', a
   }
 })
 
-it('advertises run_js strings without single-character patterns to the model', async () => {
-  const { createPtcEntry } = await import('@/core/agent/ptc/entry')
-  const entry = createPtcEntry()
-  const runJs = entry.definitions.find((tool) => tool.name === 'run_js')
-  expect(entry.prompt).toContain('不要使用 await')
-  expect(entry.prompt).toContain('/__internal__/skills/segmentation/SKILL.md')
-  expect(entry.prompt).toContain('fs.readText')
-  expect(entry.prompt).not.toContain('multi-subject.md')
-  expect(runJs?.description).toContain('顶层 await')
-  expect(runJs?.parameters).toHaveProperty(
-    'properties.script.description',
-    expect.stringContaining('不要使用 await'),
-  )
-  for (const field of ['description', 'script']) {
-    expect(runJs?.parameters).toHaveProperty(`properties.${field}.minLength`, 1)
-    expect(runJs?.parameters).not.toHaveProperty(`properties.${field}.pattern`)
-  }
-})
-
-it('checks outer arguments and never falls back to the legacy tools', async () => {
-  const { validate } = await import('@/core/agent/ptc/entry')
-  const check = (args: Record<string, unknown>) =>
-    validate({
-      name: 'run_js',
-      id: 'run',
-      args: { description: '操作', script: 'print(1)', ...args },
-    })
-  expect(() => check({})).not.toThrow()
-  const script = '\n  const a = 1\n  print(a)\n'
-  expect(check({ script })?.script).toBe(script)
-  expect(() =>
-    check({ mode: 'file', script: '/脚本/a.js', options: { v: [1, null, {}] } }),
-  ).not.toThrow()
-  for (const extra of [
-    { description: '' },
-    { description: ' ' },
-    { script: '' },
-    { script: ' \n\t' },
-    { mode: 'auto' },
-    { script: 'http://host/a.js', mode: 'file' },
-    { mode: 'file', script: '/../a.js' },
-    { mode: 'file', script: '/__internal__/sdk/main.js' },
-    { timeoutMs: 600001 },
-    { timeoutMs: 1.5 },
-    { options: null },
-    { options: [] },
-    { options: { v: Infinity } },
-    { options: { v: new Uint8Array() } },
-    { options: { v: [,] } },
-    { userId: 'x' },
-    { options: { v: undefined } },
-  ])
-    expect(() => check(extra)).toThrow('TOOL_ARGUMENTS_INVALID')
-  expect(() => validate({ id: 'x', name: 'split_clip', args: {} })).toThrow('TOOL_NOT_FOUND')
-})
-
 it('rejects untyped binary input before dispatch and interrupts synchronous runaway code', async () => {
   const call = vi.fn()
   const vm = await createVm(call, vi.fn())
@@ -313,16 +257,7 @@ it('keeps stream identifiers private, releases only delivered Mats and closes on
   }
 })
 
-it('only advertises permitted vision tasks and keeps sampled streams private to one script', async () => {
-  const { createPtcEntry } = await import('@/core/agent/ptc/entry')
-  const entry = createPtcEntry((name) => name === 'ai.detectFaces')
-  for (const text of [
-    entry.prompt,
-    entry.definitions.find((t) => t.name === 'run_js')!.description,
-  ]) {
-    expect(text).toContain('ai.detectFaces')
-    expect(text).not.toContain('ai.faceLandmarks')
-  }
+it('keeps sampled vision streams private to one script', async () => {
   const actions: string[] = []
   const vm = await createVm(
     async (req) => {
@@ -365,6 +300,5 @@ it('only advertises permitted vision tasks and keeps sampled streams private to 
     expect(await run('state.pending.next()')).toMatchObject({ failure: { code: 'invalid_handle' } })
   } finally {
     vm.dispose()
-    entry.dispose()
   }
 })

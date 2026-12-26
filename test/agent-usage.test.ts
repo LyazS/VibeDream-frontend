@@ -37,7 +37,7 @@ describe('Agent session usage', () => {
         { ...assistant, modelCallStatus: 'cancelled' },
         { ...assistant, modelCallStatus: 'failed' },
         { ...result, toolName: 'ask_user' },
-        { ...result, toolName: 'view_media' },
+        { ...result, toolName: 'ask_user' },
         { ...result, toolName: 'run_js', toolSuccess: true },
         {
           ...textMessage('tool', '{"subcalls":{"succeeded":-10,"failed":"2"}}'),

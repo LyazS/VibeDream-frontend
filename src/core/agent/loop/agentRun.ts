@@ -1,6 +1,5 @@
 import { computed, readonly, shallowReactive, shallowRef, type ComputedRef } from 'vue'
-import { createPtcEntry, isPtcEnabled } from '../ptc/entry'
-import { agentTools, createToolRuntime } from '../runtime/ToolRuntime'
+import { createPtcEntry } from '../ptc/entry'
 import type { AgentProviderSnapshot } from '../services/agentProviderService'
 import { createAgentDrafts } from '../session/agentDrafts'
 import {
@@ -33,13 +32,7 @@ function drainQueues({ steer, followUp }: MessageQueues) {
 
 /** 一轮运行只保留自己的状态。首次保存结束后释放输入，后续模型请求直接读取会话历史。 */
 export interface AgentRun {
-  tools:
-    | ReturnType<typeof createPtcEntry>
-    | (ReturnType<typeof createToolRuntime> & {
-        kind: 'legacy'
-        definitions: typeof agentTools
-        prompt?: undefined
-      })
+  tools: ReturnType<typeof createPtcEntry>
   queues: MessageQueues
   accepting: boolean
   scriptRunning?: boolean
@@ -66,7 +59,6 @@ export function createAgentRunner({ client, sessions, ready }: RunnerOptions) {
     return (
       !!run &&
       running.value &&
-      run.tools.kind === 'ptc' &&
       run.accepting &&
       isCurrent(run) &&
       !sessions.api.pendingInteraction.value
@@ -103,7 +95,7 @@ export function createAgentRunner({ client, sessions, ready }: RunnerOptions) {
     return [...steer, ...followUp]
   })
   const mode = shallowRef<QueueMode>('steer')
-  const queueMode = computed(() => (isPtcEnabled() ? mode.value : null))
+  const queueMode = readonly(mode)
   function toggleQueueMode() {
     mode.value = mode.value === 'steer' ? 'followUp' : 'steer'
   }
@@ -141,30 +133,23 @@ export function createAgentRunner({ client, sessions, ready }: RunnerOptions) {
   const environments = shallowReactive(new Map<AgentSession, ReturnType<typeof createPtcEntry>>())
   // 统计面板跟随正在查看的会话，只读取存活的环境，不消费重置提示。
   const jsMemory = computed(() => environments.get(current.value)?.memory)
-  let legacy: ReturnType<typeof createToolRuntime> | undefined
   function releaseEnvironment(session: AgentSession) {
     environments.get(session)?.dispose()
     environments.delete(session)
   }
 
   function toolsForRun(session: AgentSession) {
-    if (isPtcEnabled()) {
-      const entry = environments.get(session)
-      if (entry) return entry
-      const tools = createPtcEntry()
-      environments.set(session, tools)
-      return tools
-    }
-    releaseEnvironment(session)
-    legacy ??= createToolRuntime()
-    return { ...legacy, kind: 'legacy' as const, definitions: agentTools }
+    const entry = environments.get(session)
+    if (entry) return entry
+    const tools = createPtcEntry()
+    environments.set(session, tools)
+    return tools
   }
   const services: LoopServices = {
     client,
     sessions,
     isCurrent,
     commitQueued,
-    cancel,
   }
 
   function isCurrent(run: AgentRun) {
@@ -180,7 +165,7 @@ export function createAgentRunner({ client, sessions, ready }: RunnerOptions) {
     if (active.value !== run) return
     run.accepting = false
     // 用户停止正在执行的脚本时保留会话写入权，直到已提交的修改完成结算。
-    if (run.tools.kind === 'ptc' && run.scriptRunning) {
+    if (run.scriptRunning) {
       run.tools.stop()
       return
     }
@@ -191,8 +176,7 @@ export function createAgentRunner({ client, sessions, ready }: RunnerOptions) {
 
   function finish(run: AgentRun, reason: 'completed' | 'cancelled' | 'failed', error?: unknown) {
     if (active.value !== run) return
-    if (run.tools.kind === 'ptc' && (run.tools.stopped || sessions.api.storageError.value))
-      releaseEnvironment(run.session)
+    if (run.tools.stopped || sessions.api.storageError.value) releaseEnvironment(run.session)
     if (reason !== 'completed') {
       // 批次中未提交的消息已放回原队首。将所有未提交的输入一次性交还原会话。
       if (sessions.owns(run.session)) drafts.restore(run.session, drainQueues(run.queues))
@@ -214,11 +198,7 @@ export function createAgentRunner({ client, sessions, ready }: RunnerOptions) {
 
   /** 每条消息单独提交。写入期间原图由草稿任务保护，成功后移交给历史。 */
   function saveInput(run: AgentRun, input: AgentInput) {
-    const write = sessions.commitInput(
-      run.session,
-      input,
-      run.tools.kind === 'ptc' ? run.tools : undefined,
-    )
+    const write = sessions.commitInput(run.session, input, run.tools)
     if (input.kind !== 'answer' && input.images.length) drafts.protectImages(input.images, write)
     return write
   }

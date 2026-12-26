@@ -1,12 +1,12 @@
 /**
  * Agent 内部目录：`/__internal__/` 的只读虚拟文档树。
  *
- * 文档随应用发布，PTC 文件模块和旧文件工具共用此索引。
+ * 文档随应用发布，PTC 文件模块通过此索引读取。
  * 内部目录在工程资产库之外。写入工具访问内部路径时返回 `internal_read_only`。
  */
 
 import { parseLibraryPath } from '@/core/asset/files/libraryFileView'
-import { AssetFileError as LibraryToolError } from '@/core/asset/files/errors'
+import { AssetFileError } from '@/core/asset/files/errors'
 
 export const INTERNAL_ROOT_SEGMENT = '__internal__'
 export const INTERNAL_ROOT_PATH = `/${INTERNAL_ROOT_SEGMENT}`
@@ -107,7 +107,7 @@ export function isInternalPath(input: unknown): boolean {
 export function resolveInternalEntry(input: string): InternalEntry {
   const { segments } = parseLibraryPath(input)
   if (segments.length === 0 || segments[0]!.toLowerCase() !== INTERNAL_ROOT_SEGMENT) {
-    throw new LibraryToolError('path_invalid', '不是内部目录路径。', { path: input })
+    throw new AssetFileError('path_invalid', '不是内部目录路径。', { path: input })
   }
 
   let current = INTERNAL_INDEX.get(pathKey(INTERNAL_ROOT_PATH))!
@@ -116,14 +116,14 @@ export function resolveInternalEntry(input: string): InternalEntry {
     const childPath = `${current.path}/${segment}`
     const child = INTERNAL_INDEX.get(pathKey(childPath))
     if (!child) {
-      throw new LibraryToolError('path_not_found', `路径不存在：${input.trim()}`, {
+      throw new AssetFileError('path_not_found', `路径不存在：${input.trim()}`, {
         path: input,
         failedSegment: segment,
         resolvedParentPath: current.path,
       })
     }
     if (index < segments.length - 1 && child.kind === 'file') {
-      throw new LibraryToolError('path_invalid', `路径中间段是文件：${segment}`, {
+      throw new AssetFileError('path_invalid', `路径中间段是文件：${segment}`, {
         path: input,
         failedSegment: segment,
       })
@@ -145,7 +145,7 @@ export interface InternalListing {
 export function listInternalDescendants(input: string): InternalListing {
   const root = resolveInternalEntry(input)
   if (root.kind !== 'directory') {
-    throw new LibraryToolError('path_invalid', '内部目录起点必须是文件夹路径。', {
+    throw new AssetFileError('path_invalid', '内部目录起点必须是文件夹路径。', {
       path: root.path,
     })
   }
@@ -169,19 +169,9 @@ export function listInternalDescendants(input: string): InternalListing {
 /** 读取内部文件正文；目录传入时由调用方先拦截。 */
 export function readInternalContent(entry: InternalEntry): string {
   if (entry.kind !== 'file' || entry.content === undefined) {
-    throw new LibraryToolError('is_directory', '内部目录不能直接读取，请先枚举其中的文件。', {
+    throw new AssetFileError('is_directory', '内部目录不能直接读取，请先枚举其中的文件。', {
       path: entry.path,
     })
   }
   return entry.content
-}
-
-/** 写入类工具的统一守卫：内部目录只读。 */
-export function assertWritableLibraryPath(input: unknown): void {
-  if (!isInternalPath(input)) return
-  throw new LibraryToolError(
-    'internal_read_only',
-    '内部目录 /__internal__ 只读，只能用 read_file / glob_files / grep_files 读取。',
-    { path: typeof input === 'string' ? input : null },
-  )
 }

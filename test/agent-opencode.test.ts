@@ -15,6 +15,7 @@ const opencode = {
 const image_upload = { id: 'lightcut', max_image_bytes: 1048576 } as const
 const provider = { id: 'opencode', route_hash: 'a'.repeat(64), image_upload, opencode }
 const signal = new AbortController().signal
+const modelEntry = createPtcEntry()
 function group(id: string, n: number, role = 'user') {
   return {
     role,
@@ -56,15 +57,22 @@ it('takes the Go budget from the authenticated route and rejects incomplete sett
 it('uses the configured budget for JSON and the upload copy', async () => {
   const session = { messages: [group('old', 1), group('latest', 1)] } as AgentSession
   const budget = { ...opencode, max_json_bytes: 2 * 1024 * 1024 }
-  expect((await selectImages(session, store(1048576), signal, budget, image_upload)).omitted).toBe(
-    1,
-  )
+  expect(
+    (await selectImages(session, store(1048576), signal, budget, image_upload, modelEntry)).omitted,
+  ).toBe(1)
   expect(
     (
-      await selectImages(session, store(1048576), signal, budget, {
-        ...image_upload,
-        max_image_bytes: 512 * 1024,
-      })
+      await selectImages(
+        session,
+        store(1048576),
+        signal,
+        budget,
+        {
+          ...image_upload,
+          max_image_bytes: 512 * 1024,
+        },
+        modelEntry,
+      )
     ).omitted,
   ).toBe(0)
 })
@@ -90,7 +98,14 @@ it('preserves the doodle text without referring to the preceding image when omit
     ],
   } as AgentSession
   const budget = { ...opencode, max_json_bytes: 2 * 1024 * 1024 }
-  const result = await selectImages(session, store(1048576), signal, budget, image_upload)
+  const result = await selectImages(
+    session,
+    store(1048576),
+    signal,
+    budget,
+    image_upload,
+    modelEntry,
+  )
   expect(result.omitted).toBe(1)
   const [part] = result.messages[0]!.parts
   expect(part).toEqual({
@@ -109,13 +124,20 @@ it('protects every image in the current steering batch and only omits older imag
     latestModelCall: { queuedInputCount: 2 },
   } as AgentSession
   const budget = { ...opencode, max_json_bytes: 3 * 1024 * 1024 }
-  const selected = await selectImages(session, store(1048576), signal, budget, image_upload)
+  const selected = await selectImages(
+    session,
+    store(1048576),
+    signal,
+    budget,
+    image_upload,
+    modelEntry,
+  )
   expect(selected.omitted).toBe(1)
   expect(selected.protectedIds).toEqual(new Set(['first', 'second']))
   budget.max_json_bytes = 2 * 1024 * 1024
-  await expect(selectImages(session, store(1048576), signal, budget, image_upload)).rejects.toThrow(
-    'AGENT_IMAGE_BUDGET_EXCEEDED',
-  )
+  await expect(
+    selectImages(session, store(1048576), signal, budget, image_upload, modelEntry),
+  ).rejects.toThrow('AGENT_IMAGE_BUDGET_EXCEEDED')
 })
 
 it('budgets the compact run_js response while still counting printed data', async () => {
@@ -152,10 +174,10 @@ it('counts repeated occurrences, preserves IDs and excludes the oldest images be
   const session = {
     messages: [group('old', 9), ...Array(4).fill(group('middle', 9)), group('latest', 4)],
   } as AgentSession
-  const small = await selectImages(session, store(100), signal, opencode, image_upload)
+  const small = await selectImages(session, store(100), signal, opencode, image_upload, modelEntry)
   expect(small.omitted).toBe(0)
   const db = store(1048576)
-  const result = await selectImages(session, db, signal, opencode, image_upload)
+  const result = await selectImages(session, db, signal, opencode, image_upload, modelEntry)
   expect(result.omitted).toBe(2)
   expect(result.messages[0]?.parts[0]).toMatchObject({
     type: 'text',
@@ -170,7 +192,7 @@ it('protects the current user and latest parallel tool batch when bytes exceed t
     messages: [group('latest', 9), ...Array(5).fill(group('a', 8, 'tool'))],
   } as AgentSession
   await expect(
-    selectImages(session, store(1048576), signal, opencode, image_upload),
+    selectImages(session, store(1048576), signal, opencode, image_upload, modelEntry),
   ).rejects.toThrow('AGENT_IMAGE_BUDGET_EXCEEDED')
 })
 it('sends the original WebP as an authenticated binary body', async () => {

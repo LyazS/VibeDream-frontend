@@ -1,0 +1,2 @@
+主体跟踪用 ai.selectSubject 在原素材上点选得到 {box,mask,score}，取框后释放 mask（box 可能为 null），或直接给框，再用 ai.trackSubject 从指定源帧双向跟踪。每个方向连续 3 帧低于 stopBelow（默认 0.35，0 关闭）时独立停止。数组保留低分样本，检查首尾 frame 和 score 后按需重新选框、映射和保存。效果包可在 setup 中用 rg.loadJSON 读取清单内数据。
+分镜用 const c=clip.get(options.clipId), cuts=ai.detectScenes(c)。仅在用户要求切分且 cuts.frames.length 非零时执行 clip.split(c,cuts)。无切点时不编辑。用 print 输出需要的结论。跨轮使用缓存前核对工程是否变化。

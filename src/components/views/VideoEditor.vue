@@ -43,7 +43,7 @@
     </div>
   </div>
   <AgentDoodle
-    v-if="editor && isPtcEnabled() && !loadError"
+    v-if="editor && enabledApiCapabilities.has('agent') && !loadError"
     :editor="editor"
     ref="doodle"
     @attached="focusAgent"
@@ -56,7 +56,7 @@ import { useRoute } from 'vue-router'
 import { useUnifiedStore } from '@/core/unifiedStore'
 import { openDoodleKey } from '@/components/agent/doodle/openDoodle'
 import AgentDoodle from '@/components/agent/doodle/AgentDoodle.vue'
-import { isPtcEnabled } from '@/core/agent/ptc/entry'
+import { enabledApiCapabilities } from '@/config/apiCapabilities'
 import VideoPreviewEngine from '@/components/panels/VideoPreviewEngine.vue'
 import EditorTopBar from '@/components/panels/EditorTopBar.vue'
 import LoadingOverlay from '@/components/base/LoadingOverlay.vue'
@@ -86,7 +86,7 @@ function backToProjects() {
 }
 
 const doodle = useTemplateRef('doodle')
-if (isPtcEnabled()) provide(openDoodleKey, () => doodle.value?.open())
+if (enabledApiCapabilities.has('agent')) provide(openDoodleKey, () => doodle.value?.open())
 async function focusAgent() {
   engine.value?.showAgent()
   await nextTick()

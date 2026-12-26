@@ -1,8 +1,8 @@
 import type { createAssetFileService } from '@/core/asset/files'
 import { resolveLibraryEntry, parseLibraryPath } from '@/core/asset/files/libraryFileView'
 import { textFormats } from '@/core/asset/files/text'
-import { compileGlobPattern } from '../tools/utils/globPattern'
-import { compileGrepPattern, GREP_MAX_BYTES, GREP_MAX_FILES } from '../tools/utils/grepPattern'
+import { compileGlobPattern } from '@/core/asset/files/globPattern'
+import { compileGrepPattern, GREP_MAX_BYTES, GREP_MAX_FILES } from '@/core/asset/files/grepPattern'
 import {
   INTERNAL_ROOT_PATH,
   isInternalPath,

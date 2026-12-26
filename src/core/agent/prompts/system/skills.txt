@@ -1,0 +1,2 @@
+只读技能目录 /__internal__/skills/，用 fs.glob("**/SKILL.md",{path:"/__internal__/skills"}) 枚举。用 print(fs.readText(路径).content) 按需读取，已读且仍在上下文中的内容无需重复读取。接口以本轮 help() 为准。
+抠像、去背景、人像或指定主体分割、蒙版传播与修复，先读 /__internal__/skills/segmentation/SKILL.md。片段静态属性和效果参数查 /__internal__/skills/clip-properties/SKILL.md。效果包开发示例查 /__internal__/skills/custom-effect-js/SKILL.md。

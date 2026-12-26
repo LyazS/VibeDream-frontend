@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { reactive, shallowRef } from 'vue'
-import { ClipPropertyEditService } from '@/core/agent/tools/clip-property/ClipPropertyEditService'
+import { ClipPropertyEditService } from '@/core/property-system/ClipPropertyEditService'
+import { readClipGroup } from '@/core/property-system/clipSnapshot'
 import { useTransformControls } from '@/core/composables/useTransformControls'
 import { UpdateClipPropertiesCommand } from '@/core/modules/commands/UpdateClipPropertiesCommand'
 import type { ClipPropertyChange } from '@/core/property-system'
@@ -55,15 +56,11 @@ function setup() {
 
 describe('static clip properties', () => {
   it('keeps canvas geometry previews local and commits size and position in one undo step', async () => {
-    const { clip, history, controls, service } = setup()
+    const { clip, history, controls } = setup()
     controls.setVisualSizeDeferred(640, 360, 30, 20)
     const resized = { width: 640, height: 360, x: 30, y: 20 }
     expect(getResolvedRenderConfig(clip).visual).toMatchObject(resized)
-    const snapshot = await service.readClipProperties({
-      clipId: clip.id,
-      propertyGroups: ['visual'],
-    })
-    expect(snapshot.groups.visual).toMatchObject({
+    expect(readClipGroup(clip, 'visual')).toMatchObject({
       position: { x: 10, y: -5.12 },
       size: { width: 320, height: 180 },
     })

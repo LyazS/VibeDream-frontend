@@ -1,8 +1,7 @@
 import { createToolImageStaging } from '../runtime/ToolImageStaging'
 import type { AgentToolBatch } from '../session/agentSessions'
 import { copyToolCall } from '../session/messages'
-import { registerToolBatchCancellation } from '../tools/cancellation'
-import type { ToolResult } from '../tools/types'
+import type { ToolResult } from '../runtime/toolTypes'
 import type { AgentToolImage, ToolCallPart } from '../types'
 import type { LoopServices } from './agentLoop'
 import type { AgentRun } from './agentRun'
@@ -27,16 +26,15 @@ export async function executeToolBatch(
 
   async function executeOne(part: ToolCallPart) {
     const { tool_call_id: id, tool_name: name } = part
-    run.scriptRunning = tools.kind === 'ptc' && name === 'run_js'
+    run.scriptRunning = name === 'run_js'
     pending.set(id, 'running')
-    const staging = createToolImageStaging(context, name)
-    const release = registerToolBatchCancellation(name, id, () => services.cancel(run))
+    const staging = createToolImageStaging(context)
     try {
       let result: ToolResult
       let images: AgentToolImage[] = []
       try {
         // PTC 在复制前检查 JSON，避免 stringify 静默丢失字段或转换非法值。
-        const tool = tools.kind === 'ptc' ? { id, name, args: part.args } : copyToolCall(part)
+        const tool = { id, name, args: part.args }
         result = await tools.execute(tool, {
           ...context,
           toolCallId: id,
@@ -52,8 +50,7 @@ export async function executeToolBatch(
       return await commitResult(part, result, images)
     } finally {
       run.scriptRunning = false
-      if (tools.kind === 'ptc' && tools.stopped) controller.abort()
-      release()
+      if (tools.stopped) controller.abort()
       staging.dispose()
     }
   }
@@ -86,8 +83,8 @@ export async function executeToolBatch(
   for (const part of calls) {
     if (!isCurrent()) return
     const success = await executeOne(part)
-    // 后续编辑可能依赖前一步的效果，只有独立观察工具失败后才继续。
-    if (!success && !tools.isIndependentOfSiblings(part.tool_name)) {
+    // 后续编辑可能依赖前一步的效果，失败时跳过同批剩余脚本。
+    if (!success) {
       pending.clear()
       return
     }

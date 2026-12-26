@@ -1,3 +1,4 @@
+import { abortable } from '@/core/utils/abortable'
 import { CfBailianTempFileUploader } from '@/core/utils/cfBailianTempFileUploader'
 import { runAiTask } from '@/core/ai-tasks/taskApi'
 import { exportTimelineItem, exportMediaItem } from '@/core/utils/mediaExporter'
@@ -13,11 +14,14 @@ import {
   drawImageOnCanvas,
 } from '@/core/bunnyUtils/thumbUtils'
 import { ThumbnailMode } from '@/constants/ThumbnailConstants'
-import { AGENT_MEDIA_INDEX_LIMITS, AGENT_SEARCH_TOP_K } from '../constants/search'
+import {
+  AGENT_MEDIA_INDEX_LIMITS,
+  AGENT_SEARCH_TOP_K,
+  AGENT_SEARCH_MEDIA_TOTAL_STEPS,
+} from '../constants/search'
 
 const {
   retrievalTopK: RETRIEVAL_TOP_K,
-  rerankTopK: RERANK_TOP_K,
   rerankScoreThreshold: RERANK_SCORE_THRESHOLD,
   videoExportMaxSide: SEARCH_VIDEO_EXPORT_MAX_SIDE,
   videoExportFps: SEARCH_VIDEO_EXPORT_FPS,
@@ -53,39 +57,13 @@ export interface RetrievalResultItem {
   validation_result?: ValidationResultItem
   routes: string[]
   keyword_matches: RetrievalKeywordMatch[]
-  /** Local project media ID, attached after v3.1 manifest resolution. */
-  localMediaId?: string
 }
 
 type LocalRetrievalResultItem = RetrievalResultItem & { localMediaId: string }
 
-export interface RerankCandidateInput {
-  pointId: string
-  mediaItemId: string
-  mediaKind: string
-  segment: RetrievalSegmentInfo | null
-}
-
-export interface PreparedRerankCandidate {
-  point_id: string
-  upload_ref: string
-}
-
 export interface RerankResultItem {
   point_id: string
   rerank_score: number
-}
-
-export interface ValidationCandidateInput {
-  pointId: string
-  mediaItemId: string
-  mediaKind: string
-  segment: RetrievalSegmentInfo | null
-}
-
-export interface PreparedValidationCandidate {
-  point_id: string
-  upload_ref: string
 }
 
 export interface ValidationResultItem {
@@ -134,7 +112,7 @@ async function submitSearchTask<TResult>(
   input: SearchTaskInput,
   signal?: AbortSignal,
 ): Promise<{ taskId: string; result: TResult }> {
-  return runAiTask<TResult>(`media.${capability}`, input, { projectId, signal })
+  return abortable(runAiTask<TResult>(`media.${capability}`, input, { projectId, signal }), signal)
 }
 
 export type SearchMediaStage = 'indexing' | 'retrieval' | 'rerank' | 'validate'
@@ -303,9 +281,10 @@ function createVideoSegmentTimelineItem(
 
 async function prepareVideoCandidate(
   mediaItem: UnifiedMediaItemData,
-  segment: RerankCandidateInput['segment'],
+  segment: RetrievalSegmentInfo | null,
   projectId: string,
   pointId: string,
+  signal?: AbortSignal,
 ): Promise<string | null> {
   if (!segment || mediaItem.mediaType !== 'video') return null
 
@@ -325,13 +304,18 @@ async function prepareVideoCandidate(
   })
 
   const fileName = `rerank-${mediaItem.id}-seg-${segment.segment_index}-${Date.now()}.mp4`
-  const uploadResult = await CfBailianTempFileUploader.uploadBlob(videoBlob, {
-    capability: 'rerank',
-    purpose: 'rerank',
-    fileName,
-    projectId,
-    pointId,
-  })
+  const uploadResult = await CfBailianTempFileUploader.uploadBlob(
+    videoBlob,
+    {
+      capability: 'rerank',
+      purpose: 'rerank',
+      fileName,
+      projectId,
+      pointId,
+    },
+    undefined,
+    signal,
+  )
 
   if (!uploadResult.success || !uploadResult.uploadRef) {
     console.warn(`视频候选上传失败: ${fileName}`, uploadResult.error)
@@ -345,6 +329,7 @@ async function prepareImageCandidate(
   mediaItem: UnifiedMediaItemData,
   projectId: string,
   pointId: string,
+  signal?: AbortSignal,
 ): Promise<string | null> {
   if (mediaItem.mediaType !== 'image') return null
 
@@ -354,13 +339,18 @@ async function prepareImageCandidate(
   })
 
   const fileName = `rerank-${mediaItem.id}-${Date.now()}.png`
-  const uploadResult = await CfBailianTempFileUploader.uploadBlob(imageBlob, {
-    capability: 'rerank',
-    purpose: 'rerank',
-    fileName,
-    projectId,
-    pointId,
-  })
+  const uploadResult = await CfBailianTempFileUploader.uploadBlob(
+    imageBlob,
+    {
+      capability: 'rerank',
+      purpose: 'rerank',
+      fileName,
+      projectId,
+      pointId,
+    },
+    undefined,
+    signal,
+  )
 
   if (!uploadResult.success || !uploadResult.uploadRef) {
     console.warn(`图片候选上传失败: ${fileName}`, uploadResult.error)
@@ -387,6 +377,7 @@ async function prepareVideoValidationImage(
   segment: RetrievalSegmentInfo | null,
   projectId: string,
   pointId: string,
+  signal?: AbortSignal,
 ): Promise<string | null> {
   if (!segment || mediaItem.mediaType !== 'video') return null
 
@@ -436,13 +427,18 @@ async function prepareVideoValidationImage(
       const blob = await canvasToPngBlob(canvas)
 
       const fileName = `validate-${mediaItem.id}-seg-${segment.segment_index}-${Date.now()}.png`
-      const uploadResult = await CfBailianTempFileUploader.uploadBlob(blob, {
-        capability: 'validate',
-        purpose: 'validate',
-        fileName,
-        projectId,
-        pointId,
-      })
+      const uploadResult = await CfBailianTempFileUploader.uploadBlob(
+        blob,
+        {
+          capability: 'validate',
+          purpose: 'validate',
+          fileName,
+          projectId,
+          pointId,
+        },
+        undefined,
+        signal,
+      )
 
       if (!uploadResult.success || !uploadResult.uploadRef) {
         console.warn(`视频校验图上传失败: ${fileName}`, uploadResult.error)
@@ -462,6 +458,7 @@ async function prepareImageValidationImage(
   mediaItem: UnifiedMediaItemData,
   projectId: string,
   pointId: string,
+  signal?: AbortSignal,
 ): Promise<string | null> {
   if (mediaItem.mediaType !== 'image') return null
   const imageBlob = await exportMediaItem({
@@ -469,13 +466,18 @@ async function prepareImageValidationImage(
     ...buildSearchImageExportOptions(mediaItem as UnifiedMediaItemData & { mediaType: 'image' }),
   })
   const fileName = `validate-${mediaItem.id}-${Date.now()}.png`
-  const uploadResult = await CfBailianTempFileUploader.uploadBlob(imageBlob, {
-    capability: 'validate',
-    purpose: 'validate',
-    fileName,
-    projectId,
-    pointId,
-  })
+  const uploadResult = await CfBailianTempFileUploader.uploadBlob(
+    imageBlob,
+    {
+      capability: 'validate',
+      purpose: 'validate',
+      fileName,
+      projectId,
+      pointId,
+    },
+    undefined,
+    signal,
+  )
 
   if (!uploadResult.success || !uploadResult.uploadRef) {
     console.warn(`图片校验图上传失败: ${fileName}`, uploadResult.error)
@@ -485,58 +487,49 @@ async function prepareImageValidationImage(
   return uploadResult.uploadRef
 }
 
-export async function prepareRerankCandidates(
-  candidates: RerankCandidateInput[],
-  getMediaItem: (id: string) => UnifiedMediaItemData | undefined,
+function currentSearchMedia(
+  candidate: LocalRetrievalResultItem,
+  getMediaItem: SearchMediaParams['getMediaItem'],
+) {
+  const item = getMediaItem(candidate.localMediaId)
+  const index = item?.metadata?.indexing
+  if (
+    item?.mediaType !== candidate.media_kind ||
+    !index ||
+    index.assetId !== candidate.asset_id ||
+    index.manifestId !== candidate.manifest_id
+  )
+    return
+  return item
+}
+
+async function prepareCandidates(
+  stage: 'rerank' | 'validate',
+  candidates: LocalRetrievalResultItem[],
+  getMediaItem: SearchMediaParams['getMediaItem'],
   projectId: string,
-  onProgress?: (current: number, total: number) => void,
-  checkCancelled?: () => void,
-): Promise<PreparedRerankCandidate[]> {
-  const prepared: PreparedRerankCandidate[] = []
-  const total = candidates.length
-
-  for (let i = 0; i < candidates.length; i++) {
-    checkCancelled?.()
-    onProgress?.(i, total)
-    const candidate = candidates[i]
-
+  signal?: AbortSignal,
+) {
+  const prepareVideo = stage === 'rerank' ? prepareVideoCandidate : prepareVideoValidationImage
+  const prepareImage = stage === 'rerank' ? prepareImageCandidate : prepareImageValidationImage
+  const prepared: SearchCandidateUpload[] = []
+  for (const candidate of candidates) {
+    signal?.throwIfAborted()
+    const media = currentSearchMedia(candidate, getMediaItem)
+    if (media?.mediaStatus !== 'ready') continue
+    const point = candidate.point_id
     try {
-      const mediaItem = getMediaItem(candidate.mediaItemId)
-      if (!mediaItem) {
-        console.warn(`找不到素材: ${candidate.mediaItemId}`)
-        continue
-      }
-
-      if (mediaItem.mediaStatus !== 'ready') {
-        console.warn(`素材未就绪: ${candidate.mediaItemId}`)
-        continue
-      }
-
-      let uploadRef: string | null = null
-
-      if (candidate.mediaKind === 'video') {
-        uploadRef = await prepareVideoCandidate(
-          mediaItem,
-          candidate.segment,
-          projectId,
-          candidate.pointId,
-        )
-      } else if (candidate.mediaKind === 'image') {
-        uploadRef = await prepareImageCandidate(mediaItem, projectId, candidate.pointId)
-      }
-
-      if (!uploadRef) continue
-
-      prepared.push({
-        point_id: candidate.pointId,
-        upload_ref: uploadRef,
-      })
+      const ref =
+        media.mediaType === 'video'
+          ? await prepareVideo(media, candidate.segment, projectId, point, signal)
+          : await prepareImage(media, projectId, point, signal)
+      if (ref) prepared.push({ point_id: point, upload_ref: ref })
     } catch (error) {
-      console.warn(`准备 rerank 候选失败: ${candidate.pointId}`, error)
+      signal?.throwIfAborted()
+      console.warn('准备素材检索候选失败', stage, point, error)
     }
   }
-
-  onProgress?.(total, total)
+  signal?.throwIfAborted()
   return prepared
 }
 
@@ -564,7 +557,7 @@ export async function callRerankApi(
   query: string,
   projectId: string,
   retrievalTaskId: string,
-  candidates: PreparedRerankCandidate[],
+  candidates: SearchCandidateUpload[],
   topK: number = AGENT_MEDIA_INDEX_LIMITS.rerankTopK,
   signal?: AbortSignal,
 ): Promise<{ taskId: string; result: RerankTaskResult }> {
@@ -581,59 +574,11 @@ export async function callRerankApi(
   )
 }
 
-export async function prepareValidateCandidates(
-  candidates: ValidationCandidateInput[],
-  getMediaItem: (id: string) => UnifiedMediaItemData | undefined,
-  projectId: string,
-  onProgress?: (current: number, total: number) => void,
-  checkCancelled?: () => void,
-): Promise<PreparedValidationCandidate[]> {
-  const prepared: PreparedValidationCandidate[] = []
-  const total = candidates.length
-
-  for (let i = 0; i < candidates.length; i++) {
-    checkCancelled?.()
-    onProgress?.(i, total)
-    const candidate = candidates[i]
-
-    try {
-      const mediaItem = getMediaItem(candidate.mediaItemId)
-      if (!mediaItem || mediaItem.mediaStatus !== 'ready') {
-        continue
-      }
-
-      let uploadRef: string | null = null
-      if (candidate.mediaKind === 'video') {
-        uploadRef = await prepareVideoValidationImage(
-          mediaItem,
-          candidate.segment,
-          projectId,
-          candidate.pointId,
-        )
-      } else if (candidate.mediaKind === 'image') {
-        uploadRef = await prepareImageValidationImage(mediaItem, projectId, candidate.pointId)
-      }
-
-      if (!uploadRef) continue
-
-      prepared.push({
-        point_id: candidate.pointId,
-        upload_ref: uploadRef,
-      })
-    } catch (error) {
-      console.warn(`准备 validate 候选失败: ${candidate.pointId}`, error)
-    }
-  }
-
-  onProgress?.(total, total)
-  return prepared
-}
-
 export async function callValidateApi(
   query: string,
   projectId: string,
   rerankTaskId: string,
-  candidates: PreparedValidationCandidate[],
+  candidates: SearchCandidateUpload[],
   topK: number = AGENT_MEDIA_INDEX_LIMITS.rerankTopK,
   signal?: AbortSignal,
 ): Promise<{ taskId: string; result: ValidateTaskResult }> {
@@ -684,17 +629,22 @@ interface SearchMediaParams {
   onProgress?: (stage: SearchMediaStage, completedSteps: number, totalSteps: number) => void
   onIndexingProgress?: (resolvedCount: number, totalCount: number, failedCount: number) => void
   signal?: AbortSignal
-  checkCancelled?: () => void
+}
+
+export type MediaSearchHit = LocalRetrievalResultItem & {
+  mediaName: string
+  validation_result: ValidationResultItem
 }
 
 interface SearchMediaResult {
-  results: RetrievalResultItem[]
+  results: MediaSearchHit[]
+  removedCount?: number
   error: string
 }
 
 function normalizeSearchTopK(value: number | undefined): number {
-  if (!value || !Number.isFinite(value)) {
-    return RERANK_TOP_K
+  if (value === undefined || !Number.isFinite(value)) {
+    return AGENT_SEARCH_TOP_K.default
   }
 
   const normalized = Math.trunc(value)
@@ -714,9 +664,9 @@ async function ensureSearchMediaIndexed(params: {
   mediaItems: UnifiedMediaItemData[]
   ensureMediaIndexing: (id: string) => Promise<unknown>
   onIndexingProgress?: (resolvedCount: number, totalCount: number, failedCount: number) => void
-  checkCancelled?: () => void
+  signal?: AbortSignal
 }): Promise<void> {
-  const { mediaItems, ensureMediaIndexing, onIndexingProgress, checkCancelled } = params
+  const { mediaItems, ensureMediaIndexing, onIndexingProgress, signal } = params
   const indexableItems = mediaItems.filter(
     (item) => item.mediaType === 'video' || item.mediaType === 'image',
   )
@@ -735,24 +685,27 @@ async function ensureSearchMediaIndexed(params: {
   let failedCount = 0
   onIndexingProgress?.(0, targetIds.length, 0)
 
-  const results = await Promise.allSettled(
-    targetIds.map(async (mediaId) => {
-      checkCancelled?.()
-      try {
-        return await ensureMediaIndexing(mediaId)
-      } catch (error) {
-        failedCount += 1
-        throw error
-      } finally {
-        resolvedCount += 1
-        onIndexingProgress?.(resolvedCount, targetIds.length, failedCount)
-      }
-    }),
+  // 索引可被多个调用共享。取消搜索只停止等待和进度回调。
+  const results = await abortable(
+    Promise.allSettled(
+      targetIds.map(async (mediaId) => {
+        signal?.throwIfAborted()
+        try {
+          return await ensureMediaIndexing(mediaId)
+        } catch (error) {
+          failedCount += 1
+          throw error
+        } finally {
+          resolvedCount += 1
+          if (!signal?.aborted) onIndexingProgress?.(resolvedCount, targetIds.length, failedCount)
+        }
+      }),
+    ),
+    signal,
   )
-  const failures = results.filter((result) => result.status === 'rejected')
-  if (failures.length > 0) {
-    const firstFailure = failures[0]
-    const reason = firstFailure.status === 'rejected' ? firstFailure.reason : '未知错误'
+  const failure = results.find((result) => result.status === 'rejected')
+  if (failure) {
+    const reason = failure.reason
     throw new Error(`搜索前补齐素材索引失败: ${String(reason)}`)
   }
 }
@@ -764,14 +717,18 @@ export async function searchMedia({
   mediaItems,
   ensureMediaIndexing,
   t,
-  topK = RERANK_TOP_K,
+  topK,
   onProgress,
   onIndexingProgress,
   signal,
-  checkCancelled,
 }: SearchMediaParams): Promise<SearchMediaResult> {
   const normalizedTopK = normalizeSearchTopK(topK)
-  const totalSteps = 4
+  signal?.throwIfAborted()
+  function report(stage: SearchMediaStage, completed: number) {
+    signal?.throwIfAborted()
+    onProgress?.(stage, completed, AGENT_SEARCH_MEDIA_TOTAL_STEPS)
+    signal?.throwIfAborted()
+  }
   const normalizedQuery = query.trim()
   if (!normalizedQuery) {
     return { results: [], error: '' }
@@ -782,21 +739,27 @@ export async function searchMedia({
   }
 
   try {
-    checkCancelled?.()
-    onProgress?.('indexing', 0, totalSteps)
+    report('indexing', 0)
     await ensureSearchMediaIndexed({
       mediaItems,
       ensureMediaIndexing,
       onIndexingProgress,
-      checkCancelled,
+      signal,
     })
-    checkCancelled?.()
-    onProgress?.('indexing', 1, totalSteps)
+    report('indexing', 1)
 
-    onProgress?.('retrieval', 1, totalSteps)
+    report('retrieval', 1)
+    const indexed = mediaItems.flatMap(({ id }) => {
+      const item = getMediaItem(id)
+      return item &&
+        (item.mediaType === 'image' || item.mediaType === 'video') &&
+        isSearchIndexReady(item.metadata?.indexing)
+        ? [item]
+        : []
+    })
     const scope = Array.from(
       new Set(
-        mediaItems
+        indexed
           .map((item) => item.metadata?.indexing?.manifestId)
           .filter((manifestId): manifestId is string => Boolean(manifestId)),
       ),
@@ -815,10 +778,10 @@ export async function searchMedia({
       signal,
     )
 
-    checkCancelled?.()
+    signal?.throwIfAborted()
     const retrievalResults = (retrieval.result.results || [])
       .map((result) => {
-        const mapped = mediaItems.find(
+        const mapped = indexed.find(
           (item) =>
             result.asset_id &&
             item.metadata?.indexing?.assetId === result.asset_id &&
@@ -830,27 +793,20 @@ export async function searchMedia({
     if (retrievalResults.length === 0) {
       return { results: [], error: '' }
     }
-    onProgress?.('retrieval', 2, totalSteps)
+    report('retrieval', 2)
 
-    const candidates: RerankCandidateInput[] = retrievalResults.map((result) => ({
-      pointId: result.point_id,
-      mediaItemId: result.localMediaId!,
-      mediaKind: result.media_kind,
-      segment: result.segment,
-    }))
-
-    const prepared = await prepareRerankCandidates(
-      candidates,
-      getMediaItem,
-      projectId,
-      undefined,
-      checkCancelled,
+    report('rerank', 2)
+    const prepared = await abortable(
+      prepareCandidates('rerank', retrievalResults, getMediaItem, projectId, signal),
+      signal,
     )
     if (prepared.length === 0) {
+      if (retrievalResults.every((item) => !currentSearchMedia(item, getMediaItem)))
+        return { results: [], removedCount: retrievalResults.length, error: '' }
       return { results: [], error: t('aiPanel.search.rerankFailed') }
     }
 
-    onProgress?.('rerank', 2, totalSteps)
+    signal?.throwIfAborted()
     const rerank = await callRerankApi(
       normalizedQuery,
       projectId,
@@ -860,7 +816,7 @@ export async function searchMedia({
       signal,
     )
 
-    checkCancelled?.()
+    signal?.throwIfAborted()
     const rerankResults = rerank.result.results || []
     if (rerankResults.length === 0) {
       return { results: [], error: t('aiPanel.search.rerankFailed') }
@@ -880,26 +836,20 @@ export async function searchMedia({
     if (reranked.length === 0) {
       return { results: [], error: '' }
     }
-    onProgress?.('rerank', 3, totalSteps)
+    report('rerank', 3)
 
-    const validateCandidates: ValidationCandidateInput[] = reranked.map((result) => ({
-      pointId: result.point_id,
-      mediaItemId: result.localMediaId!,
-      mediaKind: result.media_kind,
-      segment: result.segment,
-    }))
-    const preparedValidationCandidates = await prepareValidateCandidates(
-      validateCandidates,
-      getMediaItem,
-      projectId,
-      undefined,
-      checkCancelled,
+    report('validate', 3)
+    const preparedValidationCandidates = await abortable(
+      prepareCandidates('validate', reranked, getMediaItem, projectId, signal),
+      signal,
     )
     if (preparedValidationCandidates.length === 0) {
+      if (reranked.every((item) => !currentSearchMedia(item, getMediaItem)))
+        return { results: [], removedCount: reranked.length, error: '' }
       return { results: [], error: t('aiPanel.search.validationPrepareFailed') }
     }
 
-    onProgress?.('validate', 3, totalSteps)
+    signal?.throwIfAborted()
     const validation = await callValidateApi(
       normalizedQuery,
       projectId,
@@ -908,32 +858,40 @@ export async function searchMedia({
       normalizedTopK,
       signal,
     )
-    const validationResults = validation.result.results || []
-    const validationMap = new Map(validationResults.map((result) => [result.point_id, result]))
-    checkCancelled?.()
+    signal?.throwIfAborted()
+    const validations = validation.result.results || []
+    const byPoint = new Map(validations.map((item) => [item.point_id, item]))
+    const expected = new Set(preparedValidationCandidates.map((item) => item.point_id))
     if (
-      validationResults.length !== reranked.length ||
-      reranked.some((result) => !validationMap.has(result.point_id))
-    ) {
+      byPoint.size !== validations.length ||
+      byPoint.size !== expected.size ||
+      validations.some(
+        (item) =>
+          !expected.has(item.point_id) ||
+          !['relevant', 'uncertain', 'irrelevant', 'error'].includes(item.verdict),
+      )
+    )
       return { results: [], error: t('aiPanel.search.validationFailed') }
-    }
-    onProgress?.('validate', 4, totalSteps)
 
-    return {
-      results: reranked
-        .map((result) => ({
-          ...result,
-          validation_result: validationMap.get(result.point_id)!,
-        }))
-        // irrelevant 与模型解析失败不会进入编辑器；uncertain 保留给用户自行判断。
-        .filter(
-          (result) =>
-            result.validation_result?.verdict !== 'irrelevant' &&
-            result.validation_result?.verdict !== 'error',
-        ),
-      error: '',
+    // 校验期间素材可能已被删除、替换或改名。按索引身份复查，保留同一视频的多个片段。
+    const results: MediaSearchHit[] = []
+    let removedCount = 0
+    for (const candidate of reranked) {
+      const media = currentSearchMedia(candidate, getMediaItem)
+      if (!media) {
+        removedCount++
+        continue
+      }
+      const validation = byPoint.get(candidate.point_id)
+      if (!validation) return { results: [], error: t('aiPanel.search.validationFailed') }
+      if (validation.verdict === 'relevant' || validation.verdict === 'uncertain') {
+        results.push({ ...candidate, mediaName: media.name, validation_result: validation })
+      }
     }
+    report('validate', AGENT_SEARCH_MEDIA_TOTAL_STEPS)
+    return { results, removedCount, error: '' }
   } catch (error) {
+    signal?.throwIfAborted()
     console.warn('素材检索失败:', error)
     return {
       results: [],

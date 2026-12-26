@@ -1,0 +1,523 @@
+import { useUnifiedStore } from '@/core/unifiedStore'
+import { TimelineItemQueries } from '@/core/timelineitem/queries'
+import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
+import { isEqual } from 'lodash'
+import { coerceCustomEffectParamValue } from '@/core/custom-effects/config'
+import type {
+  CustomEffectParamDefinition,
+  CustomEffectParamValue,
+  CustomEffectTimelineItemData,
+} from '@/core/custom-effects/types'
+import { isBlendMode, type BlendMode } from '@/core/timelineitem/model/blendMode'
+import { readClipGroup, resolveEffectParams } from '@/core/property-system/clipSnapshot'
+import { historyLabels } from '@/core/modules/historyLabel'
+import {
+  CLIP_PROPERTY_FIELDS,
+  getSupportedClipPropertyGroups,
+  type ClipPropertyChange,
+  type ClipPropertyGroupId,
+  type ClipPropertyPath,
+} from '@/core/property-system'
+
+const NUMERIC_MATCH_EPSILON = 0.01
+const NUMERIC_DISPLAY_DECIMALS = 2
+
+/** 自定义效果片段的参数路径前缀：`effect.<参数名>`。 */
+const EFFECT_PROPERTY_PATH_PREFIX = 'effect.'
+
+type UpdateClipPropertiesArgs = {
+  beforeCommit?: () => void
+  clipId: string
+  match: Record<string, unknown>
+  apply: Record<string, unknown>
+}
+
+type PathValidator = (
+  value: unknown,
+) =>
+  | { ok: true; value: unknown }
+  | { ok: false; code: string; message: string; details?: Record<string, unknown> }
+
+const PATH_VALIDATORS: Record<ClipPropertyPath, PathValidator> = {
+  'visual.position.x': validateFiniteNumber('visual.position.x'),
+  'visual.position.y': validateFiniteNumber('visual.position.y'),
+  'visual.size.width': validatePositiveNumber('visual.size.width'),
+  'visual.size.height': validatePositiveNumber('visual.size.height'),
+  'visual.rotation': validateFiniteNumber('visual.rotation'),
+  'visual.blendIntensity': validateRangeNumber('visual.blendIntensity', 0, 1),
+  'visual.blendMode': validateBlendMode,
+  'visual.proportionalScale': validateBoolean('visual.proportionalScale'),
+  'audio.volume': validateRangeNumber('audio.volume', 0, 1),
+  'audio.isMuted': validateBoolean('audio.isMuted'),
+}
+
+export class ClipPropertyEditService {
+  async updateClipProperties(args: UpdateClipPropertiesArgs) {
+    const target = this.resolveItem(args.clipId)
+    if (target.kind === 'custom-effect') {
+      return this.updateCustomEffectProperties(target.item, args)
+    }
+
+    const item = target.item
+    validateApplyPayload(args.match, args.apply)
+
+    const currentValues = this.buildCurrentPathValues(item)
+    const normalizedPatchValues = normalizePatchValues(args.apply, currentValues)
+    const resultKeys = Object.keys(normalizedPatchValues) as ClipPropertyPath[]
+
+    for (const key of resultKeys) {
+      if (!Object.hasOwn(CLIP_PROPERTY_FIELDS, key)) {
+        throw toolError('invalid_patch_path', `不支持的属性路径: ${key}`, { path: key })
+      }
+      this.ensureGroupSupported(item, CLIP_PROPERTY_FIELDS[key].groupId)
+      const validated = PATH_VALIDATORS[key](normalizedPatchValues[key])
+      if (!validated.ok) {
+        throw toolError(validated.code, validated.message, validated.details)
+      }
+      if (Object.hasOwn(args.apply, key) && !isEqualValue(currentValues[key], args.match[key])) {
+        throw toolError('match_failed', `属性匹配失败: ${key}`, {
+          path: key,
+          expected: args.match[key],
+          actual: currentValues[key],
+        })
+      }
+    }
+
+    const before = pickValues(currentValues, resultKeys)
+    const change: ClipPropertyChange = {
+      timelineItemId: item.id,
+      historyLabel: historyLabels.updateClipProperties(),
+    }
+    for (const key of resultKeys) {
+      const { groupId, field } = CLIP_PROPERTY_FIELDS[key]
+      Object.assign((change[groupId] ??= {}), { [field]: normalizedPatchValues[key] })
+    }
+
+    args.beforeCommit?.()
+    await useUnifiedStore().updateClipPropertiesWithHistory(change)
+
+    return {
+      clipId: item.id,
+      itemType: 'clip' as const,
+      before,
+      after: normalizedPatchValues,
+    }
+  }
+
+  /** 按 id 解析时间轴项：媒体片段或自定义效果片段。 */
+  private resolveItem(
+    clipId: string,
+  ):
+    | { kind: 'clip'; item: UnifiedTimelineItemData }
+    | { kind: 'custom-effect'; item: CustomEffectTimelineItemData } {
+    if (!clipId || typeof clipId !== 'string') {
+      throw toolError('invalid_arguments', 'clipId 必须是非空字符串')
+    }
+
+    const store = useUnifiedStore()
+    const item = store.getTimelineItem(clipId)
+    if (item) return { kind: 'clip', item }
+
+    const effectItem = store.getCustomEffectItem(clipId)
+    if (effectItem) return { kind: 'custom-effect', item: effectItem }
+
+    throw toolError('clip_not_found', '未找到该时间轴片段。', { clipId })
+  }
+
+  /** 更新自定义效果片段：属性路径是 effect.<参数名>，按效果包 config.json 定义校验。 */
+  private async updateCustomEffectProperties(
+    item: CustomEffectTimelineItemData,
+    args: UpdateClipPropertiesArgs,
+  ) {
+    validateApplyPayload(args.match, args.apply)
+
+    const store = useUnifiedStore()
+    const paths = Object.keys(args.apply)
+    const definitions = await store.getCustomEffectParamDefinitions(item.effectDirectoryId)
+    const currentParams = resolveEffectParams(definitions, item.effectParams)
+    const patch: Record<string, CustomEffectParamValue> = {}
+    const before: Record<string, unknown> = {}
+    const after: Record<string, unknown> = {}
+
+    for (const path of paths) {
+      if (!path.startsWith(EFFECT_PROPERTY_PATH_PREFIX)) {
+        throw toolError(
+          'invalid_patch_path',
+          `自定义效果片段只支持 effect.<参数名> 属性路径：${path}`,
+          { path, itemType: 'custom-effect', availableParams: Object.keys(definitions) },
+        )
+      }
+
+      const paramKey = path.slice(EFFECT_PROPERTY_PATH_PREFIX.length)
+      const definition = definitions[paramKey]
+      if (!paramKey || !definition) {
+        throw toolError('effect_param_not_found', `效果包 config.json 未声明参数 ${paramKey}`, {
+          path,
+          paramKey,
+          availableParams: Object.keys(definitions),
+        })
+      }
+
+      const currentValue = currentParams[paramKey]
+      if (!isEqualValue(currentValue, args.match[path])) {
+        throw toolError('match_failed', `属性匹配失败: ${path}`, {
+          path,
+          expected: args.match[path],
+          actual: currentValue,
+        })
+      }
+
+      patch[paramKey] = validateEffectParamValue({
+        definition,
+        paramKey,
+        path,
+        itemId: item.id,
+        value: args.apply[path],
+      })
+      before[path] = currentValue
+      after[path] = patch[paramKey]
+    }
+
+    const changed = paths.some((path) => !isEqualValue(before[path], after[path]))
+    if (changed) {
+      // before 传原始存储值，撤销回到操作前的真实状态，而不是回落到默认值的解析结果。
+      const next = { ...currentParams, ...patch }
+      args.beforeCommit?.()
+      await store.setCustomEffectParams(item.id, next, {
+        ...(item.effectParams ?? {}),
+      })
+    }
+
+    return {
+      clipId: item.id,
+      itemType: 'custom-effect' as const,
+      changed,
+      before,
+      after,
+    }
+  }
+
+  private ensureGroupSupported(item: UnifiedTimelineItemData, groupId: ClipPropertyGroupId) {
+    const supportedGroups = getSupportedGroups(item.mediaType)
+    if (!['visual', 'audio'].includes(groupId)) {
+      throw toolError('invalid_group', `无效的属性组: ${groupId}`, { groupId })
+    }
+    if (!supportedGroups.includes(groupId)) {
+      throw toolError('group_not_supported', `该 clip 不支持属性组 ${groupId}`, {
+        clipId: item.id,
+        mediaType: item.mediaType,
+        groupId,
+        supportedGroups,
+      })
+    }
+  }
+
+  private buildGroupProperties(item: UnifiedTimelineItemData, groupId: ClipPropertyGroupId) {
+    const result = readClipGroup(item, groupId)
+    if (result) return result
+    throw toolError('group_not_supported', `该 clip 不支持属性组 ${groupId}`, {
+      clipId: item.id,
+      mediaType: item.mediaType,
+      groupId,
+    })
+  }
+
+  private buildCurrentPathValues(item: UnifiedTimelineItemData): Record<ClipPropertyPath, unknown> {
+    const result: Partial<Record<ClipPropertyPath, unknown>> = {}
+
+    if (getSupportedGroups(item.mediaType).includes('visual')) {
+      const visual = this.buildGroupProperties(item, 'visual')
+      result['visual.position.x'] = visual.position?.x
+      result['visual.position.y'] = visual.position?.y
+      result['visual.size.width'] = visual.size?.width
+      result['visual.size.height'] = visual.size?.height
+      result['visual.rotation'] = visual.rotation
+      result['visual.blendIntensity'] = visual.blendIntensity
+      result['visual.blendMode'] = visual.blendMode
+      result['visual.proportionalScale'] = visual.proportionalScale
+    }
+
+    if (getSupportedGroups(item.mediaType).includes('audio')) {
+      const audio = this.buildGroupProperties(item, 'audio')
+      result['audio.volume'] = audio.volume
+      result['audio.isMuted'] = audio.isMuted
+    }
+
+    return result as Record<ClipPropertyPath, unknown>
+  }
+}
+
+function getSupportedGroups(
+  mediaType: UnifiedTimelineItemData['mediaType'],
+): ClipPropertyGroupId[] {
+  return [...getSupportedClipPropertyGroups(mediaType)]
+}
+
+function normalizePatchValues(
+  patch: Record<string, unknown>,
+  currentValues: Record<ClipPropertyPath, unknown>,
+): Record<ClipPropertyPath, unknown> {
+  const normalized = { ...patch } as Record<ClipPropertyPath, unknown>
+  const nextProportionalScale = (patch['visual.proportionalScale'] ??
+    currentValues['visual.proportionalScale']) as boolean | undefined
+  const hasWidth = Object.prototype.hasOwnProperty.call(patch, 'visual.size.width')
+  const hasHeight = Object.prototype.hasOwnProperty.call(patch, 'visual.size.height')
+
+  if (!nextProportionalScale) {
+    return normalized
+  }
+
+  if (hasWidth && hasHeight) {
+    throw toolError(
+      'invalid_arguments',
+      '当 visual.proportionalScale 为 true 时，visual.size.width 和 visual.size.height 不能同时显式提供。请只修改其中一个，另一个会自动计算。',
+    )
+  }
+
+  const currentWidth = currentValues['visual.size.width']
+  const currentHeight = currentValues['visual.size.height']
+  if (
+    typeof currentWidth !== 'number' ||
+    !Number.isFinite(currentWidth) ||
+    currentWidth <= 0 ||
+    typeof currentHeight !== 'number' ||
+    !Number.isFinite(currentHeight) ||
+    currentHeight <= 0
+  ) {
+    return normalized
+  }
+
+  if (hasWidth) {
+    const nextWidth = normalized['visual.size.width']
+    if (typeof nextWidth === 'number' && Number.isFinite(nextWidth) && nextWidth > 0) {
+      normalized['visual.size.height'] = roundNumeric((nextWidth * currentHeight) / currentWidth)
+    }
+  }
+
+  if (hasHeight) {
+    const nextHeight = normalized['visual.size.height']
+    if (typeof nextHeight === 'number' && Number.isFinite(nextHeight) && nextHeight > 0) {
+      normalized['visual.size.width'] = roundNumeric((nextHeight * currentWidth) / currentHeight)
+    }
+  }
+
+  return normalized
+}
+
+function validateApplyPayload(match: Record<string, unknown>, apply: Record<string, unknown>) {
+  if (!isPlainObject(match) || !isPlainObject(apply)) {
+    throw toolError('invalid_arguments', 'match 和 apply 必须是对象')
+  }
+
+  const matchKeys = Object.keys(match).sort()
+  const applyKeys = Object.keys(apply).sort()
+
+  if (matchKeys.length === 0 || applyKeys.length === 0) {
+    throw toolError('invalid_arguments', 'match 和 apply 不能为空')
+  }
+
+  if (
+    matchKeys.length !== applyKeys.length ||
+    matchKeys.some((key, index) => key !== applyKeys[index])
+  ) {
+    throw toolError('invalid_arguments', 'match 与 apply 的 key 集合必须一致', {
+      matchKeys,
+      applyKeys,
+    })
+  }
+}
+
+function validateFiniteNumber(path: string) {
+  return (value: unknown) => {
+    if (typeof value !== 'number' || !Number.isFinite(value)) {
+      return { ok: false as const, code: 'invalid_value_type', message: `${path} 必须是有限数字` }
+    }
+    return { ok: true as const, value }
+  }
+}
+
+function validatePositiveNumber(path: string) {
+  return (value: unknown) => {
+    if (typeof value !== 'number' || !Number.isFinite(value)) {
+      return { ok: false as const, code: 'invalid_value_type', message: `${path} 必须是有限数字` }
+    }
+    if (value <= 0) {
+      return { ok: false as const, code: 'invalid_value_type', message: `${path} 必须大于 0` }
+    }
+    return { ok: true as const, value }
+  }
+}
+
+function validateRangeNumber(path: string, min: number, max: number) {
+  return (value: unknown) => {
+    if (typeof value !== 'number' || !Number.isFinite(value)) {
+      return { ok: false as const, code: 'invalid_value_type', message: `${path} 必须是数字` }
+    }
+    if (value < min || value > max) {
+      return {
+        ok: false as const,
+        code: 'invalid_value_type',
+        message: `${path} 必须在 ${min} 到 ${max} 之间`,
+      }
+    }
+    return { ok: true as const, value }
+  }
+}
+
+function validateBoolean(path: string) {
+  return (value: unknown) => {
+    if (typeof value !== 'boolean') {
+      return { ok: false as const, code: 'invalid_value_type', message: `${path} 必须是布尔值` }
+    }
+    return { ok: true as const, value }
+  }
+}
+
+function validateBlendMode(value: unknown) {
+  if (!isBlendMode(value)) {
+    return {
+      ok: false as const,
+      code: 'invalid_enum_value',
+      message: 'visual.blendMode 不是支持的 blendMode',
+    }
+  }
+  return { ok: true as const, value: value as BlendMode }
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value)
+}
+
+function pickValues(source: Record<string, unknown>, keys: string[]) {
+  return Object.fromEntries(keys.map((key) => [key, source[key]]))
+}
+
+function isEqualValue(a: unknown, b: unknown): boolean {
+  if (isNullish(a) && isNullish(b)) {
+    return true
+  }
+  if (typeof a === 'number' && typeof b === 'number') {
+    return Math.abs(a - b) <= NUMERIC_MATCH_EPSILON
+  }
+  return isEqual(a, b)
+}
+
+function roundNumeric(value: number): number {
+  return Number(value.toFixed(NUMERIC_DISPLAY_DECIMALS))
+}
+
+function isNullish(value: unknown): value is null | undefined {
+  return value === null || value === undefined
+}
+
+function toolError(code: string, message: string, details?: Record<string, unknown>) {
+  const error = new Error(message) as Error & {
+    toolCode?: string
+    toolDetails?: Record<string, unknown>
+  }
+  error.toolCode = code
+  error.toolDetails = details
+  return error
+}
+
+/**
+ * 按参数定义校验并纠偏单个效果参数的提交值。
+ *
+ * 数值越界直接拒绝而不是静默截断；精度按定义格式化后返回，调用方拿到的 after 即落盘值。
+ * `texture` 槽位存的是源片段 id：空串表示解除绑定，非空必须是存在的视频或图片片段。
+ */
+function validateEffectParamValue(params: {
+  definition: CustomEffectParamDefinition
+  paramKey: string
+  path: string
+  itemId: string
+  value: unknown
+}): CustomEffectParamValue {
+  const { definition, paramKey, path, itemId, value } = params
+  const label = definition.label?.trim() || paramKey
+
+  switch (definition.type) {
+    case 'number':
+    case 'angle': {
+      if (typeof value !== 'number' || !Number.isFinite(value)) {
+        throw toolError('invalid_value_type', `${label} 必须是有限数字`, { path })
+      }
+      if (definition.min !== undefined && value < definition.min) {
+        throw toolError('invalid_value_type', `${label} 不能小于 ${definition.min}`, {
+          path,
+          min: definition.min,
+        })
+      }
+      if (definition.max !== undefined && value > definition.max) {
+        throw toolError('invalid_value_type', `${label} 不能大于 ${definition.max}`, {
+          path,
+          max: definition.max,
+        })
+      }
+      const coerced = coerceCustomEffectParamValue(definition, value)
+      if (coerced === undefined) {
+        throw toolError('invalid_value_type', `${label} 不是有效数字`, { path })
+      }
+      return coerced
+    }
+    case 'boolean': {
+      if (typeof value !== 'boolean') {
+        throw toolError('invalid_value_type', `${label} 必须是布尔值`, { path })
+      }
+      return value
+    }
+    case 'enum': {
+      const options = (definition.options ?? []).map((option) => option.value)
+      if (typeof value !== 'string' || !options.includes(value)) {
+        throw toolError('invalid_enum_value', `${label} 必须是 ${options.join(' / ')} 之一`, {
+          path,
+          options,
+        })
+      }
+      return value
+    }
+    case 'text': {
+      if (typeof value !== 'string') {
+        throw toolError('invalid_value_type', `${label} 必须是字符串`, { path })
+      }
+      return value
+    }
+    case 'texture': {
+      if (typeof value !== 'string') {
+        throw toolError('invalid_value_type', `${label} 必须是片段 id 字符串，空串表示解除绑定`, {
+          path,
+        })
+      }
+      const sourceItemId = value.trim()
+      if (!sourceItemId) return ''
+      if (sourceItemId === itemId) {
+        throw toolError('effect_slot_source_invalid', `${label} 不能绑定效果片段自身`, {
+          path,
+          sourceItemId,
+        })
+      }
+      const source = useUnifiedStore().getTimelineItem(sourceItemId)
+      if (!source) {
+        throw toolError(
+          'effect_slot_source_invalid',
+          `${label} 绑定的时间轴片段不存在: ${sourceItemId}`,
+          { path, sourceItemId },
+        )
+      }
+      if (
+        !TimelineItemQueries.isVideoTimelineItem(source) &&
+        !TimelineItemQueries.isImageTimelineItem(source)
+      ) {
+        throw toolError(
+          'effect_slot_source_invalid',
+          `${label} 只能绑定视频或图片片段: ${sourceItemId}`,
+          {
+            path,
+            sourceItemId,
+          },
+        )
+      }
+      return sourceItemId
+    }
+  }
+}

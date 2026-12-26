@@ -1,4 +1,4 @@
-/** create_custom_effect：按预设创建自定义效果包（默认空白包），并写一条撤销历史。 */
+/** 按预设创建自定义效果包（默认空白包），并写一条撤销历史。 */
 
 import { isValidLibraryDirectoryName, normalizeLibraryName } from '@/core/directory/libraryName'
 import { historyLabels, type HistoryLabel } from '@/core/modules/historyLabel'
@@ -18,7 +18,7 @@ import { getDirectoryOwner, isCustomEffectDirectory, resolveLibraryEntry } from 
 
 /**
  * Agent 建包默认预设：空白模板。
- * 新包只写入渲染骨架与直通着色器，参数和效果内容交给后续 write_file / edit_file。
+ * 新包只写入渲染骨架与直通着色器，参数和效果内容交给后续 fs.writeText。
  */
 const DEFAULT_AGENT_PRESET_ID = 'blank'
 

@@ -1,5 +1,5 @@
 import { shallowRef } from 'vue'
-import type { ToolExecutionContext, ToolResult } from '../tools/types'
+import type { ToolExecutionContext, ToolResult } from '../runtime/toolTypes'
 import { createDispatcher, type AnalysisCache } from './dispatch'
 import { createSnapshots } from './editing'
 import { asFailure } from './files'

@@ -2,12 +2,12 @@ import type { OpenCodeBudget, LightCutImageUpload } from '../../services/agentPr
 import { buildTextMessages } from '../../prompts/textMessages'
 import type { PtcMemory } from '../../ptc/memory'
 import type { AgentSessionStore } from '../../runtime/AgentSessionStore'
-import { agentTools } from '../../runtime/toolDefinitions'
+import type { ModelTool } from '../../transport/AgentClient'
 import type { ResolvedAgentImage } from '../../services/agentImageService'
-import { buildModelHistory, describeDoodle, toolImageDescription } from '../../session/modelHistory'
+import { buildModelHistory, describeDoodle } from '../../session/modelHistory'
 import { isImagePart, MessagePartType, type AgentSession } from '../../types'
 
-export type ModelEntry = { definitions: typeof agentTools; prompt?: string; memory?: PtcMemory }
+export type ModelEntry = { definitions: ModelTool[]; prompt: string; memory?: PtcMemory }
 
 const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length
 const imageBlock = { type: 'image_url', image_url: { url: 'data:image/webp;base64,' } }
@@ -17,17 +17,14 @@ function staticBytes(
   model: string,
   messages: AgentSession['messages'],
   images: Map<string, ResolvedAgentImage>,
-  entry?: ModelEntry,
+  entry: ModelEntry,
 ) {
-  const history = buildTextMessages(
-    buildModelHistory(messages, images, entry?.memory),
-    entry?.prompt,
-  )
+  const history = buildTextMessages(buildModelHistory(messages, images, entry.memory), entry.prompt)
   return bytes({
     model,
     stream: true,
     stream_options: { include_usage: true },
-    tools: (entry?.definitions ?? agentTools).map((tool) => ({ type: 'function', function: tool })),
+    tools: entry.definitions.map((tool) => ({ type: 'function', function: tool })),
     messages: history.map((m) => {
       if (m.role === 'assistant' || m.role === 'system') {
         const content =
@@ -63,7 +60,7 @@ export async function selectImages(
   signal: AbortSignal,
   budget: OpenCodeBudget,
   upload: LightCutImageUpload,
-  entry?: ModelEntry,
+  entry: ModelEntry,
 ) {
   const { model, max_json_bytes: maxBytes } = budget
   const { max_image_bytes: maxImageBytes } = upload
@@ -136,9 +133,7 @@ export async function selectImages(
           }
           const label =
             image.recordKind === 'tool_image'
-              ? m.toolName === 'run_js'
-                ? '历史预览图'
-                : toolImageDescription(id, image.description)
+              ? '历史预览图'
               : `attachmentId=${encodeURIComponent(id)}, name=${encodeURIComponent(image.fileName)}`
           m.parts[i] = { type: MessagePartType.TEXT, text: `[${label}，本次未附图]` }
           return length

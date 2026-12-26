@@ -15,7 +15,7 @@ import {
   rememberAgentImages,
 } from '../services/agentImageService'
 import type { AgentProviderSnapshot } from '../services/agentProviderService'
-import type { ToolExecutionContext, ToolResult } from '../tools/types'
+import type { ToolExecutionContext, ToolResult } from '../runtime/toolTypes'
 import type { AssistantMessage } from '../transport/AgentClient'
 import {
   AgentMessageRole,
@@ -44,7 +44,7 @@ import {
   toolCalls,
 } from './messages'
 import { selectImages, type ModelEntry } from '../providers/opencode/budget'
-import { buildModelHistory, inputRuntime, messagesForTools } from './modelHistory'
+import { buildModelHistory, inputRuntime } from './modelHistory'
 
 export type AgentSessions = ReturnType<typeof createAgentSessions>
 
@@ -179,9 +179,9 @@ export function createAgentSessions(
   async function commitInput(
     session: AgentSession,
     input: AgentInput,
-    ptc?: { captureInput: () => AgentMessage['jsRuntime'] },
+    ptc: { captureInput: () => AgentMessage['jsRuntime'] },
   ) {
-    const runtime = ptc && inputRuntime(session.messages, ptc.captureInput())
+    const runtime = inputRuntime(session.messages, ptc.captureInput())
     if (input.kind === 'answer') {
       const message = textMessage('tool', input.text)
       if (runtime === 'reset') message.jsRuntime = runtime
@@ -263,14 +263,13 @@ export function createAgentSessions(
     provider: AgentProviderSnapshot,
     signal: AbortSignal,
     isCurrent: () => boolean,
-    call?: AgentModelCall,
-    entry?: ModelEntry,
+    call: AgentModelCall,
+    entry: ModelEntry,
   ) {
-    const history = entry ? messagesForTools(session.messages, entry.definitions) : session.messages
     const selection =
       provider.opencode && provider.image_upload
         ? await selectImages(
-            { ...session, messages: history },
+            session,
             sessionStore,
             signal,
             provider.opencode,
@@ -278,8 +277,8 @@ export function createAgentSessions(
             entry,
           )
         : undefined
-    if (call && selection) call.omittedImages = selection.omitted
-    const messages = selection?.messages ?? history
+    if (selection) call.omittedImages = selection.omitted
+    const messages = selection?.messages ?? session.messages
     const images = await prepareAgentImages(
       session,
       sessionStore,
@@ -293,7 +292,7 @@ export function createAgentSessions(
       if (!image || image.kind === 'unavailable' || image.source === 'missing')
         throw Object.assign(new Error('AGENT_IMAGE_REQUIRED'), { code: 'AGENT_IMAGE_REQUIRED' })
     }
-    return isCurrent() ? buildModelHistory(messages, images, entry?.memory) : []
+    return isCurrent() ? buildModelHistory(messages, images, entry.memory) : []
   }
 
   function invalidateImageUploads(

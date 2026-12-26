@@ -1,5 +1,5 @@
 import type { ToolCall } from '../transport/AgentClient'
-import type { ToolResult } from '../tools/types'
+import type { ToolResult } from '../runtime/toolTypes'
 import {
   MessagePartType,
   getMessageText,

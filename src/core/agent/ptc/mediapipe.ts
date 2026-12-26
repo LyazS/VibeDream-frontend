@@ -5,7 +5,7 @@ import { analyze, AnalysisFailure, preferredDelegate } from '@/core/mediapipe/cl
 import type { VisionCache } from '@/core/mediapipe/cache'
 import type { Config, Delegate, Items, Range } from '@/core/mediapipe/protocol'
 import { versionOf } from '@/core/mediapipe/resources'
-import type { ToolExecutionContext } from '../tools/types'
+import type { ToolExecutionContext } from '../runtime/toolTypes'
 import { frame } from './project'
 import { startPtcProgress } from './progress'
 import { argumentError, check, PtcError, record, type Request, type Response } from './protocol'

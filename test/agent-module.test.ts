@@ -8,7 +8,7 @@ import { enabledApiCapabilities } from '../src/config/apiCapabilities'
 import { ModuleRegistry } from '../src/core/modules/ModuleRegistry'
 import { createUnifiedAgentModule } from '../src/core/modules/UnifiedAgentModule'
 import type { Completion, StreamParams } from '../src/core/agent/transport/AgentClient'
-import { createToolRuntime, agentTools } from '../src/core/agent/runtime/ToolRuntime'
+import { createPtcEntry } from '../src/core/agent/ptc/entry'
 import { buildModelHistory } from '../src/core/agent/session/modelHistory'
 import { toolResultMessage, textMessage, toolCalls } from '../src/core/agent/session/messages'
 import {
@@ -20,16 +20,10 @@ import {
 } from '../src/core/agent/types'
 import type { AgentUsageRecord } from '../src/core/agent/runtime/AgentUsage'
 import type { VirtualDirectory } from '../src/core/directory/types'
-import systemPrompt from '../src/core/agent/prompts/system-prompt.txt?raw'
 import * as agentProvider from '../src/core/agent/services/agentProviderService'
 import type { AgentImage, AgentAttachmentRecord } from '../src/core/agent/types'
 import * as imageService from '../src/core/agent/services/agentImageService'
 import { agentFiles, agentImageFixture } from './helpers/agent-files'
-import {
-  cancelToolExecution,
-  registerToolCancellationHook,
-  unregisterToolCancellationHook,
-} from '../src/core/agent/tools/cancellation'
 
 vi.mock('@/core/managers/filesystem/fileSystemService', async () => ({
   fileSystemService: (await import('./helpers/agent-files')).agentFileSystem,
@@ -45,7 +39,15 @@ const transport = vi.hoisted(() => ({
   settlement: undefined as ((id: string, record: AgentUsageRecord) => void) | undefined,
 }))
 const toolExecution = vi.hoisted(() => vi.fn())
-vi.mock('../src/core/agent/tools', () => ({ executeTool: toolExecution }))
+vi.mock('@/core/agent/ptc/turn', () => ({
+  PtcTurn: class {
+    execute = toolExecution
+    captureInput() {}
+    dispose() {}
+  },
+}))
+const { prompt: systemPrompt, definitions: agentTools } = createPtcEntry()
+const projectArgs = { description: '读取工程', script: 'print(project.get())' }
 vi.mock('../src/core/agent/transport/AgentClient', () => ({
   AgentClient: class {
     constructor(options: { onSettlement: typeof transport.settlement }) {
@@ -327,9 +329,7 @@ describe('thinking message lifecycle', () => {
             reasoning_content: `完整思考-${index}`,
             ...(index < 2
               ? {
-                  tool_calls: [
-                    { id: `thinking-tool-${index}`, name: 'read_project_info', args: {} },
-                  ],
+                  tool_calls: [{ id: `thinking-tool-${index}`, name: 'run_js', args: projectArgs }],
                 }
               : {}),
           },
@@ -402,7 +402,7 @@ describe('thinking message lifecycle', () => {
 })
 
 describe('sequential tool batches', () => {
-  const calls = () => ['a', 'b', 'c'].map((id) => ({ id, name: 'read_project_info', args: {} }))
+  const calls = () => ['a', 'b', 'c'].map((id) => ({ id, name: 'run_js', args: projectArgs }))
 
   it('saves all calls before execution and commits each result before starting the next', async () => {
     batchReply(calls())
@@ -417,7 +417,7 @@ describe('sequential tool batches', () => {
         }
         return appendMessage.call(this, input, signal)
       })
-    toolExecution.mockImplementation(async (_name, _args, context) => {
+    toolExecution.mockImplementation(async (_args, context) => {
       const saved = (await readSessions(new AgentSessionStore(), 'u1', 'p1'))[0]
       const index = calls().findIndex((call) => call.id === context.toolCallId)
       expect(
@@ -449,7 +449,7 @@ describe('sequential tool batches', () => {
     // 用户消息、整批调用、三个真实结果、最终回复各写一次。
     expect(save).toHaveBeenCalledTimes(6)
     save.mockRestore()
-    expect(toolExecution.mock.calls.map((call) => call[2].toolCallId)).toEqual(['a', 'b', 'c'])
+    expect(toolExecution.mock.calls.map((call) => call[1].toolCallId)).toEqual(['a', 'b', 'c'])
     const history = (transport.calls.mock.calls[1][0] as StreamParams).messages.slice(2)
     expect(history[0]).toMatchObject({ role: 'assistant', tool_calls: calls() })
     expect(
@@ -461,17 +461,17 @@ describe('sequential tool batches', () => {
   it('executes a large batch without truncating or mutating arguments', async () => {
     const batch = Array.from({ length: 40 }, (_, index) => ({
       id: `large-${index}`,
-      name: 'list_tracks',
-      args: {},
+      name: 'run_js',
+      args: projectArgs,
     }))
     batchReply(batch)
-    toolExecution.mockImplementation(async (_name, args) => {
+    toolExecution.mockImplementation(async (args) => {
       args.localMutation = true
       return { success: true, output: 'done' }
     })
     await agent.send('large batch')
     expect(toolExecution).toHaveBeenCalledTimes(40)
-    expect(toolExecution.mock.calls.map((call) => call[2].toolCallId)).toEqual(
+    expect(toolExecution.mock.calls.map((call) => call[1].toolCallId)).toEqual(
       batch.map((call) => call.id),
     )
     expect((transport.calls.mock.calls[1][0] as StreamParams).messages[2]).toMatchObject({
@@ -483,9 +483,9 @@ describe('sequential tool batches', () => {
     'keeps earlier results and skips remaining tools after a %s error',
     async (failure) => {
       const batch = calls()
-      if (failure === 'schema') batch[1] = { id: 'b', name: 'add_track', args: {} }
+      if (failure === 'schema') batch[1] = { id: 'b', name: 'run_js', args: {} }
       batchReply(batch)
-      toolExecution.mockImplementation(async (_name, _args, context) => {
+      toolExecution.mockImplementation(async (_args, context) => {
         if (context.toolCallId === 'b') {
           if (failure === 'throw') throw new Error('actual failure')
           return { success: false, output: 'actual failure', error: 'ACTUAL_FAILURE' }
@@ -493,7 +493,7 @@ describe('sequential tool batches', () => {
         return { success: true, output: 'kept' }
       })
       await agent.send('failure')
-      expect(toolExecution.mock.calls.map((call) => call[2].toolCallId)).toEqual(
+      expect(toolExecution.mock.calls.map((call) => call[1].toolCallId)).toEqual(
         failure === 'schema' ? ['a'] : ['a', 'b'],
       )
       expect(
@@ -522,30 +522,6 @@ describe('sequential tool batches', () => {
       ])
     },
   )
-
-  it('keeps observing the rest of the batch after one observation call fails', async () => {
-    const batch = ['a', 'b', 'c'].map((id) => ({
-      id,
-      name: 'view_media',
-      args: { source: { kind: 'asset', path: `/${id}` }, at: '00:00:00+00' },
-    }))
-    // 中间一次观察的参数非法：只读观察互不依赖，同批其余调用仍须执行。
-    batch[1] = { id: 'b', name: 'view_media', args: {} }
-    batchReply(batch)
-    toolExecution.mockImplementation(async () => ({ success: true, output: 'observed' }))
-    await agent.send('observe three shots')
-    expect(toolExecution.mock.calls.map((call) => call[2].toolCallId)).toEqual(['a', 'c'])
-    expect(
-      agent.currentMessages.value[1].parts
-        .filter((part) => part.type === 'tool_call')
-        .map((part) => part.status),
-    ).toEqual(['completed', 'failed', 'completed'])
-    const history = (transport.calls.mock.calls[1][0] as StreamParams).messages
-    expect(history.at(-1)).toMatchObject({
-      tool_call_id: 'c',
-      content: [{ type: 'text', text: 'observed' }],
-    })
-  })
 
   it.each(['first', 'last', 'twice'])(
     'rejects ask_user mixed batches before any execution (%s)',
@@ -580,24 +556,19 @@ describe('sequential tool batches', () => {
     },
   )
 
-  it('closes the active and queued calls on stop and ignores a late result', async () => {
+  it('settles the active script and skips queued calls on stop', async () => {
     batchReply(calls())
     const late = deferred<{ success: boolean; output: string }>()
     toolExecution.mockReturnValueOnce(late.promise)
     const pending = agent.send('stop')
     await vi.waitFor(() => expect(toolExecution).toHaveBeenCalledOnce())
     agent.stop()
-    expect(agent.busy.value).toBe(false)
-    expect(
-      agent.currentMessages.value[1].parts
-        .filter((part) => part.type === 'tool_call')
-        .map((part) => part.status),
-    ).toEqual(['unknown', 'unknown', 'unknown'])
-    expect(agent.toolResults.value).toEqual({})
-    expect(AgentSessionStore.prototype.append).toHaveBeenCalledTimes(2)
-    late.resolve({ success: true, output: 'late effect' })
+    expect(agent.busy.value).toBe(true)
+    expect(toolExecution.mock.calls[0][1].signal.aborted).toBe(true)
+    late.resolve({ success: false, output: 'cancelled' })
     await pending
-    expect(agent.toolResults.value).toEqual({})
+    expect(agent.busy.value).toBe(false)
+    expect(Object.keys(agent.toolResults.value)).toEqual(['a'])
     expect(transport.calls).toHaveBeenCalledOnce()
     await agent.send('continue')
     expect(
@@ -608,7 +579,7 @@ describe('sequential tool batches', () => {
     expect(toolExecution).toHaveBeenCalledOnce()
   })
 
-  it('does not publish a stale result when stopped during its transaction', async () => {
+  it('commits a finished script when stopped during its transaction', async () => {
     batchReply(calls())
     const started = deferred()
     const resume = deferred()
@@ -630,12 +601,9 @@ describe('sequential tool batches', () => {
     await pending
     expect(agent.storageError.value).toBeNull()
     expect(toolExecution).toHaveBeenCalledOnce()
-    expect(agent.toolResults.value).toEqual({})
-    await vi.waitFor(async () => {
-      const [session] = await readSessions(new AgentSessionStore(), 'u1', 'p1')
-      expect(session.messages.at(-1)?.modelCallStatus).toBe('completed')
-      expect(session.messages.filter((m) => m.toolCallId === 'a')).toEqual([])
-    })
+    expect(Object.keys(agent.toolResults.value)).toEqual(['a'])
+    const [session] = await readSessions(new AgentSessionStore(), 'u1', 'p1')
+    expect(session.messages.filter((m) => m.toolCallId === 'a')).toHaveLength(1)
   })
 
   it('blocks the next tool and model when saving a result fails', async () => {
@@ -749,7 +717,7 @@ describe('sequential tool batches', () => {
           role: 'tool',
           created_at: now,
           toolCallId: 'missing-call',
-          toolName: 'read_project_info',
+          toolName: 'run_js',
           parts: [{ type: MessagePartType.TEXT, text: '没有对应调用' }],
         },
       ],
@@ -767,31 +735,10 @@ describe('sequential tool batches', () => {
     ).toEqual(['user', 'user'])
   })
 
-  it('stops the entire batch from the single-tool cancellation entry', async () => {
-    batchReply(calls())
-    const late = deferred<{ success: boolean; output: string }>()
-    const cancel = vi.fn()
-    toolExecution.mockImplementationOnce((_name, _args, context) => {
-      registerToolCancellationHook('read_project_info', context.toolCallId, cancel)
-      return late.promise.finally(() =>
-        unregisterToolCancellationHook('read_project_info', context.toolCallId),
-      )
-    })
-    const pending = agent.send('cancel button')
-    await vi.waitFor(() => expect(toolExecution).toHaveBeenCalledOnce())
-    expect(await cancelToolExecution('read_project_info', 'a')).toBe(true)
-    expect(cancel).toHaveBeenCalledOnce()
-    late.resolve({ success: true, output: 'late' })
-    await pending
-    expect(toolExecution).toHaveBeenCalledOnce()
-    expect(transport.calls).toHaveBeenCalledOnce()
-    expect(agent.toolResults.value).toEqual({})
-  })
-
   it('commits independent images and captions with each tool result', async () => {
     batchReply(calls().slice(0, 2))
     const images = new Map<string, string>()
-    toolExecution.mockImplementation(async (_name, _args, context) => {
+    toolExecution.mockImplementation(async (_args, context) => {
       const ref = context.stageImage({
         blob: new Blob([context.toolCallId], { type: 'image/webp' }),
         width: 20,
@@ -814,7 +761,7 @@ describe('sequential tool batches', () => {
     for (const [index, id] of ['a', 'b'].entries()) {
       expect(history[index].content).toEqual([
         { type: 'image', image: expect.any(Object) },
-        { type: 'text', text: `imageId=${images.get(id)}  caption ${id}` },
+        { type: 'text', text: `上图：caption ${id}` },
         { type: 'text', text: `result ${id}` },
       ])
       expect(await (await agent.getImage(images.get(id)!)).blob.text()).toBe(id)
@@ -826,7 +773,7 @@ describe('sequential tool batches', () => {
     batchReply(calls())
     let previous: { type: 'image'; image: { id: string } }
     let uncommitted = ''
-    toolExecution.mockImplementation(async (_name, _args, context) => {
+    toolExecution.mockImplementation(async (_args, context) => {
       const ref = context.stageImage({
         blob: new Blob(['image'], { type: 'image/webp' }),
         width: 20,
@@ -1395,12 +1342,15 @@ describe('per-session Agent draft', () => {
     expect(agent.draftSubmitting.value).toBe(false)
     expect(agent.draftEditable.value).toBe(true)
     agent.setDraftText('second')
-    expect(await agent.sendDraft()).toBe(false)
+    expect(await agent.sendDraft()).toBe(true)
+    expect(agent.queuedMessages.value[0].text).toBe('second')
     idle.resolve()
     expect(await sending).toBe(true)
     unwatch()
     expect(changes).toEqual([owner, null])
-    expect(agent.draft.value.text).toBe('second')
+    expect(agent.queuedMessages.value).toEqual([])
+    expect(agent.draft.value.text).toBe('')
+    expect(transport.calls.mock.calls[0][0].messages.at(-1).content).toEqual(userContent('second'))
   })
 
   it('releases a failed direct submission without consuming the editable draft', async () => {
@@ -2023,7 +1973,7 @@ describe('persisted Agent sessions', () => {
               ? {
                   role: 'assistant',
                   content: '',
-                  tool_calls: [{ id: 'images-tool', name: 'read_project_info', args: {} }],
+                  tool_calls: [{ id: 'images-tool', name: 'run_js', args: projectArgs }],
                 }
               : { role: 'assistant', content: 'done' },
           usage: null,
@@ -2466,7 +2416,7 @@ describe('persisted Agent sessions', () => {
           message: {
             role: 'assistant',
             content: '',
-            tool_calls: [{ id: 'read', name: 'read_project_info', args: {} }],
+            tool_calls: [{ id: 'read', name: 'run_js', args: projectArgs }],
           },
         }),
       ),
@@ -2478,7 +2428,7 @@ describe('persisted Agent sessions', () => {
     const saved = await readSessions(new AgentSessionStore(), 'u1', 'p1')
     expect(AgentSessionStore.prototype.append).toHaveBeenCalledTimes(4)
     expect(toolCalls(saved[0].messages[1])).toEqual([
-      { type: 'tool_call', tool_call_id: 'read', tool_name: 'read_project_info', args: {} },
+      { type: 'tool_call', tool_call_id: 'read', tool_name: 'run_js', args: projectArgs },
     ])
     expect(saved[0].messages[2]).toMatchObject({
       role: 'tool',
@@ -2623,7 +2573,7 @@ describe('persisted Agent sessions', () => {
           message: {
             role: 'assistant',
             content: '查询',
-            tool_calls: [{ id: 'tool-a', name: 'read_project_info', args: {} }],
+            tool_calls: [{ id: 'tool-a', name: 'run_js', args: projectArgs }],
           },
         }),
       ),
@@ -2645,7 +2595,7 @@ describe('persisted Agent sessions', () => {
     agent.newChat()
     const idB = agent.currentSessionId.value
     expect(await agent.send('B 被阻止')).toBe(false)
-    expect(toolExecution.mock.calls[0][2].isCurrent()).toBe(true)
+    expect(toolExecution.mock.calls[0][1].isCurrent()).toBe(true)
     finish({ success: true, output: 'A 的结果' })
     await run
     expect(agent.currentMessages.value).toEqual([])
@@ -3003,12 +2953,18 @@ describe('text Agent orchestration', () => {
       {
         role: 'assistant',
         content: '',
-        tool_calls: [{ id: 'call1', name: 'read_project_info', args: {} }],
+        tool_calls: [{ id: 'call1', name: 'run_js', args: projectArgs }],
       },
       {
         role: 'assistant',
         content: '读取后编辑',
-        tool_calls: [{ id: 'call2', name: 'add_track', args: { trackType: 'audio' } }],
+        tool_calls: [
+          {
+            id: 'call2',
+            name: 'run_js',
+            args: { description: '添加音轨', script: 'timeline.addTrack("audio")' },
+          },
+        ],
       },
       { role: 'assistant', content: 'done' },
     ]
@@ -3022,7 +2978,7 @@ describe('text Agent orchestration', () => {
         }),
       ),
     )
-    toolExecution.mockImplementation(async (_name, _args, context) => {
+    toolExecution.mockImplementation(async (_args, context) => {
       selection.selectedClipTimelineItemIds.value = ['changed-during-tool']
       currentFrame.value = 90
       expect(agent.running.value).toBe(true)
@@ -3054,7 +3010,7 @@ describe('text Agent orchestration', () => {
     expect(calls[1].messages.at(-1)).toEqual({
       role: 'tool',
       tool_call_id: 'call1',
-      name: 'read_project_info',
+      name: 'run_js',
       content: [{ type: 'text', text: '[CLIPS]\n...省略，并非 JSON' }],
     })
     expect(agent.toolExecutions.value).toEqual({})
@@ -3069,7 +3025,7 @@ describe('text Agent orchestration', () => {
       'assistant',
       'assistant',
     ])
-    expect(toolExecution.mock.calls[0][2]).toMatchObject({
+    expect(toolExecution.mock.calls[0][1]).toMatchObject({
       userId: 'u1',
       projectId: 'p1',
       sessionId: agent.currentSessionId.value,
@@ -3084,7 +3040,7 @@ describe('text Agent orchestration', () => {
       const part = {
         type: MessagePartType.TOOL_CALL as const,
         tool_call_id: 'older-call',
-        tool_name: 'read_project_info',
+        tool_name: 'run_js',
         args: {},
       }
       const result = { success, output: success ? '读取成功' : '读取失败' }
@@ -3092,7 +3048,7 @@ describe('text Agent orchestration', () => {
       expect(message).toMatchObject({
         role: 'tool',
         toolCallId: 'older-call',
-        toolName: 'read_project_info',
+        toolName: 'run_js',
         toolSuccess: success,
         parts: [{ type: 'text', text: result.output }],
       })
@@ -3197,17 +3153,17 @@ describe('text Agent orchestration', () => {
     'returns tool failure to the model for correction (output: %s)',
     async (failureOutput) => {
       const error = 'apply.canvas 只能传 presetKey，或同时传 width 和 height。'
-      const match = {
-        canvas: { height: 1080, presetKey: 'landscape_1080p', width: 1920 },
-        description: '',
-        name: '新项目 2026/9/23',
-      }
-      const apply = { ...match, name: '工具测试工程', description: '工具测试专用工程' }
+      const apply = { canvas: { height: 1080, presetKey: 'landscape_1080p', width: 1920 } }
+      const update = (options: Record<string, unknown>) => ({
+        description: '修改画布',
+        script: 'project.update(project.get(),options)',
+        options,
+      })
       const replies: Completion['message'][] = [
         {
           role: 'assistant',
           content: '',
-          tool_calls: [{ id: 'bad-canvas', name: 'modify_project_info', args: { match, apply } }],
+          tool_calls: [{ id: 'bad-canvas', name: 'run_js', args: update(apply) }],
         },
         {
           role: 'assistant',
@@ -3215,8 +3171,8 @@ describe('text Agent orchestration', () => {
           tool_calls: [
             {
               id: 'fixed-canvas',
-              name: 'modify_project_info',
-              args: { match, apply: { ...apply, canvas: { presetKey: 'landscape_1080p' } } },
+              name: 'run_js',
+              args: update({ canvas: { presetKey: 'landscape_1080p' } }),
             },
           ],
         },
@@ -3242,7 +3198,7 @@ describe('text Agent orchestration', () => {
       expect(calls[1].messages.at(-1)).toEqual({
         role: 'tool',
         tool_call_id: 'bad-canvas',
-        name: 'modify_project_info',
+        name: 'run_js',
         content: [{ type: 'text', text: failureOutput || error }],
       })
       expect(calls[2].messages.at(-1)).toMatchObject({
@@ -3323,7 +3279,7 @@ describe('text Agent orchestration', () => {
           message: {
             role: 'assistant',
             content: '',
-            tool_calls: [{ id: 'throws', name: 'read_project_info', args: {} }],
+            tool_calls: [{ id: 'throws', name: 'run_js', args: projectArgs }],
           },
         }),
       ),
@@ -3333,7 +3289,7 @@ describe('text Agent orchestration', () => {
     expect(transport.calls).toHaveBeenCalledTimes(2)
     expect(transport.calls.mock.calls[1][0].messages.at(-1)).toEqual({
       role: 'tool',
-      name: 'read_project_info',
+      name: 'run_js',
       tool_call_id: 'throws',
       content: [{ type: 'text', text: '工具读取失败' }],
     })
@@ -3343,7 +3299,7 @@ describe('text Agent orchestration', () => {
     )
     expect(agent.latestModelCall.value?.status).toBe('completed')
   })
-  it('discards a tool error after stopping without continuing the model loop', async () => {
+  it('clears a stopped script even when stopping during its pending save', async () => {
     transport.calls.mockImplementationOnce(async (request: StreamParams) =>
       output(
         request,
@@ -3353,163 +3309,7 @@ describe('text Agent orchestration', () => {
           message: {
             role: 'assistant',
             content: '',
-            tool_calls: [{ id: 'stopped', name: 'read_project_info', args: {} }],
-          },
-        }),
-      ),
-    )
-    toolExecution.mockImplementationOnce(async () => {
-      agent.stop()
-      throw new Error('工具已取消')
-    })
-    await agent.send('读取工程')
-    expect(transport.calls).toHaveBeenCalledTimes(1)
-    expect(agent.toolExecutions.value).toEqual({})
-    expect(agent.currentMessages.value).toHaveLength(2)
-    expect(agent.toolResults.value.stopped).toBeUndefined()
-    expect(agent.running.value).toBe(false)
-    await agent.send('继续')
-    expect(
-      (transport.calls.mock.calls[1][0] as StreamParams).messages
-        .slice(1)
-        .map((message) => message.role),
-    ).toEqual(['user', 'assistant', 'tool', 'user'])
-  })
-  it('shares full original schemas and rejects type coercion before executing', () => {
-    const runtime = createToolRuntime()
-    expect(agentTools).toHaveLength(34)
-    expect(agentTools.some((tool) => tool.name === 'inspect_timeline_frames')).toBe(false)
-    expect(() =>
-      runtime.validate({
-        id: '1',
-        name: 'edit_file',
-        args: { path: '/a.md', edits: '{"op":"append","text":"x"}' },
-      }),
-    ).toThrow('TOOL_ARGUMENTS_INVALID')
-    expect(() =>
-      runtime.validate({
-        id: '2',
-        name: 'read_tracks',
-        args: { trackIds: ['a'], start: '00:00:00+00' },
-      }),
-    ).not.toThrow()
-    expect(() =>
-      runtime.validate({
-        id: '3',
-        name: 'add_track',
-        args: { trackType: 'unsupported', position: '0' },
-      }),
-    ).toThrow('TOOL_ARGUMENTS_INVALID')
-    expect(toolExecution).not.toHaveBeenCalled()
-  })
-  it.each([
-    { name: 'read_media', outcome: 'success' },
-    { name: 'read_media', outcome: 'error' },
-    { name: 'search_media', outcome: 'success' },
-    { name: 'search_media', outcome: 'error' },
-    { name: 'import_attachment', outcome: 'success' },
-    { name: 'import_attachment', outcome: 'error' },
-    { name: 'view_media', outcome: 'success' },
-    { name: 'view_media', outcome: 'error' },
-  ])('cancels $name on Agent stop and discards its late $outcome', async ({ name, outcome }) => {
-    transport.calls.mockImplementationOnce(async (request: StreamParams) =>
-      output(
-        request,
-        Promise.resolve({
-          modelCallId: request.modelCallId,
-          usage: null,
-          message: {
-            role: 'assistant',
-            content: '正在查找素材',
-            tool_calls: [
-              {
-                id: 'cancelled-media',
-                name,
-                args:
-                  name === 'read_media'
-                    ? { mediaIds: ['m1'] }
-                    : name === 'import_attachment'
-                      ? { attachmentId: 'image' }
-                      : name === 'view_media'
-                        ? { source: { kind: 'asset', path: '/city.jpg' } }
-                        : { query: 'city' },
-              },
-            ],
-          },
-        }),
-      ),
-    )
-    let finish!: () => void
-    toolExecution.mockImplementationOnce(
-      () =>
-        new Promise((resolve, reject) => {
-          finish = () => {
-            if (outcome === 'error') reject(new Error('迟到的工具错误'))
-            else resolve({ success: true, output: '迟到的工具结果' })
-          }
-        }),
-    )
-    const id = agent.currentSessionId.value
-    const pending = agent.send('查找素材')
-    await vi.waitFor(() => expect(toolExecution).toHaveBeenCalledOnce())
-    const context = toolExecution.mock.calls[0][2]
-
-    agent.newChat()
-    agent.stop()
-    expect(context.signal.aborted).toBe(false)
-    await agent.selectSession(id)
-    agent.stop()
-    agent.stop()
-    expect(context.signal.aborted).toBe(true)
-    expect(context.isCurrent()).toBe(false)
-    expect(agent.running.value).toBe(false)
-    expect(agent.toolExecutions.value).toEqual({})
-    finish()
-    await pending
-
-    expect(transport.calls).toHaveBeenCalledOnce()
-    expect(agent.running.value).toBe(false)
-    expect(agent.toolExecutions.value).toEqual({})
-    expect(agent.currentMessages.value.map((message) => message.role)).toEqual([
-      'user',
-      'assistant',
-    ])
-    expect(agent.currentMessages.value[1].parts).toContainEqual(
-      expect.objectContaining({ type: 'tool_call', status: 'unknown' }),
-    )
-
-    scope.stop()
-    mountAgent()
-    await vi.waitFor(() => expect(agent.ready.value).toBe(true))
-    expect(await agent.selectSession(id)).toBe(true)
-    expect(agent.toolExecutions.value).toEqual({})
-    await agent.send('继续')
-    const history = (transport.calls.mock.calls[1][0] as StreamParams).messages.slice(1)
-    if (name === 'view_media') {
-      expect(history.map((message) => message.role)).toEqual(['user', 'assistant', 'tool', 'user'])
-      expect(history[2]).toMatchObject({ name, tool_call_id: 'cancelled-media' })
-    } else {
-      // 旧 ID 工具不在当前模型工具表内。原记录可在界面查看，不能再作为调用发送。
-      expect(history.map((message) => message.role)).toEqual(['user', 'assistant', 'user'])
-      expect(history[1]).not.toHaveProperty('tool_calls')
-      expect(JSON.stringify(history[1])).toContain('操作可能已提交')
-      expect(agent.currentMessages.value[1].parts).toContainEqual(
-        expect.objectContaining({ type: 'tool_call', tool_name: name, status: 'unknown' }),
-      )
-    }
-    expect(toolExecution).toHaveBeenCalledOnce()
-  })
-  it('clears a stopped media call even when stopping during its pending save', async () => {
-    transport.calls.mockImplementationOnce(async (request: StreamParams) =>
-      output(
-        request,
-        Promise.resolve({
-          modelCallId: request.modelCallId,
-          usage: null,
-          message: {
-            role: 'assistant',
-            content: '',
-            tool_calls: [{ id: 'before-execute', name: 'read_media', args: { mediaIds: ['m1'] } }],
+            tool_calls: [{ id: 'before-execute', name: 'run_js', args: projectArgs }],
           },
         }),
       ),
@@ -3534,71 +3334,6 @@ describe('text Agent orchestration', () => {
       save.mockRestore()
     }
   })
-  it('starts a new model while the stopped editing tool is pending and never commits its result', async () => {
-    transport.calls.mockImplementationOnce(async (request: StreamParams) =>
-      output(
-        request,
-        Promise.resolve({
-          modelCallId: request.modelCallId,
-          usage: null,
-          message: {
-            role: 'assistant',
-            content: '开始编辑',
-            tool_calls: [{ id: 'edit', name: 'add_track', args: { trackType: 'audio' } }],
-          },
-        }),
-      ),
-    )
-    let finish!: (value: { success: boolean; output: string }) => void
-    toolExecution.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          finish = resolve
-        }),
-    )
-    const pending = agent.send('新增轨道')
-    await vi.waitFor(() => expect(toolExecution).toHaveBeenCalledOnce())
-    const saved = (await readSessions(new AgentSessionStore(), 'u1', 'p1'))[0]
-    expect(toolCalls(saved.messages[1])[0]).toEqual({
-      type: 'tool_call',
-      tool_call_id: 'edit',
-      tool_name: 'add_track',
-      args: { trackType: 'audio' },
-    })
-    const context = toolExecution.mock.calls[0][2]
-    expect(agent.currentMessages.value[1].parts).toContainEqual(
-      expect.objectContaining({ type: 'tool_call', status: 'running' }),
-    )
-    expect(agent.toolExecutions.value.edit.assistantMessageId).toBe(
-      agent.currentMessages.value[1].id,
-    )
-    agent.stop()
-    expect(context.signal.aborted).toBe(true)
-    expect(context.isCurrent()).toBe(false)
-    expect(agent.running.value).toBe(false)
-    expect(agent.toolExecutions.value).toEqual({})
-    expect(agent.currentMessages.value[1].parts).toContainEqual(
-      expect.objectContaining({ tool_call_id: 'edit', status: 'unknown' }),
-    )
-    expect(agent.latestModelCall.value?.status).toBe('completed')
-    await agent.send('继续')
-    expect(transport.calls).toHaveBeenCalledTimes(2)
-    const newCall = agent.latestModelCall.value!.id
-    const logsBefore = await readSessions(new AgentSessionStore(), 'u1', 'p1')
-    const savedCalls = vi.spyOn(AgentSessionStore.prototype, 'append')
-    savedCalls.mockClear()
-    finish({ success: true, output: '轨道已创建' })
-    await pending
-    expect(agent.running.value).toBe(false)
-    expect(agent.toolExecutions.value).toEqual({})
-    expect(agent.latestModelCall.value?.id).toBe(newCall)
-    expect(savedCalls).not.toHaveBeenCalled()
-    expect(await readSessions(new AgentSessionStore(), 'u1', 'p1')).toEqual(logsBefore)
-    savedCalls.mockRestore()
-    expect(toolExecution).toHaveBeenCalledOnce()
-    const history = (transport.calls.mock.calls[1][0] as StreamParams).messages.slice(1)
-    expect(history.map((message) => message.role)).toEqual(['user', 'assistant', 'tool', 'user'])
-  })
   it.each([
     { change: 'project_leave', stopFirst: false },
     { change: 'identity_change', stopFirst: false },
@@ -3616,7 +3351,7 @@ describe('text Agent orchestration', () => {
             message: {
               role: 'assistant',
               content: '',
-              tool_calls: [{ id: 'old-tool', name: 'read_project_info', args: {} }],
+              tool_calls: [{ id: 'old-tool', name: 'run_js', args: projectArgs }],
             },
           }),
         ),
@@ -3630,11 +3365,11 @@ describe('text Agent orchestration', () => {
       )
       const old = agent.send('旧工程任务')
       await vi.waitFor(() => expect(toolExecution).toHaveBeenCalledOnce())
-      const context = toolExecution.mock.calls[0][2]
+      const context = toolExecution.mock.calls[0][1]
       if (stopFirst) {
         agent.stop()
         expect(context.signal.aborted).toBe(true)
-        expect(agent.busy.value).toBe(false)
+        expect(agent.busy.value).toBe(true)
       }
       if (change === 'project_leave') agent.leaveProject()
       else user.currentUser.value = { id: 'u2', balance: '0' }
@@ -3748,9 +3483,7 @@ describe('text Agent orchestration', () => {
           message: {
             role: 'assistant',
             content: 'model completed',
-            tool_calls: [
-              { id: 'not-started', name: 'add_track', args: { trackType: 'unsupported' } },
-            ],
+            tool_calls: [{ id: 'not-started', name: 'run_js', args: { description: 'invalid' } }],
           },
         }),
       ),
@@ -3944,7 +3677,7 @@ describe('text Agent orchestration', () => {
     release.resolve()
   })
 
-  it('deletes a stopped session before its tool returns and ignores late settlements and tool errors', async () => {
+  it('protects a stopped session until the script settles and ignores late settlements after deletion', async () => {
     const tool = deferred<{ success: boolean; output: string }>()
     transport.calls.mockImplementationOnce(async (request: StreamParams) =>
       output(
@@ -3955,7 +3688,13 @@ describe('text Agent orchestration', () => {
           message: {
             role: 'assistant',
             content: 'editing',
-            tool_calls: [{ id: 'edit-delete', name: 'add_track', args: { trackType: 'audio' } }],
+            tool_calls: [
+              {
+                id: 'edit-delete',
+                name: 'run_js',
+                args: { description: '添加音轨', script: 'timeline.addTrack("audio")' },
+              },
+            ],
           },
         }),
       ),
@@ -3966,12 +3705,13 @@ describe('text Agent orchestration', () => {
     const id = agent.currentSessionId.value
     const callId = agent.latestModelCall.value!.id
     agent.stop()
+    expect(await agent.deleteSession(id)).toBe(false)
+    tool.reject(new Error('late edit error'))
+    await pending
     expect(await agent.deleteSession(id)).toBe(true)
     const save = vi.spyOn(AgentSessionStore.prototype, 'append')
     save.mockClear()
     transport.settlement?.(callId, { usage: null, chargedAmount: '0.01' })
-    tool.reject(new Error('late edit error'))
-    await pending
     expect(save).not.toHaveBeenCalled()
     expect(await agent.selectSession(id)).toBe(false)
     expect(await readSessions(new AgentSessionStore(), 'u1', 'p1')).toEqual([])
@@ -4021,7 +3761,7 @@ describe('text Agent orchestration', () => {
     ])
     expect(first.messages[0]).toMatchObject({
       role: 'system',
-      content: expect.stringContaining('核心规则'),
+      content: expect.stringContaining('只能调用 run_js 和 ask_user'),
     })
     expect(first.messages[0].content).toBe(systemPrompt)
     expect(first.messages[1].content).toEqual(userContent('first'))
@@ -4268,7 +4008,7 @@ describe('text Agent orchestration', () => {
 it('atomically commits generic tool images, preserves role and ordered captions, and restores the saved Blob', async () => {
   const bytes = new Blob(['tool observation'], { type: 'image/webp' })
   let imageId = ''
-  toolExecution.mockImplementationOnce(async (_name, _args, context) => {
+  toolExecution.mockImplementationOnce(async (_args, context) => {
     const ref = context.stageImage({
       blob: bytes,
       width: 120,
@@ -4289,7 +4029,7 @@ it('atomically commits generic tool images, preserves role and ordered captions,
             ? {
                 role: 'assistant',
                 content: '',
-                tool_calls: [{ id: 'image-call', name: 'read_project_info', args: {} }],
+                tool_calls: [{ id: 'image-call', name: 'run_js', args: projectArgs }],
               }
             : { role: 'assistant', content: 'done' },
       }),
@@ -4304,7 +4044,7 @@ it('atomically commits generic tool images, preserves role and ordered captions,
   const request = transport.calls.mock.calls[1]![0] as StreamParams
   expect(request.messages.at(-1)).toEqual({
     role: 'tool',
-    name: 'read_project_info',
+    name: 'run_js',
     tool_call_id: 'image-call',
     content: [
       {
@@ -4314,7 +4054,7 @@ it('atomically commits generic tool images, preserves role and ordered captions,
           reference: 'oss://dashscope-instant/test/tool.webp',
         }),
       },
-      { type: 'text', text: `imageId=${imageId}  素材 source，at=00:00:01+00，完整画面。` },
+      { type: 'text', text: `上图：素材 source，at=00:00:01+00，完整画面。` },
       { type: 'text', text: '额外说明' },
     ],
   })
@@ -4339,8 +4079,8 @@ it('atomically commits generic tool images, preserves role and ordered captions,
 it.each([true, false])(
   'tries the text fallback once after an image transaction fails (fallback succeeds: %s)',
   async (succeeds) => {
-    batchReply([{ id: 'quota-call', name: 'read_project_info', args: {} }])
-    toolExecution.mockImplementationOnce(async (_name, _args, context) => ({
+    batchReply([{ id: 'quota-call', name: 'run_js', args: projectArgs }])
+    toolExecution.mockImplementationOnce(async (_args, context) => ({
       success: true,
       output: '',
       attachIds: [
@@ -4410,7 +4150,7 @@ it('queries a provider once per runtime run and keeps it through model and tool 
             ? {
                 role: 'assistant',
                 content: '',
-                tool_calls: [{ id: 'affinity-tool', name: 'read_project_info', args: {} }],
+                tool_calls: [{ id: 'affinity-tool', name: 'run_js', args: projectArgs }],
               }
             : { role: 'assistant', content: 'done' },
       }),
@@ -4505,9 +4245,6 @@ describe('PTC tool selection and session lifetime', () => {
   const lastMessages = () => (transport.calls.mock.lastCall![0] as StreamParams).messages
 
   beforeEach(() => {
-    vi.spyOn(enabledApiCapabilities, 'has').mockImplementation(
-      (name) => name === 'agent' || name === 'agent.ptc',
-    )
     vi.doMock('@/core/agent/ptc/turn', () => ({
       PtcTurn: class {
         usage = ref<{ jsBytes: number; mediaBytes: number }>()
@@ -5208,12 +4945,6 @@ describe('PTC tool selection and session lifetime', () => {
   })
 
   it('lazily shares the environment across questions, final replies and new inputs', async () => {
-    const legacy = await import('../src/core/agent/runtime/ToolRuntime')
-    const rejectLegacy = () => {
-      throw Error('PTC 不应初始化或执行旧工具')
-    }
-    const create = vi.spyOn(legacy, 'createToolRuntime').mockImplementation(rejectLegacy)
-    toolExecution.mockImplementation(rejectLegacy)
     await agent.send('聊天')
     const first = transport.calls.mock.calls[0][0] as StreamParams
     expect(first.tools?.map((t) => t.name)).toEqual(['ask_user', 'run_js'])
@@ -5227,7 +4958,6 @@ describe('PTC tool selection and session lifetime', () => {
     expect(disposed).not.toHaveBeenCalled()
     expect(agent.busy.value).toBe(false)
     expect(execute).toHaveBeenCalledTimes(2)
-    expect(toolExecution).not.toHaveBeenCalled()
     expect(Object.keys(agent.toolResults.value)).toEqual(['a', 'b'])
     batchReply([script('c')])
     await agent.answerQuestion('继续')
@@ -5240,8 +4970,6 @@ describe('PTC tool selection and session lifetime', () => {
     await agent.send('下一轮')
     expect(execute.mock.contexts[3]).toBe(execute.mock.contexts[0])
     expect(disposed).not.toHaveBeenCalled()
-    expect(create).not.toHaveBeenCalled()
-    expect(toolExecution).not.toHaveBeenCalled()
   })
 
   it('isolates paused turns by session even with identical question ids and repeated questions', async () => {
@@ -5783,30 +5511,6 @@ describe('PTC tool selection and session lifetime', () => {
     })
     expect(upload).toHaveBeenCalledTimes(10)
   })
-  it('keeps the original history while sending only tool pairs valid for the selected entry', async () => {
-    const has = vi.mocked(enabledApiCapabilities.has)
-    has.mockImplementation((name) => name === 'agent')
-    batchReply([{ id: 'previous', name: 'read_project_info', args: {} }])
-    await agent.send('读取工程')
-    has.mockImplementation((name) => name === 'agent' || name === 'agent.ptc')
-    batchReply([script('next')])
-    await agent.send('运行脚本')
-    expect(
-      lastMessages()
-        .filter((m) => m.role === 'tool')
-        .map((m) => m.name),
-    ).toEqual(['run_js'])
-    expect(JSON.stringify(lastMessages())).not.toContain('read_project_info')
-    has.mockImplementation((name) => name === 'agent')
-    await agent.send('继续')
-    expect(
-      lastMessages()
-        .filter((m) => m.role === 'tool')
-        .map((m) => m.name),
-    ).toEqual(['read_project_info'])
-    expect(JSON.stringify(lastMessages())).not.toContain('run_js')
-    expect(Object.keys(agent.toolResults.value)).toEqual(['previous', 'next'])
-  })
   it('rejects legacy, invalid and mixed calls before creating the environment', async () => {
     batchReply([{ id: 'old', name: 'read_project_info', args: {} }])
     batchReply([
@@ -5848,7 +5552,7 @@ describe('PTC tool selection and session lifetime', () => {
     })
     expect(agent.busy.value).toBe(false)
   })
-  it('drops late results on owner loss and refuses run_js when only agent is enabled', async () => {
+  it('drops late results on owner loss and starts a new environment for the next project', async () => {
     const entered = deferred()
     const release = deferred()
     execute.mockImplementationOnce(async () => {
@@ -5865,12 +5569,9 @@ describe('PTC tool selection and session lifetime', () => {
     await vi.waitFor(() => expect(agent.ready.value).toBe(true))
     expect(disposed).toHaveBeenCalledOnce()
     expect(agent.toolResults.value).toEqual({})
-    vi.mocked(enabledApiCapabilities.has).mockImplementation((name) => name === 'agent')
-    batchReply([script('disabled')])
-    await agent.send('关闭 PTC')
-    expect(created).toHaveBeenCalledOnce()
-    expect(agent.toolResults.value.disabled.parts[0]).toMatchObject({
-      text: expect.stringContaining('TOOL_NOT_FOUND'),
-    })
+    batchReply([script('next')])
+    await agent.send('继续')
+    expect(created).toHaveBeenCalledTimes(2)
+    expect(agent.toolResults.value.next.toolSuccess).toBe(true)
   })
 })

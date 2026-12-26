@@ -489,23 +489,33 @@ export async function createManagedSvg() {
   await service().write(svgPath, svgSource('red'))
 }
 
+async function scriptResults(script: string, options: Record<string, string> = {}) {
+  const { run } = await import('./ptcHarness')
+  const result = await run({ script, options })
+  if (result.failure) throw new Error(JSON.stringify(result.failure))
+  return result.shown.map((item) => {
+    if (item.type !== 'text') throw new Error('Expected printed output')
+    return JSON.parse(item.text)
+  })
+}
+export async function editDraft() {
+  const store = useUnifiedStore()
+  const before = store.getHistorySummary()
+  const results = await scriptResults(`
+   const p='/draft.txt'
+   print(fs.writeText(p,'tool'))
+   print(fs.writeText(p,fs.readText(p).content+'\\nnew'))
+   print(fs.writeText(p,'tool\\nnew'))
+ `)
+  if (before.totalCommands !== store.getHistorySummary().totalCommands)
+    throw Error('Text changed project history')
+  return results
+}
+
 export async function editSvg() {
-  const { executeReadFile } = await import('@/core/agent/tools/readFile')
-  const { executeWriteFile } = await import('@/core/agent/tools/writeFile')
-  const { executeEditFile } = await import('@/core/agent/tools/editFile')
-  const { executeGrepFiles } = await import('@/core/agent/tools/grepFiles')
   const { useTimelineItemOperations } = await import('@/core/composables/useTimelineItemOperations')
   const store = useUnifiedStore()
   const fs = service()
-  const context = {
-    projectId: store.projectId,
-    signal: new AbortController().signal,
-    isCurrent: () => true,
-    userId: 'fixture',
-    sessionId: 'test',
-    modelCallId: 'test',
-    toolCallId: 'test',
-  }
   const path = svgPath
   const entry = resolveLibraryEntry(path)
   if (entry.kind !== 'asset') throw Error('Missing image')
@@ -515,34 +525,23 @@ export async function editSvg() {
   const clip = store.timelineItems[0]!
   await store.ensureTimelineItemResolved(clip.id)
   const timeRange = JSON.stringify(clip.timeRange)
-  const before = JSON.parse((await executeReadFile({ path }, context)).output)
-  const edited = JSON.parse(
-    (
-      await executeEditFile(
-        {
-          path,
-          edits: [
-            {
-              op: 'replace',
-              startLine: 2,
-              endLine: 2,
-              expect: 'red',
-              text: svgSource('blue').split('\n')[1],
-            },
-          ],
-        },
-        context,
-      )
-    ).output,
-  )
-  const found = JSON.parse(
-    (await executeGrepFiles({ pattern: 'blue', include: 'text' }, context)).output,
+  const [before, edited, found] = await scriptResults(
+    `
+    const before = fs.readText(options.path)
+    print(before)
+    print(fs.write(options.path, before.content.replace('red', 'blue')))
+    print(fs.grep('blue'))
+  `,
+    { path },
   )
   const blue = (await fs.frame(path)).data[2]
   const content = svgSource('lime', 64)
-  const updated = JSON.parse((await executeWriteFile({ path, content }, context)).output)
-  const created = JSON.parse(
-    (await executeWriteFile({ path: '/new.svg', content }, context)).output,
+  const [updated, created] = await scriptResults(
+    `
+    print(fs.write(options.path,options.content))
+    print(fs.write('/new.svg',options.content))
+  `,
+    { path, content },
   )
   const noChange = await fs.write(path, content)
   const snapshot = await fs.readText(path)

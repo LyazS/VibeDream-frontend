@@ -178,35 +178,8 @@ test('keeps text read-only in the library and refreshes its preview after Agent 
   await expect(menu.getByText('Rename', { exact: true })).toBeVisible()
   await expect(menu.getByText('Edit', { exact: true })).toHaveCount(0)
   await page.keyboard.press('Escape')
-  const results = await page.evaluate(async () => {
-    const load = (name: string) => import(/* @vite-ignore */ '/src/core/' + name + '.ts')
-    const { useUnifiedStore } = await load('unifiedStore')
-    const { executeWriteFile } = await load('agent/tools/writeFile')
-    const { executeEditFile } = await load('agent/tools/editFile')
-    const store = useUnifiedStore()
-    const context = {
-      projectId: store.projectId,
-      signal: new AbortController().signal,
-      isCurrent: () => true,
-      userId: 'fixture',
-      sessionId: 'test',
-      modelCallId: 'test',
-      toolCallId: 'test',
-    }
-    const path = '/draft.txt'
-    const before = store.getHistorySummary()
-    const saved = await executeWriteFile({ path, content: 'tool' }, context)
-    const edited = await executeEditFile({ path, edits: [{ op: 'append', text: 'new' }] }, context)
-    const same = await executeWriteFile({ path, content: 'tool\nnew' }, context)
-    if (before.totalCommands !== store.getHistorySummary().totalCommands)
-      throw Error('Text changed project history')
-    return [saved, edited, same].map((result) => JSON.parse(result.output))
-  })
-  expect(results).toMatchObject([
-    { historyDescription: null, changed: true },
-    { historyDescription: null, changed: true },
-    { historyDescription: null, changed: false },
-  ])
+  const results = await run(page, 'editDraft')
+  expect(results).toMatchObject([{ changed: true }, { changed: true }, { changed: false }])
   await expect(preview).toHaveText('tool\nnew')
   expect(await run(page, 'savedText')).toBe('tool\nnew')
 })
@@ -226,17 +199,15 @@ test('shows SVG as an image and updates its existing clip and thumbnail through 
   const result = await run(page, 'editSvg')
   expect(result).toMatchObject({
     before: {
-      family: 'media',
-      format: 'media.svg',
-      document: 'content',
+      path: '/logo.svg',
       totalLines: 3,
       revision: expect.any(String),
     },
     edited: { format: 'media.svg', changed: true },
     blue: 255,
-    found: [{ path: '/logo.svg', line: 2, source: 'text' }],
+    found: [{ path: '/logo.svg', line: 2 }],
     updated: { format: 'media.svg', changed: true },
-    created: { format: 'media.svg', action: 'created' },
+    created: { format: 'media.svg', changed: true },
     noChange: true,
     content: true,
     hits: 2,

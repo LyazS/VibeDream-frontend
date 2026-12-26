@@ -8,10 +8,9 @@ import {
   validateTrackCompatibility,
   buildTimelineItemFromMedia,
   ensureMediaReadyForInsert,
-  createTimelineCommandHelpers,
-  executeSingleCommand,
-} from '../tools/timelineEditShared'
-import { ClipPropertyEditService } from '../tools/clip-property/ClipPropertyEditService'
+  addTimelineItem,
+} from './insertMedia'
+import { ClipPropertyEditService } from '@/core/property-system/ClipPropertyEditService'
 import { frame } from './project'
 import { check, PtcError, record } from './protocol'
 import type { ClipRef, CompileResult } from './sdk.generated'
@@ -77,7 +76,7 @@ export async function insert(store: Store, path: unknown, opts: unknown, verify:
     '素材与轨道类型不匹配',
     'invalid_track_type',
   )
-  const mediaItem = await ensureMediaReadyForInsert(asset.id).catch(() => undefined)
+  const mediaItem = await ensureMediaReadyForInsert(store, asset.id).catch(() => undefined)
   verify()
   const current = resolveLibraryEntry(path)
   check(
@@ -96,33 +95,29 @@ export async function insert(store: Store, path: unknown, opts: unknown, verify:
     '源区间越界',
     'invalid_source_range',
   )
-  const next: UnifiedTimelineItemData = buildTimelineItemFromMedia({
+  const next: UnifiedTimelineItemData = buildTimelineItemFromMedia(store, {
     mediaItem,
     trackId,
     timelineStartTime: start,
     clipStart: sourceStart,
     clipEnd: sourceStop,
   })
-  // SDK 是同步接口，插入后应立即可编辑。使用已解析的尺寸和区间，避免异步初始化时重置为整段。
-  next.runtime.isInitialized = true
   const source = mediaItem.source
   const hash = mediaItem.content.contentSha256
-  await executeSingleCommand(
-    createTimelineCommandHelpers().createAddTimelineItemCommand(next, () => {
-      verify()
-      const file = resolveLibraryEntry(path)
-      const item = store.getMediaItem(asset.id)
-      check(
-        track(store, trackId) === t &&
-          file.kind === 'asset' &&
-          file.asset.id === asset.id &&
-          item?.source === source &&
-          item.content.contentSha256 === hash,
-        '插入前素材或轨道已变化',
-        'match_failed',
-      )
-    }),
-  )
+  await addTimelineItem(store, next, () => {
+    verify()
+    const file = resolveLibraryEntry(path)
+    const item = store.getMediaItem(asset.id)
+    check(
+      track(store, trackId) === t &&
+        file.kind === 'asset' &&
+        file.asset.id === asset.id &&
+        item?.source === source &&
+        item.content.contentSha256 === hash,
+      '插入前素材或轨道已变化',
+      'match_failed',
+    )
+  })
   return next.id
 }
 

@@ -4,8 +4,8 @@ import { useUnifiedStore } from '@/core/unifiedStore'
 import { AgentSessionStore } from '../runtime/AgentSessionStore'
 import { encodeAgentCanvas, readAgentImageSource } from '../services/agentImageService'
 import { AGENT_MAX_IMAGE_EDGE } from '../constants/visual'
-import { timelineVersion, mediaVersion, verifyTimelineVersion } from '../tools/viewVersion'
-import type { ToolExecutionContext, ToolAttachmentRef } from '../tools/types'
+import { timelineVersion, mediaVersion } from './mediaVersion'
+import type { ToolExecutionContext, ToolAttachmentRef } from '../runtime/toolTypes'
 import type { RunOutput } from './sdk.generated'
 import { check, record, PtcError, type Request } from './protocol'
 
@@ -71,11 +71,7 @@ export async function readVisual(
       try {
         const pixels = copyImage(await capture.renderToCanvas(at))
         verify()
-        try {
-          verifyTimelineVersion(origin, timelineVersion(store))
-        } catch {
-          throw new PtcError('clip_changed', '时间轴在渲染时发生变化')
-        }
+        check(origin === timelineVersion(store), '时间轴在渲染时发生变化', 'clip_changed')
         return pixels
       } finally {
         await capture.dispose()

@@ -9,7 +9,6 @@ import type { VisionMethod } from '@/core/mediapipe/catalog'
 
 const { loadResources } = vi.hoisted(() => ({ loadResources: vi.fn() }))
 vi.mock('@/core/mediapipe/resources', () => ({ loadResources, versionOf: () => ['v1'] }))
-vi.mock('@/core/agent/tools/viewShared', () => ({}))
 vi.mock('@/core/unifiedStore', () => ({
   useUnifiedStore: () => ({ ensureMediaReady: async () => {} }),
 }))

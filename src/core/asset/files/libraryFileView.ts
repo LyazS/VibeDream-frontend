@@ -66,10 +66,6 @@ export function formatDirectoryPath(directoryId: string): string {
   return canonical.endsWith('/') ? canonical.slice(0, -1) : canonical
 }
 
-export function getDirectoryPath(directory: VirtualDirectory): string {
-  return formatDirectoryPath(directory.id)
-}
-
 export function getDirectoryParentPath(directory: VirtualDirectory): string | null {
   return directory.parentId ? formatDirectoryPath(directory.parentId) : null
 }
@@ -323,10 +319,6 @@ export function splitTextContent(content: string): SplitTextContent {
 export function joinTextContent(lines: readonly string[], style: TextFileStyle): string {
   if (lines.length === 0) return ''
   return `${lines.join(style.eol)}${style.trailingNewline ? style.eol : ''}`
-}
-
-export function countTextLines(content: string): number {
-  return splitTextContent(content).lines.length
 }
 
 export type TextEditOperation =

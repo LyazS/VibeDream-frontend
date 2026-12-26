@@ -96,7 +96,7 @@
               </div>
             </dl>
           </div>
-          <div v-if="store.agentQueueMode" class="usage-mode">
+          <div class="usage-mode">
             <span>{{ t('aiPanel.queue.label') }}</span>
             <button
               ref="modeButton"

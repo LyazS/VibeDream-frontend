@@ -38,7 +38,7 @@ export async function run(args: Omit<RunJsArgs, 'description'>) {
     signal: new AbortController().signal,
     isCurrent: () => projectId === useUnifiedStore().projectId,
   }
-  const staging = createToolImageStaging(context, 'run_js')
+  const staging = createToolImageStaging(context)
   try {
     const result = await entry.execute(
       { id, name: 'run_js', args: { description: '测试', ...args } },

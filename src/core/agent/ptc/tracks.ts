@@ -1,7 +1,11 @@
 import type { SnapshotStore } from './snapshotStore'
 import { isEqual } from 'lodash'
 import { useUnifiedStore } from '@/core/unifiedStore'
-import { createTrackCommandHelpers } from '../tools/trackEditShared'
+import {
+  RenameTrackCommand,
+  ToggleTrackMuteCommand,
+  ToggleTrackVisibilityCommand,
+} from '@/core/modules/commands/timelineCommands'
 import { check, record, type Request, type Response } from './protocol'
 import type { Track, Change, ClipRef } from './sdk.generated'
 import { frame } from './project'
@@ -101,22 +105,40 @@ export function createTrackSnapshots(snapshots: SnapshotStore) {
       for (const key of Object.keys(second) as (keyof typeof t)[])
         check(t[key] === old.value[key], '轨道属性已变化', 'match_failed')
       const { name: title, visible, muted } = second
-      const helpers = createTrackCommandHelpers()
+      const getTrack = (trackId: string) => store.getTrack(trackId)
       const commands = []
       if (title !== undefined) {
         check(typeof title === 'string' && title.trim())
         if (title.trim() !== t.name)
-          commands.push(helpers.createRenameTrackCommand(id, title.trim()))
+          commands.push(
+            new RenameTrackCommand(id, title.trim(), {
+              renameTrack: store.renameTrack.bind(store),
+              getTrack,
+            }),
+          )
       }
       if (visible !== undefined) {
         check(typeof visible === 'boolean')
         check(t.type !== 'audio', '音轨不支持可见性', 'group_not_supported')
         if (visible !== t.visible)
-          commands.push(helpers.createSetTrackVisibilityCommand(id, visible))
+          commands.push(
+            new ToggleTrackVisibilityCommand(
+              id,
+              { getTrack, toggleTrackVisibility: store.toggleTrackVisibility.bind(store) },
+              visible,
+            ),
+          )
       }
       if (muted !== undefined) {
         check(typeof muted === 'boolean')
-        if (muted !== t.muted) commands.push(helpers.createSetTrackMuteCommand(id, muted))
+        if (muted !== t.muted)
+          commands.push(
+            new ToggleTrackMuteCommand(
+              id,
+              { getTrack, toggleTrackMute: store.toggleTrackMute.bind(store) },
+              muted,
+            ),
+          )
       }
       if (commands.length) {
         const batch = store.startBatch(commands[0]!.historyLabel)

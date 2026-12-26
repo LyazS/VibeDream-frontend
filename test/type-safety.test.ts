@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest'
-import { buildToolException } from '@/core/agent/tools/utils/result'
 import { parseAssetMetaFile } from '@/core/asset/meta'
 
 describe('asset meta envelope', () => {
@@ -79,41 +78,5 @@ describe('asset meta envelope', () => {
     expect(() =>
       parseAssetMetaFile({ ...oldMeta, version: '4.0.0', assetKind: 'media', ext: '.wav' }),
     ).toThrow()
-  })
-})
-
-describe('tool exception responses', () => {
-  it.each([
-    [new Error('failed'), 'failed'],
-    ['failed', 'failed'],
-    [null, 'null'],
-  ])('serializes thrown values without requiring an Error object %#', (error, message) => {
-    const result = buildToolException('update_item', error)
-    expect(result.success).toBe(false)
-    expect(result.error).toBe(message)
-    expect(JSON.parse(result.output)).toEqual({
-      tool: 'update_item',
-      error: message,
-      code: 'internal_error',
-    })
-  })
-
-  it('preserves a domain error code and details while retaining the error string', () => {
-    const details = {
-      current: { itemId: 'media_take01', name: '镜头', parentDirId: 'dir_root' },
-    }
-    const error = Object.assign(new Error('项目状态已变化'), {
-      toolCode: 'state_mismatch',
-      toolDetails: details,
-    })
-    const result = buildToolException('rename_library_item', error)
-    expect(result.success).toBe(false)
-    expect(result.error).toBe('项目状态已变化')
-    expect(JSON.parse(result.output)).toEqual({
-      tool: 'rename_library_item',
-      error: '项目状态已变化',
-      code: 'state_mismatch',
-      details,
-    })
   })
 })

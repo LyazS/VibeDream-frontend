@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { createRenderer, h, nextTick, reactive, ref, toRaw } from 'vue'
+import { createRenderer, h, nextTick, reactive, toRaw } from 'vue'
 import { createI18n } from 'vue-i18n'
 import ThinkingIndicator from '../src/components/agent/ThinkingIndicator.vue'
 import MessageList from '../src/components/agent/MessageList.vue'
@@ -9,7 +9,7 @@ import AgentInput from '../src/components/agent/AgentInput.vue'
 import AgentQueuedMessages from '../src/components/agent/AgentQueuedMessages.vue'
 import ToolCallDisplay from '../src/components/agent/ToolCallDisplay.vue'
 import { startPtcProgress } from '@/core/agent/ptc/progress'
-import { startSceneDetectionProgress } from '@/core/agent/tools/sceneDetectionProgress'
+import { startSceneDetectionProgress } from '@/core/agent/ptc/sceneDetectionProgress'
 import AgentImagePreview from '../src/components/agent/AgentImage.vue'
 import { AGENT_MAX_IMAGE_COUNT } from '../src/core/agent/constants/visual'
 import type * as agentImageService from '../src/core/agent/services/agentImageService'
@@ -56,8 +56,6 @@ const mocks = vi.hoisted(() => ({
   listStore: undefined as object | undefined,
   createPreview: vi.fn(),
   disposePreview: vi.fn(),
-  readMediaState: vi.fn(),
-  searchMediaState: vi.fn(),
 }))
 vi.mock('@/core/unifiedStore', () => ({ useUnifiedStore: () => mocks.listStore ?? mocks.store }))
 vi.mock('@/core/composables/useI18n', () => ({ useAppI18n: () => ({ t: i18n.global.t }) }))
@@ -74,15 +72,6 @@ vi.mock('@/constants/iconComponents', () => ({
     LOADING: 'span',
     REFRESH: 'span',
   },
-}))
-vi.mock('@/core/agent/tools/readMedia', () => ({
-  useReadMediaExecutionState: mocks.readMediaState,
-}))
-vi.mock('@/core/agent/tools/searchMedia', () => ({
-  useSearchMediaExecutionState: mocks.searchMediaState,
-}))
-vi.mock('../src/components/agent/IndexingRuntimeCard.vue', () => ({
-  default: { render: () => null },
 }))
 vi.mock('naive-ui', () => ({ NSpin: { render: () => null } }))
 vi.mock('@/components/modals/ModalOverlay.vue', () => ({
@@ -190,8 +179,6 @@ function pressEnter(options: Partial<KeyboardEvent> = {}) {
 beforeEach(() => {
   vi.clearAllMocks()
   mocks.listStore = undefined
-  mocks.readMediaState.mockReturnValue(ref(null))
-  mocks.searchMediaState.mockReturnValue(ref(null))
   mocks.createPreview.mockImplementation(() => ({
     url: 'blob:preview',
     dispose: mocks.disposePreview,
@@ -762,7 +749,7 @@ it('loads ordered tool result previews only while expanded and releases their UR
       id: 'result',
       role: 'tool',
       toolCallId: 'generic',
-      toolName: 'read_project_info',
+      toolName: 'run_js',
       created_at: '',
       parts: [
         { type: 'image', attachmentId: 'first' },
@@ -780,7 +767,7 @@ it('loads ordered tool result previews only while expanded and releases their UR
     item: {
       type: 'tool_call',
       tool_call_id: 'generic',
-      tool_name: 'read_project_info',
+      tool_name: 'run_js',
       args: {},
       status: 'completed',
     },
@@ -827,7 +814,7 @@ it('shows a missing tool result without guessing whether execution was cancelled
     item: {
       type: 'tool_call',
       tool_call_id: 'missing',
-      tool_name: 'read_project_info',
+      tool_name: 'run_js',
       args: {},
       status: 'unknown',
     },
@@ -847,7 +834,7 @@ it('does not add a preview region to a text-only paired tool result', async () =
       id: 'result',
       role: 'tool',
       toolCallId: 'generic',
-      toolName: 'view_media',
+      toolName: 'run_js',
       created_at: '',
       parts: [{ type: 'text', text: 'failed' }],
     },
@@ -857,7 +844,7 @@ it('does not add a preview region to a text-only paired tool result', async () =
     item: {
       type: 'tool_call',
       tool_call_id: 'generic',
-      tool_name: 'view_media',
+      tool_name: 'run_js',
       args: {},
       status: 'failed',
     },
@@ -891,7 +878,7 @@ it('shows live scene detection progress on the collapsed tool and clears it on s
     item: {
       type: 'tool_call',
       tool_call_id: 'scenes',
-      tool_name: 'detect_scenes',
+      tool_name: 'run_js',
       args: { clipId: 'clip' },
       status: 'running',
     },
@@ -903,7 +890,8 @@ it('shows live scene detection progress on the collapsed tool and clears it on s
   await nextTick()
   expect(bar()).toBeUndefined()
 
-  const { callbacks } = startSceneDetectionProgress('scenes', controller.signal)
+  startPtcProgress('scenes', 'scenes:1', controller.signal)
+  const { callbacks } = startSceneDetectionProgress('scenes:1', controller.signal)
   for (const [stage, current, label] of [
     ['loading-model', 0, '加载模型'],
     ['analyzing-frames', 62, '分析画面'],
@@ -923,46 +911,6 @@ it('shows live scene detection progress on the collapsed tool and clears it on s
   expect(bar()).toBeUndefined()
   other.dispose()
 })
-
-it.each(['read_media', 'search_indexing', 'search_media'])(
-  'shows actual stopped progress including zero for %s',
-  async (mode) => {
-    const state = reactive({
-      active: false,
-      canCancel: false,
-      currentStage: mode === 'search_indexing' ? 'indexing' : 'searching',
-      totalCount: 5,
-      completedCount: 0,
-      failedCount: 0,
-      indexingTotalCount: 5,
-      indexingResolvedCount: 0,
-      totalSteps: 5,
-      completedSteps: 0,
-    })
-    if (mode === 'read_media') mocks.readMediaState.mockReturnValue(ref(state))
-    else mocks.searchMediaState.mockReturnValue(ref(state))
-    app.unmount()
-    app = renderer.createApp(ToolCallDisplay, {
-      item: {
-        type: 'tool_call',
-        tool_call_id: 'progress',
-        tool_name: mode === 'read_media' ? 'read_media' : 'search_media',
-        args: {},
-        status: 'failed',
-      },
-    })
-    app.mount(root)
-    for (const completed of [0, 2, 5]) {
-      state.completedCount = completed
-      state.indexingResolvedCount = completed
-      state.completedSteps = completed
-      await nextTick()
-      expect(findNode((node) => node.props.class === 'tool-progress-fill').props.style).toEqual({
-        width: `${completed * 20}%`,
-      })
-    }
-  },
-)
 
 it('replaces the waiting dots with a single-line preview of the latest reasoning', async () => {
   app.unmount()
@@ -1386,33 +1334,24 @@ it('keeps short runs separate across text, reply statuses, questions and user me
   expect(findNode((node) => node.value === 'Step 12')).toBeDefined()
 })
 
-it('keeps a detail open when the third call arrives and shows live controls when collapsed', async () => {
+it('keeps a detail open when the third call arrives and shows the running script title when collapsed', async () => {
   const parts = reactive([toolPart(1), toolPart(2)])
   mountChat([{ id: 'a', role: 'assistant', parts }])
   await toggleToolCard()
-  mocks.readMediaState.mockReturnValue(
-    ref({ active: true, canCancel: true, completedCount: 1, failedCount: 0, totalCount: 2 }),
-  )
-  parts.push({ ...toolPart(3, 'running'), tool_name: 'read_media' }, toolPart(4, 'queued'))
+  parts.push(toolPart(3, 'running'), toolPart(4, 'queued'))
   await nextTick()
   expect(groupToggle().props['aria-expanded']).toBe(true)
   expect(findNode((node) => node.props.class === 'tool-params-expanded')).toBeDefined()
   ;(groupToggle().props.onClick as () => void)()
   await nextTick()
-  expect(nodeText(groupToggle())).toBe(enAi.aiPanel.tools.read_media)
+  expect(nodeText(groupToggle())).toBe('Step 3')
   expect(findOptional((node) => node.value === 'Step 4', root)).toBeUndefined()
   const header = findNode((node) => node.props.class === 'tool-group__header')
-  expect(findNode((node) => node.props.role === 'progressbar', header).props['aria-valuenow']).toBe(
-    50,
-  )
-  expect(findNode((node) => node.props.class === 'tool-stop-button', header)).toBeDefined()
-  expect(nodeText(header)).toContain(enAi.aiPanel.tools.read_media)
   expect(findOptional((node) => node.props.class === 'tool-title', root)).toBeUndefined()
   parts[2]!.status = 'completed'
   await nextTick()
   expect(nodeText(header)).toBe('Called tools 4 times')
   expect(findOptional((node) => node.props.role === 'progressbar', root)).toBeUndefined()
-  expect(findOptional((node) => node.props.class === 'tool-stop-button', root)).toBeUndefined()
 })
 
 it('hides transient progress in the group header without delaying individual tool details', async () => {

@@ -1,4 +1,3 @@
-import type { VisualObservation } from './visualObservation'
 import type { AgentUsageRecord } from './runtime/AgentUsage'
 import type { PtcMemory } from './ptc/memory'
 
@@ -114,7 +113,6 @@ export type AgentToolImage = AgentAttachmentScope & {
   id: string
   blob: Blob
   description: string
-  observation?: VisualObservation
   mimeType: AgentImageMimeType
   byteSize: number
   width: number

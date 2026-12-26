@@ -1,5 +1,5 @@
 import { shallowReactive } from 'vue'
-import { getSceneDetectionProgress } from '../tools/sceneDetectionProgress'
+import { getSceneDetectionProgress } from './sceneDetectionProgress'
 
 type ProgressSource = string | { percent: number | undefined }
 

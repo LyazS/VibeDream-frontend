@@ -1,5 +1,5 @@
 import { reactive } from 'vue'
-import type { ToolExecutionContext } from '../tools/types'
+import type { ToolExecutionContext } from '../runtime/toolTypes'
 import { startPtcProgress } from './progress'
 import { rgba, pixelCount } from '@/core/asset/files/pixels'
 import { MaskInference, type MaskPrompt, type Model } from '@/core/segmentation/inference'

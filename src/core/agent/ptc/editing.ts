@@ -12,7 +12,7 @@ import { areUnifiedTimeRangesEqual } from '@/core/types/timeRange'
 import { useUnifiedStore } from '@/core/unifiedStore'
 import { resolveClipCut, resolveSplitCuts, sourceSceneCuts } from '@/core/utils/clipCut'
 import { detectSceneCuts } from '@/core/utils/sceneDetection'
-import { startSceneDetectionProgress } from '../tools/sceneDetectionProgress'
+import { startSceneDetectionProgress } from './sceneDetectionProgress'
 import { check, PtcError, record } from './protocol'
 import type { Change, ClipRef, ClipGroup, SceneCuts } from './sdk.generated'
 

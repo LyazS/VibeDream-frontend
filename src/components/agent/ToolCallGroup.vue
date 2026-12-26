@@ -65,7 +65,7 @@ const currentCall = computed(() => {
   return props.calls.find((call) => call.status === 'queued') ?? props.calls.at(-1)
 })
 
-// 连续的短调用只刷新到最新描述，结束、等待回答和可停止的工具立即更新。
+// 连续的短调用只刷新到最新描述，结束和等待回答时立即更新。
 const MIN_TITLE_INTERVAL_MS = 300
 const shownName = ref('')
 let lastChange = 0
@@ -73,12 +73,7 @@ watch(
   () => currentCall.value && toolDisplayName(currentCall.value, t),
   (name, previous, onCleanup) => {
     const call = currentCall.value
-    const immediate =
-      !previous ||
-      !call ||
-      call.status === 'waiting' ||
-      call.tool_name === 'read_media' ||
-      call.tool_name === 'search_media'
+    const immediate = !previous || !call || call.status === 'waiting'
     const update = () => {
       shownName.value = name ?? ''
       lastChange = Date.now()

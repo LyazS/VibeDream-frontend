@@ -22,5 +22,3 @@ print(fs.readText(path + '/segmentation/SKILL.md').content)
 ```
 
 `fs.readText` 支持按行传入 `offset`（从 1 开始）和 `limit`，内部文档的 `revision` 为 null。技能说明操作步骤，可用接口以当前 `help()` 为准。PTC 的 `/__internal__/sdk/README.md` 与 `help("all")` 一致。
-
-旧工具模式可用 `glob_files`、`grep_files`、`read_file` 访问技能文件。PTC 脚本示例只适用于提供 `run_js` 的环境。

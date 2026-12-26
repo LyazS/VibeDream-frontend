@@ -109,7 +109,8 @@
           "retrieval": "Retrieving candidate media",
           "rerank": "Reranking candidate media",
           "validate": "Validating candidate media"
-        }
+        },
+        "removed": "Skipped {count} results for removed or reindexed media."
       }
     },
     "queue": {
@@ -144,49 +145,8 @@
       "incomplete": "Some usage is unavailable; known totals are shown"
     },
     "tools": {
-      "unknown": "Unknown Tool",
       "ask_user": "Ask User",
-      "read_project_info": "Read Project Info",
-      "modify_project_info": "Modify Project Info",
-      "create_folder": "Create Folder",
-      "rename_library_item": "Rename Library Item",
-      "move_library_items": "Move Library Items",
-      "delete_empty_folder": "Delete Empty Folder",
-      "remove_item": "Remove Item",
-      "add_track": "Add Track",
-      "insert_clip": "Insert Clip",
-      "import_attachment": "Import Image Attachment",
-      "list_media": "List Media",
-      "list_tracks": "List Tracks",
-      "move_clip": "Move Clip",
-      "move_track": "Move Track",
-      "read_item": "Read Item",
-      "read_media": "Read Media",
-      "read_tracks": "Read Tracks",
-      "remove_track": "Remove Track",
-      "search_media": "Search Media",
-      "detect_scenes": "Detect Scene Changes",
-      "split_clip": "Split Clip",
-      "trim_clip": "Trim Clip",
-      "update_item": "Update Item",
-      "update_track_properties": "Update Track Properties",
-      "view_media": "View media",
-      "view_zoom": "Zoom in on image",
-      "mark_point": "Mark point",
-      "view_timeline": "View timeline",
-      "read_file": "Read File",
-      "write_file": "Write File",
-      "edit_file": "Edit File",
-      "glob_files": "Glob Files",
-      "grep_files": "Grep Files",
-      "mkdir": "Create Folder",
-      "rename": "Rename",
-      "move": "Move",
-      "delete": "Delete",
-      "create_custom_effect": "Create Effect Package",
-      "compile_effect": "Compile Effect Package",
-      "insert_asset": "Insert Asset",
-      "import_asset": "Import Image"
+      "run_js": "Run script"
     },
     "toolGroup": {
       "calls": "Called tools {count} times"
@@ -198,22 +158,6 @@
       "completed": "Completed",
       "failed": "Failed",
       "unknown": "No result provided"
-    },
-    "toolsState": {
-      "stop": "Stop",
-      "indexing": "Indexing",
-      "indexingPreparing": "Preparing indexing",
-      "indexingRunning": "Backfilling index",
-      "indexingIdle": "No indexing needed",
-      "indexingStopping": "Stopping indexing",
-      "indexingStopped": "Indexing stopped",
-      "indexingFinished": "Indexing finished",
-      "indexingFinishedWithFailure": "Indexing finished, {count} failed",
-      "running": "Running",
-      "finished": "Finished",
-      "completed": "Completed {count}",
-      "failed": "Failed {count}",
-      "cancelled": "Cancelled"
     },
     "interaction": {
       "unanswered": "The user did not reply.",
@@ -231,26 +175,11 @@
     "indexAllMediaSuccess": "Submitted indexing tasks for {count} media items",
     "indexAllMediaNoItems": "No media items to index",
     "search": {
-      "placeholder": "Search indexed media...",
-      "button": "Search",
-      "searching": "Searching...",
-      "noResults": "No matching media found",
-      "error": "Search failed: {error}",
-      "noQuery": "Please enter a search query",
-      "resultCount": "Found {count} results",
-      "resultCountWithRelevant": "Found {count} results, {relevant} relevant",
       "video": "Video",
       "image": "Image",
-      "routes": "Matched routes",
-      "keywordMatches": "Keyword matches",
-      "rerankFailed": "Rerank failed, showing retrieval results",
-      "enableValidation": "Enable VLM validation",
-      "validationRelevant": "Validation relevant",
-      "validationUncertain": "Validation uncertain",
-      "validationIrrelevant": "Validation irrelevant",
-      "validationError": "Validation failed",
-      "validationFailed": "VLM validation failed, keeping rerank results",
-      "validationPrepareFailed": "Could not prepare validation media, keeping rerank results"
+      "rerankFailed": "Could not rerank the candidates.",
+      "validationFailed": "Could not validate search results.",
+      "validationPrepareFailed": "Could not prepare media for validation."
     }
   }
 }

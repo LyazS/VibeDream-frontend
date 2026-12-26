@@ -12,8 +12,8 @@
         <n-input-number
           v-model:value="topK"
           :disabled="isSearching"
-          :min="1"
-          :max="10"
+          :min="AGENT_SEARCH_TOP_K.min"
+          :max="AGENT_SEARCH_TOP_K.max"
           :show-button="true"
           size="small"
           :aria-label="t('aiPanel.devtools.resultLimit')"
@@ -62,6 +62,9 @@
       {{ t('aiPanel.devtools.mediaSearch.noResults') }}
     </p>
 
+    <p v-if="removedCount" class="notice">
+      {{ t('aiPanel.devtools.mediaSearch.removed', { count: removedCount }) }}
+    </p>
     <div v-if="results.length > 0" class="result-summary">
       {{ t('aiPanel.devtools.mediaSearch.resultCount', { count: results.length }) }}
     </div>
@@ -69,9 +72,9 @@
       <li v-for="result in results" :key="result.point_id" class="result-item">
         <div class="result-main">
           <div class="result-heading">
-            <strong>{{ result.title || result.asset_id }}</strong>
-            <span class="media-kind">{{ t(`aiPanel.${result.media_kind}`) }}</span>
-            <span v-if="result.validation_result?.verdict === 'uncertain'" class="review-state">
+            <strong>{{ result.mediaName }}</strong>
+            <span class="media-kind">{{ t(`aiPanel.search.${result.media_kind}`) }}</span>
+            <span v-if="result.validation_result.verdict === 'uncertain'" class="review-state">
               {{ t('aiPanel.devtools.mediaSearch.review') }}
             </span>
           </div>
@@ -85,12 +88,12 @@
             <span v-if="result.segment">
               {{ result.segment.start_timecode }} - {{ result.segment.end_timecode }}
             </span>
-            <span v-if="result.validation_result?.reason">{{
+            <span v-if="result.validation_result.reason">{{
               result.validation_result.reason
             }}</span>
           </div>
         </div>
-        <n-button size="tiny" quaternary @click="revealInLibrary(result.localMediaId ?? '')">
+        <n-button size="tiny" quaternary @click="revealInLibrary(result.localMediaId)">
           {{ t('aiPanel.devtools.mediaSearch.reveal') }}
         </n-button>
       </li>
@@ -105,9 +108,10 @@ import { IconComponents } from '@/constants/iconComponents'
 import { useAppI18n } from '@/core/composables/useI18n'
 import { getAgentErrorKey } from '@/components/agent/agentErrorMessage'
 import { useUnifiedStore } from '@/core/unifiedStore'
+import { AGENT_SEARCH_TOP_K, AGENT_SEARCH_MEDIA_TOTAL_STEPS } from '@/core/agent/constants/search'
 import {
   searchMedia,
-  type RetrievalResultItem,
+  type MediaSearchHit,
   type SearchMediaStage,
 } from '@/core/agent/services/mediaIndexService'
 
@@ -115,15 +119,16 @@ const unifiedStore = useUnifiedStore()
 const { t } = useAppI18n()
 
 const query = ref('')
-const topK = ref<number | null>(5)
-const results = ref<RetrievalResultItem[]>([])
+const topK = ref<number | null>(AGENT_SEARCH_TOP_K.default)
+const results = ref<MediaSearchHit[]>([])
+const removedCount = ref(0)
 const error = ref('')
 const hasSearched = ref(false)
 const wasCancelled = ref(false)
 const isSearching = ref(false)
 const activeStage = ref<SearchMediaStage | null>(null)
 const completedSteps = ref(0)
-const totalSteps = ref(4)
+const totalSteps = ref<number>(AGENT_SEARCH_MEDIA_TOTAL_STEPS)
 const indexingResolved = ref(0)
 const indexingTotal = ref(0)
 
@@ -142,25 +147,20 @@ function formatScore(score: number): string {
   return Number.isFinite(score) ? score.toFixed(3) : '-'
 }
 
-function checkCancelled(controller: AbortController): void {
-  if (controller.signal.aborted) {
-    throw new DOMException('SEARCH_CANCELLED', 'AbortError')
-  }
-}
-
 async function runSearch(): Promise<void> {
   if (isSearching.value || !query.value.trim() || !unifiedStore.projectId) return
 
   const controller = new AbortController()
   activeController = controller
   results.value = []
+  removedCount.value = 0
   error.value = ''
   hasSearched.value = true
   wasCancelled.value = false
   isSearching.value = true
   activeStage.value = 'indexing'
   completedSteps.value = 0
-  totalSteps.value = 4
+  totalSteps.value = AGENT_SEARCH_MEDIA_TOTAL_STEPS
   indexingResolved.value = 0
   indexingTotal.value = 0
 
@@ -172,9 +172,8 @@ async function runSearch(): Promise<void> {
       mediaItems: unifiedStore.mediaItems || [],
       ensureMediaIndexing: (id) => unifiedStore.ensureMediaIndexing(id),
       t: (key, params) => (params ? t(key, params) : t(key)),
-      topK: topK.value ?? 5,
+      topK: topK.value ?? undefined,
       signal: controller.signal,
-      checkCancelled: () => checkCancelled(controller),
       onProgress: (stage, completed, total) => {
         activeStage.value = stage
         completedSteps.value = completed
@@ -187,6 +186,7 @@ async function runSearch(): Promise<void> {
     })
 
     if (!controller.signal.aborted) {
+      removedCount.value = response.removedCount ?? 0
       results.value = response.results
       if (response.error) {
         console.error('Media search failed:', response.error)
