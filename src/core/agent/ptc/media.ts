@@ -114,7 +114,7 @@ export async function readVisual(
   }
 }
 
-export async function show(
+export async function image(
   caption: string,
   frame: Pixels,
   context: ToolExecutionContext,

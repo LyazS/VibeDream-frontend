@@ -31,7 +31,7 @@ self.onmessage = async ({ data }: MessageEvent<ToWorker>) => {
           resume = resolve
           send({ type: 'call', generation, id: ++serial, request })
         }),
-      (shown) => send({ type: 'print', generation, shown }),
+      (shown) => send({ type: 'text', generation, shown }),
       (refs) => send({ type: 'release', generation, refs }),
     )
     const result = await vm.run(data.input)

@@ -10,9 +10,8 @@ import wasmUrl from '@jitl/quickjs-wasmfile-release-asyncify/wasm?url'
 import guest from './guest.js?raw'
 import { signatures, type JsonValue } from './sdk.generated'
 import {
-  sdkDocument,
   sdkHelp,
-  type PrintedValue,
+  type TextValue,
   type Execution,
   type Completion,
   type Request,
@@ -21,7 +20,7 @@ import {
 
 export async function createVm(
   call: (request: Request) => Promise<Response>,
-  print: (items: PrintedValue[]) => void,
+  emitText: (items: TextValue[]) => void,
   release?: (refs: number[]) => void,
 ) {
   const variant = import.meta.env.SSR
@@ -86,9 +85,9 @@ export async function createVm(
       }),
     )
     const emit = scope.manage(
-      ctx.newFunction('print', (data) => {
+      ctx.newFunction('text', (data) => {
         const values: JsonValue[] = JSON.parse(ctx.getString(data))
-        print(
+        emitText(
           values.map((value) =>
             typeof value === 'string' ? { type: 'text', text: value } : { type: 'json', value },
           ),
@@ -101,7 +100,6 @@ export async function createVm(
       ctx.newFunction('readHelp', (key) => {
         if (!activeHelp) return ctx.undefined
         const name = ctx.getString(key)
-        if (name === 'all') return ctx.newString(sdkDocument(activeHelp))
         if (Object.hasOwn(activeHelp.pages, name)) return ctx.newString(activeHelp.pages[name]!)
         const page = activeHelp.pages['effects.compile'] ? effectHelp(name) : undefined
         return page === undefined ? ctx.undefined : ctx.newString(page)

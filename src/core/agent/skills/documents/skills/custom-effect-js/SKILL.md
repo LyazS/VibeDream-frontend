@@ -1,6 +1,6 @@
 # JavaScript v3 自定义效果包
 
-在 LightCut 中，效果包是类型为 `custom-effect` 的资产目录。在 `run_js` 中先查 `print(help("effect-js"))`，用 `fs.mkdir(root, { type: "custom-effect" })` 建包，再用 `timeline.insert` 把包根目录插入 `effect` 轨道。默认 `blank` 原样输出上游画面。示例预设有 `parameter-demo`、`crossfade-transition`。
+在 LightCut 中，效果包是类型为 `custom-effect` 的资产目录。在 `run_js` 中先查 `text(help("effect-js"))`，用 `fs.mkdir(root, { type: "custom-effect" })` 建包，再用 `timeline.insert` 把包根目录插入 `effect` 轨道。默认 `blank` 原样输出上游画面。示例预设有 `parameter-demo`、`crossfade-transition`。
 
 [效果包 JavaScript · Effect Runtime]
 
@@ -189,4 +189,4 @@ void main() {
 1. 用 `fs.readText` 读取现有清单、入口和着色器。整篇覆盖无法通过工程撤销恢复，用 `fs.writeText` 修改。新建依赖时同步更新 `files`。
 2. 对包根路径调用 `effects.compile`。只有 `compiledItemCount > 0`、`failures` 为空且 `compileSkipped` 为空才有已成功编译的实例。零实例或渲染器未就绪时明确说明尚未验证。
 3. 缺命名导出时检查入口和 `export`。资源未声明时核对路径、大小写与清单。提示结构已封存时把资源创建移到 `setup`。脚本异常按阶段和文件行列定位。修复后显式重编译。
-4. 编译成功后用 `show("效果预览", media.readVisual(media.TIMELINE, frame))` 查看首、中、尾帧，验证实际输出。逐帧异常会使预览透传，并阻止受影响的截帧或视频导出。
+4. 编译成功后用 `image("效果预览", media.readVisual(media.TIMELINE, frame))` 查看首、中、尾帧，验证实际输出。逐帧异常会使预览透传，并阻止受影响的截帧或视频导出。

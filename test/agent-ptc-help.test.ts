@@ -1,46 +1,71 @@
 import { expect, it, vi } from 'vitest'
 import { localSignatures, cvConstants } from '@/core/agent/ptc/computeManifest'
-import { sdkDocument, sdkHelp } from '@/core/agent/ptc/protocol'
+import { effectPages } from '@/core/agent/ptc/effectHelp.generated'
+import { sdkHelp } from '@/core/agent/ptc/protocol'
 import { signatures, type Shown } from '@/core/agent/ptc/sdk.generated'
 import { createVm } from '@/core/agent/ptc/vm'
 
 it('indexes every public method, constant, writer member and referenced type', () => {
-  const help = sdkHelp(() => true)
-  const { pages } = help
-  const full = sdkDocument(help)
-  const exported = [
-    ...Object.keys(signatures),
-    ...Object.keys(localSignatures),
-    ...Object.keys(cvConstants).map((c) => 'cv.' + c),
-    'options',
-    'state',
-    'media.TIMELINE',
-    'VideoWriter.write',
-    'VideoWriter.close',
-    'VideoWriter.abort',
-  ]
-  expect(pages.list!.split('、').sort()).toEqual(exported.sort())
-  for (const name of exported) {
-    expect(pages[name], name).toBeTruthy()
-    expect(full, name).toContain('## ' + name + '\n' + pages[name])
-  }
-  for (const type of pages.types!.split('、')) {
-    expect(pages[type], type).toBeTruthy()
-    expect(full, type).toContain(pages[type])
+  const { index, pages } = sdkHelp(() => true)
+  expect(index.split('\n').map((line) => line.split(' ')[0])).toEqual([
+    'global',
+    'project',
+    'time',
+    'fs',
+    'timeline',
+    'clip',
+    'media',
+    'effects',
+    'ai',
+    'cv',
+    'np',
+    'debug',
+    'types',
+    'effect-js',
+  ])
+  expect(index).not.toMatch(/clip.get|np.mean|state|Frame/)
+  expect(pages.global).toContain('image(caption, frame)')
+  expect(pages.global).toContain('state ·')
+  expect(pages.fs).toContain('fs.readText(path, opts?)')
+  expect(pages.fs).toContain('VideoWriter')
+  expect(pages.media).toContain('media.TIMELINE')
+  expect(pages.cv).toContain('cv.constants')
+  expect(pages.cv).not.toContain('cv.Canny')
+  expect(pages.np).not.toContain('np.mean')
+  expect(pages['np.arrays']).toContain('np.array(')
+  expect(pages['np.fourier']).toContain('np.fft(')
+  expect(pages['np.array']).toContain('示例 ')
+  expect(pages['np.fft']).toContain('示例 ')
+  const types = pages.types!.split('\n').flatMap((line) => pages[line.split(' ')[0]!]!.split('、'))
+  expect(types.sort()).toEqual(
+    Object.keys(pages)
+      .filter((name) => /^[A-Z]/.test(name) && !name.includes('.'))
+      .sort(),
+  )
+  expect(pages['types.cv']).toContain('Component')
+  for (const key of Object.keys(cvConstants)) {
+    expect(pages['cv.constants']).toContain('cv.' + key)
+    expect(pages['cv.' + key]).toContain(' = ')
   }
   for (const [name, item] of Object.entries(signatures)) {
+    const group = name.includes('.') ? name.split('.')[0]! : 'global'
+    expect(pages[group]).toContain(name + '(')
     for (const form of item.signatures) expect(pages[name], name).toContain(name + form)
     for (const type of item.types) expect(pages[type], type).toBeTruthy()
     expect(pages[name], name).toMatch(/[\u4e00-\u9fa5]/)
     const sample = pages[name]!.split('\n示例 ')[1]?.split('\n')[0]
     expect(sample, name).toContain(name + '(')
   }
-  for (const name of Object.keys(localSignatures)) {
-    const module = name.slice(0, name.lastIndexOf('.'))
-    expect(pages[module], name).toContain(name + '(')
-    expect(pages[name], name).toContain('示例 ')
-  }
-  for (const key of ['cv', 'np', 'debug']) expect(pages[key]).not.toContain('【其他】')
+  const local = ['cv', 'np'].flatMap((module) =>
+    pages[module]!.split('\n').map((line) => line.split(' ')[0]!),
+  )
+  const listed = [...local, 'debug'].flatMap((key) =>
+    pages[key]!.split('\n')
+      .filter((line) => line.includes('('))
+      .map((line) => line.split('(')[0]),
+  )
+  expect(listed.sort()).toEqual(Object.keys(localSignatures).sort())
+  for (const name of Object.keys(localSignatures)) expect(pages[name], name).toContain('示例 ')
   expect(pages.cv).not.toContain('type Component')
   expect(pages['cv.connectedComponents']).toContain('1–128')
   expect(pages['cv.connectedComponents']).toContain('默认 32')
@@ -69,7 +94,9 @@ it('retrieves the actual permitted pages in QuickJS without calling the editor o
   try {
     const full = sdkHelp(() => true, { image: ['media.webp'], video: ['media.webm'] })
     const keys = [
-      'list',
+      'global',
+      'types.cv',
+      'cv.segmentation',
       'types',
       'cv',
       'cv.connectedComponents',
@@ -86,14 +113,12 @@ it('retrieves the actual permitted pages in QuickJS without calling the editor o
     ]
     expect(
       await run(
-        'state.help=help; for(const k of ' +
-          JSON.stringify(keys) +
-          ')print(help(k)); print(help("all"))',
+        'state.help=help; for(const k of ' + JSON.stringify(keys) + ')text(help(k)); text(help())',
         full,
       ),
     ).toEqual({ closed: false })
     expect(shown.splice(0)).toEqual(
-      [...keys.map((k) => full.pages[k]), sdkDocument(full)].map((text) => ({
+      [...keys.map((k) => full.pages[k]), full.index].map((text) => ({
         type: 'text',
         text,
       })),
@@ -109,14 +134,26 @@ it('retrieves the actual permitted pages in QuickJS without calling the editor o
       image: [],
       video: [],
     })
-    expect(await run('print(state.help("all"))', limited)).toEqual({ closed: false })
-    const doc = sdkDocument(limited)
-    expect(shown.splice(0)).toEqual([{ type: 'text', text: doc }])
-    expect(doc).not.toContain('cv.connectedComponents')
-    expect(doc).not.toContain('VideoWriter')
-    expect(doc).not.toContain('value: DisplayImage')
-    expect(doc).toContain('np.mean(')
+    expect(await run('text(state.help(), state.help("np.statistics"))', limited)).toEqual({
+      closed: false,
+    })
+    expect(shown.splice(0)).toEqual([
+      { type: 'text', text: limited.index },
+      { type: 'text', text: limited.pages['np.statistics'] },
+    ])
+    expect(limited.index).not.toMatch(/cv ·|effect-js|debug ·|ai ·/)
+    expect(limited.pages.np).toBe('np.statistics · 统计')
+    expect(limited.pages['np.statistics']).toMatch(/^np.mean\([^\n]+$/)
+    expect(limited.pages.fs).not.toMatch(/VideoWriter|fs.createVideo/)
+    expect(limited.pages['fs.write']).not.toContain('value: DisplayImage')
     for (const name of [
+      'list',
+      'all',
+      'cv.segmentation',
+      'types.cv',
+      'types.ai',
+      'np.arrays',
+      'np.std',
       'cv',
       'cv.connectedComponents',
       'Component',
@@ -152,19 +189,16 @@ it('keeps effect documentation separate from callable PTC members and refreshes 
     expect(
       await run(`
       state.lookup = help
-      print([help().includes('help("effect-js")'), typeof rg, typeof ctx].join(" "))
-      for (const k of ["list", "types", "all"]) {
-        if (help(k).includes("rg.renderTarget")) throw Error(k)
-      }
-      for (const k of ["list", "types"]) {
-        for (const name of help("effect-js/" + k).split("\\n")[1].split("、")) {
-          const page = help("effect-js/" + name)
-          if (!page.startsWith("[效果包 JavaScript · Effect Runtime]\\n") || !page.includes(name)) throw Error(name)
+      text([help().includes("effect-js"), typeof rg, typeof ctx].join(" "))
+      for (const line of help("effect-js/types").split("\\n").slice(1)) {
+        const category=line.split(" ")[0]
+        for(const key of help(category).split("\\n")[1].split("、")) {
+          if(!help(key).includes(key.split("/").pop())) throw Error(key)
         }
       }
       for (const k of ["effect-js", "effect-js/rg", "effect-js/rg.renderTarget",
         "effect-js/DrawCell", "effect-js/Context", "effect-js/ctx.progress",
-        "effect-js/DrawCell.setUniform", "effect-js/example"]) print(help(k))
+        "effect-js/DrawCell.setUniform", "effect-js/example"]) text(help(k))
     `),
     ).toEqual({ closed: false })
     const texts = shown.map((item) => (item.type === 'text' ? item.text : ''))
@@ -172,7 +206,18 @@ it('keeps effect documentation separate from callable PTC members and refreshes 
     for (const page of texts.slice(1)) {
       expect(page.split('[效果包 JavaScript · Effect Runtime]')).toHaveLength(2)
     }
-    expect(texts[1]).toContain('不共享')
+    expect(texts[1]).toContain('effect-js/overview')
+    expect(texts[1]).not.toContain('rg.renderTarget')
+    expect(texts[2]).toContain('effect-js/rg.renderTarget')
+    const effectTypes = Object.entries(effectPages)
+      .filter(([key]) => key.startsWith('types/'))
+      .flatMap(([, body]) => body.split('、'))
+    expect(effectTypes.sort()).toEqual(
+      Object.keys(effectPages)
+        .filter((key) => /^[A-Z]/.test(key) && !key.includes('.'))
+        .map((key) => 'effect-js/' + key)
+        .sort(),
+    )
     expect(texts[2]).toContain('outputTarget()')
     expect(texts[3]).toContain('sampled?: boolean')
     expect(texts[3]).toContain('width?:')
@@ -182,6 +227,9 @@ it('keeps effect documentation separate from callable PTC members and refreshes 
     expect(texts[7]).toContain("type: 'sampler2D'")
     expect(texts[8]).toContain('export function render')
     for (const name of [
+      'effect-js/list',
+      'effect-js/all',
+      'effect-js/',
       'effect-js/__proto__',
       'effect-js/constructor',
       'effect-js/missing',

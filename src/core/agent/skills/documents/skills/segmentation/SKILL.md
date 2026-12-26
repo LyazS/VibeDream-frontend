@@ -2,8 +2,8 @@
 
 先明确要保留谁、处理哪段、交付什么。以当前 `help()` 中可用的接口为准。只在需要时读取补充页。
 
-- 指定多人或发生交叉遮挡时，读 `print(fs.readText('/__internal__/skills/segmentation/multi-subject.md').content)`。
-- 空帧、跟丢、轮廓突变或资源不足时，读 `print(fs.readText('/__internal__/skills/segmentation/troubleshooting.md').content)`。
+- 指定多人或发生交叉遮挡时，读 `text(fs.readText('/__internal__/skills/segmentation/multi-subject.md').content)`。
+- 空帧、跟丢、轮廓突变或资源不足时，读 `text(fs.readText('/__internal__/skills/segmentation/troubleshooting.md').content)`。
 
 ## 选最短路径
 
@@ -19,7 +19,7 @@
 1. 从 `clip.get(id)` 取素材路径和源区间。使用 30 fps 源帧号和左闭右开区间，裁剪片段按 `[sourceStart, sourceStop)` 处理。先抽查首尾、动作和切镜附近。不同镜头分别选锚帧，检测切点无需切分时间线。
 2. 选主体清晰且与邻人分开的帧。坐标对应旋正后的原素材，放大裁剪预览时把坐标换回原图。框为 `[x,y,width,height]`。优先复用已有同帧非空二值蒙版。新选区先核对主体，`box` 为 null 时检查 mask。
 3. 先在难点附近试一小段，例如 16–32 帧，按实际移动和耗时调整。默认 fast，小目标、边界不清可局部试 precise。用已验证的区间继续向两侧扩展，稳定镜头加长区间。避免逐帧重新点选、全片重复跟踪与分割。
-4. 每段记录帧范围、空帧、面积异常与抽查结果。保留通过检查的结果，只重算问题区间。优先 `print` 简短统计，`show` 只看锚帧、疑点和少量边界帧，避免重复发图。
+4. 每段记录帧范围、空帧、面积异常与抽查结果。保留通过检查的结果，只重算问题区间。优先 `text` 简短统计，`image` 只看锚帧、疑点和少量边界帧，避免重复发图。
 
 下面只预览一段。通过 options 提供 path、start、stop、frame 和 box。锚帧必须在区间内。点和框只传给单帧选择，传播仅接收同帧、原尺寸、非空的 0/255 Gray8 蒙版作为选区。
 
@@ -36,7 +36,7 @@ try {
   const masks = ai.segmentSubject(path, { frame, mask: seed, start, stop })
   for (const { frame: i, mask } of masks) {
     try {
-      if (i === start || i === frame || i === stop - 1) show('源帧 ' + i, mask)
+      if (i === start || i === frame || i === stop - 1) image('源帧 ' + i, mask)
     } finally {
       cv.release(mask)
     }

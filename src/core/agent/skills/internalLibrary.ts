@@ -25,7 +25,7 @@ export interface InternalEntry {
   mimeType?: string
 }
 
-// 仅打包随应用发布的 Markdown。按本轮权限生成的 SDK 由 PTC 单独提供。
+// 仅打包内部索引和随应用发布的技能文档。
 const documents = import.meta.glob<string>(
   ['./documents/README.md', './documents/skills/**/*.md'],
   {

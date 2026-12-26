@@ -503,9 +503,9 @@ export async function editDraft() {
   const before = store.getHistorySummary()
   const results = await scriptResults(`
    const p='/draft.txt'
-   print(fs.writeText(p,'tool'))
-   print(fs.writeText(p,fs.readText(p).content+'\\nnew'))
-   print(fs.writeText(p,'tool\\nnew'))
+   text(fs.writeText(p,'tool'))
+   text(fs.writeText(p,fs.readText(p).content+'\\nnew'))
+   text(fs.writeText(p,'tool\\nnew'))
  `)
   if (before.totalCommands !== store.getHistorySummary().totalCommands)
     throw Error('Text changed project history')
@@ -528,9 +528,9 @@ export async function editSvg() {
   const [before, edited, found] = await scriptResults(
     `
     const before = fs.readText(options.path)
-    print(before)
-    print(fs.write(options.path, before.content.replace('red', 'blue')))
-    print(fs.grep('blue'))
+    text(before)
+    text(fs.write(options.path, before.content.replace('red', 'blue')))
+    text(fs.grep('blue'))
   `,
     { path },
   )
@@ -538,8 +538,8 @@ export async function editSvg() {
   const content = svgSource('lime', 64)
   const [updated, created] = await scriptResults(
     `
-    print(fs.write(options.path,options.content))
-    print(fs.write('/new.svg',options.content))
+    text(fs.write(options.path,options.content))
+    text(fs.write('/new.svg',options.content))
   `,
     { path, content },
   )

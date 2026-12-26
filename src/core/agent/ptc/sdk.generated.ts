@@ -28,7 +28,6 @@ export type ImageMat = {
   readonly height: PositiveInt
 }
 export type DisplayImage = Frame | ImageMat
-export type SavedText = { path: Path; revision: Revision }
 export type Canvas = { width: PositiveInt; height: PositiveInt; presetKey: PresetKey | null }
 export type Project = { name: string; description: string; canvas: Canvas }
 export type PresetKey =
@@ -533,9 +532,8 @@ export interface VideoWriter {
 }
 export interface Sdk {
   'help'(name?: string): string
-  'print'(...values: (JsonValue | NDArrayRef)[]): void
-  'show'(caption: string, image: DisplayImage): void
-  'save'(path: Path, value: string | JsonObject | JsonValue[]): SavedText
+  'text'(...values: (JsonValue | NDArrayRef)[]): void
+  'image'(caption: string, frame: DisplayImage): void
   'project.get'(): Project
   'project.update'(base: Project, changes: ProjectChanges): Project
   'time.code2frame'(code: Timecode): FrameNo
@@ -626,25 +624,71 @@ export interface Sdk {
     options?: HolisticOptions & VisionRange,
   ): VisionStream<HolisticPerson>
 }
+export const shortForms = {
+  help: 'name?',
+  text: '...values',
+  image: 'caption, frame',
+  'project.get': '',
+  'project.update': 'base, changes',
+  'time.code2frame': 'code',
+  'time.code2second': 'code',
+  'time.frame2code': 'frame',
+  'time.frame2second': 'frame',
+  'time.second2code': 'second',
+  'time.second2frame': 'second',
+  'time.resolveCut': 'clip, timeBase, frame',
+  'fs.glob': 'pattern, opts?',
+  'fs.grep': 'pattern, opts?',
+  'fs.stat': 'path',
+  'fs.readText': 'path, opts?',
+  'fs.write': 'path, value',
+  'fs.writeText': 'path, content',
+  'fs.mkdir': 'path, opts?',
+  'fs.move': 'source, target',
+  'fs.importAttachment': 'attachmentId, targetDir?',
+  'fs.delete': 'path, opts?',
+  'fs.createVideo': 'path, options',
+  'fs.readArray': 'path',
+  'timeline.tracks': 'opts?',
+  'timeline.clips': 'opts?',
+  'timeline.addTrack': 'type, index?',
+  'timeline.updateTrack': 'track, changes',
+  'timeline.moveTrack': 'track, toIndex',
+  'timeline.removeTrack': 'track',
+  'timeline.insert': 'path, opts',
+  'clip.get': 'id, opts?',
+  'clip.update': 'base, changes',
+  'clip.move': 'base, opts',
+  'clip.resize': 'base, bounds',
+  'clip.split': 'base, cuts',
+  'clip.remove': 'clips',
+  'effects.compile': 'path',
+  'media.readVisual': 'source, at?, options?',
+  'ai.detectScenes': 'clip',
+  'ai.selectSubject': 'image, options',
+  'ai.segmentPortrait': 'path, options?',
+  'ai.segmentSubject': 'path, options',
+  'ai.trackSubject': 'path, options',
+  'ai.detectFaces': 'image|path, options?',
+  'ai.detectObjects': 'image|path, options?',
+  'ai.faceLandmarks': 'image|path, options?',
+  'ai.poseLandmarks': 'image|path, options?',
+  'ai.handLandmarks': 'image|path, options?',
+  'ai.holisticLandmarks': 'image|path, options?',
+}
 export const signatures = {
   help: { min: 0, max: 1, signatures: ['(name?: string): string'], types: [] },
-  print: {
+  text: {
     min: 0,
     max: null,
     signatures: ['(...values: (JsonValue | NDArrayRef)[]): void'],
     types: ['JsonValue', 'JsonObject', 'NDArrayRef'],
   },
-  show: {
+  image: {
     min: 2,
     max: 2,
-    signatures: ['(caption: string, image: DisplayImage): void'],
+    signatures: ['(caption: string, frame: DisplayImage): void'],
     types: ['DisplayImage', 'Frame', 'PositiveInt', 'Int', 'ImageMat'],
-  },
-  save: {
-    min: 2,
-    max: 2,
-    signatures: ['(path: Path, value: string | JsonObject | JsonValue[]): SavedText'],
-    types: ['Path', 'JsonObject', 'JsonValue', 'SavedText', 'Revision'],
   },
   'project.get': {
     min: 0,
@@ -1522,9 +1566,6 @@ export const definitions: Record<string, string> = {
   Int: 'type Int = number',
   ImageMat:
     'type ImageMat = { readonly [matTag]: true, readonly width: PositiveInt, readonly height: PositiveInt }',
-  Path: 'type Path = string',
-  SavedText: 'type SavedText = { path: Path, revision: Revision }',
-  Revision: 'type Revision = string',
   Project: 'type Project = { name: string, description: string, canvas: Canvas }',
   Canvas: 'type Canvas = { width: PositiveInt, height: PositiveInt, presetKey: PresetKey | null }',
   PresetKey:
@@ -1545,6 +1586,7 @@ export const definitions: Record<string, string> = {
   ClipId: 'type ClipId = string',
   TrackId: 'type TrackId = string',
   Overlap: 'type Overlap = { warning?: string, overlapClipIds?: ClipId[] }',
+  Path: 'type Path = string',
   TimedRange: 'type TimedRange = { sourceStart: FrameNo, sourceStop: FrameNo }',
   Visual:
     'type Visual = {\n  position: Point\n  size: Size\n  rotation: number\n  blendIntensity: number\n  blendMode: BlendMode\n  proportionalScale: boolean\n}',
@@ -1592,6 +1634,7 @@ export const definitions: Record<string, string> = {
   ReadTextOptions: 'type ReadTextOptions = { offset?: PositiveInt, limit?: PositiveInt }',
   TextRead:
     'type TextRead = {\n  path: Path\n  content: string\n  revision: Revision | null\n  totalLines: Nat\n  truncated: boolean\n}',
+  Revision: 'type Revision = string',
   TextWriteResult:
     "type TextWriteResult = TextWrite & { byteLength: Nat } & (\n  | { family: 'text', format: TextFormat }\n  | { family: 'media', format: 'media.svg' }\n)",
   TextWrite: 'type TextWrite = { path: Path, revision: Revision, changed: boolean }',

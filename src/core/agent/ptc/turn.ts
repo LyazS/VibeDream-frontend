@@ -207,7 +207,7 @@ export class PtcTurn {
             resolve(data.result)
           } else if (data.type === 'release') {
             this.snapshots.release(data.refs)
-          } else if (data.type === 'print') {
+          } else if (data.type === 'text') {
             const text = data.shown
               .map((item) => (item.type === 'text' ? item.text : JSON.stringify(item.value)))
               .join(' ')

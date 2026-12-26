@@ -85,7 +85,6 @@ export function createFiles(
   context: ToolExecutionContext,
   assertActive: () => void,
   changes: Change[],
-  document: () => string,
 ) {
   const { signal } = context
   const scope = store.captureLibraryContext()
@@ -105,7 +104,7 @@ export function createFiles(
       )
     },
     original: (id) => original(context, id, assertActive),
-    document: async (path) => readDocument(path, document),
+    document: async (path) => readDocument(path),
     memory: () => 640 * 1024 ** 2,
     storage: () => available,
   })
@@ -140,7 +139,7 @@ export function createFiles(
       truncated: page.length < lines.length,
     }
   }
-  async function write(tool: 'save' | 'fs.write' | 'fs.writeText', path: unknown, value: unknown) {
+  async function write(tool: 'fs.write' | 'fs.writeText', path: unknown, value: unknown) {
     check(typeof path === 'string' && path.startsWith('/'), '需要资产库绝对路径', 'path_invalid')
     const ext = splitLibraryName(path.split('/').at(-1)!).extension
     const format = assetRegistry.getFormatByExtension(ext)?.id
@@ -167,9 +166,7 @@ export function createFiles(
         undoable: false,
         summary: (result.action === 'created' ? '新建 ' : '覆盖 ') + result.path,
       })
-    const saved = { path: result.path, revision: result.revision }
-    if (tool === 'save') return saved
-    const text = { ...saved, changed: result.changed }
+    const text = { path: result.path, revision: result.revision, changed: result.changed }
     return tool === 'fs.writeText'
       ? text
       : {
@@ -294,7 +291,7 @@ export function createFiles(
         array ? await fs.writeArray(first, array) : await fs.writeImage(first, pixels![0]!),
       )
     }
-    if (name === 'fs.writeText' || name === 'fs.write' || name === 'save')
+    if (name === 'fs.writeText' || name === 'fs.write')
       return { value: await write(name, first, second) }
     if (name === 'fs.createVideo') {
       record(second, ['width', 'height', 'fps', 'pixelFormat'])

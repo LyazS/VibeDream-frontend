@@ -29,14 +29,14 @@ it('keeps native errors and the original script location for nested calls', asyn
       line: 32,
       frames: [{ line: 32, column: 22, snippet: parse }],
     })
-    const inspect = 'print(debug.inspect(r).slice(0,300));'
+    const inspect = 'text(debug.inspect(r).slice(0,300));'
     const second = await run('const r=fs.readText("/足球位置跟踪.json");\n\n' + inspect)
     expect(second.failure).toMatchObject({
       message: 'TypeError: not a function',
       line: 3,
-      frames: [{ line: 3, column: 29, snippet: inspect }],
+      frames: [{ line: 3, column: 28, snippet: inspect }],
     })
-    expect(formatFailure(second.failure!)).toBe('L3:29 · TypeError: not a function')
+    expect(formatFailure(second.failure!)).toBe('L3:28 · TypeError: not a function')
     expect((await run('throw Error("after commit")')).failure?.message).toBe('after commit')
     expect(formatFailure({ code: 'timeout', message: '执行超时' })).toBe('执行超时')
   } finally {
@@ -55,8 +55,8 @@ it('locates errors after astral characters, in long lines and at the end of a sc
       column: long.length,
       snippet: 'const broken = ;',
     })
-    const eof = await run('const a = 1\nprint(a')
-    expect(eof.failure?.frames?.[0]).toMatchObject({ line: 2, column: 8, snippet: 'print(a' })
+    const eof = await run('const a = 1\ntext(a')
+    expect(eof.failure?.frames?.[0]).toMatchObject({ line: 2, column: 7, snippet: 'text(a' })
   } finally {
     vm.dispose()
   }
@@ -102,7 +102,7 @@ it('resolves file/inline frames to their defining calls and reuses data and call
      state.config.weight=3
      debug.assert(state.orig===state.fn.rank)
      const scores=state.rows.map(row=>state.fn.rank(row,state.config))
-     print(scores,scores.reduce((sum,x)=>sum+x,0)/scores.length,debug.inspect(state),state.fn.score.toString())
+     text(scores,scores.reduce((sum,x)=>sum+x,0)/scores.length,debug.inspect(state),state.fn.score.toString())
    `),
     ).toEqual({ closed: false })
     expect(output).toMatchObject([
@@ -111,13 +111,13 @@ it('resolves file/inline frames to their defining calls and reuses data and call
       { type: 'Object', preview: { fn: { score: '[function]', rank: '[function]' } } },
       expect.stringContaining('c.area'),
     ])
-    expect(await run('print(1)\nconst = 2')).toMatchObject({
+    expect(await run('text(1)\nconst = 2')).toMatchObject({
       failure: { code: 'js_syntax', line: 2, frames: [{ run: 5, line: 2 }] },
     })
     expect(await run('}); state.escaped=true; __ptcRun(function(){')).toMatchObject({
       failure: { code: 'js_syntax' },
     })
-    await run('print(typeof state.escaped)')
+    await run('text(typeof state.escaped)')
     expect(output.at(-1)).toBe('undefined')
     expect(host).not.toHaveBeenCalled()
   } finally {
@@ -125,7 +125,7 @@ it('resolves file/inline frames to their defining calls and reuses data and call
   }
   const other = await setup()
   try {
-    await other.run('print(debug.inspect(state))')
+    await other.run('text(debug.inspect(state))')
     expect(other.output).toEqual([{ type: 'Object', preview: {} }])
   } finally {
     other.vm.dispose()
@@ -148,26 +148,24 @@ it('reports the exact lossy path without calling getters, filling holes or mutat
       ['{get a(){state.ran=true}}', '.a', 'accessor'],
       ['Object.assign(x,{self:x})', '.self', 'circular'],
     ] as const) {
-      const { failure } = await run('const x={};const v=' + expr + ';print("ok",v)')
+      const { failure } = await run('const x={};const v=' + expr + ';text("ok",v)')
       expect(failure, expr).toMatchObject({
         parameter: 'arguments[1]' + location,
         received,
         code: 'not_serializable',
-        tool: 'print',
+        tool: 'text',
       })
     }
     expect(output).toEqual([])
-    for (const tool of ['save', 'fs.write']) {
-      const result = await run(tool + '("/a.json",{frames:[{x:1},{x:NaN}]})')
-      expect(result.failure).toMatchObject({
-        code: 'not_serializable',
-        tool,
-        line: 1,
-        parameter: 'arguments[1].frames[1].x',
-        received: 'NaN',
-      })
-    }
-    await run('print(typeof state.ran)')
+    const result = await run('fs.write("/a.json",{frames:[{x:1},{x:NaN}]})')
+    expect(result.failure).toMatchObject({
+      code: 'not_serializable',
+      tool: 'fs.write',
+      line: 1,
+      parameter: 'arguments[1].frames[1].x',
+      received: 'NaN',
+    })
+    await run('text(typeof state.ran)')
     expect(output).toEqual(['undefined'])
     expect(host).not.toHaveBeenCalled()
   } finally {
@@ -184,8 +182,8 @@ it('bounds previews, handles cycles and samples arrays without executing getters
       const rows = Array.from({length:101},(_,i)=>i)
       Object.defineProperty(rows,25,{get(){state.ran=true}})
       delete rows[75]
-      print(debug.inspect(obj),debug.inspect(rows),debug.inspect([]),debug.inspect([Infinity]))
-      print(debug.inspect('x'.repeat(500)),typeof state.ran)
+      text(debug.inspect(obj),debug.inspect(rows),debug.inspect([]),debug.inspect([Infinity]))
+      text(debug.inspect('x'.repeat(500)),typeof state.ran)
     `)
     expect(result).toEqual({ closed: false })
     expect(output).toMatchObject([
@@ -216,13 +214,12 @@ it('exposes only three local debug methods, checks permissions and runs every ex
     const names = ['assert', 'inspect', 'memory']
     const { pages } = sdkHelp(() => true)
     expect(
-      pages
-        .list!.split('、')
+      Object.keys(pages)
         .filter((n) => n.startsWith('debug.'))
         .sort(),
     ).toEqual(names.map((n) => 'debug.' + n))
     await run(`state.inspect=debug.inspect
-      print(Object.keys(debug).sort(),debug.memory())`)
+      text(Object.keys(debug).sort(),debug.memory())`)
     expect(output).toEqual([
       names,
       { jsBytes: expect.any(Number), mediaBytes: 0, images: 0, arrays: 0 },

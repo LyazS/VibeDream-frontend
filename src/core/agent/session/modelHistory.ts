@@ -92,7 +92,7 @@ function scriptContent(message: AgentMessage, output: RunOutput, images: Images)
   }
   for (const item of output.shown) {
     if (item.type !== 'image') {
-      // print 的文本已经包含结尾换行。
+      // text 的文本已经包含结尾换行。
       printed += item.type === 'text' ? item.text : JSON.stringify(item.value) + '\n'
       continue
     }

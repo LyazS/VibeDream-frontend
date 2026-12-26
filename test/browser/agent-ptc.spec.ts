@@ -16,7 +16,7 @@ function run(page: Page, script: string, args: Partial<RunJsArgs> = {}): Promise
 }
 function printed(output: RunOutput, index = 0) {
   const item = output.shown[index]
-  if (item?.type !== 'text') throw Error('expected print output at ' + index)
+  if (item?.type !== 'text') throw Error('expected text output at ' + index)
   expect(item.text.endsWith('\n')).toBe(true)
   return item.text.slice(0, -1)
 }
@@ -33,7 +33,7 @@ test('real Worker shares raw and file state, saves only changes and reopens the 
 }) => {
   const first = await run(
     page,
-    `state.n=2; const local=1; save('/script.js','print(typeof local,state.n,options.n); save("/report.json",{n:state.n})')`,
+    `state.n=2; const local=1; fs.write('/script.js','text(typeof local,state.n,options.n); fs.write("/report.json",{n:state.n})')`,
     { options: { n: 7 } },
   )
   expect(first).toMatchObject({
@@ -49,7 +49,7 @@ test('real Worker shares raw and file state, saves only changes and reopens the 
   })
   const third = await run(
     page,
-    `fs.write('/report.json',{n:2}); fs.writeText('/script.js','print("new")'); throw Error("after")`,
+    `fs.write('/report.json',{n:2}); fs.writeText('/script.js','text("new")'); throw Error("after")`,
   )
   expect(third).toMatchObject({
     failure: { code: 'js_error', line: 1 },
@@ -64,7 +64,7 @@ test('real Worker shares raw and file state, saves only changes and reopens the 
   await expect.poll(() => invoke(page, 'projectReady')).toBe(true)
   const fresh = await run(
     page,
-    `print(typeof state.n, JSON.parse(fs.readText('/report.json').content))`,
+    `text(typeof state.n, JSON.parse(fs.readText('/report.json').content))`,
   )
   expect(fresh).toMatchObject({
     runtime: { executionCount: 1 },
@@ -80,18 +80,18 @@ test('maps source cuts to frames 15, 45 and 75 and finds no cut in the first sho
   const result = await run(
     page,
     `const c=clip.get(options.id), cuts=ai.detectScenes(c)
-    save('/shots.json',cuts)
-    print(clip.split(c,cuts).map(piece=>piece.start))`,
+    fs.write('/shots.json',cuts)
+    text(clip.split(c,cuts).map(piece=>piece.start))`,
     { options: { id } },
   )
   expect(result).toMatchObject({
     shown: [{ text: '[15,45,75]\n' }],
     changes: [
-      { tool: 'save', undoable: false },
+      { tool: 'fs.write', undoable: false },
       { tool: 'clip.split', undoable: true },
     ],
   })
-  const shot = await run(page, 'print(ai.detectScenes(clip.get(timeline.clips()[0].id)))')
+  const shot = await run(page, 'text(ai.detectScenes(clip.get(timeline.clips()[0].id)))')
   expect(shot).toMatchObject({
     shown: [{ text: '{"timeBase":"source","frames":[]}\n' }],
     changes: [],
@@ -101,7 +101,7 @@ test('maps source cuts to frames 15, 45 and 75 and finds no cut in the first sho
   expect(after).toHaveLength(3)
   expect(undo).toHaveLength(1)
   expect(redo).toEqual(after)
-  expect(await run(page, `print(JSON.parse(fs.readText('/shots.json').content))`)).toMatchObject({
+  expect(await run(page, `text(JSON.parse(fs.readText('/shots.json').content))`)).toMatchObject({
     shown: [{ text: '{"timeBase":"source","frames":[30,60]}\n' }],
   })
 })
@@ -117,7 +117,7 @@ test('cuts a trimmed retimed local video using scene detection and undoes just t
     `
     const c=clip.get(timeline.clips({mediaType:"video"})[0].id)
     const cuts=ai.detectScenes(c)
-    print(c.id,c.sourceStart,c.sourceStop,cuts)
+    text(c.id,c.sourceStart,c.sourceStop,cuts)
     if(cuts.frames.length) {
       const pieces=clip.split(c,cuts)
       fs.write('/cuts.json',{pieces,cuts})
@@ -149,7 +149,7 @@ test('cuts a trimmed retimed local video using scene detection and undoes just t
   expect(undo).toHaveLength(1)
   expect(redo).toEqual(after)
   expect(
-    (await run(page, `print(JSON.parse(fs.readText('/cuts.json').content).pieces.length)`)).shown,
+    (await run(page, `text(JSON.parse(fs.readText('/cuts.json').content).pieces.length)`)).shown,
   ).toEqual([{ type: 'text', text: '3\n' }])
 })
 test('cancellation, timeout and pending jobs close the environment without reverting saved text', async ({
@@ -170,13 +170,15 @@ test('cancellation, timeout and pending jobs close the environment without rever
     failure: { code: 'timeout' },
     runtime: { state: 'closed' },
   })
-  expect(await run(page, `Promise.resolve().then(()=>save('/keep.txt','late'))`)).toMatchObject({
-    failure: { code: 'js_error' },
-    runtime: { state: 'closed' },
-  })
-  expect(await run(page, `print(typeof state.old,fs.readText('/keep.txt').content)`)).toMatchObject(
-    { shown: [{ text: 'undefined kept\n' }] },
+  expect(await run(page, `Promise.resolve().then(()=>fs.write('/keep.txt','late'))`)).toMatchObject(
+    {
+      failure: { code: 'js_error' },
+      runtime: { state: 'closed' },
+    },
   )
+  expect(await run(page, `text(typeof state.old,fs.readText('/keep.txt').content)`)).toMatchObject({
+    shown: [{ text: 'undefined kept\n' }],
+  })
 })
 
 test('filters SDK help, preserves original line endings and refuses unauthorized arguments', async ({
@@ -186,17 +188,17 @@ test('filters SDK help, preserves original line endings and refuses unauthorized
     page,
     `
     fs.writeText('/lines.txt',options.text)
-    print(fs.readText('/lines.txt',{offset:2,limit:1})); print(fs.readText('/lines.txt',{offset:9}))
-    print(fs.readText('/__internal__/sdk/README.md').revision, help('fs'))
+    text(fs.readText('/lines.txt',{offset:2,limit:1})); text(fs.readText('/lines.txt',{offset:9}))
+    text(fs.readText('/__internal__/README.md').revision, help('fs'))
     for(const call of [
-      ()=>fs.write('/__internal__/sdk/README.md','X'),
+      ()=>fs.write('/__internal__/README.md','X'),
       ()=>fs.write('/data.txt',{}),
       ()=>fs.write('/x.xyz','x'),
       ()=>fs.writeText('/lines.txt','x',{}),
       ()=>fs.readText('/lines.txt',{offset:0}),
       ()=>help('media.readAudio'),
-    ]) try {call()} catch(e) {print(e.code)}
-    print(fs.readText('/lines.txt').content)
+    ]) try {call()} catch(e) {text(e.code)}
+    text(fs.readText('/lines.txt').content)
   `,
     { options: { text: 'one\r\ntwo\nthree\r\n' } },
   )
@@ -231,18 +233,18 @@ test('discovers bundled skills only under the read-only internal tree', async ({
     const skill = dir + '/SKILL.md'
     const doc = fs.readText(skill)
     const first = fs.readText(skill.toUpperCase(), { limit: 1 })
-    print(doc.revision, first.truncated, first.content === doc.content.split('\\n')[0]+'\\n')
-    print(['ai.selectSubject', 'ai.segmentSubject', 'ai.segmentPortrait', 'mask: seed', 'multi-subject.md', 'troubleshooting.md'].every(k=>doc.content.includes(k)))
-    print(fs.glob('**/SKILL.md', { path }).entries.map(e=>e.path).sort())
-    print(fs.glob('**/*.md', {path:'/__internal__'}).entries.map(e=>e.path).sort())
-    print(fs.grep('交集像素数', {path:dir, outputMode:'files_with_matches'}).matches)
-    print(fs.glob('**/SKILL.md').entries.length,fs.grep('交集像素数').matchCount)
+    text(doc.revision, first.truncated, first.content === doc.content.split('\\n')[0]+'\\n')
+    text(['ai.selectSubject', 'ai.segmentSubject', 'ai.segmentPortrait', 'mask: seed', 'multi-subject.md', 'troubleshooting.md'].every(k=>doc.content.includes(k)))
+    text(fs.glob('**/SKILL.md', { path }).entries.map(e=>e.path).sort())
+    text(fs.glob('**/*.md', {path:'/__internal__'}).entries.map(e=>e.path).sort())
+    text(fs.grep('交集像素数', {path:dir, outputMode:'files_with_matches'}).matches)
+    text(fs.glob('**/SKILL.md').entries.length,fs.grep('交集像素数').matchCount)
     for (const attempt of [
       () => fs.writeText(skill, 'overwrite'), () => fs.delete(dir, {recursive:true}),
       () => fs.move(skill, '/copy.md'), () => fs.readText(dir + '/unknown.md'),
       () => fs.glob('**', { path: dir + '/missing' })
-    ]) try { attempt() } catch (e) { print(e.code) }
-    print(fs.readText(skill).content===doc.content)
+    ]) try { attempt() } catch (e) { text(e.code) }
+    text(fs.readText(skill).content===doc.content)
   `,
   )
   expect(result.failure).toBeUndefined()
@@ -256,7 +258,6 @@ test('discovers bundled skills only under the read-only internal tree', async ({
   const multi = '/__internal__/skills/segmentation/multi-subject.md'
   expect(JSON.parse(printed(result, 3))).toEqual([
     '/__internal__/README.md',
-    '/__internal__/sdk/README.md',
     ...skills,
     multi,
     '/__internal__/skills/segmentation/troubleshooting.md',
@@ -269,24 +270,36 @@ test('discovers bundled skills only under the read-only internal tree', async ({
   )
 })
 
-test('publishes the same full SDK help to scripts and the read-only SDK file', async ({ page }) => {
+test('navigates help one level at a time without a virtual SDK directory', async ({ page }) => {
   const output = await run(
     page,
     `
-    const all=help('all'), list=help('list').split('、')
-    const doc=fs.readText('/__internal__/sdk/README.md')
-    print(all===doc.content, list.every(n=>all.includes(help(n))))
-    print(help('cv.connectedComponents').includes(help('Component')),help('np.random.randint'),help('state'))
-    print(list.includes('np.linalg.lstsq'),list.includes('cv.TM_CCOEFF_NORMED'))
+    text(help().includes('cv ·'), help().includes('cv.Canny'))
+    text(help('cv').includes('cv.filter'), help('cv').includes('cv.Canny'))
+    text(help('cv.filter').includes('cv.Canny('), help('cv.Canny').includes('示例 '))
+    text(help('types').includes('types.cv'), help('types.cv').includes('Component'), help('Component').includes('area'))
+    text(help('effect-js').includes('effect-js/rg'), help('effect-js/rg').includes('rg.renderTarget'))
+    const path='/__internal__/sdk'
+    for(const lookup of [
+      ()=>help('all'), ()=>help('list'), ()=>fs.readText(path+'/README.md'),
+      ()=>fs.glob('**',{path}), ()=>fs.grep('clip.get',{path})
+    ]) try { lookup() } catch(e) { text(e.code) }
   `,
   )
   expect(output.failure).toBeUndefined()
-  expect(output.shown).toMatchObject([
-    { text: 'true true\n' },
-    { text: expect.stringMatching(/^true .*np.random.randint\(.*state.fn/s) },
-    { text: 'true true\n' },
+  expect(output.shown.map((_, i) => printed(output, i))).toEqual([
+    'true false',
+    'true false',
+    'true true',
+    'true true true',
+    'true true',
+    'unavailable',
+    'unavailable',
+    'path_not_found',
+    'path_not_found',
+    'path_not_found',
   ])
-  expect(output.subcalls).toEqual({ succeeded: 1, failed: 0 })
+  expect(output.subcalls).toEqual({ succeeded: 0, failed: 3 })
 })
 
 test('refreshes help and refuses a saved SDK function after permission changes', async ({
@@ -297,7 +310,7 @@ test('refreshes help and refuses a saved SDK function after permission changes',
   const refused = await run(
     page,
     `
-    print(help('fs'),fs.readText('/__internal__/sdk/README.md').content.includes('fs.writeText'))
+    text(help('fs'),help().includes('fs.writeText'))
     state.write('/old.txt','changed')`,
   )
   expect(refused).toMatchObject({
@@ -306,7 +319,7 @@ test('refreshes help and refuses a saved SDK function after permission changes',
     failure: { code: 'unavailable', tool: 'fs.writeText' },
     changes: [],
   })
-  expect((await run(page, "print(fs.readText('/old.txt').content)")).shown).toEqual([
+  expect((await run(page, "text(fs.readText('/old.txt').content)")).shown).toEqual([
     { type: 'text', text: 'ok\n' },
   ])
 })
@@ -333,7 +346,7 @@ test('uses original snapshot identity, rejects stale and copied snapshots before
     failure: { code: 'clip_changed' },
     changes: [],
   })
-  expect(JSON.parse(printed(await run(page, 'print(timeline.clips())')))).toMatchObject([
+  expect(JSON.parse(printed(await run(page, 'text(timeline.clips())')))).toMatchObject([
     { id, start: 101 },
   ])
 })
@@ -365,7 +378,7 @@ test('compares real green-tone frames with an independent full-pixel calculation
     `
  const read=n=>np.asarray(cv.cvtColor(media.readVisual("/green-tone.webm",n),cv.COLOR_RGBA2GRAY),"float32")
  const a=read(15), b=read(45), meanA=np.mean(a),meanB=np.mean(b)
- print({meanA,meanB,stdA:np.std(a),stdB:np.std(b),mad:np.mean(np.abs(np.subtract(a,b))),brighter:meanB>meanA?'B':'A'})
+ text({meanA,meanB,stdA:np.std(a),stdB:np.std(b),mad:np.mean(np.abs(np.subtract(a,b))),brighter:meanB>meanA?'B':'A'})
  `,
   )
   expect(result.failure).toBeUndefined()
@@ -392,12 +405,12 @@ test('retains full resolution across Canny calls, stages ten ordered previews an
     `
  const f=cv.asMat(np.full([40,2400,4],255,"uint8"))
  state.gray=cv.cvtColor(f,cv.COLOR_RGBA2GRAY)
- show("原图",f)
- show("边缘",cv.Canny(state.gray,50,150))
- for(let n=1;n<=8;n++)show("缩略图"+n,cv.resize(f,20*n,20))
+ image("原图",f)
+ image("边缘",cv.Canny(state.gray,50,150))
+ for(let n=1;n<=8;n++)image("缩略图"+n,cv.resize(f,20*n,20))
  fs.write('/wide.png',f)
  fs.write('/data.npy',np.array([[1,2,3],[4,5,6]],"float32"))
- save('/edges.js','show("边缘",cv.Canny(state.gray,100,200));cv.release(state.gray)')
+ fs.write('/edges.js','image("边缘",cv.Canny(state.gray,100,200));cv.release(state.gray)')
  `,
   )
   expect(one.failure).toBeUndefined()
@@ -419,8 +432,8 @@ test('retains full resolution across Canny calls, stages ten ordered previews an
     page,
     `
  const f=media.readVisual('/wide.png'), a=fs.readArray('/data.npy')
- print(typeof state.gray,f.width,np.mean(a),fs.stat('/data.npy').array)
- for(const fn of [()=>fs.write('/wide.png',f),()=>fs.write('/data.npy',a),()=>media.readVisual('/wide.png',0)])try{fn()}catch(e){print(e.code)}
+ text(typeof state.gray,f.width,np.mean(a),fs.stat('/data.npy').array)
+ for(const fn of [()=>fs.write('/wide.png',f),()=>fs.write('/data.npy',a),()=>media.readVisual('/wide.png',0)])try{fn()}catch(e){text(e.code)}
  `,
   )
   expect(next.failure).toBeUndefined()
@@ -437,7 +450,7 @@ test('retains full resolution across Canny calls, stages ten ordered previews an
   expect(
     await run(
       page,
-      `print("前");print(true,null,[1,2]);show("原始画面",media.readVisual('/wide.png'));print();throw Error('bad')`,
+      `text("前");text(true,null,[1,2]);image("原始画面",media.readVisual('/wide.png'));text();throw Error('bad')`,
     ),
   ).toMatchObject({
     failure: { code: 'js_error' },
@@ -461,7 +474,7 @@ test('only commits closed video writers, aborts open writers and reopens decoded
  const f=cv.asMat(np.full([64,96,4],255,"uint8"))
  const w=fs.createVideo('/out.webm',opts)
  for(let i=0;i<4;i++)w.write(f)
- print(w.close().path)
+ text(w.close().path)
  state.w=fs.createVideo('/aborted.webm',opts)
  state.w.write(f)
  throw Error('after commit')
@@ -482,8 +495,8 @@ test('only commits closed video writers, aborts open writers and reopens decoded
  const opts={width:96,height:64,fps:30}
  const w=fs.createVideo('/aborted.webm',opts)
  w.abort()
- print(media.readVisual('/out.webm',1).width)
- for(const fn of [()=>fs.createVideo('/out.webm',opts),()=>fs.stat('/aborted.webm'),()=>media.readVisual('/out.webm',4)])try{fn()}catch(e){print(e.code)}
+ text(media.readVisual('/out.webm',1).width)
+ for(const fn of [()=>fs.createVideo('/out.webm',opts),()=>fs.stat('/aborted.webm'),()=>media.readVisual('/out.webm',4)])try{fn()}catch(e){text(e.code)}
  `,
   )
   expect(next.failure).toBeUndefined()
@@ -503,15 +516,15 @@ test('limits attachment access to current user references, imports original pixe
     page,
     `
  const [id,other]=options.ids
- for(const fn of [()=>media.readVisual({attachmentId:other}),()=>fs.importAttachment(other)])try{fn()}catch(e){print(e.code)}
- print(media.readVisual({attachmentId:id}).width)
+ for(const fn of [()=>media.readVisual({attachmentId:other}),()=>fs.importAttachment(other)])try{fn()}catch(e){text(e.code)}
+ text(media.readVisual({attachmentId:id}).width)
  const {path}=fs.importAttachment(id)
- print(path,fs.stat(path).media.width)
+ text(path,fs.stat(path).media.width)
  const p=project.update(project.get(),{canvas:{width:480,height:270}})
  const t=timeline.tracks({type:'video'})[0]
  timeline.insert(path,{trackId:t.id,start:0})
  const frame=media.readVisual(media.TIMELINE,0)
- print(frame.width,frame.height,p.canvas)
+ text(frame.width,frame.height,p.canvas)
  `,
     { options: { ids } },
   )
@@ -534,27 +547,27 @@ test('queries and edits tracks, project and clips with snapshot identity, absolu
     `
  const p=project.get()
  project.update(p,{description:"abc"})
- try{project.update(p,{description:'def'})}catch(e){print(e.code)}
- print(time.code2frame("00:00:01+15"),time.frame2code(45),time.second2code(1.5),time.code2second("00:00:01+15"),time.second2frame(1.5),time.frame2second(45))
+ try{project.update(p,{description:'def'})}catch(e){text(e.code)}
+ text(time.code2frame("00:00:01+15"),time.frame2code(45),time.second2code(1.5),time.code2second("00:00:01+15"),time.second2frame(1.5),time.frame2second(45))
  let t=timeline.addTrack("video")
  const old=t
  t=timeline.updateTrack(t,{name:"edited",muted:true})
  t=timeline.moveTrack(t,0)
- print(t)
+ text(t)
  const r=timeline.insert("/green-tone.webm",{trackId:t.id,start:5,sourceStart:10,sourceStop:40})
  let c=clip.get(r.id)
- print(time.resolveCut(c,"source",15))
+ text(time.resolveCut(c,"source",15))
  c=clip.move(c,{start:15})
  c=clip.resize(c,{stop:40})
  c=clip.update(c,{"visual.rotation":22})
- print(c.start,c.stop,c.sourceStop,c.visual.rotation)
+ text(c.start,c.stop,c.sourceStop,c.visual.rotation)
  const stale=c
  c=clip.update(c,{"visual.rotation":3,"audio.volume":0.25})
- print(c.visual.rotation,c.audio.volume,typeof keyframes)
- for(const fn of [()=>clip.update(stale,{"visual.rotation":4}),()=>clip.get(c.id,{at:20}),()=>clip.remove([{...c}]),()=>timeline.removeTrack(old)])try{fn()}catch(e){print(e.code)}
+ text(c.visual.rotation,c.audio.volume,typeof keyframes)
+ for(const fn of [()=>clip.update(stale,{"visual.rotation":4}),()=>clip.get(c.id,{at:20}),()=>clip.remove([{...c}]),()=>timeline.removeTrack(old)])try{fn()}catch(e){text(e.code)}
  const full=timeline.tracks({trackIds:[t.id],includeClips:true})[0]
- print(clip.remove([full.clips[0],c]).removedIds.length)
- print(timeline.removeTrack(t).removedClipCount)
+ text(clip.remove([full.clips[0],c]).removedIds.length)
+ text(timeline.removeTrack(t).removedClipCount)
  `,
   )
   expect(result.failure).toBeUndefined()
@@ -580,21 +593,21 @@ test('searches text, performs ordered moves and previews recursive deletion, bui
  fs.mkdir('/tests')
  fs.write('/a.txt','hello')
  fs.write('/b.txt','hello')
- print(fs.move(['/a.txt','/b.txt'],'/tests'))
- print(fs.move('/tests/b.txt','/renamed.txt'))
- print(fs.grep('HELLO',{outputMode:'count'}).matchCount,fs.glob('**/*.txt').entries.length)
+ text(fs.move(['/a.txt','/b.txt'],'/tests'))
+ text(fs.move('/tests/b.txt','/renamed.txt'))
+ text(fs.grep('HELLO',{outputMode:'count'}).matchCount,fs.glob('**/*.txt').entries.length)
  fs.mkdir('/fx',{type:'custom-effect'})
- print(fs.glob('**/*',{path:'/fx'}).entries.length,effects.compile('/fx').compiledItemCount)
+ text(fs.glob('**/*',{path:'/fx'}).entries.length,effects.compile('/fx').compiledItemCount)
  const t=timeline.addTrack('effect')
  const r=timeline.insert('/fx',{trackId:t.id,start:10})
  let e=clip.get(r.id)
  e=clip.resize(clip.move(e,{start:20}),{start:25,stop:70})
- print(e.duration)
+ text(e.duration)
  clip.remove([e])
  timeline.removeTrack(t)
- print(fs.delete('/tests',{dryRun:true,recursive:true}).preview.assets,fs.readText('/tests/a.txt').content)
- try{fs.delete('/tests')}catch(e){print(e.code)}
- print(fs.delete('/tests',{recursive:true}).deleted.path)
+ text(fs.delete('/tests',{dryRun:true,recursive:true}).preview.assets,fs.readText('/tests/a.txt').content)
+ try{fs.delete('/tests')}catch(e){text(e.code)}
+ text(fs.delete('/tests',{recursive:true}).deleted.path)
  `,
   )
   expect(result.failure).toBeUndefined()
@@ -628,7 +641,7 @@ test('aborts a live video writer on cancellation, timeout and Worker loss, prese
     const fresh = await run(
       page,
       `
-    print(fs.glob("**/*.webm").entries,JSON.parse(fs.readText("/"+options.reason+".json").content))
+    text(fs.glob("**/*.webm").entries,JSON.parse(fs.readText("/"+options.reason+".json").content))
     fs.createVideo("/pending.webm",{width:96,height:64,fps:30}).abort()
    `,
       { options: { reason } },
@@ -651,7 +664,7 @@ test('writes a numbered silent WebM, reloads all image formats, stitches sampled
    if(i===15)for(const ext of ['png','jpg','webp'])fs.write('/still.'+ext,gray)
    w.write(cv.cvtColor(gray,cv.COLOR_GRAY2RGBA))
  }
- save('/summary.json',{movie:w.close().path})
+ fs.write('/summary.json',{movie:w.close().path})
  `,
   )
   expect(saved.failure).toBeUndefined()
@@ -665,11 +678,11 @@ test('writes a numbered silent WebM, reloads all image formats, stitches sampled
  const {movie}=JSON.parse(fs.readText('/summary.json').content)
  const frames=[15,45,75].map(at=>media.readVisual(movie,at))
  const mean=f=>np.mean(np.asarray(cv.cvtColor(f,cv.COLOR_RGBA2GRAY)))
- print(frames.map(mean),['png','jpg','webp'].map(ext=>mean(media.readVisual('/still.'+ext))))
- show("采样",cv.hconcat(frames))
+ text(frames.map(mean),['png','jpg','webp'].map(ext=>mean(media.readVisual('/still.'+ext))))
+ image("采样",cv.hconcat(frames))
  const t=timeline.tracks({type:'video'})[0]
  const r=timeline.insert(movie,{trackId:t.id,start:0})
- print(r.start,r.stop)
+ text(r.start,r.stop)
  `,
   )
   expect(reopened.failure).toBeUndefined()
@@ -727,7 +740,7 @@ state.fn.run(state.rows[0],state.config)`,
   debug.assert(state.original===state.fn.run)
   const scores=state.rows.map(c=>state.fn.run(c,state.config))
   debug.assert(scores.every(Number.isFinite))
-  print(debug.inspect(scores));print(debug.memory())`,
+  text(debug.inspect(scores));text(debug.memory())`,
   )
   expect(JSON.parse(printed(fixed))).toMatchObject({ type: 'Array', length: 2, sample: [8, 20] })
   expect(JSON.parse(printed(fixed, 1))).toMatchObject({
@@ -757,10 +770,10 @@ test('subject tracking accepts an imported MP4 without timeline clips, validates
       () => ai.trackSubject(path,{box:[20,12,10,10],frame:7,start:5,stop:7}),
       () => ai.trackSubject(path,{box:[20,12,10,10],frame:7,stopBelow:1.1}),
       () => ai.trackSubject(path,{box:[50,12,15,10],frame:0})
-    ]) try { f() } catch(e) { print(e.code) }
+    ]) try { f() } catch(e) { text(e.code) }
     const samples=ai.trackSubject(path,{frame:6,box:[20,12,10,10],start:6,stop:7})
-    print(Array.isArray(samples),samples[0].frame,samples[0].score,samples[0].box)
-    print(timeline.clips().length)
+    text(Array.isArray(samples),samples[0].frame,samples[0].score,samples[0].box)
+    text(timeline.clips().length)
   `,
   )
   expect(result.failure).toBeUndefined()
@@ -810,15 +823,15 @@ test('local SAM2 selection and TGTrack return ordered samples across both sweeps
     cv.release(mask)
     if (!box || box[2] < 10 || box[3] < 10) throw Error("missing selected box")
     const rows = ai.trackSubject(path, {frame:6,box,start:4,stop:9})
-    print(rows.map(r=>r.frame),rows[2].score,JSON.stringify(box)===JSON.stringify(rows[2].box))
-    print(rows.every(r=>r.box.length===4 && Number.isFinite(r.score)))
-    print(img.width)
-    print(rows.map(r=>r.box[0]+r.box[2]/2))
+    text(rows.map(r=>r.frame),rows[2].score,JSON.stringify(box)===JSON.stringify(rows[2].box))
+    text(rows.every(r=>r.box.length===4 && Number.isFinite(r.score)))
+    text(img.width)
+    text(rows.map(r=>r.box[0]+r.box[2]/2))
     const span = {frame:6,box,start:2,stop:11}
     const full = ai.trackSubject(path,{...span,stopBelow:0})
     const stopped = ai.trackSubject(path,{...span,stopBelow:1})
-    print(full.map(r=>r.frame),stopped.map(r=>r.frame))
-    print(help('ai.trackSubject').includes('stopBelow'))
+    text(full.map(r=>r.frame),stopped.map(r=>r.frame))
+    text(help('ai.trackSubject').includes('stopBelow'))
   `,
   )
   expect(result.failure).toBeUndefined()
@@ -854,7 +867,7 @@ test('reopens lossless Gray8 as exact Mat bytes and samples Y in an effect textu
       cv.release(mat)
       np.release(a)
     }
-    print(w.close())
+    text(w.close())
     w.abort()
   `,
   )
@@ -881,11 +894,11 @@ test('reopens lossless Gray8 as exact Mat bytes and samples Y in an effect textu
     }
     const free=debug.memory().mediaBytes
     const rgba=media.readVisual('/gray.webm',1)
-    print(free,debug.inspect(rgba).type)
+    text(free,debug.inspect(rgba).type)
     const invalid=fs.createVideo('/invalid.webm',{width:64,height:64,fps:30,pixelFormat:'gray8'})
-    for(const op of [()=>invalid.write(rgba),()=>invalid.close()])try{op()}catch(e){print(e.code)}
+    for(const op of [()=>invalid.write(rgba),()=>invalid.close()])try{op()}catch(e){text(e.code)}
     cv.release(rgba)
-    try{media.readVisual('/gray.webm',3,{pixelFormat:'gray8'})}catch(e){print(e.code)}
+    try{media.readVisual('/gray.webm',3,{pixelFormat:'gray8'})}catch(e){text(e.code)}
   `,
   )
   expect(read.failure).toBeUndefined()
@@ -915,7 +928,7 @@ test('reopens lossless Gray8 as exact Mat bytes and samples Y in an effect textu
     debug.assert(compiled.compiledItemCount===1 && !compiled.failures.length,JSON.stringify(compiled))
     for(let i=0;i<3;i++){
       const a=np.asarray(media.readVisual(media.TIMELINE,i))
-      print(np.tolist(np.slice(a,'20','60:480:120','0')))
+      text(np.tolist(np.slice(a,'20','60:480:120','0')))
     }
   `,
     {
@@ -950,8 +963,8 @@ test('hides video writing without VP9, rejects unsupported sizes and never falls
   const hidden = await run(
     page,
     `
-    print(help().includes('fs.createVideo'))
-    for(const key of ['fs.createVideo','VideoWriter.close'])try{help(key)}catch(e){print(e.code)}
+    text(help('fs').includes('fs.createVideo'))
+    for(const key of ['fs.createVideo','VideoWriter.close'])try{help(key)}catch(e){text(e.code)}
   `,
   )
   expect(hidden.shown).toMatchObject(
@@ -979,11 +992,11 @@ test('hides video writing without VP9, rejects unsupported sizes and never falls
       {width:94},{pixelFormat:'gray8'},{pixelFormat:'rgba8'},
       {pixelFormat:'gray8',lossless:true},{codec:'vp9'},{format:'webm'}
     ]){
-      try{fs.createVideo('/bad.webm',{...cfg,...opt})}catch(e){print(e.code)}
+      try{fs.createVideo('/bad.webm',{...cfg,...opt})}catch(e){text(e.code)}
     }
-    try{fs.createVideo('/bad.mp4',cfg)}catch(e){print(e.code)}
+    try{fs.createVideo('/bad.mp4',cfg)}catch(e){text(e.code)}
     for(const src of [media.TIMELINE,{attachmentId:'test'}]){
-      try{media.readVisual(src,0,{pixelFormat:'gray8'})}catch(e){print(e.code)}
+      try{media.readVisual(src,0,{pixelFormat:'gray8'})}catch(e){text(e.code)}
     }
     fs.createVideo('/ok.webm',cfg).abort()
   `,
@@ -1053,7 +1066,7 @@ test('runs the segmentation skill preview example and releases every mask', asyn
   await controlledMasks(page)
   const doc = await run(
     page,
-    "print(fs.readText('/__internal__/skills/segmentation/SKILL.md').content)",
+    "text(fs.readText('/__internal__/skills/segmentation/SKILL.md').content)",
   )
   const sample = printed(doc).match(/```js\n([\s\S]+?)\n```/)
   expect(sample).not.toBeNull()
@@ -1098,8 +1111,8 @@ test('streams ordered Gray8 masks without an encoder, resets recurrent state and
       cv.release(row.mask)
       debug.assert(debug.memory().images===1)
     }
-    print(rows)
-    print(sample(selection.mask))
+    text(rows)
+    text(sample(selection.mask))
     for (const frame of [start,stop-1]) {
       for(const {mask} of ai.segmentSubject(path,{start,stop,frame,mask:selection.mask})) {
         cv.release(mask)
@@ -1113,10 +1126,10 @@ test('streams ordered Gray8 masks without an encoder, resets recurrent state and
         values.push(sample(mask)[0])
         cv.release(mask)
       }
-      print(values)
+      text(values)
     }
     debug.assert(before===JSON.stringify([fs.glob('**/*'),fs.stat(path),timeline.clips()]))
-    print(debug.memory().mediaBytes)
+    text(debug.memory().mediaBytes)
   `,
   )
   expect(result.failure).toBeUndefined()
@@ -1178,7 +1191,7 @@ test('composites a portrait stream through ordinary source and mask slots', asyn
     })
     function sampleCenter(i) {
       const a=np.asarray(media.readVisual(media.TIMELINE,i))
-      print(np.tolist(np.slice(a,'135','240','0:3')))
+      text(np.tolist(np.slice(a,'135','240','0:3')))
     }
     sampleCenter(0)
     const mask=timeline.insert('/portrait.webm',{trackId:timeline.addTrack('video').id,start:0})
@@ -1265,7 +1278,7 @@ test('writes both mask streams losslessly and rejects invalid prompts, masks and
       }
     }
     cv.release(seed)
-    print(debug.memory().mediaBytes)
+    text(debug.memory().mediaBytes)
   `,
   )
   expect(result.failure).toBeUndefined()
@@ -1304,19 +1317,19 @@ test('MediaPipe runs all six tasks on local frames and sampled video inside PTC'
   const result = await run(
     page,
     `
-    const path='/track-30.mp4', image=media.readVisual(path,2)
+    const path='/track-30.mp4', sourceFrame=media.readVisual(path,2)
     for (const name of ['detectFaces','detectObjects','faceLandmarks','poseLandmarks','handLandmarks','holisticLandmarks']) {
       const options=name==='detectObjects'?{categories:['person']}:{}
-      const still=ai[name](image,options)
+      const still=ai[name](sourceFrame,options)
       const stream=ai[name](path,{...options,start:2,stop:12,step:4})
       const rows=[]
       for (const {frame,items} of stream) {
         debug.assert(Array.isArray(items))
         rows.push(frame)
       }
-      print(name,Array.isArray(still),stream.width,stream.height,stream.step,rows)
+      text(name,Array.isArray(still),stream.width,stream.height,stream.step,rows)
     }
-    cv.release(image)
+    cv.release(sourceFrame)
   `,
     { timeoutMs: 150000 },
   )
@@ -1340,7 +1353,7 @@ test('MediaPipe runs all six tasks on local frames and sampled video inside PTC'
     page,
     `
     const rows = ai.detectFaces('/track-30.mp4',{start:2,stop:12,step:4})
-    print([...rows].map(row=>row.frame))
+    text([...rows].map(row=>row.frame))
   `,
   )
   expect(printed(repeated)).toBe('[2,6,10]')

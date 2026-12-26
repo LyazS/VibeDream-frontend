@@ -50,18 +50,18 @@ it('runs real OpenCV and array views across calls, sends only requested outputs 
  state.a=media.readVisual('/a')
  state.line=np.slice(np.asarray(state.a), "0", ":")
  state.gray=cv.Canny(state.a, 50, 150)
- print(state.line)
+ text(state.line)
  `),
     ).toEqual({ closed: false })
     expect(shown[0]).toMatchObject({ value: { shape: [192], size: 192, dtype: 'uint8' } })
     expect(vm.usage().mediaBytes).toBeGreaterThanOrEqual(192 ** 2 * 2)
     expect(
       await run(`
- show("原图",state.a)
- show("边缘",state.gray)
+ image("原图",state.a)
+ image("边缘",state.gray)
  cv.release(state.a)
  fs.write('/array.npy',state.line)
- print(np.size(state.line))
+ text(np.size(state.line))
  np.release(state.line)
  delete state.gray
  `),
@@ -71,7 +71,7 @@ it('runs real OpenCV and array views across calls, sends only requested outputs 
     expect(requests[1]?.pixels).toHaveLength(1)
     expect(requests[2]?.pixels).toHaveLength(1)
     expect(requests[3]?.array?.data).toHaveLength(192)
-    expect(await run('show("已释放",state.a)')).toMatchObject({
+    expect(await run('image("已释放",state.a)')).toMatchObject({
       failure: { code: 'invalid_handle' },
     })
     expect(vm.usage().mediaBytes).toBe(0)
@@ -91,11 +91,11 @@ it('recovers a known translation from template, optical flow and ORB matches', a
     expect(
       await run(`
  const a=media.readVisual('/a'), b=media.readVisual('/b')
- print(cv.matchTemplate(b,cv.crop(a,55,55,30,30)))
- print(cv.calcOpticalFlowPyrLK(a,b,[{x:95,y:95}]))
+ text(cv.matchTemplate(b,cv.crop(a,55,55,30,30)))
+ text(cv.calcOpticalFlowPyrLK(a,b,[{x:95,y:95}]))
  const dense=cv.calcOpticalFlowFarneback(a,b)
- print(np.tolist(np.slice(dense,"95","95",":")))
- print(cv.matchFeatures(a,b,3))
+ text(np.tolist(np.slice(dense,"95","95",":")))
+ text(cv.matchFeatures(a,b,3))
  `),
     ).toEqual({ closed: false })
     expect(shown).toMatchObject([
@@ -114,10 +114,10 @@ it('performs array arithmetic, linear algebra and seeded sampling and validates 
     expect(
       await run(`
  const a=np.array([[1,2],[3,4]],"float32")
- print(np.mean(a),np.tolist(np.sum(a,0)),np.tolist(np.multiply(a,2)))
- print(np.linalg.det(a),np.tolist(np.linalg.inv(a)))
+ text(np.mean(a),np.tolist(np.sum(a,0)),np.tolist(np.multiply(a,2)))
+ text(np.linalg.det(a),np.tolist(np.linalg.inv(a)))
  np.random.seed(12); const b=np.random.random([5]); np.random.seed(12)
- print(np.sum(np.abs(np.subtract(b,np.random.random([5])))))
+ text(np.sum(np.abs(np.subtract(b,np.random.random([5])))))
  `),
     ).toEqual({ closed: false })
     expect(shown).toMatchObject(
@@ -158,7 +158,7 @@ it('counts views once and never sends the shared numerical Wasm heap across the 
  state.arr=np.ones([64,96,4],"uint8")
  state.view=np.slice(state.arr,"1",":",":")
  fs.write('/out.npy',state.view)
- show("数组",cv.asMat(state.arr))
+ image("数组",cv.asMat(state.arr))
  `),
     ).toEqual({ closed: false })
     expect(vm.usage().mediaBytes).toBe(64 * 96 * 4)
@@ -181,20 +181,20 @@ it('detects geometry, corners and components, transforms coordinates, draws text
  const box=cv.rectangle(gray,{x:15,y:15},{x:85,y:85},255,-1)
  const binary=cv.threshold(box,128)
  const contours=cv.findContours(binary)
- print(contours.contours[0].box)
+ text(contours.contours[0].box)
  const [labels,stats]=cv.connectedComponents(binary)
- print(stats.components[0].area)
+ text(stats.components[0].area)
  const edges=cv.Canny(box,40,120)
- print(cv.HoughLinesP(edges,25,25,3).total>0)
- const text=cv.putText(gray,'P',{x:10,y:40},1,255)
- print(np.sum(np.asarray(text))>0,np.sum(np.asarray(gray)))
- print(np.max(cv.cornerHarris(box))>0)
+ text(cv.HoughLinesP(edges,25,25,3).total>0)
+ const label=cv.putText(gray,'P',{x:10,y:40},1,255)
+ text(np.sum(np.asarray(label))>0,np.sum(np.asarray(gray)))
+ text(np.max(cv.cornerHarris(box))>0)
  const shifted=cv.warpAffine(binary,[[1,0,4],[0,1,2]])
- print(cv.findContours(shifted).contours[0].box)
+ text(cv.findContours(shifted).contours[0].box)
  const all=cv.hconcat([cv.blur(gray,3),cv.GaussianBlur(box,3),cv.drawContours(gray,contours.contours)])
- print(all.width)
+ text(all.width)
  const tex=media.readVisual('/a')
- print(cv.FAST(tex).total>0,cv.BRISK(tex).total>0,cv.AKAZE(tex).total>0)
+ text(cv.FAST(tex).total>0,cv.BRISK(tex).total>0,cv.AKAZE(tex).total>0)
  `),
     ).toEqual({ closed: false })
     expect(shown).toMatchObject(
@@ -222,13 +222,13 @@ it('covers transforms, sorting, broadcasting and solution tuples', async () => {
     expect(
       await run(`
  const a=np.arange(4)
- print(np.tolist(np.where(np.greater(a,1),a,0)),np.tolist(np.where(np.less(a,2))[0]))
+ text(np.tolist(np.where(np.greater(a,1),a,0)),np.tolist(np.where(np.less(a,2))[0]))
  const mat=np.stack([np.ones([4]),a],1)
  const [x,res,rank,s]=np.linalg.lstsq(mat,np.add(np.multiply(a,5),20))
- print(np.tolist(x),rank,np.percentile(a,50))
- print(np.tolist(np.real(np.ifft(np.fft(a)))))
- print(np.tolist(np.linalg.svd(np.eye(2))[1]))
- print(np.tolist(np.histogram(a,2)[0]),np.tolist(np.argsort(np.flip(a))))
+ text(np.tolist(x),rank,np.percentile(a,50))
+ text(np.tolist(np.real(np.ifft(np.fft(a)))))
+ text(np.tolist(np.linalg.svd(np.eye(2))[1]))
+ text(np.tolist(np.histogram(a,2)[0]),np.tolist(np.argsort(np.flip(a))))
  `),
     ).toEqual({ closed: false })
     expect(shown).toMatchObject(
@@ -284,9 +284,9 @@ it('names bad parameters and dimensions and keeps array views and image metadata
     state.a=np.transpose(np.array([[1,2],[3,4]]))
     const info=debug.inspect(state.a)
     info.shape[0]=99
-    print(debug.inspect(state.f),debug.inspect(state.rgba),debug.inspect(state.a),debug.memory())
-    print(debug.inspect(np.log(np.array([1,-1]))))
-    print(debug.inspect(np.arange(101)))
+    text(debug.inspect(state.f),debug.inspect(state.rgba),debug.inspect(state.a),debug.memory())
+    text(debug.inspect(np.log(np.array([1,-1]))))
+    text(debug.inspect(np.arange(101)))
   `)
     expect(shown).toMatchObject([
       { value: { type: 'Mat', width: 192, height: 192, layout: 'gray8' } },
@@ -324,8 +324,8 @@ it('names bad parameters and dimensions and keeps array views and image metadata
       ['np.zeros([2,-1])', { parameter: 'shape[1]', received: -1 }],
       ['np.mean(state.a,2)', { parameter: 'axis', received: 2 }],
       ['np.slice(state.a,":","::0")', { parameter: 'slices[1]' }],
-      ['print({frame:state.f})', { parameter: 'arguments[0].frame', received: 'Mat' }],
-      ['print([state.a])', { parameter: 'arguments[0][0]', received: 'NDArray' }],
+      ['text({frame:state.f})', { parameter: 'arguments[0].frame', received: 'Mat' }],
+      ['text([state.a])', { parameter: 'arguments[0][0]', received: 'NDArray' }],
       [
         'cv.release(state.small);cv.clone(state.small)',
         { code: 'invalid_handle', received: 'released' },
@@ -335,7 +335,7 @@ it('names bad parameters and dimensions and keeps array views and image metadata
       expect(result.failure, source).toMatchObject({ ...issue, line: 1 })
     }
     await run(
-      'print(debug.memory(),debug.inspect(state.small));cv.release(state.f);cv.release(state.rgba);np.release(state.a);print(debug.inspect(state.a),debug.memory())',
+      'text(debug.memory(),debug.inspect(state.small));cv.release(state.f);cv.release(state.rgba);np.release(state.a);text(debug.inspect(state.a),debug.memory())',
     )
     expect(shown.slice(-4)).toMatchObject([
       { value: { images: 2, arrays: 1 } },
@@ -363,15 +363,15 @@ it('summarizes VM errors once and keeps missing constraints and cross-run frames
     })
   }
   try {
-    expect(await summarize('show("画面")')).toBe(
+    expect(await summarize('image("画面")')).toBe(
       [
         '## 执行总结',
         '',
         '### 执行失败',
         '- 错误码：invalid_arguments',
-        '- 错误信息：show 需要 2 个参数，收到 1 个',
-        '- 位置：@raw:1:5',
-        '- 源码：show("画面")',
+        '- 错误信息：image 需要 2 个参数，收到 1 个',
+        '- 位置：@raw:1:6',
+        '- 源码：image("画面")',
       ].join('\n'),
     )
     const range = await summarize('np.zeros([2,-1])')
@@ -390,21 +390,21 @@ it('summarizes VM errors once and keeps missing constraints and cross-run frames
   }
 })
 
-it('requires a nonblank caption and exactly one image before dispatching show', async () => {
+it('requires a nonblank caption and exactly one image before dispatching image', async () => {
   const { vm, run, requests } = await harness()
   try {
     await run('state.f=media.readVisual("/a")')
     for (const source of [
-      'show(state.f)',
-      'show(state.f,state.f)',
-      'show(" ",state.f)',
-      'show("",state.f)',
-      'show(1,state.f)',
-      'show("a",state.f,state.f)',
+      'image(state.f)',
+      'image(state.f,state.f)',
+      'image(" ",state.f)',
+      'image("",state.f)',
+      'image(1,state.f)',
+      'image("a",state.f,state.f)',
     ]) {
       expect(await run(source), source).toMatchObject({ failure: { code: 'invalid_arguments' } })
     }
-    expect(await run('show("a",{})')).toMatchObject({ failure: { code: 'invalid_content_type' } })
+    expect(await run('image("a",{})')).toMatchObject({ failure: { code: 'invalid_content_type' } })
     expect(requests.map((r) => r.name)).toEqual(['media.readVisual'])
   } finally {
     vm.dispose()

@@ -4,7 +4,6 @@ import { textFormats } from '@/core/asset/files/text'
 import { compileGlobPattern } from '@/core/asset/files/globPattern'
 import { compileGrepPattern, GREP_MAX_BYTES, GREP_MAX_FILES } from '@/core/asset/files/grepPattern'
 import {
-  INTERNAL_ROOT_PATH,
   isInternalPath,
   listInternalDescendants,
   readInternalContent,
@@ -13,11 +12,8 @@ import {
 import { check, record, PtcError } from './protocol'
 import type { Entry, LineHit, GrepResult, FileHit } from './sdk.generated'
 type Files = ReturnType<typeof createAssetFileService>
-const sdkDirectory = INTERNAL_ROOT_PATH + '/sdk'
-const sdkPath = sdkDirectory + '/README.md'
 
-export function readDocument(path: string, sdk: () => string) {
-  if (path.toLowerCase() === sdkPath.toLowerCase()) return sdk()
+export function readDocument(path: string) {
   return readInternalContent(resolveInternalEntry(path))
 }
 
@@ -38,10 +34,8 @@ function entries(fs: Files, path: string) {
       kind: 'directory' as const,
       format: 'directory' as const,
     })
-    if (path.toLowerCase() === sdkDirectory) return [file(sdkPath)]
     const listing = listInternalDescendants(path)
     const items = listing.entries.map((e) => (e.kind === 'file' ? file(e.path) : directory(e.path)))
-    if (listing.root.path === INTERNAL_ROOT_PATH) items.push(directory(sdkDirectory), file(sdkPath))
     return items.sort((a, b) => a.path.localeCompare(b.path))
   }
   return fs.list(path, { recursive: true }).sort((a, b) => a.path.localeCompare(b.path))

@@ -96,18 +96,51 @@ if (errors.length) throw Error(ts.formatDiagnostics(errors, host))
 const pages = new Map([...topics, ...types, ...members])
 related.set('GlyphCell', ['GlyphRun'])
 
-pages.set('rg', types.get('RenderGraph'))
-pages.set('ctx', types.get('Context'))
-pages.set('list', [...members.keys()].join('、'))
-pages.set('types', [...types.keys()].sort().join('、'))
-pages.set(
-  'overview',
+for (const prefix of ['rg', 'ctx']) {
+  const lines = [...members]
+    .filter(([key]) => key.startsWith(prefix + '.'))
+    .map(([, page]) => 'effect-js/' + page.split('\n')[0])
+  pages.set(prefix, lines.join('\n'))
+}
+const typeGroups = [
+  ['runtime', '清单与执行环境', 'EffectConfig Parameter Setup Render Context Slot RenderGraph'],
+  ['values', '向量、矩阵与颜色', 'Vec2 Vec3 Vec4 Color Matrix'],
   [
-    topics.get('overview'),
-    '在 run_js 用 print(help("effect-js/查询名")) 按需查阅。',
-    ...[...topics].slice(1).map(([key, value]) => key + ' · ' + value.split('\n')[0]),
-    '入口 rg、ctx、Pass、DrawCell、BufferHandle、TextCell、GlyphRun、GlyphCell、VectorDocument、VectorCell。',
-    'list 列出成员，types 列出类型。按名称查详情，如 rg.renderTarget、DrawCell.setUniform、Context、ctx.progress。',
+    'resources',
+    '纹理、网格与资源',
+    'FilterMode WrapMode TextureOptions TargetOptions Resource Texture Lut Mesh Sampler BufferType BufferOptions VertexBuffer IndexBuffer VertexLayout MeshOptions ProgramOptions FontOptions GlyphOptions SvgOptions PathOptions',
+  ],
+  [
+    'drawing',
+    '绘制参数与状态',
+    'DepthState RasterState BlendFactor BlendEquation TextBlend Blend Uniform DrawUpdate DrawOptions TextStyle TextOptions GlyphTransform VectorOptions',
+  ],
+  [
+    'handles',
+    '绘制与资源句柄',
+    'BufferHandle Pass DrawCell TextCell GlyphRun GlyphCell VectorDocument VectorCell',
+  ],
+]
+const typeIndex = []
+for (const [key, title, names] of typeGroups) {
+  const path = 'types/' + key
+  typeIndex.push('effect-js/' + path + ' · ' + title)
+  pages.set(
+    path,
+    names
+      .split(' ')
+      .map((name) => 'effect-js/' + name)
+      .join('、'),
+  )
+}
+pages.set('types', typeIndex.join('\n'))
+pages.set(
+  '',
+  [
+    ...[...topics].map(([name, value]) => 'effect-js/' + name + ' · ' + value.split('\n')[0]),
+    'effect-js/rg · 渲染图与资源方法',
+    'effect-js/ctx · 当前帧字段',
+    'effect-js/types · 类型与句柄',
   ].join('\n'),
 )
 
@@ -123,7 +156,7 @@ const manual = [
   '[效果包 JavaScript · Effect Runtime]',
   '由 `npm run generate:ptc-sdk` 从[编程指南](custom-effect-js-sdk.md)和[独立声明](custom-effect-js-sdk.d.ts)生成。共 ' +
     members.size +
-    ' 个方法与帧字段。在 run_js 中用 `print(help("effect-js"))` 查目录，用 `print(help("effect-js/rg.renderTarget"))` 查单项。示例片段写在效果模块中，假设所用句柄已经创建。',
+    ' 个方法与帧字段。在 run_js 中用 `text(help("effect-js"))` 查目录，用 `text(help("effect-js/rg.renderTarget"))` 查单项。示例片段写在效果模块中，假设所用句柄已经创建。',
   '## ' + topics.get('overview'),
   '## 成员',
 ]

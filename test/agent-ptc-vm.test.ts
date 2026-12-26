@@ -18,13 +18,13 @@ it('executes synchronous SDK calls across Asyncify, isolates locals and retains 
   try {
     expect(
       await run(
-        'const c = clip.get(options.id); state.c=c; state.fn=ai.detectScenes; print(c); c.id="edit"; return 123',
+        'const c = clip.get(options.id); state.c=c; state.fn=ai.detectScenes; text(c); c.id="edit"; return 123',
         { id: 'a' },
       ),
     ).toEqual({ closed: false })
     expect(
       await run(
-        'print(typeof c,options,state.fn(state.c).frames); try { ai.detectScenes({...state.c}) } catch(e){print(e.code)}',
+        'text(typeof c,options,state.fn(state.c).frames); try { ai.detectScenes({...state.c}) } catch(e){text(e.code)}',
       ),
     ).toEqual({ closed: false })
     expect(shown).toEqual([
@@ -60,6 +60,33 @@ it('executes synchronous SDK calls across Asyncify, isolates locals and retains 
   }
 })
 
+it('exposes text and image without legacy output bindings or help entries', async () => {
+  const shown: Shown[] = []
+  const vm = await createVm(vi.fn(), (items) => shown.push(...items))
+  try {
+    const result = await vm.run({
+      source: `
+        const names = help("global").split("\\n").map(line=>line.split("(")[0])
+        for (const key of ["text", "image", "print", "show", "save"]) {
+          text(typeof globalThis[key], names.includes(key))
+        }
+      `,
+      options: {},
+      filename: '@raw',
+      deadline: Date.now() + 5000,
+    })
+    expect(result).toEqual({ closed: false })
+    expect(shown).toEqual(
+      [true, true, false, false, false].flatMap((available) => [
+        { type: 'text', text: available ? 'function' : 'undefined' },
+        { type: 'json', value: available },
+      ]),
+    )
+  } finally {
+    vm.dispose()
+  }
+})
+
 it('protects bindings, rejects lossy JSON, and exposes only implemented help', async () => {
   const shown: Shown[] = []
   const vm = await createVm(
@@ -71,10 +98,10 @@ it('protects bindings, rejects lossy JSON, and exposes only implemented help', a
   try {
     expect(
       await run(
-        'print(help(), help("fs.write"), typeof fetch,typeof require,typeof window, typeof process,typeof show)',
+        'text(help("global"), help("fs.write"), typeof fetch,typeof require,typeof window, typeof process,typeof image)',
       ),
     ).toEqual({ closed: false })
-    expect(shown[0]).toMatchObject({ text: expect.stringContaining('show') })
+    expect(shown[0]).toMatchObject({ text: expect.stringContaining('image') })
     expect(shown[1]).toMatchObject({ text: expect.stringContaining('type TextWriteResult') })
     expect(shown.slice(2).map((i) => 'text' in i && i.text)).toEqual([
       ...Array(4).fill('undefined'),
@@ -94,7 +121,7 @@ it('protects bindings, rejects lossy JSON, and exposes only implemented help', a
       'Object.assign(a,{a})',
       '{get x(){return 1}}',
     ]) {
-      expect(await run('const a={};print(' + v + ')'), v).toMatchObject({
+      expect(await run('const a={};text(' + v + ')'), v).toMatchObject({
         closed: false,
         failure: { code: 'not_serializable' },
       })
@@ -102,7 +129,7 @@ it('protects bindings, rejects lossy JSON, and exposes only implemented help', a
     expect(await run('fs.write = null')).toMatchObject({ failure: { code: 'js_error' } })
     expect(
       await run(
-        'Object.prototype.toJSON=()=>3; JSON.parse=null; JSON.stringify=null; print([],{},null)',
+        'Object.prototype.toJSON=()=>3; JSON.parse=null; JSON.stringify=null; text([],{},null)',
       ),
     ).toEqual({ closed: false })
     expect(shown.slice(-3)).toEqual([[], {}, null].map((value) => ({ type: 'json', value })))
@@ -121,7 +148,7 @@ it('rejects untyped binary input before dispatch and interrupts synchronous runa
   try {
     expect(
       await vm.run({
-        source: 'save("/bytes.txt",new Uint8Array(3))',
+        source: 'fs.write("/bytes.txt",new Uint8Array(3))',
         options: {},
         deadline: Date.now() + 1000,
         filename: 'agent.js',
@@ -142,8 +169,8 @@ it('rejects untyped binary input before dispatch and interrupts synchronous runa
 })
 
 it('releases temporary handles through 200 strict bodies and discards their return values', async () => {
-  const print = vi.fn()
-  const vm = await createVm(vi.fn(), print)
+  const emitText = vi.fn()
+  const vm = await createVm(vi.fn(), emitText)
   try {
     for (let i = 1; i <= 200; i++) {
       const source =
@@ -152,18 +179,18 @@ it('releases temporary handles through 200 strict bodies and discards their retu
         await vm.run({ source, options: { n: i }, filename: '@raw', deadline: Date.now() + 1000 }),
       ).toEqual({ closed: false })
     }
-    expect(print).not.toHaveBeenCalled()
+    expect(emitText).not.toHaveBeenCalled()
     await vm.run({
-      source: 'print(state.n,help("ai"))',
+      source: 'text(state.n,help("ai"))',
       options: {},
       deadline: Date.now() + 1000,
       filename: '@raw',
     })
-    expect(print).toHaveBeenCalledWith([
+    expect(emitText).toHaveBeenCalledWith([
       { type: 'json', value: 200 },
       {
         type: 'text',
-        text: 'ai.detectScenes、ai.selectSubject、ai.segmentPortrait、ai.segmentSubject、ai.trackSubject、ai.detectFaces、ai.detectObjects、ai.faceLandmarks、ai.poseLandmarks、ai.handLandmarks、ai.holisticLandmarks',
+        text: expect.stringContaining('ai.detectScenes(clip)'),
       },
     ])
   } finally {
@@ -249,7 +276,7 @@ it('keeps stream identifiers private, releases only delivered Mats and closes on
     ).toEqual({ closed: false })
     expect(actions.slice(0, 3)).toEqual(['next', 'next', 'return'])
     expect(actions).toHaveLength(103)
-    expect(await run('for (const value of state.pending) print(value)')).toMatchObject({
+    expect(await run('for (const value of state.pending) text(value)')).toMatchObject({
       failure: { code: 'invalid_handle' },
     })
   } finally {

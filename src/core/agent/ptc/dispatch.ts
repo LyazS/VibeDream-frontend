@@ -2,7 +2,7 @@ import { isVisionMethod } from '@/core/mediapipe/catalog'
 import { VisionCache } from '@/core/mediapipe/cache'
 import type { createVisionStreams } from './mediapipe'
 import type { SelectionCache, createMaskStreams } from './segmentation'
-import { show } from './media'
+import { image } from './media'
 import type { ToolAttachmentRef } from '../runtime/toolTypes'
 import { useUnifiedStore } from '@/core/unifiedStore'
 import type { ToolExecutionContext } from '../runtime/toolTypes'
@@ -11,7 +11,6 @@ import { asFailure, createFiles } from './files'
 import { startPtcProgress } from './progress'
 import {
   check,
-  sdkDocument,
   sdkHelp,
   type Authorize,
   type HostMethod,
@@ -34,7 +33,7 @@ export function createDispatcher(
   let streams: ReturnType<typeof createMaskStreams> | undefined
   const store = useUnifiedStore()
   const { signal, toolCallId } = context
-  const authorized: Authorize = (name) => (name !== 'show' || !!context.stageImage) && allow(name)
+  const authorized: Authorize = (name) => (name !== 'image' || !!context.stageImage) && allow(name)
   let help = sdkHelp(authorized)
   // 子调用串行，文件服务和切分命令会在异步准备完成后再次调用 assertActive。
   let method: HostMethod | undefined
@@ -54,7 +53,7 @@ export function createDispatcher(
   }
   assertActive()
   const attachments: ToolAttachmentRef[] = []
-  const files = createFiles(store, context, assertActive, output.changes, () => sdkDocument(help))
+  const files = createFiles(store, context, assertActive, output.changes)
   async function prepare() {
     if (authorized('fs.write') || authorized('fs.createVideo')) {
       const formats = await files.formats()
@@ -76,7 +75,7 @@ export function createDispatcher(
     const { name, args, refs } = req
     assertActive()
     check(
-      Object.hasOwn(signatures, name) && !['print', 'help'].includes(name),
+      Object.hasOwn(signatures, name) && !['text', 'help'].includes(name),
       '未开放的 SDK 操作',
       'unavailable',
     )
@@ -91,8 +90,7 @@ export function createDispatcher(
       check(name === 'fs.createVideo' && args.length === (req.writer.action === 'write' ? 1 : 0))
     else check(Array.isArray(args) && args.length >= min && (max === null || args.length <= max))
     const [first, second] = args
-    if (name.startsWith('fs.') || name === 'save' || name === 'media.readVisual')
-      return files.invoke(req)
+    if (name.startsWith('fs.') || name === 'media.readVisual') return files.invoke(req)
     if (isVisionMethod(name)) {
       const { createVisionStreams } = await import('./mediapipe')
       assertActive()
@@ -103,10 +101,10 @@ export function createDispatcher(
       return response
     }
     switch (name) {
-      case 'show':
-        check(typeof first === 'string' && first.trim(), 'show 需要非空字符串 caption')
+      case 'image':
+        check(typeof first === 'string' && first.trim(), 'image 需要非空字符串 caption')
         check(second === null && req.pixels?.length === 1, '需要一张图像', 'invalid_handle')
-        await show(first, req.pixels[0]!, context, assertActive, output, attachments)
+        await image(first, req.pixels[0]!, context, assertActive, output, attachments)
         return { value: undefined }
       case 'clip.get':
         return snapshots.get(store, first, second)

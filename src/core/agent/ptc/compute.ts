@@ -158,13 +158,13 @@ export function createCompute(call: (request: Request) => Promise<Response>) {
           'invalid_handle',
         )
         req.pixels = [mask]
-      } else if (name === 'show') {
+      } else if (name === 'image') {
         const [caption, image] = args
         check(
           args.length === 2 && typeof caption === 'string' && caption.trim(),
-          'show 需要非空字符串 caption 和一张图像',
+          'image 需要非空字符串 caption 和一张图像',
         )
-        check(isImage(image), 'show 仅接受 Frame 或 Mat', 'invalid_content_type')
+        check(isImage(image), 'image 仅接受 Frame 或 Mat', 'invalid_content_type')
         req.pixels = [image]
         req.args = [caption, null]
       } else if (inputs.length) {

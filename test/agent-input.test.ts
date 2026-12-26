@@ -1447,7 +1447,7 @@ it('keeps script progress visible across toggles without extra text under the ti
 
 it('shows highlighted, formatted JavaScript only when expanded and treats file paths as text', async () => {
   app.unmount()
-  const script = "function sm(x){return x+1}\nprint('<img>')"
+  const script = "function sm(x){return x+1}\ntext('<img>')"
   const item = reactive({
     type: 'tool_call',
     tool_call_id: 'preview',
@@ -1464,7 +1464,7 @@ it('shows highlighted, formatted JavaScript only when expanded and treats file p
     const html = String(code.props.innerHTML)
     expect(html).toContain('hljs-keyword')
     expect(html).toContain('&lt;img&gt;')
-    expect(html.replace(/<[^>]+>/g, '')).toMatch(/^function sm\(x\) \{\n  return x \+ 1\n\}\nprint/)
+    expect(html.replace(/<[^>]+>/g, '')).toMatch(/^function sm\(x\) \{\n  return x \+ 1\n\}\ntext/)
   })
   expect(item.args.script).toBe(script)
   item.args = { ...item.args, mode: 'file', script: '/平滑.js' }

@@ -10,7 +10,7 @@ import { PtcError, sdkHelp } from '@/core/agent/ptc/protocol'
 vi.mock('@/core/agent/ptc/editing', () => ({ createSnapshots: () => ({}) }))
 vi.mock('@/core/agent/ptc/dispatch', () => ({ createDispatcher: vi.fn() }))
 vi.mock('@/core/unifiedStore', () => ({ useUnifiedStore: () => ({ projectId: 'p' }) }))
-vi.mock('@/core/agent/ptc/media', () => ({ show: vi.fn() }))
+vi.mock('@/core/agent/ptc/media', () => ({ image: vi.fn() }))
 vi.mock('@/core/agent/ptc/files', () => ({
   asFailure: (e: Error) => e,
   createFiles: () => ({ close: vi.fn() }),
@@ -63,7 +63,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 async function run(owner = context): Promise<RunOutput> {
-  const result = await turn.execute({ script: 'print(1)', description: 'test' }, owner)
+  const result = await turn.execute({ script: 'text(1)', description: 'test' }, owner)
   return JSON.parse(result.output)
 }
 
@@ -78,7 +78,7 @@ it('rejects reentry and messages from older generations or another worker and ne
   await Promise.resolve()
   const old = worker.onmessage!
   worker.onmessage!({
-    data: { generation: 1, type: 'print', shown: [{ type: 'text', text: 'late' }] },
+    data: { generation: 1, type: 'text', shown: [{ type: 'text', text: 'late' }] },
   })
   worker.finish(1)
   worker.onerror!()
@@ -114,7 +114,7 @@ it('waits for a committed edit even if cancellation terminates the worker first'
     async call() {
       await gate.promise
       expect(ctx.signal.aborted).toBe(true)
-      output.changes.push({ tool: 'save', summary: 'saved', undoable: false })
+      output.changes.push({ tool: 'fs.write', summary: 'saved', undoable: false })
       return { value: {} }
     },
   }))
@@ -129,7 +129,7 @@ it('waits for a committed edit even if cancellation terminates the worker first'
       generation: 1,
       type: 'call',
       id: 1,
-      request: { name: 'save', args: ['/x.txt', 'a'], refs: [] },
+      request: { name: 'fs.write', args: ['/x.txt', 'a'], refs: [] },
     },
   })
   abort.abort()
@@ -187,7 +187,7 @@ it('reports a reset without losing completed output when the worker exits during
   const first = run()
   await Promise.resolve()
   workers[0]!.onmessage!({
-    data: { type: 'print', generation: 1, shown: [{ type: 'text', text: 'done' }] },
+    data: { type: 'text', generation: 1, shown: [{ type: 'text', text: 'done' }] },
   })
   workers[0]!.finish(1)
   const result = await first
@@ -246,7 +246,7 @@ it('rejects unknown SDK requests, legacy tools and model entry points before bus
   }
   const { createSnapshots } = await import('@/core/agent/ptc/editing')
   const host = real.createDispatcher(context, output, createSnapshots(), () => true)
-  const names = ['unknown', 'split_clip', 'run_js', 'ask_user', 'constructor', '__proto__', 'print']
+  const names = ['unknown', 'split_clip', 'run_js', 'ask_user', 'constructor', '__proto__', 'text']
   for (const name of names) {
     expect(await host.call({ name: name as HostMethod, args: [], refs: [] })).toMatchObject({
       error: { code: 'unavailable', tool: name },
@@ -261,19 +261,19 @@ it('reports only available encoder formats in this invocation', () => {
   const limited = sdkHelp(() => true, { image: [], video: [] })
   expect(limited.pages['fs.write']).not.toContain('value: DisplayImage')
   expect(limited.pages['fs.createVideo']).toBeUndefined()
-  expect(limited.index).not.toContain('fs.createVideo')
+  expect(limited.pages.fs).not.toContain('fs.createVideo')
   const subset = sdkHelp(() => true, { image: ['media.webp'], video: ['media.mp4'] })
   expect(subset.pages['fs.write']).toContain('media.webp')
   expect(subset.pages['fs.write']).not.toContain('media.jpg')
   expect(subset.pages['fs.createVideo']).toBeUndefined()
 })
 
-it('formats each print once and keeps completed previews when a later statement fails', async () => {
-  const pending = turn.execute({ script: 'print()', description: '测试' }, context)
+it('formats each text once and keeps completed previews when a later statement fails', async () => {
+  const pending = turn.execute({ script: 'text()', description: '测试' }, context)
   await Promise.resolve()
   const send = (data: FromWorker) => workers[0]!.onmessage!({ data })
   send({
-    type: 'print',
+    type: 'text',
     generation: 1,
     shown: [
       { type: 'text', text: '# 分析' },
@@ -282,11 +282,11 @@ it('formats each print once and keeps completed previews when a later statement 
       { type: 'json', value: [1, 2] },
     ],
   })
-  send({ type: 'print', generation: 1, shown: [] })
+  send({ type: 'text', generation: 1, shown: [] })
   const output = vi.mocked(createDispatcher).mock.calls.at(-1)![1]
   output.shown.push({ type: 'image', attachmentIndex: 0 })
   dispatcher.attachments.push({ type: 'image', image: { id: 'preview' } })
-  send({ type: 'print', generation: 1, shown: [{ type: 'json', value: { score: 0.95 } }] })
+  send({ type: 'text', generation: 1, shown: [{ type: 'json', value: { score: 0.95 } }] })
   send({
     type: 'done',
     generation: 1,

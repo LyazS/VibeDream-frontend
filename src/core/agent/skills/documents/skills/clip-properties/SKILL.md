@@ -4,9 +4,9 @@
 
 ```js
 const c = clip.get(options.clipId, { groups: ['visual'] })
-print(c.visual.position.x)
+text(c.visual.position.x)
 const updated = clip.update(c, { 'visual.position.x': 120 })
-print(updated.visual.position.x)
+text(updated.visual.position.x)
 ```
 
 效果片段用 `clip.get(id, { groups: ['effect'] })`。从 `c.effect.definitions` 确认参数名和范围，从 `c.effect.params` 读取当前值。若定义了 strength，可用 `clip.update(c, { 'effect.strength': 0.8 })`。纹理参数填视频或图片片段 ID，空串解除绑定。片段时间和轨道用 `clip.move`、`clip.resize` 和 `clip.split` 操作。

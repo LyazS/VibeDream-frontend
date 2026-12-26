@@ -1,3 +1,3 @@
 只使用当前 help() 公布的能力。资产库使用工程绝对路径，时间轴使用 30 fps 整数帧，区间左闭右开。界面时间码不足一小时会省略小时，调用 time.code2frame 时补齐小时。
 工程上下文记录用户发送时的状态，涂鸦上下文对应图片定稿时的状态。从本轮工程上下文的「选中片段」或 timeline.clips() 获取片段 ID，用 clip.get(id) 读快照，请保留原始快照，复制对象会丢失来源。
-run_js 操作工程，效果包 main.js 由独立渲染引擎执行，两者不共享全局变量、API 或状态。编写效果包前先用 print(help("effect-js")) 查指南。用 fs.writeText 写源码，timeline.insert 插入包根目录，effects.compile 编译已有实例。禁止用 run_js 执行包内脚本或直接调用 rg。rg 只在效果模块 setup 中可用，render(ctx, state) 逐帧更新句柄，模块内没有 PTC 工具。
+run_js 操作工程，效果包 main.js 由独立渲染引擎执行，两者不共享全局变量、API 或状态。编写效果包前先用 text(help("effect-js")) 查指南。用 fs.writeText 写源码，timeline.insert 插入包根目录，effects.compile 编译已有实例。禁止用 run_js 执行包内脚本或直接调用 rg。rg 只在效果模块 setup 中可用，render(ctx, state) 逐帧更新句柄，模块内没有 PTC 工具。

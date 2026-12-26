@@ -2,7 +2,6 @@ import {
   localMethods,
   localForms,
   dtypes,
-  computeNotes,
   localSignatures,
   cvConstants,
   type LocalMethod,
@@ -34,7 +33,7 @@ export const localTypes: Record<string, string> = {
   ImageMat: definitions.ImageMat! + ' // OpenCV 返回的图像句柄，不能手工构造',
   NDArrayRef:
     definitions.NDArrayRef! +
-    ' // 数组句柄。print(a) 查看 shape、size 和 dtype。释放或环境重置后失效。',
+    ' // 数组句柄。text(a) 查看 shape、size 和 dtype。释放或环境重置后失效。',
   PositiveInt: definitions.PositiveInt!,
   Int: definitions.Int!,
   Point: definitions.Point!,
@@ -92,7 +91,7 @@ const details = methods.map((name) => {
     name.startsWith('cv.') && (spec.result === 'ImageMat' || spec.result === 'Gray8')
       ? '图像结果为新句柄，原图不变。'
       : spec.result.includes('NDArrayRef')
-        ? '数组句柄仅在当前环境有效，print 句柄只显示元数据。'
+        ? '数组句柄仅在当前环境有效，text 句柄只显示元数据。'
         : ''
   const page = [
     signature,
@@ -103,71 +102,79 @@ const details = methods.map((name) => {
   return { name, page, names }
 })
 
-const categories = new Map<string, string>()
-function group(prefix: string, label: string, names: string) {
-  for (const method of names.split(' ')) categories.set(prefix + '.' + method, label)
-}
-group(
-  'cv',
-  '颜色与滤波',
-  'cvtColor blur GaussianBlur Canny threshold equalizeHist sharpen medianBlur',
-)
-group('cv', '绘制', 'line rectangle circle putText drawContours')
-group('cv', '几何变换', 'crop resize rotate warpAffine warpPerspective remap')
-group('cv', '形态学与分割', 'erode dilate morphologyEx connectedComponents watershed grabCut')
-group('cv', '轮廓与几何检测', 'findContours minAreaRect HoughLines HoughLinesP HoughCircles')
-group('cv', '角点与特征', 'cornerHarris FAST AKAZE BRISK matchFeatures')
-group('cv', '模板与光流', 'matchTemplate calcOpticalFlowPyrLK calcOpticalFlowFarneback')
-group('cv', '复制、拼接与资源', 'clone release asMat hconcat vconcat')
-group('np', '数组与内存', 'array asarray zeros ones full eye arange linspace size tolist release')
-group('np', '形状与索引', 'slice reshape transpose where extract flip concatenate stack split')
-group('np', '傅里叶与复数', 'fft ifft fft2 ifft2 real imag')
-group('np', '统计', 'mean std var min max sum percentile histogram cov corrcoef average')
-group(
-  'np',
-  '比较与排序',
-  'greater less equal greater_equal less_equal not_equal sort argsort argmin argmax',
-)
-group('np', '数值运算', 'add subtract multiply divide abs sqrt power sin cos exp log matmul')
-group('debug', '本地调试', 'inspect assert memory')
-function category(name: LocalMethod) {
-  if (name.startsWith('np.linalg.')) return '线性代数'
-  if (name.startsWith('np.random.')) return '随机采样'
-  return categories.get(name) ?? '其他'
-}
+// 分类名只用于帮助导航。np.array 和 np.fft 已是可直接查询的函数。
+const sections = [
+  [
+    'cv.filter',
+    '颜色与滤波',
+    'cvtColor blur GaussianBlur Canny threshold equalizeHist sharpen medianBlur',
+  ],
+  ['cv.draw', '绘制', 'line rectangle circle putText drawContours'],
+  ['cv.transform', '几何变换', 'crop resize rotate warpAffine warpPerspective remap'],
+  [
+    'cv.segmentation',
+    '形态学与分割',
+    'erode dilate morphologyEx connectedComponents watershed grabCut',
+  ],
+  ['cv.contour', '轮廓与几何检测', 'findContours minAreaRect HoughLines HoughLinesP HoughCircles'],
+  ['cv.feature', '角点与特征', 'cornerHarris FAST AKAZE BRISK matchFeatures'],
+  ['cv.tracking', '模板匹配与光流', 'matchTemplate calcOpticalFlowPyrLK calcOpticalFlowFarneback'],
+  ['cv.resource', '复制、拼接与资源', 'clone release asMat hconcat vconcat'],
+  [
+    'np.arrays',
+    '数组与内存',
+    'array asarray zeros ones full eye arange linspace size tolist release',
+  ],
+  [
+    'np.indexing',
+    '形状与索引',
+    'slice reshape transpose where extract flip concatenate stack split',
+  ],
+  ['np.fourier', '傅里叶与复数', 'fft ifft fft2 ifft2 real imag'],
+  ['np.statistics', '统计', 'mean std var min max sum percentile histogram cov corrcoef average'],
+  [
+    'np.sorting',
+    '比较与排序',
+    'greater less equal greater_equal less_equal not_equal sort argsort argmin argmax',
+  ],
+  ['np.math', '数值运算', 'add subtract multiply divide abs sqrt power sin cos exp log matmul'],
+  ['np.linalg', '线性代数', ''],
+  ['np.random', '随机采样', ''],
+] as const
+
+const directories = sections.map(([key, label, members]) => {
+  const module = key.split('.')[0]!
+  const names = members
+    ? members.split(' ').map((name) => module + '.' + name)
+    : methods.filter((name) => name.startsWith(key + '.'))
+  return { module, key, label, names }
+})
 
 export function addComputeHelp(
   pages: Record<string, string>,
   allow: (name: LocalMethod) => boolean,
 ) {
-  const visible: LocalMethod[] = []
+  const forms = new Map<string, string>()
   for (const { name, page, names } of details) {
     if (!allow(name)) continue
-    visible.push(name)
+    forms.set(name, name + '(' + localSignatures[name]!.form + ')')
     pages[name] = page
     for (const key of names) pages[key] = types[key]!
   }
-  if (visible.some((n) => n.startsWith('cv.'))) {
-    for (const name of Object.keys(cvConstants) as (keyof typeof cvConstants)[]) {
+  for (const { module, key, label, names } of directories) {
+    const lines = names.map((name) => forms.get(name)).filter(Boolean)
+    if (!lines.length) continue
+    pages[key] = lines.join('\n')
+    pages[module] = [pages[module], key + ' · ' + label].filter(Boolean).join('\n')
+  }
+  if (pages.cv) {
+    const names = Object.keys(cvConstants) as (keyof typeof cvConstants)[]
+    pages.cv += '\ncv.constants · 常量'
+    pages['cv.constants'] = names.map((name) => 'cv.' + name + ' · ' + constants[name]).join('\n')
+    for (const name of names) {
       pages['cv.' + name] = 'cv.' + name + ' = ' + cvConstants[name] + ' · ' + constants[name]
     }
   }
-  for (const mod of ['cv', 'np', 'np.linalg', 'np.random', 'debug'] as const) {
-    const list = visible.filter((n) => n.startsWith(mod + '.'))
-    if (!list.length) continue
-    const groups = new Map<string, string[]>()
-    for (const name of list) {
-      const label = category(name)
-      const members = groups.get(label) ?? []
-      members.push(name + '(' + localSignatures[name]!.form + ')')
-      groups.set(label, members)
-    }
-    const compact = Array.from(groups, ([label, items]) => '【' + label + '】' + items.join('、'))
-    pages[mod] = [
-      computeNotes[mod === 'cv' || mod === 'debug' ? mod : 'np'],
-      '查询详情用 help("' + list[0] + '")',
-      ...compact,
-    ].join('\n')
-  }
-  return visible
+  const debug = [...forms.values()].filter((form) => form.startsWith('debug.'))
+  if (debug.length) pages.debug = debug.join('\n')
 }

@@ -98,7 +98,7 @@ export async function history() {
   return { after, undo, redo: spans() }
 }
 export async function cancel() {
-  const result = run({ script: 'save("/keep.txt","kept");while(true){}' })
+  const result = run({ script: 'fs.write("/keep.txt","kept");while(true){}' })
   const store = useUnifiedStore()
   while (!store.getAllAssets().some((a) => a.name === 'keep.txt'))
     await new Promise((resolve) => setTimeout(resolve, 10))
@@ -134,7 +134,7 @@ export async function interruptSplit(reason: 'cancelled' | 'clip_changed' | 'una
     const result = await run({
       options: { reason },
       script:
-        'save("/before.json",options);clip.split(clip.get(timeline.clips()[0].id),{timeBase:"source",frames:[30]})',
+        'fs.write("/before.json",options);clip.split(clip.get(timeline.clips()[0].id),{timeBase:"source",frames:[30]})',
     })
     return { prepared, result, ids: store.timelineItems.map((item) => item.id) }
   } finally {
@@ -219,8 +219,8 @@ export async function interruptWriter(reason: 'cancelled' | 'worker_lost' | 'tim
       script: `
     const w=fs.createVideo("/pending.webm",{width:96,height:64,fps:30})
     const frame=cv.asMat(np.ones([64,96,4],"uint8"))
-    w.write(frame);show("首帧",frame)
-    save("/"+options.reason+".json",options);while(true){}
+    w.write(frame);image("首帧",frame)
+    fs.write("/"+options.reason+".json",options);while(true){}
    `,
       timeoutMs: reason === 'timeout' ? 4000 : 20000,
     })

@@ -47,7 +47,7 @@ vi.mock('@/core/agent/ptc/turn', () => ({
   },
 }))
 const { prompt: systemPrompt, definitions: agentTools } = createPtcEntry()
-const projectArgs = { description: '读取工程', script: 'print(project.get())' }
+const projectArgs = { description: '读取工程', script: 'text(project.get())' }
 vi.mock('../src/core/agent/transport/AgentClient', () => ({
   AgentClient: class {
     constructor(options: { onSettlement: typeof transport.settlement }) {
@@ -4218,7 +4218,7 @@ describe('PTC tool selection and session lifetime', () => {
   const script = (id: string) => ({
     id,
     name: 'run_js',
-    args: { description: '读取片段', script: 'print(1)' },
+    args: { description: '读取片段', script: 'text(1)' },
   })
   const ask = {
     id: 'question',
@@ -5514,7 +5514,7 @@ describe('PTC tool selection and session lifetime', () => {
   it('rejects legacy, invalid and mixed calls before creating the environment', async () => {
     batchReply([{ id: 'old', name: 'read_project_info', args: {} }])
     batchReply([
-      { ...script('bad'), args: { description: 'a', script: 'print(1)', sessionId: 'forged' } },
+      { ...script('bad'), args: { description: 'a', script: 'text(1)', sessionId: 'forged' } },
     ])
     batchReply([script('skip'), ask])
     await agent.send('无效调用')

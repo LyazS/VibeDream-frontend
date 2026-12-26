@@ -1,4 +1,4 @@
-复杂任务先查具体接口和输入结构，选少量样本运行，用 print(debug.inspect(value)) 预览结构，用 debug.assert 验证字段和数值，确认后再批量计算。
+复杂任务先查具体接口和输入结构，选少量样本运行，用 text(debug.inspect(value)) 预览结构，用 debug.assert 验证字段和数值，确认后再批量计算。
 同一会话跨轮复用 state，最终回复和 ask_user 都会保留它。可把函数保存在 state.fn，调用其他函数时用 state.fn.name(...)，配置如 state.config 显式传入，避免闭包持有旧参数或大图。
 用 debug.memory() 和 debug.inspect(state) 检查内存与缓存。及时用 cv.release、np.release 释放不用的图像和数组，用 delete 删除无用引用。内存紧张时先清理再计算。
 run_js 按脚本顺序返回输出，图片后紧跟图注。失败前的输出仍会保留。失败时查看末尾执行总结中的错误位置和调用栈，优先局部修复并只重算受影响的样本。收到环境重置或未初始化提示时，重读工程并按需重建状态。

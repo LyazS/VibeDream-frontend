@@ -9,6 +9,7 @@ const source = await readFile('../docs/agent-js-sdk.d.ts', 'utf8')
 const ast = ts.createSourceFile('sdk.d.ts', source, ts.ScriptTarget.Latest, true)
 const aliases = new Map()
 const entries = new Map()
+const params = new Map()
 function add(name, node) {
   const signature = source.slice(node.name.end, node.end).trim()
   const item = entries.get(name) ?? { min: Infinity, max: 0, signatures: [], types: new Set() }
@@ -20,6 +21,12 @@ function add(name, node) {
     ? null
     : Math.max(item.max, node.parameters.length)
   item.signatures.push(signature)
+  const args = params.get(name) ?? []
+  node.parameters.forEach((p, i) => {
+    const names = (args[i] ??= new Set())
+    names.add((p.dotDotDotToken ? '...' : '') + p.name.getText())
+  })
+  params.set(name, args)
   entries.set(name, item)
 }
 for (const node of ast.statements) {
@@ -43,6 +50,18 @@ function collect(text, names) {
     collect((node.type ?? node).getText(), names)
   }
 }
+const shortForms = Object.fromEntries(
+  [...params].map(([name, args]) => [
+    name,
+    args
+      .map(
+        (names, i) =>
+          [...names].join('|') +
+          (i >= entries.get(name).min && entries.get(name).max !== null ? '?' : ''),
+      )
+      .join(', '),
+  ]),
+)
 const types = new Set()
 const methods = []
 for (const [name, item] of entries) {
@@ -63,6 +82,7 @@ const content = [
   ),
   ...[...aliases].filter(([key]) => types.has(key)).map(([, node]) => 'export ' + node.getText()),
   'export interface Sdk {\n' + methods.join('\n') + '\n}',
+  'export const shortForms = ' + JSON.stringify(shortForms),
   'export const signatures = ' + JSON.stringify(Object.fromEntries(entries)),
   'export const definitions: Record<string,string> = ' + JSON.stringify(definitions),
 ].join('\n')
@@ -93,7 +113,20 @@ try {
   const { localTypes } = await server.ssrLoadModule('/src/core/agent/ptc/computeHelp.ts')
   const { sdkHelp } = await server.ssrLoadModule('/src/core/agent/ptc/protocol.ts')
   const { pages } = sdkHelp(() => true)
-  const members = pages.list.split('、')
+  const members = [
+    ...entries.keys(),
+    ...Object.keys(localMethods),
+    ...Object.keys(cvConstants).map((k) => 'cv.' + k),
+    'state',
+    'options',
+    'media.TIMELINE',
+    'VideoWriter.write',
+    'VideoWriter.close',
+    'VideoWriter.abort',
+  ]
+  const typeNames = Object.keys(pages)
+    .filter((key) => /^[A-Z]/.test(key) && !key.includes('.'))
+    .sort()
   const declared = Object.keys(localMethods)
   function moduleType(module) {
     const body = []
@@ -164,17 +197,18 @@ try {
     '# PTC 全量接口参考',
     '由 `npm run generate:ptc-sdk` 根据运行时帮助生成。共 ' +
       members.length +
-      ' 个成员。实际可用范围由本轮权限和编码器决定。用 `print(help("list"))` 查看成员，按名称查询签名和示例。示例所用素材、快照和图像需事先准备。详见[调用约定](agent-js-sdk.md#全局对象)。',
+      ' 个成员。实际可用范围由本轮权限和编码器决定。用 `text(help())` 查看根目录，按名称查询签名和示例。示例所用素材、快照和图像需事先准备。详见[调用约定](agent-js-sdk.md#全局对象)。',
     [...groups.keys(), '类型目录']
       .map((n) => '[' + n + '](#' + n.toLowerCase().replaceAll('.', '') + ')')
       .join(' · '),
   ]
   for (const [group, names] of groups) {
     manual.push('## ' + group)
-    if (pages[group] && group !== 'VideoWriter') manual.push('```text\n' + pages[group] + '\n```')
+    const key = group === '全局' ? 'global' : group
+    if (pages[key] && group !== 'VideoWriter') manual.push('```text\n' + pages[key] + '\n```')
     for (const key of names) manual.push(section(key, pages[key]))
   }
-  manual.push('## 类型目录', ...pages.types.split('、').map((n) => section(n, pages[n])))
+  manual.push('## 类型目录', ...typeNames.map((n) => section(n, pages[n])))
   await generate('../docs/agent-js-reference.md', manual.join('\n\n') + '\n')
 } finally {
   await server.close()
