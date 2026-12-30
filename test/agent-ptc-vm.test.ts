@@ -60,6 +60,41 @@ it('executes synchronous SDK calls across Asyncify, isolates locals and retains 
   }
 })
 
+it('hides globalThis and freezes the guest global while keeping state writable across runs', async () => {
+  const emit = vi.fn()
+  const vm = await createVm(vi.fn(), emit)
+  const run = (source: string, filename = '@raw') =>
+    vm.run({ source, options: {}, filename, deadline: Date.now() + 5000 })
+  try {
+    expect(await run('state.a = 100; state.add = n => state.a + n')).toEqual({ closed: false })
+    expect(await run('globalThis.a = 1')).toMatchObject({
+      closed: false,
+      failure: { code: 'js_error', message: expect.stringContaining('globalThis') },
+    })
+    // 即使通过其他方式取得全局对象，也不能增加属性或覆盖已有的全局绑定。
+    expect(
+      await run(
+        `const root = Function("return this")()
+         outputText(typeof globalThis, Object.isFrozen(root), Reflect.set(root, "a", 1),
+                    Reflect.set(root, "Array", null), typeof a)
+         state.a++
+         outputText(state.add(1))`,
+        '/check.js',
+      ),
+    ).toEqual({ closed: false })
+    expect(emit).toHaveBeenNthCalledWith(1, [
+      { type: 'text', text: 'undefined' },
+      { type: 'json', value: true },
+      { type: 'json', value: false },
+      { type: 'json', value: false },
+      { type: 'text', text: 'undefined' },
+    ])
+    expect(emit).toHaveBeenNthCalledWith(2, [{ type: 'json', value: 102 }])
+  } finally {
+    vm.dispose()
+  }
+})
+
 it('exposes outputText and outputImage without legacy output bindings or help entries', async () => {
   const shown: Shown[] = []
   const vm = await createVm(vi.fn(), (items) => shown.push(...items))
@@ -67,8 +102,12 @@ it('exposes outputText and outputImage without legacy output bindings or help en
     const result = await vm.run({
       source: `
         const names = help("global").split("\\n").map(line=>line.split("(")[0])
-        for (const key of ["outputText", "outputImage", "text", "image", "print", "show", "save"]) {
-          outputText(typeof globalThis[key], names.includes(key))
+        for (const [key, kind] of [
+          ["outputText", typeof outputText], ["outputImage", typeof outputImage],
+          ["text", typeof text], ["image", typeof image], ["print", typeof print],
+          ["show", typeof show], ["save", typeof save]
+        ]) {
+          outputText(kind, names.includes(key))
         }
       `,
       options: {},
@@ -273,7 +312,7 @@ it('releases temporary handles through 200 strict bodies and discards their retu
   try {
     for (let i = 1; i <= 200; i++) {
       const source =
-        'const n=(state.n??0)+1; state.n=n; if(n!==options.n || options!==globalThis.options) throw Error("options"); return n'
+        'const n=(state.n??0)+1; state.n=n; if(n!==options.n || options!==Function("return options")()) throw Error("options"); return n'
       expect(
         await vm.run({ source, options: { n: i }, filename: '@raw', deadline: Date.now() + 1000 }),
       ).toEqual({ closed: false })

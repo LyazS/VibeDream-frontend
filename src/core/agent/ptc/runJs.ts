@@ -8,7 +8,7 @@ SDK 保留名称为 ${[...sdkGlobalNames].join('、')}。任何作用域的变�
 outputText(...values) 用空格分隔参数，末尾换行，对象和数组用紧凑 JSON，数组句柄只显示元数据。outputImage("原始画面",frame) 每次展示一张图，首参必须是非空图注。视频用 media.readVisual(path, 源帧号)，图片用 media.readVisual(path)。OpenCV 和数值运算查 help("cv")、help("np")。顶层 return 不发送内容。不要返回 Promise 或创建后台任务。
 fs.write(path,value) 写入资产库，不自动展示。父目录须存在，文本和 JSON 新建或整篇覆盖，不检查版本，工程撤销无法找回。局部修改前先读全文。fs.write 还可新建图片或 NPY。删除前核对目标，媒体和非空目录删除不可撤销。
 用 outputText(help()) 查看根目录，每次只展开一层。将目录中的名称传给 help，例如 outputText(help("global"))。可直接用 outputText(help("cv.connectedComponents")) 查签名、限制、返回结构和示例。直接使用全局模块，无需 import 或 require。
-数组和帧号从 0 开始。使用 state 在同一会话内跨轮共享数据，options 仅在本次脚本中有效。用 help("state") 查函数复用，用 help("debug") 查本地调试。`
+数组和帧号从 0 开始。跨次共享数据和函数只用 state。globalThis 不可用，全局对象已冻结。options 仅在本次脚本中有效。用 help("state") 查函数复用，用 help("debug") 查本地调试。`
 }
 
 export const runJsParameters = {

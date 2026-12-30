@@ -350,6 +350,9 @@ function _install(request, emit, input, manifest, drop, readHelp, installDebug, 
       running = false
     }
   })
+  // SDK 注册完毕后只浅冻结 QuickJS 全局对象，state 的内容仍可跨次修改。
+  delete global.globalThis
+  freeze(global)
   return () => {
     request = emit = input = drop = readHelp = query = undefined
   }

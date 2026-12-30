@@ -240,6 +240,7 @@ export function sdkHelp(allow: Authorize, codecs?: Codecs) {
   const pages: Record<string, string> = Object.create(null)
   addComputeHelp(pages, allow)
   pages.state = `state 在同一会话内跨轮共享，最终回复、ask_user 和切换聊天均保留。环境重置后变量、函数和句柄失效，按需重读工程。需要跨刷新保留的内容可写入资产库。
+临时数据用局部变量。跨次共享数据和函数只写入 state 的属性，例如 state.count = 1。不能替换 state 本身。globalThis 不可用，全局对象已冻结。
 用 debug.memory() 检查占用，及时用 cv.release 和 np.release 释放不用的图像、数组，用 delete 移除引用。
 可用 state.fn 管理函数。动态调用 state.fn.name(...)，显式传配置，避免闭包保留旧 options 或已释放句柄。缓存轻量中间值，依赖变化后仅重算受影响部分。不要继续用已释放的资源。
 示例 state.fn ??= {}; state.config={weight:2}; state.fn.score=(c,cfg)=>c.x*cfg.weight; state.fn.rank=(rows,cfg)=>rows.map(c=>state.fn.score(c,cfg)); state.rows=[{x:3}]; outputText(state.fn.rank(state.rows,state.config))
