@@ -2,10 +2,10 @@ import { AgentSessionStore } from '@/core/agent/runtime/AgentSessionStore'
 import { processAgentImage } from '@/core/agent/services/agentImageService'
 import { AgentMessageRole, MessagePartType } from '@/core/agent/types'
 import { createPtcEntry } from '@/core/agent/ptc/entry'
-import type { RunJsArgs, RunOutput } from '@/core/agent/ptc/sdk.generated'
+import type { RunJsArgs, RunOutput } from '@/core/agent/ptc/shared/sdk.generated'
 import { useUnifiedStore } from '@/core/unifiedStore'
 import { resolveLibraryEntry } from '@/core/asset/files/libraryFileView'
-import { createAssetFileService } from '@/core/asset/files'
+import { assetFiles, type FileOperationContext } from '@/core/asset/files'
 import { useTimelineItemOperations } from '@/core/composables/useTimelineItemOperations'
 import { createToolImageStaging } from '@/core/agent/runtime/ToolImageStaging'
 export { createProject, projectReady, importVideo } from './opfsHarness'
@@ -26,7 +26,15 @@ let staged: { width: number; height: number; description: string }[] = []
 export function previews() {
   return staged
 }
-export async function run(args: Omit<RunJsArgs, 'description'>) {
+export function run(args: Omit<RunJsArgs, 'description'>) {
+  return runInSession(entry, 'session', args)
+}
+
+async function runInSession(
+  target: typeof entry,
+  sessionId: string,
+  args: Omit<RunJsArgs, 'description'>,
+) {
   const id = crypto.randomUUID()
   const projectId = useUnifiedStore().projectId!
   const context = {
@@ -34,13 +42,13 @@ export async function run(args: Omit<RunJsArgs, 'description'>) {
     projectId,
     userId: 'tester',
     modelCallId: id,
-    sessionId: 'session',
+    sessionId,
     signal: new AbortController().signal,
     isCurrent: () => projectId === useUnifiedStore().projectId,
   }
   const staging = createToolImageStaging(context)
   try {
-    const result = await entry.execute(
+    const result = await target.execute(
       { id, name: 'run_js', args: { description: '测试', ...args } },
       { ...context, stageImage: staging.stageImage },
     )
@@ -53,24 +61,61 @@ export async function run(args: Omit<RunJsArgs, 'description'>) {
   }
 }
 
+export async function switchSessions() {
+  const a = createPtcEntry(allow)
+  const b = createPtcEntry(allow)
+  const reloaded = createPtcEntry(allow)
+  try {
+    const first = await runInSession(a, 'A', {
+      script: `
+    state.track=timeline.tracks()[0]
+    state.values=np.ones([2],"uint8")
+    state.add=(n)=>np.tolist(state.values).map(x=>x+n)
+    const local=42
+    fs.write('/reuse.js','outputText(typeof local, state.add(options.n), timeline.updateTrack(state.track,{name:"resumed"}).name)')
+   `,
+    })
+    const inspect = {
+      script: 'outputText(typeof state.values, typeof state.track, typeof state.add)',
+    }
+    const other = await runInSession(b, 'B', inspect)
+    const resumed = await runInSession(a, 'A', {
+      script: '/reuse.js',
+      mode: 'file',
+      options: { n: 3 },
+    })
+    a.dispose()
+    const fresh = await runInSession(reloaded, 'A', inspect)
+    return { first, other, resumed, fresh }
+  } finally {
+    a.dispose()
+    b.dispose()
+    reloaded.dispose()
+  }
+}
+
 export async function prepareClip(originalSpeed = false) {
   const store = useUnifiedStore()
-  const fs = createAssetFileService({
-    ...store.captureLibraryContext(),
+  const fs: FileOperationContext = {
+    store,
+    workspace: store.captureLibraryContext(),
     allow: () => true,
     memory: () => 128 * 1024 ** 2,
     storage: () => 512 * 1024 ** 2,
-  })
-  const writer = await fs.createVideo('/cuts.webm', { width: 96, height: 64, fps: 30 })
-  for (let n = 0; n < 90; n++) {
-    const data = new Uint8Array(96 * 64 * 4)
-    // 选用纯色，避免 VP9 量化后轻微的颜色变化在镜头内部产生额外色相峰值。
-    const color = n < 30 ? [255, 0, 0, 255] : n < 60 ? [0, 255, 0, 255] : [0, 0, 255, 255]
-    for (let i = 0; i < data.length; i += 4) data.set(color, i)
-    await writer.write({ data, width: 96, height: 64, layout: 'rgba8' })
   }
-  await writer.finish()
-  await fs.close()
+  const writer = await assetFiles.createVideo(fs, '/cuts.webm', { width: 96, height: 64, fps: 30 })
+  try {
+    for (let n = 0; n < 90; n++) {
+      const data = new Uint8Array(96 * 64 * 4)
+      // 选用纯色，避免 VP9 量化后轻微的颜色变化在镜头内部产生额外色相峰值。
+      const color = n < 30 ? [255, 0, 0, 255] : n < 60 ? [0, 255, 0, 255] : [0, 0, 255, 255]
+      for (let i = 0; i < data.length; i += 4) data.set(color, i)
+      await writer.write({ data, width: 96, height: 64, layout: 'rgba8' })
+    }
+    await writer.finish()
+  } finally {
+    await writer.abort()
+  }
   const file = resolveLibraryEntry('/cuts.webm')
   if (file.kind !== 'asset') throw Error('missing movie')
   const track = store.tracks.find((t) => t.type === 'video')!
@@ -145,33 +190,30 @@ export async function interruptSplit(reason: 'cancelled' | 'clip_changed' | 'una
 
 export async function referenceBrightness() {
   const store = useUnifiedStore()
-  const fs = createAssetFileService({
-    ...store.captureLibraryContext(),
+  const fs: FileOperationContext = {
+    store,
+    workspace: store.captureLibraryContext(),
     allow: () => true,
     memory: () => 128 * 1024 ** 2,
     storage: () => 512 * 1024 ** 2,
-  })
-  try {
-    const read = async (at: number) => {
-      const { data, width, height } = await fs.frame('/green-tone.webm', at)
-      const pixels = Array.from({ length: width * height }, (_, i) =>
-        Math.round(data[i * 4]! * 0.299 + data[i * 4 + 1]! * 0.587 + data[i * 4 + 2]! * 0.114),
-      )
-      const mean = pixels.reduce((s, x) => s + x, 0) / pixels.length
-      const std = Math.sqrt(pixels.reduce((s, x) => s + (x - mean) ** 2, 0) / pixels.length)
-      return { pixels, mean, std }
-    }
-    const a = await read(15),
-      b = await read(45)
-    return {
-      meanA: a.mean,
-      meanB: b.mean,
-      stdA: a.std,
-      stdB: b.std,
-      mad: a.pixels.reduce((sum, x, i) => sum + Math.abs(x - b.pixels[i]!), 0) / a.pixels.length,
-    }
-  } finally {
-    await fs.close()
+  }
+  const read = async (at: number) => {
+    const { data, width, height } = await assetFiles.frame(fs, '/green-tone.webm', at)
+    const pixels = Array.from({ length: width * height }, (_, i) =>
+      Math.round(data[i * 4]! * 0.299 + data[i * 4 + 1]! * 0.587 + data[i * 4 + 2]! * 0.114),
+    )
+    const mean = pixels.reduce((s, x) => s + x, 0) / pixels.length
+    const std = Math.sqrt(pixels.reduce((s, x) => s + (x - mean) ** 2, 0) / pixels.length)
+    return { pixels, mean, std }
+  }
+  const a = await read(15),
+    b = await read(45)
+  return {
+    meanA: a.mean,
+    meanB: b.mean,
+    stdA: a.std,
+    stdB: b.std,
+    mad: a.pixels.reduce((sum, x, i) => sum + Math.abs(x - b.pixels[i]!), 0) / a.pixels.length,
   }
 }
 
@@ -203,17 +245,14 @@ export async function seedImages() {
   return ids
 }
 
-export async function interruptWriter(
-  reason: 'cancelled' | 'worker_lost' | 'timeout' | 'workspace_changed',
-) {
+export async function interruptWriter(reason: 'cancelled' | 'worker_lost' | 'timeout' | 'dispose') {
   const { watch } = await import('vue')
-  const { assetPersistenceService } = await import('@/core/asset/persistence')
   const Native = window.Worker
   let simulateLoss: (() => void) | undefined
   window.Worker = class extends Native {
     constructor(url: string | URL, opts?: WorkerOptions) {
       super(url, opts)
-      if (String(url).includes('/ptc/worker'))
+      if (String(url).includes('/ptc/worker/worker'))
         simulateLoss = () => this.dispatchEvent(new ErrorEvent('error'))
     }
   }
@@ -241,8 +280,7 @@ export async function interruptWriter(
       await Promise.race([registered.promise, result])
       if (reason === 'cancelled') entry.stop()
       else if (reason === 'worker_lost') simulateLoss?.()
-      else if (reason === 'workspace_changed')
-        await assetPersistenceService.initialize(store.projectId!)
+      else if (reason === 'dispose') entry.dispose()
     } finally {
       stopWatching()
     }

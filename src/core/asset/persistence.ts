@@ -86,8 +86,6 @@ import { assetRuntimeStore, type AssetRuntimeStore } from './runtimeStore'
 import { AssetMetaValidationError, parseAssetMetaFile } from './meta'
 
 export interface AssetPersistenceContext {
-  /** 即使工程 ID 未变，重新初始化也会结束旧实例。 */
-  invalidated?: AbortSignal
   signal?: AbortSignal
   projectId: string
   workspaceKey: string | null
@@ -239,7 +237,7 @@ function getMetaFileName(path: string): string {
 
 export class AssetPersistenceService {
   private projectId = ''
-  private session = new AbortController()
+  private session = {}
   private assetContexts = new WeakMap<UnifiedLibraryAssetData, AssetPersistenceContext>()
   private deletingAssets = new WeakSet<UnifiedLibraryAssetData>()
   /**
@@ -265,8 +263,7 @@ export class AssetPersistenceService {
 
   async initialize(projectId: string): Promise<void> {
     this.projectId = projectId
-    this.session.abort()
-    this.session = new AbortController()
+    this.session = {}
     this.deletingAssets = new WeakSet()
     this.removedAssetIds = new Set()
     this.runtimeStore.clear()
@@ -279,11 +276,9 @@ export class AssetPersistenceService {
     return {
       projectId,
       workspaceKey,
-      invalidated: session.signal,
       assertActive: () => {
         if (
           !projectId ||
-          session.signal.aborted ||
           this.session !== session ||
           fileSystemService.workspaceKey !== workspaceKey
         ) {

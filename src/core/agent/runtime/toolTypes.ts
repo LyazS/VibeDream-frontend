@@ -9,7 +9,7 @@ export interface ToolExecutionContext {
   toolCallId: string
   /** 发起本次调用的用户 ID，作为执行归属快照的一部分，用于判断账户是否已经变化。 */
   userId: string
-  /** 本次调用所属的编辑工程 ID，用于记录工程归属，避免把旧工程的结果用于新工程。 */
+  /** 当前页面的工程 ID，用于会话、附件和资源的归属校验。 */
   projectId: string
   /** 本次调用所属的聊天会话 ID；新建或清理聊天后会更换，用于隔离旧会话的迟到结果。 */
   sessionId: string

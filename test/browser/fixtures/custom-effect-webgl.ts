@@ -1,4 +1,4 @@
-import { effectHelp } from '@/core/agent/ptc/effectHelp'
+import { effectHelp } from '@/core/agent/ptc/sdk/effectHelp'
 import { getCustomEffectParamDefaults, parseCustomEffectConfig } from '@/core/custom-effects/config'
 import { computeCustomEffectTiming } from '@/core/custom-effects/timing'
 import { JsRenderRuntime } from '@/core/custom-effects/runtime/js/JsRenderRuntime'

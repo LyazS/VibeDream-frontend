@@ -1,6 +1,6 @@
 import type { OpenCodeBudget, LightCutImageUpload } from '../../services/agentProviderService'
 import { buildTextMessages } from '../../prompts/textMessages'
-import type { PtcMemory } from '../../ptc/memory'
+import type { PtcMemory } from '../../ptc/shared/memory'
 import type { AgentSessionStore } from '../../runtime/AgentSessionStore'
 import type { ModelTool } from '../../transport/AgentClient'
 import type { ResolvedAgentImage } from '../../services/agentImageService'

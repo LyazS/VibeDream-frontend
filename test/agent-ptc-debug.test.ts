@@ -1,19 +1,28 @@
+import { sdkHelp } from '@/core/agent/ptc/sdk/help'
+import { capabilities } from './fixtures/ptc'
 import { expect, it, vi } from 'vitest'
-import { createVm } from '@/core/agent/ptc/vm'
-import { formatFailure } from '@/core/agent/ptc/formatFailure'
-import { sdkHelp } from '@/core/agent/ptc/protocol'
-import { localMethods } from '@/core/agent/ptc/computeManifest'
-import type { Shown } from '@/core/agent/ptc/sdk.generated'
+import { createVm } from '@/core/agent/ptc/worker/vm'
+import { formatFailure } from '@/core/agent/ptc/shared/formatFailure'
+import { localMethods } from '@/core/agent/ptc/shared/computeManifest'
+import type { Shown } from '@/core/agent/ptc/shared/sdk.generated'
 
 async function setup() {
   const host = vi.fn()
   const output: unknown[] = []
+  let serial = 0
   const vm = await createVm(host, (items: Shown[]) => {
     for (const item of items)
       output.push(item.type === 'text' ? item.text : item.type === 'json' ? item.value : null)
   })
-  const run = (source: string, filename = '@raw', help = sdkHelp(() => true)) =>
-    vm.run({ source, filename, options: {}, deadline: Date.now() + 5000, help })
+  const run = (source: string, filename = '@raw', snapshot = capabilities()) =>
+    vm.run({
+      executionCount: ++serial,
+      source,
+      filename,
+      options: {},
+      deadline: Date.now() + 5000,
+      capabilities: snapshot,
+    })
   return { vm, run, host, output }
 }
 
@@ -212,7 +221,7 @@ it('exposes only three local debug methods, checks permissions and runs every ex
     }
     output.length = 0
     const names = ['assert', 'inspect', 'memory']
-    const { pages } = sdkHelp(() => true)
+    const { pages } = sdkHelp(capabilities())
     expect(
       Object.keys(pages)
         .filter((n) => n.startsWith('debug.'))
@@ -225,8 +234,8 @@ it('exposes only three local debug methods, checks permissions and runs every ex
       { jsBytes: expect.any(Number), mediaBytes: 0, images: 0, arrays: 0 },
     ])
     expect(vm.usage().jsBytes).toBeGreaterThan(0)
-    const denied = sdkHelp((n) => !n.startsWith('debug.'))
-    expect(denied.pages.debug).toBeUndefined()
+    const denied = capabilities((n) => !n.startsWith('debug.'))
+    expect(sdkHelp(denied).pages.debug).toBeUndefined()
     expect((await run('state.inspect([1])', '@raw', denied)).failure).toMatchObject({
       code: 'unavailable',
     })

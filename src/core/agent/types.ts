@@ -1,5 +1,5 @@
 import type { AgentUsageRecord } from './runtime/AgentUsage'
-import type { PtcMemory } from './ptc/memory'
+import type { PtcMemory } from './ptc/shared/memory'
 
 export enum AgentMessageRole {
   USER = 'user',

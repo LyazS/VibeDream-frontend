@@ -163,8 +163,10 @@ export async function createEffectDirectory(
       signal: context.signal,
       beforeCommit() {
         context.signal?.throwIfAborted()
-        if (!context.isCurrent() || store.getDirectory(parent.directory.id) !== parent.directory)
-          throw new LibraryToolError('workspace_changed', '效果包父目录已变化')
+        if (!context.isCurrent())
+          throw new LibraryToolError('workspace_changed', '工具执行归属已失效。')
+        if (store.getDirectory(parent.directory.id) !== parent.directory)
+          throw new LibraryToolError('state_mismatch', '效果包父目录已变化')
         context.beforeCommit?.()
       },
     },

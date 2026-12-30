@@ -1,5 +1,6 @@
 // 在主仓库更新契约时运行。编辑器独立构建只依赖生成物。
 import ts from 'typescript'
+import { createHash } from 'node:crypto'
 import { generateEffectSdk } from './generate-effect-sdk.mjs'
 import { createServer } from 'vite'
 import { readFile, writeFile } from 'node:fs/promises'
@@ -74,9 +75,16 @@ for (const [name, item] of entries) {
 }
 const definitions = Object.fromEntries([...types].map((key) => [key, aliases.get(key).getText()]))
 collect('RunJsArgs RunOutput RunFailure', types)
-const file = 'src/core/agent/ptc/sdk.generated.ts'
+const file = 'src/core/agent/ptc/shared/sdk.generated.ts'
+const manifestPath = 'src/core/agent/ptc/shared/computeManifest.ts'
+const version = createHash('sha256')
+  .update(source)
+  .update(await readFile(manifestPath))
+  .digest('hex')
+  .slice(0, 16)
 const content = [
   '// 由 npm run generate:ptc-sdk 从 docs/agent-js-sdk.d.ts 生成。',
+  'export const sdkVersion = ' + JSON.stringify(version),
   ...['arrayTag', 'matTag', 'timelineSourceTag', 'frameTag'].map(
     (key) => 'export declare const ' + key + ': unique symbol',
   ),
@@ -107,12 +115,20 @@ const server = await createServer({
   logLevel: 'error',
 })
 try {
-  const { localMethods, localForms, cvConstants } = await server.ssrLoadModule(
-    '/src/core/agent/ptc/computeManifest.ts',
+  const { localMethods, localForms, cvConstants } = await server.ssrLoadModule('/' + manifestPath)
+  const { localTypes } = await server.ssrLoadModule('/src/core/agent/ptc/sdk/computeHelp.ts')
+  const { sdkHelp } = await server.ssrLoadModule('/src/core/agent/ptc/sdk/help.ts')
+  for (const name of Object.keys(localMethods))
+    if (entries.has(name)) throw Error('重复的 SDK 方法 ' + name)
+  const { capabilitySnapshot } = await server.ssrLoadModule(
+    '/src/core/agent/ptc/shared/capabilitySnapshot.ts',
   )
-  const { localTypes } = await server.ssrLoadModule('/src/core/agent/ptc/computeHelp.ts')
-  const { sdkHelp } = await server.ssrLoadModule('/src/core/agent/ptc/protocol.ts')
-  const { pages } = sdkHelp(() => true)
+  const { pages } = sdkHelp(
+    capabilitySnapshot(() => true, {
+      image: ['media.png', 'media.jpg', 'media.webp'],
+      video: ['media.webm'],
+    }),
+  )
   const members = [
     ...entries.keys(),
     ...Object.keys(localMethods),

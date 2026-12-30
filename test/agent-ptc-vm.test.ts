@@ -1,7 +1,8 @@
+import { capabilities } from './fixtures/ptc'
 import { expect, it, vi } from 'vitest'
-import { createVm } from '@/core/agent/ptc/vm'
-import { sdkHelp, type Request } from '@/core/agent/ptc/protocol'
-import type { Shown } from '@/core/agent/ptc/sdk.generated'
+import { createVm } from '@/core/agent/ptc/worker/vm'
+import type { Request } from '@/core/agent/ptc/shared/protocol'
+import type { Shown } from '@/core/agent/ptc/shared/sdk.generated'
 
 it('executes synchronous SDK calls across Asyncify, isolates locals and retains unforgeable references', async () => {
   const shown: Shown[] = []
@@ -12,9 +13,17 @@ it('executes synchronous SDK calls across Asyncify, isolates locals and retains 
       return { error: { code: 'invalid_snapshot' as const, message: 'expired', tool: req.name } }
     return { value: { frames: [18] } }
   })
+  let serial = 0
   const vm = await createVm(host, (items) => shown.push(...items))
   const run = (source: string, options = {}) =>
-    vm.run({ source, options, filename: '@raw', deadline: Date.now() + 5000 })
+    vm.run({
+      executionCount: ++serial,
+      capabilities: capabilities(),
+      source,
+      options,
+      filename: '@raw',
+      deadline: Date.now() + 5000,
+    })
   try {
     expect(
       await run(
@@ -62,9 +71,17 @@ it('executes synchronous SDK calls across Asyncify, isolates locals and retains 
 
 it('hides globalThis and freezes the guest global while keeping state writable across runs', async () => {
   const emit = vi.fn()
+  let serial = 0
   const vm = await createVm(vi.fn(), emit)
   const run = (source: string, filename = '@raw') =>
-    vm.run({ source, options: {}, filename, deadline: Date.now() + 5000 })
+    vm.run({
+      executionCount: ++serial,
+      capabilities: capabilities(),
+      source,
+      options: {},
+      filename,
+      deadline: Date.now() + 5000,
+    })
   try {
     expect(await run('state.a = 100; state.add = n => state.a + n')).toEqual({ closed: false })
     expect(await run('globalThis.a = 1')).toMatchObject({
@@ -97,9 +114,12 @@ it('hides globalThis and freezes the guest global while keeping state writable a
 
 it('exposes outputText and outputImage without legacy output bindings or help entries', async () => {
   const shown: Shown[] = []
+  let serial = 0
   const vm = await createVm(vi.fn(), (items) => shown.push(...items))
   try {
     const result = await vm.run({
+      executionCount: ++serial,
+      capabilities: capabilities(),
       source: `
         const names = help("global").split("\\n").map(line=>line.split("(")[0])
         for (const [key, kind] of [
@@ -129,10 +149,18 @@ it('exposes outputText and outputImage without legacy output bindings or help en
 it('rejects every SDK global as a binding before any statement, even with limited permissions', async () => {
   const host = vi.fn()
   const emit = vi.fn()
+  let serial = 0
   const vm = await createVm(host, emit)
-  const help = sdkHelp(() => false)
+  const snapshot = capabilities(() => false)
   const run = (source: string) =>
-    vm.run({ source, options: {}, filename: '@raw', deadline: Date.now() + 5000, help })
+    vm.run({
+      executionCount: ++serial,
+      source,
+      options: {},
+      filename: '@raw',
+      deadline: Date.now() + 5000,
+      capabilities: snapshot,
+    })
   try {
     for (const name of [
       'outputText',
@@ -179,9 +207,17 @@ it('rejects every SDK global as a binding before any statement, even with limite
 it('checks nested declarations and binding patterns, allowing keys, references and aliases', async () => {
   const host = vi.fn()
   const emit = vi.fn()
+  let serial = 0
   const vm = await createVm(host, emit)
   const run = (source: string) =>
-    vm.run({ source, options: {}, filename: '/check.js', deadline: Date.now() + 5000 })
+    vm.run({
+      executionCount: ++serial,
+      capabilities: capabilities(),
+      source,
+      options: {},
+      filename: '/check.js',
+      deadline: Date.now() + 5000,
+    })
   try {
     for (const [source, name] of [
       ['if (false) { let clip }', 'clip'],
@@ -227,12 +263,20 @@ it('checks nested declarations and binding patterns, allowing keys, references a
 
 it('protects bindings, rejects lossy JSON, and exposes only implemented help', async () => {
   const shown: Shown[] = []
+  let serial = 0
   const vm = await createVm(
     async () => ({ value: null }),
     (items) => shown.push(...items),
   )
   const run = (source: string) =>
-    vm.run({ source, options: {}, filename: 'agent.js', deadline: Date.now() + 5000 })
+    vm.run({
+      executionCount: ++serial,
+      capabilities: capabilities(),
+      source,
+      options: {},
+      filename: 'agent.js',
+      deadline: Date.now() + 5000,
+    })
   try {
     expect(
       await run(
@@ -282,10 +326,13 @@ it('protects bindings, rejects lossy JSON, and exposes only implemented help', a
 
 it('rejects untyped binary input before dispatch and interrupts synchronous runaway code', async () => {
   const call = vi.fn()
+  let serial = 0
   const vm = await createVm(call, vi.fn())
   try {
     expect(
       await vm.run({
+        executionCount: ++serial,
+        capabilities: capabilities(),
         source: 'fs.write("/bytes.txt",new Uint8Array(3))',
         options: {},
         deadline: Date.now() + 1000,
@@ -295,6 +342,8 @@ it('rejects untyped binary input before dispatch and interrupts synchronous runa
     expect(call).not.toHaveBeenCalled()
     expect(
       await vm.run({
+        executionCount: ++serial,
+        capabilities: capabilities(),
         source: 'for(;;){}',
         options: {},
         deadline: Date.now() + 50,
@@ -308,17 +357,27 @@ it('rejects untyped binary input before dispatch and interrupts synchronous runa
 
 it('releases temporary handles through 200 strict bodies and discards their return values', async () => {
   const emitText = vi.fn()
+  let serial = 0
   const vm = await createVm(vi.fn(), emitText)
   try {
     for (let i = 1; i <= 200; i++) {
       const source =
         'const n=(state.n??0)+1; state.n=n; if(n!==options.n || options!==Function("return options")()) throw Error("options"); return n'
       expect(
-        await vm.run({ source, options: { n: i }, filename: '@raw', deadline: Date.now() + 1000 }),
+        await vm.run({
+          executionCount: ++serial,
+          capabilities: capabilities(),
+          source,
+          options: { n: i },
+          filename: '@raw',
+          deadline: Date.now() + 1000,
+        }),
       ).toEqual({ closed: false })
     }
     expect(emitText).not.toHaveBeenCalled()
     await vm.run({
+      executionCount: ++serial,
+      capabilities: capabilities(),
       source: 'outputText(state.n,help("ai"))',
       options: {},
       deadline: Date.now() + 1000,
@@ -339,13 +398,21 @@ it('releases temporary handles through 200 strict bodies and discards their retu
 it('releases unreachable host snapshots and keeps only still referenced snapshots across scripts', async () => {
   const released: number[] = []
   let n = 0
+  let serial = 0
   const vm = await createVm(
     async () => ({ value: { id: 'a' }, ref: ++n }),
     () => {},
     (refs) => released.push(...refs),
   )
   const run = (source: string) =>
-    vm.run({ source, options: {}, filename: '@raw', deadline: Date.now() + 5000 })
+    vm.run({
+      executionCount: ++serial,
+      capabilities: capabilities(),
+      source,
+      options: {},
+      filename: '@raw',
+      deadline: Date.now() + 5000,
+    })
   try {
     expect(await run('state.keep=clip.get("a");clip.get("b")')).toEqual({ closed: false })
     expect(released).toEqual([2])
@@ -365,6 +432,7 @@ it('keeps stream identifiers private, releases only delivered Mats and closes on
     data: Uint8Array.of(255, 0, 0, 0, 0, 0),
   }
   let next = 60
+  let serial = 0
   const vm = await createVm(
     async (req) => {
       if (req.name === 'media.readVisual') return { value: null, pixels }
@@ -390,7 +458,14 @@ it('keeps stream identifiers private, releases only delivered Mats and closes on
     () => {},
   )
   const run = (source: string) =>
-    vm.run({ source, options: {}, filename: '@raw', deadline: Date.now() + 5000 })
+    vm.run({
+      executionCount: ++serial,
+      capabilities: capabilities(),
+      source,
+      options: {},
+      filename: '@raw',
+      deadline: Date.now() + 5000,
+    })
   try {
     expect(
       await run(`
@@ -424,6 +499,7 @@ it('keeps stream identifiers private, releases only delivered Mats and closes on
 
 it('keeps sampled vision streams private to one script', async () => {
   const actions: string[] = []
+  let serial = 0
   const vm = await createVm(
     async (req) => {
       if (req.name === 'media.readVisual')
@@ -444,7 +520,14 @@ it('keeps sampled vision streams private to one script', async () => {
     () => {},
   )
   const run = (source: string) =>
-    vm.run({ source, options: {}, filename: '@raw', deadline: Date.now() + 5000 })
+    vm.run({
+      executionCount: ++serial,
+      capabilities: capabilities(),
+      source,
+      options: {},
+      filename: '@raw',
+      deadline: Date.now() + 5000,
+    })
   try {
     expect(
       await run(`

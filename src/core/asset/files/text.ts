@@ -60,6 +60,7 @@ export function mutateText(
   context: AssetContentContext,
   authorize: (path: string, format: string) => void,
   budget?: (bytes: number, imagePixels?: number) => void,
+  refreshStorage?: () => Promise<void>,
 ) {
   const store = useUnifiedStore()
   const check = () => {
@@ -113,6 +114,7 @@ export function mutateText(
           beforeCommit()
         },
       }
+      if (refreshStorage) await refreshStorage()
       beforeCommit()
       let content: string,
         revision: string,

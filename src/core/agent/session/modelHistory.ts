@@ -4,9 +4,9 @@ import {
   selectedClipLine,
   timelineRangeLine,
 } from '../prompts/contextMarkdown'
-import { executionSummary } from '../ptc/summary'
-import type { RunOutput } from '../ptc/sdk.generated'
-import { environmentReset, highMemorySummary, type PtcMemory } from '../ptc/memory'
+import { executionSummary } from '../ptc/shared/summary'
+import type { RunOutput } from '../ptc/shared/sdk.generated'
+import { environmentReset, highMemorySummary, type PtcMemory } from '../ptc/shared/memory'
 import type { ResolvedAgentImage } from '../services/agentImageService'
 import type { ModelMessage, ImageContentPart, TextContentPart } from '../transport/AgentClient'
 import {
@@ -69,7 +69,6 @@ function scriptResult(message: AgentMessage) {
     if (
       !output.runtime?.state ||
       !Array.isArray(output.shown) ||
-      !Array.isArray(output.changes) ||
       (message.toolSuccess === false && !output.failure)
     )
       return

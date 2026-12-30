@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs'
 import { test, expect, type Page } from '@playwright/test'
-import type { RunOutput, RunJsArgs } from '@/core/agent/ptc/sdk.generated'
+import type { RunOutput, RunJsArgs } from '@/core/agent/ptc/shared/sdk.generated'
 
 function invoke(page: Page, method: string, args?: unknown) {
   return page.evaluate(
@@ -28,7 +28,7 @@ test.beforeEach(async ({ page }) => {
   await expect.poll(() => invoke(page, 'projectReady')).toBe(true)
 })
 
-test('real Worker shares raw and file state, saves only changes and reopens the report', async ({
+test('real Worker shares raw and file state, keeps writes silent and reopens the report', async ({
   page,
 }) => {
   const first = await run(
@@ -39,13 +39,12 @@ test('real Worker shares raw and file state, saves only changes and reopens the 
   expect(first).toMatchObject({
     runtime: { executionCount: 1, state: 'ready' },
     shown: [],
-    changes: [{ paths: ['/script.js'], undoable: false }],
   })
+  expect(first).not.toHaveProperty('changes')
   const file = await run(page, '/script.js', { mode: 'file', options: { n: 9 } })
   expect(file).toMatchObject({
     runtime: { executionCount: 2, scriptPath: '/script.js', revision: expect.any(String) },
     shown: [{ text: 'undefined 2 9\n' }],
-    changes: [{ paths: ['/report.json'], undoable: false }],
   })
   const third = await run(
     page,
@@ -53,7 +52,6 @@ test('real Worker shares raw and file state, saves only changes and reopens the 
   )
   expect(third).toMatchObject({
     failure: { code: 'js_error', line: 1 },
-    changes: [{ paths: ['/script.js'] }],
   })
   const revised = await run(page, '/script.js', { mode: 'file' })
   expect(revised.shown).toEqual([{ type: 'text', text: 'new\n' }])
@@ -70,6 +68,19 @@ test('real Worker shares raw and file state, saves only changes and reopens the 
     runtime: { executionCount: 1 },
     shown: [{ text: 'undefined {"n":2}\n' }],
   })
+})
+
+test('isolates A and B while retaining the original A function, array and track across raw and file runs', async ({
+  page,
+}) => {
+  const { first, other, resumed, fresh } = await invoke(page, 'switchSessions')
+  for (const output of [first, other, resumed, fresh]) expect(output.failure).toBeUndefined()
+  expect(first.shown).toEqual([])
+  expect(printed(other)).toBe('undefined undefined undefined')
+  expect(printed(resumed)).toBe('undefined [4,4] resumed')
+  expect(resumed.runtime).toMatchObject({ executionCount: 2, scriptPath: '/reuse.js' })
+  expect(printed(fresh)).toBe('undefined undefined undefined')
+  expect(fresh.runtime.executionCount).toBe(1)
 })
 
 test('raw and file scripts reject shadowing before edits and keep the session usable', async ({
@@ -93,7 +104,6 @@ test('raw and file scripts reject shadowing before edits and keep the session us
         frames: [{ file, line: 4, column: 13 }],
       },
       runtime: { state: 'ready' },
-      changes: [],
       shown: [],
       subcalls: { succeeded: 0, failed: 0 },
     })
@@ -122,15 +132,10 @@ test('maps source cuts to frames 15, 45 and 75 and finds no cut in the first sho
   )
   expect(result).toMatchObject({
     shown: [{ text: '[15,45,75]\n' }],
-    changes: [
-      { tool: 'fs.write', undoable: false },
-      { tool: 'clip.split', undoable: true },
-    ],
   })
   const shot = await run(page, 'outputText(ai.detectScenes(clip.get(timeline.clips()[0].id)))')
   expect(shot).toMatchObject({
     shown: [{ text: '{"timeBase":"source","frames":[]}\n' }],
-    changes: [],
   })
   await invoke(page, 'end')
   const { after, undo, redo } = await invoke(page, 'history')
@@ -165,10 +170,6 @@ test('cuts a trimmed retimed local video using scene detection and undoes just t
     runtime: { state: 'ready' },
     subcalls: { succeeded: 5, failed: 0 },
     shown: [{ text: id + ' 9 81 {"timeBase":"source","frames":[30,60]}\n' }],
-    changes: [
-      { tool: 'clip.split', undoable: true },
-      { tool: 'fs.write', undoable: false },
-    ],
   })
   await invoke(page, 'end')
   const { after, undo, redo } = await invoke(page, 'history')
@@ -198,7 +199,6 @@ test('cancellation, timeout and pending jobs close the environment without rever
   expect(cancelled).toMatchObject({
     runtime: { state: 'closed' },
     failure: { code: 'cancelled' },
-    changes: [{ paths: ['/keep.txt'] }],
   })
   await invoke(page, 'end')
   // 先确认旧状态已存在，避免把首次准备阶段超时误判为已创建的环境被关闭。
@@ -261,7 +261,7 @@ test('filters SDK help, preserves original line endings and refuses unauthorized
       'one\r\ntwo\nthree\r\n',
     ].map((text) => ({ type: 'text', text: text + '\n' })),
   )
-  expect(result.changes).toHaveLength(1)
+  expect(result).not.toHaveProperty('changes')
   expect(result.subcalls).toEqual({ succeeded: 5, failed: 4 })
 })
 
@@ -289,7 +289,7 @@ test('discovers bundled skills only under the read-only internal tree', async ({
   `,
   )
   expect(result.failure).toBeUndefined()
-  expect(result.changes).toEqual([])
+  expect(result).not.toHaveProperty('changes')
   expect(printed(result)).toBe('null true true')
   expect(printed(result, 1)).toBe('true')
   const skills = ['clip-properties', 'custom-effect-js', 'segmentation'].map(
@@ -358,7 +358,6 @@ test('refreshes help and refuses a saved SDK function after permission changes',
     runtime: { executionCount: 2 },
     shown: [{ text: expect.stringMatching(/^(?!.*fs.writeText).* false\n$/s) }],
     failure: { code: 'unavailable', tool: 'fs.writeText' },
-    changes: [],
   })
   expect((await run(page, "outputText(fs.readText('/old.txt').content)")).shown).toEqual([
     { type: 'text', text: 'ok\n' },
@@ -378,14 +377,13 @@ test('uses original snapshot identity, rejects stale and copied snapshots before
   ).toMatchObject({ runtime: { state: 'ready' } })
   expect(
     await run(page, `clip.split({...state.c},{timeBase:'timeline',frames:[120]})`),
-  ).toMatchObject({ failure: { code: 'invalid_snapshot' }, changes: [] })
+  ).toMatchObject({ failure: { code: 'invalid_snapshot' } })
   expect(
     await run(page, `clip.split(state.c,{timeBase:'timeline',frames:[119,120]})`),
-  ).toMatchObject({ failure: { code: 'invalid_split_time' }, changes: [] })
+  ).toMatchObject({ failure: { code: 'invalid_split_time' } })
   await invoke(page, 'moveClip')
   expect(await run(page, `clip.split(state.c,{timeBase:'timeline',frames:[120]})`)).toMatchObject({
     failure: { code: 'clip_changed' },
-    changes: [],
   })
   expect(JSON.parse(printed(await run(page, 'outputText(timeline.clips())')))).toMatchObject([
     { id, start: 101 },
@@ -403,7 +401,6 @@ test('rechecks cancellation and clip identity after preparing fragments but befo
       ids: [id],
       result: {
         failure: { code },
-        changes: [{ paths: ['/before.json'], undoable: false }],
       },
     })
   }
@@ -434,7 +431,7 @@ test('compares real green-tone frames with an independent full-pixel calculation
   expect(item.brighter).toBe('B')
   for (const [key, value] of Object.entries(expected))
     expect(item).toMatchObject({ [key]: expect.closeTo(value as number, 2) })
-  expect(result.changes).toEqual([])
+  expect(result).not.toHaveProperty('changes')
   expect(await invoke(page, 'previews')).toEqual([])
 })
 
@@ -515,15 +512,14 @@ test('only commits closed video writers, aborts open writers and reopens decoded
  const f=cv.asMat(np.full([64,96,4],255,"uint8"))
  const w=fs.createVideo('/out.webm',opts)
  for(let i=0;i<4;i++)w.write(f)
- outputText(w.close().path)
  state.w=fs.createVideo('/aborted.webm',opts)
  state.w.write(f)
+ outputText(w.close().path)
  throw Error('after commit')
  `,
   )
   expect(first).toMatchObject({
     failure: { code: 'js_error', message: 'after commit' },
-    changes: [{ paths: ['/out.webm'] }],
     shown: [{ text: '/out.webm\n' }],
   })
   expect(await run(page, 'state.w.close()')).toMatchObject({ failure: { code: 'invalid_handle' } })
@@ -666,21 +662,20 @@ test('searches text, performs ordered moves and previews recursive deletion, bui
   )
 })
 
-test('aborts a live video writer on cancellation, timeout, Worker loss and project invalidation, preserving committed files', async ({
+test('aborts a live video writer on cancellation, timeout, Worker loss and session disposal, preserving committed files', async ({
   page,
 }) => {
-  for (const reason of ['cancelled', 'worker_lost', 'timeout', 'workspace_changed']) {
+  for (const reason of ['cancelled', 'worker_lost', 'timeout', 'dispose']) {
     const result = await invoke(page, 'interruptWriter', reason)
     expect(result).toMatchObject({
-      failure: { code: reason },
+      failure: { code: reason === 'dispose' ? 'cancelled' : reason },
       runtime: { state: 'closed' },
       shown: [{ type: 'image', attachmentIndex: 0 }],
     })
-    if (reason !== 'workspace_changed')
-      expect(result.changes).toEqual([expect.objectContaining({ paths: ['/' + reason + '.json'] })])
+    expect(result).not.toHaveProperty('changes')
     await invoke(page, 'end')
     expect(await invoke(page, 'stagingFiles')).toEqual([])
-    if (reason === 'workspace_changed') {
+    if (reason === 'dispose') {
       await page.reload()
       await expect.poll(() => invoke(page, 'projectReady')).toBe(true)
     }
@@ -714,7 +709,7 @@ test('writes a numbered silent WebM, reloads all image formats, stitches sampled
  `,
   )
   expect(saved.failure).toBeUndefined()
-  expect(saved.changes.filter((c) => c.tool === 'fs.createVideo')).toHaveLength(1)
+  expect(saved).not.toHaveProperty('changes')
   await invoke(page, 'end')
   await page.reload()
   await expect.poll(() => invoke(page, 'projectReady')).toBe(true)
@@ -823,7 +818,7 @@ test('subject tracking accepts an imported MP4 without timeline clips, validates
   `,
   )
   expect(result.failure).toBeUndefined()
-  expect(result.changes).toEqual([])
+  expect(result).not.toHaveProperty('changes')
   expect(result.shown.map((_, i) => printed(result, i))).toEqual([
     'invalid_range',
     'invalid_arguments',
@@ -881,7 +876,7 @@ test('local SAM2 selection and TGTrack return ordered samples across both sweeps
   `,
   )
   expect(result.failure).toBeUndefined()
-  expect(result.changes).toEqual([])
+  expect(result).not.toHaveProperty('changes')
   const centers = JSON.parse(printed(result, 3))
   expect(centers[0]).toBeLessThan(centers[2])
   expect(centers[4]).toBeGreaterThan(centers[2])
@@ -918,7 +913,7 @@ test('reopens lossless Gray8 as exact Mat bytes and samples Y in an effect textu
   `,
   )
   expect(written.failure).toBeUndefined()
-  expect(written.changes).toHaveLength(1)
+  expect(written).not.toHaveProperty('changes')
   expect(JSON.parse(printed(written))).toMatchObject({
     path: '/gray.webm',
     format: 'media.webm',
@@ -948,7 +943,7 @@ test('reopens lossless Gray8 as exact Mat bytes and samples Y in an effect textu
   `,
   )
   expect(read.failure).toBeUndefined()
-  expect(read.changes).toEqual([])
+  expect(read).not.toHaveProperty('changes')
   expect(read.shown.map((_, i) => printed(read, i))).toEqual([
     '0 Frame',
     'invalid_content_type',
@@ -996,6 +991,40 @@ void main(){
   expect(effect.failure).toBeUndefined()
   for (let i = 0; i < 3; i++)
     expect(JSON.parse(printed(effect, i))).toEqual([0, 16, 235, 255].map((v) => (v + i * 37) % 256))
+})
+
+test('retries a transient VP9 capability failure in the same Worker without reloading the page', async ({
+  page,
+}) => {
+  await page.evaluate(() => {
+    const supported = VideoEncoder.isConfigSupported.bind(VideoEncoder)
+    let ready = false
+    window.addEventListener(
+      'encoder-ready',
+      () => {
+        ready = true
+      },
+      { once: true },
+    )
+    VideoEncoder.isConfigSupported = async (config) => {
+      if (!ready && config.codec.startsWith('vp09')) {
+        throw new DOMException('encoder busy', 'OperationError')
+      }
+      return supported(config)
+    }
+  })
+  const check = 'outputText(help("fs").includes("fs.createVideo"))'
+  const first = await run(page, check)
+  expect(printed(first)).toBe('false')
+  await page.evaluate(() => window.dispatchEvent(new Event('encoder-ready')))
+  const retry = await run(page, check)
+  expect(retry.runtime.executionCount).toBe(2)
+  expect(printed(retry)).toBe('true')
+  const create = await run(
+    page,
+    'fs.createVideo("/retry.webm",{width:64,height:48,fps:30}).abort()',
+  )
+  expect(create.failure).toBeUndefined()
 })
 
 test('hides video writing without VP9, rejects unsupported sizes and never falls back from lossless', async ({
@@ -1048,7 +1077,7 @@ test('hides video writing without VP9, rejects unsupported sizes and never falls
   `,
   )
   expect(failed.failure).toBeUndefined()
-  expect(failed.changes).toEqual([])
+  expect(failed).not.toHaveProperty('changes')
   expect(failed.shown.map((_, i) => printed(failed, i))).toEqual([
     'unavailable',
     'unavailable',
@@ -1120,7 +1149,7 @@ test('runs the segmentation skill preview example and releases every mask', asyn
     options: { path: '/cuts.webm', start: 60, stop: 65, frame: 62, box: [1, 1, 10, 10] },
   })
   expect(result.failure).toBeUndefined()
-  expect(result.changes).toEqual([])
+  expect(result).not.toHaveProperty('changes')
   expect(result.runtime.mediaBytes).toBe(0)
   expect(await invoke(page, 'previews')).toMatchObject(
     [60, 62, 64].map((i) => ({ description: '源帧 ' + i })),
@@ -1179,7 +1208,7 @@ test('streams ordered Gray8 masks without an encoder, resets recurrent state and
   `,
   )
   expect(result.failure).toBeUndefined()
-  expect(result.changes).toEqual([])
+  expect(result).not.toHaveProperty('changes')
   expect(JSON.parse(printed(result))).toEqual([
     [60, 0, 0, 255],
     [61, 0, 255, 0],
@@ -1329,7 +1358,7 @@ test('writes both mask streams losslessly and rejects invalid prompts, masks and
   )
   expect(result.failure).toBeUndefined()
   expect(printed(result)).toBe('0')
-  expect(result.changes).toHaveLength(2)
+  expect(result).not.toHaveProperty('changes')
   expect(await control.evaluate((c) => c.states.size)).toBe(0)
   await control.evaluate((c) => {
     c.fail = true
@@ -1380,7 +1409,7 @@ test('MediaPipe runs all six tasks on local frames and sampled video inside PTC'
     { timeoutMs: 150000 },
   )
   expect(result.failure).toBeUndefined()
-  expect(result.changes).toEqual([])
+  expect(result).not.toHaveProperty('changes')
   expect(result.shown.map((_, i) => printed(result, i))).toEqual(
     [
       'detectFaces',
@@ -1459,4 +1488,63 @@ test('stops local TransNetV2 at model readiness and completes a fresh detection'
     loads: 2,
     retried: true,
   })
+})
+
+test('measures cold and warm PTC runs, actual VM initialization and permission changes', async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(120000)
+  const init = { vm: 0, bindings: 0, help: 0 }
+  page.on('console', (message) => {
+    const key = message.text().replace(/^ptc-test:/, '')
+    if (message.text().startsWith('ptc-test:') && Object.hasOwn(init, key))
+      init[key as keyof typeof init]++
+  })
+  // 在 Vite 向真实 Worker 提供的模块中统计调用，不把探针带到生产代码。
+  await page.route(/\/ptc\/(worker\/vm|sdk\/help)\.ts(\?.*)?$/, async (route) => {
+    const response = await route.fetch()
+    const source = (await response.text())
+      .replace(/(function createVm\([^)]*\)\s*\{)/, '$1 console.debug("ptc-test:vm");')
+      .replace(/(const detach = Scope.withScope)/, 'console.debug("ptc-test:bindings"); $1')
+      .replace(/(function sdkHelp\([^)]*\)\s*\{)/, '$1 console.debug("ptc-test:help");')
+    await route.fulfill({ response, body: source })
+  })
+  const data = await page.evaluate(async () => {
+    const path = '/test/browser/ptcBenchmark.ts'
+    return (await import(/* @vite-ignore */ path)).measure()
+  })
+  console.log('PTC benchmark', JSON.stringify({ browser: browser.version(), init, ...data }))
+  expect(data.initialized).toMatchObject({
+    worker: 1,
+    snapshots: 1,
+    contexts: 106,
+    results: 106,
+    workspaces: 106,
+    resources: 106,
+    residual: 0,
+    subcalls: 0,
+    images: { 'image/png': 1, 'image/jpeg': 1, 'image/webp': 1 },
+  })
+  expect(data.initialized.vp9).toBe(1)
+  expect(data.pure.delta).toEqual({
+    contexts: 100,
+    workspaces: 100,
+    results: 100,
+    resources: 100,
+    subcalls: 0,
+  })
+  expect(data.pure.media).toEqual([0, 0, 0, 0])
+  expect(data.tracks.delta.subcalls).toBe(100)
+  expect(data.files.delta.subcalls).toBe(200)
+  expect(data.image.delta.subcalls).toBe(0)
+  expect(data.permissions.delta.subcalls).toBe(50)
+  expect(data.counts).toMatchObject({
+    worker: 2,
+    snapshots: 2,
+    residual: 0,
+    images: data.initialized.images,
+    vp9: data.initialized.vp9,
+  })
+  expect(init).toEqual({ vm: 2, bindings: 2, help: 102 })
 })

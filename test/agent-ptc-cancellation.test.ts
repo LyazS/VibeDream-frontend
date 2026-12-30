@@ -1,11 +1,16 @@
 import { createAssetFileInput } from '@/core/asset/registry'
+import { splitGrepLines } from '@/core/asset/files/grepPattern'
 import { inspectMedia } from '@/core/asset/files/probe'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { PtcTurn } from '@/core/agent/ptc/turn'
-import { createDispatcher } from '@/core/agent/ptc/dispatch'
-import { createSnapshots } from '@/core/agent/ptc/editing'
-import type { ToWorker, FromWorker, Request } from '@/core/agent/ptc/protocol'
-import type { RunOutput } from '@/core/agent/ptc/sdk.generated'
+import { PtcSession } from '@/core/agent/ptc/runtime/session'
+import { dispatch } from '@/core/agent/ptc/sdk/dispatch'
+import { getClip } from '@/core/agent/ptc/modules/clip'
+import type { ToWorker, FromWorker, Request, Authorize } from '@/core/agent/ptc/shared/protocol'
+import { SnapshotStore } from '@/core/agent/ptc/modules/snapshots/snapshotStore'
+import { ExecutionContext, ExecutionLease } from '@/core/agent/ptc/runtime/execution'
+import { ResultCollector } from '@/core/agent/ptc/runtime/result'
+import { resolveCapabilities } from '@/core/agent/ptc/runtime/capabilities'
+import { scriptFile } from '@/core/agent/ptc/modules/fs'
 import { createTextLibraryAssetData } from '@/core/text-assets/types'
 import { createAssetModule } from '@/core/modules/AssetModule'
 import { createUnifiedMediaModule } from '@/core/modules/UnifiedMediaModule'
@@ -14,7 +19,7 @@ import { ModuleRegistry, MODULE_NAMES } from '@/core/modules/ModuleRegistry'
 import { assetPersistenceService } from '@/core/asset/persistence'
 import * as libraryLock from '@/core/directory/libraryLock'
 import { withProjectLibraryLock } from '@/core/directory/libraryLock'
-import { ensureMediaReadyForInsert } from '@/core/agent/ptc/insertMedia'
+import { ensureMediaReadyForInsert } from '@/core/agent/ptc/modules/insertMedia'
 import { readFrame } from '@/core/asset/files/pixels'
 import type { UnifiedMediaItemData } from '@/core/mediaitem/types'
 
@@ -57,7 +62,7 @@ function setup() {
 let store: ReturnType<typeof setup>
 let controller: AbortController
 let request: Request
-let turn: PtcTurn
+let turn: PtcSession
 const terminated = vi.fn()
 class WorkerStub {
   static current: WorkerStub | undefined
@@ -83,14 +88,27 @@ function context() {
     isCurrent: () => true,
   }
 }
-function dispatch(snapshots = createSnapshots()) {
-  const output: RunOutput = {
-    runtime: { state: 'uninitialized', executionCount: 0 },
-    shown: [],
-    changes: [],
-    subcalls: { succeeded: 0, failed: 0 },
+function harness(snapshots = new SnapshotStore(), allow: Authorize = () => true) {
+  const tool = context()
+  const lease = new ExecutionLease(tool)
+  const execution = new ExecutionContext(
+    lease,
+    store as never,
+    store.captureLibraryContext(),
+    { snapshots, analysis: {} },
+    new ResultCollector(),
+    allow,
+  )
+  return {
+    signal: execution.signal,
+    prepare: () => resolveCapabilities(execution),
+    script: (path: string) => scriptFile(execution.call('fs.readText'), path),
+    call: (req: Request) => dispatch(execution, req),
+    close: () => {
+      lease.finish()
+      return execution.resources.dispose()
+    },
   }
-  return createDispatcher(context(), output, snapshots, () => true)
 }
 beforeEach(async () => {
   vi.resetAllMocks()
@@ -99,7 +117,7 @@ beforeEach(async () => {
   await assetPersistenceService.initialize('p')
   store = setup()
   controller = new AbortController()
-  turn = new PtcTurn(() => true)
+  turn = new PtcSession(() => true)
   request = { name: 'fs.readText', args: ['/source.js'], refs: [] }
 })
 afterEach(() => {
@@ -110,6 +128,51 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+it('a renamed script fails just that read and the same chat can run a new script', async () => {
+  read.mockImplementationOnce(async () => {
+    store.getAsset('source')!.name = 'moved.js'
+    return new Blob(['1'])
+  })
+  const send = vi.spyOn(WorkerStub.prototype, 'postMessage').mockImplementation(function (
+    this: WorkerStub,
+    data,
+  ) {
+    if (data.type === 'run')
+      this.onmessage?.({
+        data: { type: 'done', generation: data.generation, result: { closed: false } },
+      })
+  })
+  const failed = await turn.execute(
+    { mode: 'file', script: '/source.js', description: 'file' },
+    context(),
+  )
+  expect(send).not.toHaveBeenCalled()
+  const next = await turn.execute({ script: '1', description: 'fresh' }, context())
+  expect(JSON.parse(failed.output).failure.code).toBe('match_failed')
+  expect(next.success).toBe(true)
+  expect(send).toHaveBeenCalledOnce()
+})
+
+it.each([
+  { text: '', lines: [], content: '', truncated: false },
+  { text: 'a\r\nb\rc\n', lines: ['a', 'b', 'c'], content: 'b\r', truncated: true },
+  { text: '\n\nlast', lines: ['', '', 'last'], content: '\n', truncated: true },
+])(
+  'paginates one snapshot using the same line boundaries as grep for $text',
+  async ({ text, lines, content, truncated }) => {
+    read.mockResolvedValueOnce(new Blob([text]))
+    const service = harness()
+    try {
+      const page = await service.call({ ...request, args: ['/source.js', { offset: 2, limit: 1 }] })
+      expect(page).toMatchObject({ value: { content, totalLines: lines.length, truncated } })
+      expect(read).toHaveBeenCalledOnce()
+      expect(splitGrepLines(text)).toEqual(lines)
+    } finally {
+      await service.close()
+    }
+  },
+)
+
 it.each(['file', 'prepare', 'estimate', 'grep', 'array'])(
   'detaches a blocked %s request before the native response',
   async (phase) => {
@@ -119,7 +182,7 @@ it.each(['file', 'prepare', 'estimate', 'grep', 'array'])(
       started.resolve()
       return gate.promise
     })
-    const service = dispatch()
+    const service = harness()
     let operation: Promise<unknown>
     if (phase === 'prepare') {
       vi.stubGlobal('VideoEncoder', undefined)
@@ -157,7 +220,7 @@ it.each(['file', 'prepare', 'estimate', 'grep', 'array'])(
     try {
       await started.promise
       controller.abort()
-      await expect(operation).rejects.toBe(controller.signal.reason)
+      await expect(operation).rejects.toBe(service.signal.reason)
       expect(block).toHaveBeenCalledOnce()
       if (phase === 'grep') expect(terminated).toHaveBeenCalledOnce()
     } finally {
@@ -168,8 +231,8 @@ it.each(['file', 'prepare', 'estimate', 'grep', 'array'])(
 )
 
 for (const kind of ['read', 'queued'] as const) {
-  it.each(['cancelled', 'timeout', 'worker_lost', 'workspace_changed'])(
-    'preserves %s across ' + kind + ' with real PTC dispatch',
+  it.each(['cancelled', 'timeout', 'worker_lost', 'dispose'])(
+    'interrupts ' + kind + ' work on %s with real PTC dispatch',
     async (reason) => {
       vi.useFakeTimers()
       const started = Promise.withResolvers<void>()
@@ -202,12 +265,9 @@ for (const kind of ['read', 'queued'] as const) {
         if (reason === 'cancelled') controller.abort()
         if (reason === 'timeout') vi.advanceTimersByTime(1000)
         if (reason === 'worker_lost') WorkerStub.current!.onerror!()
-        if (reason === 'workspace_changed') {
-          await assetPersistenceService.initialize('b')
-          await assetPersistenceService.initialize('p')
-        }
+        if (reason === 'dispose') turn.dispose()
         const output = JSON.parse((await result).output)
-        expect(output.failure.code).toBe(reason)
+        expect(output.failure.code).toBe(reason === 'dispose' ? 'cancelled' : reason)
         expect(terminated).toHaveBeenCalledOnce()
         gate.resolve()
         await withProjectLibraryLock(scope, async () => {})
@@ -220,6 +280,59 @@ for (const kind of ['read', 'queued'] as const) {
   )
 }
 
+it('reads track membership without building clip details and still checks before deletion', async () => {
+  store.tracks.push(
+    { id: 't', name: 'A', type: 'video' },
+    { id: 'other', name: 'B', type: 'audio' },
+  )
+  const range = vi.fn(() => ({ timelineStartTime: 0, timelineEndTime: 5 }))
+  const items = Array.from({ length: 129 }, (_, i) => ({
+    id: 'c' + i,
+    trackId: 't',
+    mediaType: 'video',
+    get timeRange() {
+      return range()
+    },
+  }))
+  Object.assign(store, {
+    timelineItems: items,
+    getTimelineItem: (id: string) => items.find((c) => c.id === id),
+  })
+  const service = harness()
+  const query = (options: unknown) =>
+    service.call({ name: 'timeline.tracks', args: [options], refs: [] })
+  try {
+    const overview = await query({ trackIds: ['t'], start: 10 })
+    if ('error' in overview) throw overview.error
+    expect(overview.value).toMatchObject([{ id: 't', clipCount: 129 }])
+    expect(overview.value).not.toHaveProperty('0.clips')
+    expect(overview.links).toHaveLength(1)
+    expect(range).not.toHaveBeenCalled()
+    expect(await query({ start: 5, stop: 5 })).toMatchObject({ error: { code: 'invalid_range' } })
+    expect(await query({ trackIds: ['missing'] })).toMatchObject({
+      error: { code: 'track_not_found' },
+    })
+    expect(await query({ includeClips: true, start: 10, type: 'video' })).toMatchObject({
+      value: [{ id: 't', clipCount: 129, clips: [] }],
+    })
+    expect(range).toHaveBeenCalled()
+    const detail = await query({ includeClips: true, type: 'video' })
+    if ('error' in detail) throw detail.error
+    expect(detail.value).toHaveProperty('0.clips.length', 129)
+    expect(detail.links).toHaveLength(130)
+    items[0]!.id = 'replacement'
+    expect(
+      await service.call({
+        name: 'timeline.removeTrack',
+        args: [{}],
+        refs: [overview.links![0]!.ref],
+      }),
+    ).toMatchObject({ error: { code: 'match_failed' } })
+  } finally {
+    await service.close()
+  }
+})
+
 it.each(['fs.glob', 'timeline.tracks'] as const)(
   'rejects cancelled %s scans before returning snapshots',
   async (name) => {
@@ -229,13 +342,13 @@ it.each(['fs.glob', 'timeline.tracks'] as const)(
         store.addAsset(createTextLibraryAssetData('t' + i, i + '.txt', '.txt', 'root'))
       else store.tracks.push({ id: 't' + i, name: 't' + i, type: 'video' })
     }
-    const service = dispatch()
+    const service = harness()
     try {
       const pending = service.call({ name, refs: [], args: name === 'fs.glob' ? ['**'] : [] })
       expect(vi.getTimerCount()).toBeGreaterThan(0)
       controller.abort()
       vi.runAllTimers()
-      await expect(pending).rejects.toBe(controller.signal.reason)
+      await expect(pending).rejects.toBe(service.signal.reason)
     } finally {
       await service.close()
     }
@@ -340,14 +453,14 @@ it.each(['cancel', 'replace'] as const)(
         return gate.promise
       },
     })
-    const snapshots = createSnapshots()
-    const service = dispatch(snapshots)
+    const snapshots = new SnapshotStore()
+    const service = harness(snapshots)
     try {
       const reading = service.call({ name: 'clip.get', args: ['effect'], refs: [] })
       await entered.promise
       if (reason === 'cancel') {
         controller.abort()
-        await expect(reading).rejects.toBe(controller.signal.reason)
+        await expect(reading).rejects.toBe(service.signal.reason)
         gate.resolve([])
       } else {
         item = { ...item }
@@ -355,7 +468,7 @@ it.each(['cancel', 'replace'] as const)(
         expect(await reading).toMatchObject({ error: { code: 'clip_changed' } })
       }
       await gate.promise
-      const next = await snapshots.get(source as never, 'effect', { groups: [] })
+      const next = await getClip(snapshots, source as never, 'effect', { groups: [] })
       expect(next.ref).toBe(1)
     } finally {
       gate.resolve([])
@@ -388,7 +501,7 @@ it('stops a pending insertion without interrupting the shared decoder or adding 
       media.mediaStatus = 'ready'
     },
   })
-  const service = dispatch()
+  const service = harness()
   try {
     const pending = service.call({
       name: 'timeline.insert',
@@ -397,7 +510,7 @@ it('stops a pending insertion without interrupting the shared decoder or adding 
     })
     await entered.promise
     controller.abort()
-    await expect(pending).rejects.toBe(controller.signal.reason)
+    await expect(pending).rejects.toBe(service.signal.reason)
     gate.resolve()
     await gate.promise
     expect(media.mediaStatus).toBe('ready')
@@ -405,6 +518,78 @@ it('stops a pending insertion without interrupting the shared decoder or adding 
     expect(store.timelineItems).toEqual([])
   } finally {
     gate.resolve()
+    await service.close()
+  }
+})
+
+it('avoids all probes without binary write grants and keeps text operations when codecs are missing', async () => {
+  const canvas = vi.fn(),
+    video = vi.fn()
+  vi.stubGlobal('OffscreenCanvas', canvas)
+  vi.stubGlobal('VideoEncoder', { isConfigSupported: video })
+  const readOnly = harness(undefined, (n) => n === 'fs.readText')
+  try {
+    expect(await readOnly.prepare()).toMatchObject({
+      methods: ['fs.readText'],
+      image: [],
+      video: [],
+    })
+    expect(canvas).not.toHaveBeenCalled()
+    expect(video).not.toHaveBeenCalled()
+  } finally {
+    await readOnly.close()
+  }
+  vi.stubGlobal('OffscreenCanvas', undefined)
+  vi.stubGlobal('VideoEncoder', undefined)
+  const all = harness()
+  try {
+    const snapshot = await all.prepare()
+    expect(snapshot.methods).toContain('fs.write')
+    expect(snapshot.methods).not.toContain('fs.createVideo')
+    expect(snapshot.image).toEqual([])
+    expect(snapshot.video).toEqual([])
+    expect(await all.call({ name: 'fs.createVideo', args: [], refs: [] })).toMatchObject({
+      error: { code: 'unavailable' },
+    })
+  } finally {
+    await all.close()
+  }
+})
+
+it('refreshes storage after acquiring the library lock and rechecks grants before committing', async () => {
+  const gate = Promise.withResolvers<void>()
+  const queued = Promise.withResolvers<void>()
+  const inLock = Promise.withResolvers<void>()
+  const estimate = vi.fn(() => {
+    inLock.resolve()
+    return gate.promise
+  })
+  vi.stubGlobal('navigator', { storage: { estimate } })
+  const hold = Promise.withResolvers<void>()
+  const scope = store.captureLibraryContext()
+  const busy = withProjectLibraryLock(scope, () => hold.promise)
+  const enqueue = libraryLock.withProjectLibraryLock
+  vi.spyOn(libraryLock, 'withProjectLibraryLock').mockImplementation((scope, run, signal) => {
+    const pending = enqueue(scope, run, signal)
+    if (signal) queued.resolve()
+    return pending
+  })
+  let granted = true
+  const service = harness(undefined, () => granted)
+  try {
+    const result = service.call({ name: 'fs.write', args: ['/source.js', 'edit'], refs: [] })
+    await queued.promise
+    expect(estimate).not.toHaveBeenCalled()
+    hold.resolve()
+    await inLock.promise
+    granted = false
+    gate.resolve()
+    expect(await result).toMatchObject({ error: { code: 'unavailable' } })
+    expect(read).not.toHaveBeenCalled()
+  } finally {
+    hold.resolve()
+    gate.resolve()
+    await busy
     await service.close()
   }
 })

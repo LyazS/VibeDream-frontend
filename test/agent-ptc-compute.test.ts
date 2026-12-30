@@ -1,10 +1,12 @@
+import { sdkHelp } from '@/core/agent/ptc/sdk/help'
+import { capabilities } from './fixtures/ptc'
 import { createRequire } from 'node:module'
 import { it, expect, vi } from 'vitest'
-import { createVm } from '@/core/agent/ptc/vm'
-import { executionSummary } from '@/core/agent/ptc/summary'
-import type { Shown } from '@/core/agent/ptc/sdk.generated'
-import { sdkHelp, type Request } from '@/core/agent/ptc/protocol'
-import { computeMethods, localForms } from '@/core/agent/ptc/computeManifest'
+import { createVm } from '@/core/agent/ptc/worker/vm'
+import { executionSummary } from '@/core/agent/ptc/shared/summary'
+import type { Shown } from '@/core/agent/ptc/shared/sdk.generated'
+import type { Request } from '@/core/agent/ptc/shared/protocol'
+import { computeMethods, localForms } from '@/core/agent/ptc/shared/computeManifest'
 
 // 避免 Vitest 将 OpenCV 的自解析 thenable 当成 Promise 展开。
 vi.mock('@techstark/opencv-js', () => ({
@@ -29,6 +31,7 @@ async function harness() {
   const frames = texture()
   const shown: Shown[] = []
   const requests: Request[] = []
+  let serial = 0
   const vm = await createVm(
     async (req) => {
       requests.push(req)
@@ -39,7 +42,14 @@ async function harness() {
     (items) => shown.push(...items),
   )
   const run = (source: string) =>
-    vm.run({ source, options: {}, filename: '@raw', deadline: Date.now() + 20000 })
+    vm.run({
+      executionCount: ++serial,
+      capabilities: capabilities(),
+      source,
+      options: {},
+      filename: '@raw',
+      deadline: Date.now() + 20000,
+    })
   return { shown, requests, vm, run }
 }
 it('runs real OpenCV and array views across calls, sends only requested outputs and releases shared buffers', async () => {
@@ -260,7 +270,7 @@ it('executes every published cv and np example in QuickJS against the real compu
       state.binary=cv.threshold(state.gray,128)
     `),
     ).toEqual({ closed: false })
-    const { pages } = sdkHelp(() => true)
+    const { pages } = sdkHelp(capabilities())
     for (const [name, method] of Object.entries(computeMethods)) {
       const page = pages[name]!
       for (const form of localForms(name)) expect(page, name).toContain(name + form)
@@ -357,7 +367,6 @@ it('summarizes VM errors once and keeps missing constraints and cross-run frames
     return executionSummary({
       failure,
       runtime: { state: 'ready', executionCount: ++executionCount },
-      changes: [],
       shown: [],
       subcalls: { succeeded: 0, failed: 0 },
     })

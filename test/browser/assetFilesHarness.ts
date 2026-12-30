@@ -1,4 +1,4 @@
-import { createAssetFileService, type AssetFileHost } from '@/core/asset/files'
+import { assetFiles, type FileOperationContext } from '@/core/asset/files'
 import { useUnifiedStore } from '@/core/unifiedStore'
 import { fileSystemService } from '@/core/managers/filesystem/fileSystemService'
 import { assetPersistenceService } from '@/core/asset/persistence'
@@ -6,14 +6,15 @@ import { customEffectPackageRepository } from '@/core/custom-effects/packageRepo
 import { resolveLibraryEntry } from '@/core/asset/files/libraryFileView'
 export { createProject, projectReady } from './opfsHarness'
 
-function service(extra: Partial<AssetFileHost> = {}) {
-  return createAssetFileService({
-    ...useUnifiedStore().captureLibraryContext(),
+function fileContext(extra: Partial<FileOperationContext> = {}): FileOperationContext {
+  return {
+    store: useUnifiedStore(),
+    workspace: useUnifiedStore().captureLibraryContext(),
     allow: () => true,
     memory: () => 128 * 1024 ** 2,
     storage: () => 512 * 1024 ** 2,
     ...extra,
-  })
+  }
 }
 function picture(red: number) {
   const data = new Uint8Array(64 * 48 * 4)
@@ -31,25 +32,26 @@ async function save() {
   })
 }
 export async function writeSamples() {
-  const fs = service()
-  await fs.mkdir('/分析')
-  await fs.write('/正文.md', '\ufeff标题\r\n正文\r\n')
-  await fs.write('/分析/切点.json', { cuts: [1, 45, 89] })
-  await fs.writeArray('/分析/亮度.npy', {
+  const fs = fileContext()
+  await assetFiles.mkdir(fs, '/分析')
+  await assetFiles.write(fs, '/正文.md', '\ufeff标题\r\n正文\r\n')
+  await assetFiles.write(fs, '/分析/切点.json', { cuts: [1, 45, 89] })
+  await assetFiles.writeArray(fs, '/分析/亮度.npy', {
     dtype: 'int32',
     shape: [2, 2],
     data: new Int32Array([1, 2, 3, 4]),
     strides: [1, 2],
   })
-  for (const ext of ['png', 'jpg', 'webp']) await fs.writeImage('/mark.' + ext, picture(180))
-  await fs.writeImage('/gray.png', {
+  for (const ext of ['png', 'jpg', 'webp'])
+    await assetFiles.writeImage(fs, '/mark.' + ext, picture(180))
+  await assetFiles.writeImage(fs, '/gray.png', {
     width: 64,
     height: 48,
     layout: 'gray8',
     data: new Uint8Array(64 * 48).fill(88),
   })
-  const capabilities = await fs.available('/', 64, 48)
-  const writer = await fs.createVideo('/clip.webm', {
+  const capabilities = await assetFiles.available(fs, '/', 64, 48)
+  const writer = await assetFiles.createVideo(fs, '/clip.webm', {
     width: 64,
     height: 48,
     fps: 30,
@@ -59,7 +61,7 @@ export async function writeSamples() {
   await writer.finish()
   await writer.abort()
   if ((await failure(() => writer.finish())) !== 'writer_closed') throw Error('double finish')
-  const gray = await fs.createVideo('/gray.webm', {
+  const gray = await assetFiles.createVideo(fs, '/gray.webm', {
     width: 65,
     height: 47,
     fps: 30,
@@ -74,19 +76,18 @@ export async function writeSamples() {
     })
   await gray.finish()
   await save()
-  await fs.close()
   return capabilities.video
 }
 // 用七个黑白色块写入帧号。解码器可以独立判断重复帧、丢帧和顺序错误。
 export async function writeNumberedMovie() {
-  const fs = service()
+  const fs = fileContext()
   const width = 1280,
     height = 720
   const canvas = new OffscreenCanvas(width, height)
   const ctx = canvas.getContext('2d', { willReadFrequently: true })!
   ctx.scale(width / 64, height / 48)
+  const writer = await assetFiles.createVideo(fs, '/clip.webm', { width, height, fps: 30 })
   try {
-    const writer = await fs.createVideo('/clip.webm', { width, height, fps: 30 })
     for (let index = 0; index < 90; index++) {
       ctx.fillStyle = 'rgb(' + (index < 30 ? 40 : index < 60 ? 120 : 210) + ',20,30)'
       ctx.fillRect(0, 0, 64, 48)
@@ -106,7 +107,7 @@ export async function writeNumberedMovie() {
     await writer.finish()
     await save()
   } finally {
-    await fs.close()
+    await writer.abort()
   }
 }
 
@@ -121,11 +122,11 @@ export async function persistedMovieSample() {
 }
 
 export async function inspectSamples() {
-  const fs = service()
-  const a = await fs.readArray('/分析/亮度.npy')
+  const fs = fileContext()
+  const a = await assetFiles.readArray(fs, '/分析/亮度.npy')
   const images = []
   for (const path of ['/mark.png', '/mark.jpg', '/mark.webp', '/gray.png']) {
-    const { data, width, height } = await fs.frame(path)
+    const { data, width, height } = await assetFiles.frame(fs, path)
     images.push({
       path,
       width,
@@ -134,9 +135,9 @@ export async function inspectSamples() {
       bottom: data[4 * (64 * 42 + 6) + 1],
     })
   }
-  const gray = fs.stat('/gray.webm')
+  const gray = assetFiles.stat(fs, '/gray.webm')
   for (const i of [2, 0, 1]) {
-    const { layout, data } = await fs.frame('/gray.webm', i, 'gray8')
+    const { layout, data } = await assetFiles.frame(fs, '/gray.webm', i, 'gray8')
     if (
       layout !== 'gray8' ||
       data.length !== 65 * 47 ||
@@ -145,10 +146,11 @@ export async function inspectSamples() {
       throw Error('Gray8 mismatch at ' + i)
   }
   const videos = []
-  for (const item of fs.list('/').filter((i) => i.path.startsWith('/clip.'))) {
+  for (const item of assetFiles.list(fs, '/').filter((i) => i.path.startsWith('/clip.'))) {
     const reds = []
-    for (const n of [0, 45, 89]) reds.push((await fs.frame(item.path, n)).data[4 * (64 * 24 + 32)])
-    videos.push({ meta: fs.stat(item.path), reds })
+    for (const n of [0, 45, 89])
+      reds.push((await assetFiles.frame(fs, item.path, n)).data[4 * (64 * 24 + 32)])
+    videos.push({ meta: assetFiles.stat(fs, item.path), reds })
   }
   return {
     images,
@@ -157,8 +159,8 @@ export async function inspectSamples() {
     dtype: a.dtype,
     shape: a.shape,
     data: Array.from(a.data),
-    text: (await fs.readText('/正文.md')).content,
-    json: (await fs.readText('/分析/切点.json')).content,
+    text: (await assetFiles.readText(fs, '/正文.md')).content,
+    json: (await assetFiles.readText(fs, '/分析/切点.json')).content,
   }
 }
 async function failure(fn: () => Promise<unknown>) {
@@ -171,29 +173,30 @@ async function failure(fn: () => Promise<unknown>) {
 }
 
 export async function transactions() {
-  const changes: unknown[] = []
-  const fs = service({ onChange: (e) => changes.push(e) })
+  const fs = fileContext()
   const store = useUnifiedStore()
-  await fs.mkdir('/a/b', true)
+  await assetFiles.mkdir(fs, '/a/b', true)
   await store.addTrackWithHistory('audio')
   const tracks = store.tracks.length
   const path = '/a/b/é.md'
-  const created = await fs.write('/a/b/ e\u0301.md ', 'old')
+  const created = await assetFiles.write(fs, '/a/b/ e\u0301.md ', 'old')
   const entry = resolveLibraryEntry(path)
   if (entry.kind !== 'asset') throw Error('text missing')
   const intermediate = await store.saveTextContent(entry.asset.id, 'intermediate', {
     expectedRevision: created.revision,
   })
-  const overwrite = await fs.write('/A/B/É.md', 'override')
+  const overwrite = await assetFiles.write(fs, '/A/B/É.md', 'override')
   const stale = await store.saveTextContent(entry.asset.id, 'stale', {
     expectedRevision: created.revision,
   })
-  const same = await fs.write(path, 'override')
+  const same = await assetFiles.write(fs, path, 'override')
   await store.undo()
   const undone = tracks - store.tracks.length
-  await Promise.all(['1', '2'].map((text) => fs.edit(path, [{ op: 'append', text }])))
+  const appended = await Promise.all(
+    ['1', '2'].map((text) => assetFiles.edit(fs, path, [{ op: 'append', text }])),
+  )
   await store.redo()
-  const text = (await fs.readText(path)).content
+  const text = (await assetFiles.readText(fs, path)).content
   const history = {
     undone,
     redone: store.tracks.length === tracks,
@@ -201,32 +204,32 @@ export async function transactions() {
     intermediate: intermediate.success,
     stale: !stale.success && stale.code,
     same: !same.changed && same.revision === overwrite.revision,
-    count: changes.length,
+    writes: [created, overwrite, same, ...appended].map((result) => result.changed),
   }
-  await fs.rename(path, '/new.md')
-  await fs.write('/other.txt', 'file')
-  await fs.write('/a/other.txt', 'duplicate')
-  const conflict = await failure(() => fs.move(['/new.md', '/other.txt'], '/a'))
-  if (fs.stat('/new.md').kind !== 'file') throw Error('partial move')
-  await fs.remove('/a/other.txt', { confirm: true })
-  await fs.move(['/new.md', '/other.txt'], '/a')
+  await assetFiles.rename(fs, path, '/new.md')
+  await assetFiles.write(fs, '/other.txt', 'file')
+  await assetFiles.write(fs, '/a/other.txt', 'duplicate')
+  const conflict = await failure(() => assetFiles.move(fs, ['/new.md', '/other.txt'], '/a'))
+  if (assetFiles.stat(fs, '/new.md').kind !== 'file') throw Error('partial move')
+  await assetFiles.remove(fs, '/a/other.txt', { confirm: true })
+  await assetFiles.move(fs, ['/new.md', '/other.txt'], '/a')
   await store.undo()
-  await fs.remove('/new.md')
-  const before = fs.stat('/new.md')
-  await fs.remove('/new.md', { confirm: true })
-  const recreated = await fs.write('/new.md', 'new')
-  const effect = await fs.createEffect('/fx')
+  await assetFiles.remove(fs, '/new.md')
+  const before = assetFiles.stat(fs, '/new.md')
+  await assetFiles.remove(fs, '/new.md', { confirm: true })
+  const recreated = await assetFiles.write(fs, '/new.md', 'new')
+  const effect = await assetFiles.createEffect(fs, '/fx')
   const dir = resolveLibraryEntry(effect.path)
   if (dir.kind !== 'directory') throw Error('missing effect')
   await customEffectPackageRepository.readPackage(dir.directory.id)
-  const nested = await failure(() => fs.createEffect('/fx/inner'))
-  const script = await failure(() => fs.script('/fx/main.js'))
+  const nested = await failure(() => assetFiles.createEffect(fs, '/fx/inner'))
+  const script = await failure(() => assetFiles.script(fs, '/fx/main.js'))
   await save()
   return { history, conflict, before: before.path, recreated: recreated.action, nested, script }
 }
 export async function invalidFiles() {
-  const fs = service()
-  await fs.write('/ok.txt', 'saved')
+  const fs = fileContext()
+  await assetFiles.write(fs, '/ok.txt', 'saved')
   const asset = resolveLibraryEntry('/ok.txt')
   if (asset.kind !== 'asset') throw Error('text missing')
   const projectId = useUnifiedStore().projectId
@@ -245,12 +248,12 @@ export async function invalidFiles() {
   await save()
 }
 export async function restored() {
-  const fs = service()
+  const fs = fileContext()
   const projectId = useUnifiedStore().projectId
-  await fs.write('/ok.txt', 'updated')
+  await assetFiles.write(fs, '/ok.txt', 'updated')
   return {
-    text: (await fs.readText('/ok.txt')).content,
-    statuses: fs.list().map((i) => i.status),
+    text: (await assetFiles.readText(fs, '/ok.txt')).content,
+    statuses: assetFiles.list(fs).map((i) => i.status),
     orphan: await fileSystemService.readFile(
       fileSystemService.paths.getAssetsDirPath(projectId) + '/orphan.txt',
     ),
@@ -259,50 +262,57 @@ export async function restored() {
 
 export async function authorization() {
   const store = useUnifiedStore()
-  const fs = service()
-  const restricted = service({
+  const fs = fileContext()
+  const restricted = fileContext({
     allow: (op, path) => op !== 'execute' && !path.includes('hidden'),
     document: async (p) => (p === '/__internal__/readme' ? 'sample' : null),
   })
-  await fs.write('/visible.js', 'line1\nline2\n')
-  await fs.write('/hidden.txt', 'line2')
-  await fs.writeArray('/a.npy', { dtype: 'uint8', shape: [1], data: new Uint8Array([11]) })
-  const snapshot = await fs.script('/visible.js')
-  const page = await restricted.readText('/visible.js', { offset: 2, limit: 1 })
-  const hits = await restricted.search('line2')
-  const denied = await failure(() => restricted.script('/visible.js'))
-  const protectedPath = await failure(() => restricted.write('/ __INTERNAL__ /readme.txt', 'x'))
-  const doc = await restricted.readText('/__internal__/readme')
-  const names = restricted
-    .list()
+  await assetFiles.write(fs, '/visible.js', 'line1\nline2\n')
+  await assetFiles.write(fs, '/hidden.txt', 'line2')
+  await assetFiles.writeArray(fs, '/a.npy', {
+    dtype: 'uint8',
+    shape: [1],
+    data: new Uint8Array([11]),
+  })
+  const snapshot = await assetFiles.script(fs, '/visible.js')
+  const page = await assetFiles.readText(restricted, '/visible.js', { offset: 2, limit: 1 })
+  const hits = await assetFiles.search(restricted, 'line2')
+  const denied = await failure(() => assetFiles.script(restricted, '/visible.js'))
+  const protectedPath = await failure(() =>
+    assetFiles.write(restricted, '/ __INTERNAL__ /readme.txt', 'x'),
+  )
+  const doc = await assetFiles.readText(restricted, '/__internal__/readme')
+  const names = assetFiles
+    .list(restricted)
     .map((e) => e.path)
     .sort()
-  await fs.write('/visible.js', 'different')
+  await assetFiles.write(fs, '/visible.js', 'different')
   const file = new File(['\ufeffa\r\nb\n'], 'source.md')
   await assetPersistenceService.importFile({ file, targetDirectoryId: store.currentDir!.id })
-  const original = (await fs.readText('/source.md')).content
-  const bytes = await fs.write('/full.txt', 'é'.repeat(512 * 1024))
-  const over = await failure(() => fs.write('/full.txt', 'é'.repeat(512 * 1024) + 'z'))
+  const original = (await assetFiles.readText(fs, '/source.md')).content
+  const mixed = await assetFiles.readText(fs, '/source.md', { offset: 2 })
+  const bytes = await assetFiles.write(fs, '/full.txt', 'é'.repeat(512 * 1024))
+  const over = await failure(() => assetFiles.write(fs, '/full.txt', 'é'.repeat(512 * 1024) + 'z'))
   const svg =
     '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16"/></svg>'
-  await fs.write('/source.svg', svg)
+  await assetFiles.write(fs, '/source.svg', svg)
   await assetPersistenceService.importFile({
     file: new File([svg], 'image.svg', { type: 'image/svg+xml' }),
     targetDirectoryId: store.currentDir!.id,
     familyHint: 'media',
   })
-  const blocked = await failure(() => fs.write('/image.svg', 'bad'))
+  const blocked = await failure(() => assetFiles.write(fs, '/image.svg', 'bad'))
   const canvas = new OffscreenCanvas(16, 16)
   canvas.getContext('2d')!.fillRect(0, 0, 16, 16)
   const blob = await canvas.convertToBlob({ type: 'image/png' })
-  const attach = service({
+  const attach = fileContext({
     original: async (id) =>
       id === 'original' ? new File([blob], 'attached.png', { type: 'image/png' }) : null,
   })
-  await attach.importAttachment('original', '/')
-  const copy = await attach.importAttachment('original', '/')
-  const preview = await failure(() => attach.importAttachment('preview', '/'))
-  const other = await failure(() => attach.importAttachment('other-session', '/'))
+  await assetFiles.importAttachment(attach, 'original', '/')
+  const copy = await assetFiles.importAttachment(attach, 'original', '/')
+  const preview = await failure(() => assetFiles.importAttachment(attach, 'preview', '/'))
+  const other = await failure(() => assetFiles.importAttachment(attach, 'other-session', '/'))
   return {
     original,
     over,
@@ -310,6 +320,7 @@ export async function authorization() {
     names,
     hits,
     page: page.content,
+    mixed,
     same: page.revision === snapshot.revision,
     script: snapshot.content,
     denied,
@@ -323,57 +334,57 @@ export async function authorization() {
 }
 
 export async function writeFailures() {
-  const fs = service()
+  const fs = fileContext()
   const cfg = { width: 64, height: 48, fps: 30 as const }
-  const extension = await failure(() => fs.createVideo('/clip.mp4', cfg))
+  const extension = await failure(() => assetFiles.createVideo(fs, '/clip.mp4', cfg))
   const gray = { ...cfg, pixelFormat: 'gray8' } as const
-  const badChannel = await fs.createVideo('/channel.webm', gray)
+  const badChannel = await assetFiles.createVideo(fs, '/channel.webm', gray)
   const channel = await failure(() => badChannel.write(picture(0)))
-  const badLength = await fs.createVideo('/length.webm', gray)
+  const badLength = await assetFiles.createVideo(fs, '/length.webm', gray)
   const length = await failure(() =>
     badLength.write({ ...picture(0), layout: 'gray8', data: new Uint8Array(64 * 48 - 1) }),
   )
-  const empty = await fs.createVideo('/empty.webm', cfg)
+  const empty = await assetFiles.createVideo(fs, '/empty.webm', cfg)
   const emptyError = await failure(() => empty.finish())
-  const writer = await fs.createVideo('/bad.webm', cfg)
+  const writer = await assetFiles.createVideo(fs, '/bad.webm', cfg)
   const mismatch = await failure(() => writer.write({ ...picture(20), width: 16 }))
   await writer.abort()
   await writer.abort()
   const again = await failure(() => writer.write(picture(1)))
   const cancellation = new AbortController()
-  const interrupted = service({ signal: cancellation.signal })
-  const cancelled = await interrupted.createVideo('/cancel.webm', cfg)
+  const interrupted = fileContext({ signal: cancellation.signal })
+  const cancelled = await assetFiles.createVideo(interrupted, '/cancel.webm', cfg)
   await cancelled.write(picture(10))
   cancellation.abort()
   await cancelled.abort()
-  const video = await fs.createVideo('/same.webm', cfg)
+  const video = await assetFiles.createVideo(fs, '/same.webm', cfg)
   await video.write(picture(90))
-  await fs.mkdir('/same.webm')
+  await assetFiles.mkdir(fs, '/same.webm')
   const conflict = await failure(() => video.finish())
-  const first = fs.writeImage('/same.png', picture(70))
-  const second = fs.writeImage('/same.png', picture(120))
+  const first = assetFiles.writeImage(fs, '/same.png', picture(70))
+  const second = assetFiles.writeImage(fs, '/same.png', picture(120))
   const imageRace = await Promise.allSettled([first, second])
   const memory = await failure(() =>
-    service({ memory: () => 1 }).writeImage('/large.png', picture(40)),
+    assetFiles.writeImage(fileContext({ memory: () => 1 }), '/large.png', picture(40)),
   )
   const storage = await failure(() =>
-    service({ storage: () => 1 }).writeArray('/large.npy', {
+    assetFiles.writeArray(fileContext({ storage: () => 1 }), '/large.npy', {
       dtype: 'float64',
       data: new Float64Array(1),
       shape: [1],
     }),
   )
   let allowed = true
-  const changed = service({ allow: () => allowed })
-  const pending = changed.writeImage('/expired.png', picture(20))
+  const changed = fileContext({ allow: () => allowed })
+  const pending = assetFiles.writeImage(changed, '/expired.png', picture(20))
   allowed = false
   const expired = await failure(() => pending)
-  const pendingVideo = await fs.createVideo('/pending.webm', cfg)
+  const pendingVideo = await assetFiles.createVideo(fs, '/pending.webm', cfg)
   await pendingVideo.write(picture(128))
-  await fs.close()
+  await pendingVideo.abort()
   const staging = await fileSystemService.listDirectory('.lightcut-staging')
-  const remaining = service()
-    .list()
+  const remaining = assetFiles
+    .list(fileContext())
     .map((i) => i.path)
     .sort()
   return {
@@ -395,9 +406,9 @@ export async function writeFailures() {
 
 export async function clipAndFileHistory() {
   const { useTimelineItemOperations } = await import('@/core/composables/useTimelineItemOperations')
-  const fs = service()
+  const fs = fileContext()
   const store = useUnifiedStore()
-  await fs.writeImage('/poster.png', picture(160))
+  await assetFiles.writeImage(fs, '/poster.png', picture(160))
   const asset = resolveLibraryEntry('/poster.png')
   if (asset.kind !== 'asset') throw Error('Missing image')
   const video = store.tracks.find((t) => t.type === 'video')!
@@ -406,26 +417,26 @@ export async function clipAndFileHistory() {
   await store.ensureTimelineItemResolved(clip.id)
   await store.splitTimelineItemAtTimeWithHistory(clip.id, [45])
   const afterSplit = store.timelineItems.length
-  await fs.write('/keep.txt', 'one')
-  await fs.write('/keep.txt', 'two')
-  await fs.edit('/keep.txt', [{ op: 'append', text: 'three' }])
+  await assetFiles.write(fs, '/keep.txt', 'one')
+  await assetFiles.write(fs, '/keep.txt', 'two')
+  await assetFiles.edit(fs, '/keep.txt', [{ op: 'append', text: 'three' }])
   await store.undo()
   const afterUndo = store.timelineItems.length
-  const text = await fs.readText('/keep.txt')
-  await fs.write('/keep.txt', 'four')
+  const text = await assetFiles.readText(fs, '/keep.txt')
+  await assetFiles.write(fs, '/keep.txt', 'four')
   await store.redo()
   return {
     afterSplit,
     afterUndo,
     afterRedo: store.timelineItems.length,
     text: text.content,
-    latest: (await fs.readText('/keep.txt')).content,
+    latest: (await assetFiles.readText(fs, '/keep.txt')).content,
   }
 }
 
 export async function storageErrors() {
   const store = useUnifiedStore()
-  const fs = service()
+  const fs = fileContext()
   const path = fileSystemService.paths.getAssetsDirPath(store.projectId)
   await fileSystemService.createDirectory(path)
   const before = await fileSystemService.listDirectory(path)
@@ -436,7 +447,7 @@ export async function storageErrors() {
   }
   let error
   try {
-    error = await failure(() => fs.write('/lost.md', 'not published'))
+    error = await failure(() => assetFiles.write(fs, '/lost.md', 'not published'))
   } finally {
     fileSystemService.writeFile = write
   }
@@ -446,23 +457,25 @@ export async function storageErrors() {
     fileSystemService.writeFile = async () => {
       throw new DOMException('Device full', 'QuotaExceededError')
     }
-    quota = await failure(() => fs.write('/full.txt', 'quota'))
+    quota = await failure(() => assetFiles.write(fs, '/full.txt', 'quota'))
   } finally {
     fileSystemService.writeFile = write
   }
-  const budget = await failure(() => service({ storage: () => 1 }).write('/over.txt', 'text'))
-  const denyObject = service({ allow: (_op, _path, _format, input) => input !== 'json' })
-  const denied = await failure(() => denyObject.write('/input.json', { test: true }))
-  await denyObject.write('/input.json', '{}')
-  await fs.write('/ok.txt', 'retained')
+  const budget = await failure(() =>
+    assetFiles.write(fileContext({ storage: () => 1 }), '/over.txt', 'text'),
+  )
+  const denyObject = fileContext({ allow: (_op, _path, _format, input) => input !== 'json' })
+  const denied = await failure(() => assetFiles.write(denyObject, '/input.json', { test: true }))
+  await assetFiles.write(denyObject, '/input.json', '{}')
+  await assetFiles.write(fs, '/ok.txt', 'retained')
   const controller = new AbortController()
-  const session = service({ signal: controller.signal })
-  const pending = session.writeImage('/cancel.png', picture(45))
+  const session = fileContext({ signal: controller.signal })
+  const pending = assetFiles.writeImage(session, '/cancel.png', picture(45))
   controller.abort()
   const cancellation = await failure(() => pending)
-  const expired = service()
+  const expired = fileContext()
   await assetPersistenceService.initialize('another-project')
-  const switched = await failure(() => expired.write('/ok.txt', 'wrong project'))
+  const switched = await failure(() => assetFiles.write(expired, '/ok.txt', 'wrong project'))
   return {
     error,
     quota,
@@ -475,10 +488,10 @@ export async function storageErrors() {
 }
 
 export async function createPreviewText() {
-  await service().write('/draft.txt', 'one')
+  await assetFiles.write(fileContext(), '/draft.txt', 'one')
 }
 export async function savedText() {
-  return (await service().readText('/draft.txt')).content
+  return (await assetFiles.readText(fileContext(), '/draft.txt')).content
 }
 
 const svgPath = '/logo.svg'
@@ -486,7 +499,7 @@ const svgSource = (color: string, width = 32) =>
   `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="16">\n<rect width="100%" height="100%" fill="${color}"/>\n</svg>`
 
 export async function createManagedSvg() {
-  await service().write(svgPath, svgSource('red'))
+  await assetFiles.write(fileContext(), svgPath, svgSource('red'))
 }
 
 async function scriptResults(script: string, options: Record<string, string> = {}) {
@@ -515,7 +528,7 @@ export async function editDraft() {
 export async function editSvg() {
   const { useTimelineItemOperations } = await import('@/core/composables/useTimelineItemOperations')
   const store = useUnifiedStore()
-  const fs = service()
+  const fs = fileContext()
   const path = svgPath
   const entry = resolveLibraryEntry(path)
   if (entry.kind !== 'asset') throw Error('Missing image')
@@ -534,7 +547,7 @@ export async function editSvg() {
   `,
     { path },
   )
-  const blue = (await fs.frame(path)).data[2]
+  const blue = (await assetFiles.frame(fs, path)).data[2]
   const content = svgSource('lime', 64)
   const [updated, created] = await scriptResults(
     `
@@ -543,14 +556,14 @@ export async function editSvg() {
   `,
     { path, content },
   )
-  const noChange = await fs.write(path, content)
-  const snapshot = await fs.readText(path)
+  const noChange = await assetFiles.write(fs, path, content)
+  const snapshot = await assetFiles.readText(fs, path)
   const clipFrame = clip.runtime.clipRuntime?.peekVisualFrame(0)?.imageBitmap
   const canvas = new OffscreenCanvas(1, 1)
   const ctx = canvas.getContext('2d')!
   if (!clipFrame) throw Error('Missing clip frame')
   ctx.drawImage(clipFrame, 0, 0)
-  const denied = service({ allow: (_op, _path, format) => format !== 'media.svg' })
+  const denied = fileContext({ allow: (_op, _path, format) => format !== 'media.svg' })
   const result = {
     id: asset.id,
     before,
@@ -561,10 +574,10 @@ export async function editSvg() {
     created,
     noChange: !noChange.changed && noChange.revision === updated.revision,
     content: snapshot.content === content && snapshot.revision === updated.revision,
-    hits: (await fs.search('lime')).length,
-    denied: await failure(() => denied.write(path, content)),
-    deniedRead: await failure(() => denied.readText(path)),
-    deniedSearch: (await denied.search('lime')).length,
+    hits: (await assetFiles.search(fs, 'lime')).length,
+    denied: await failure(() => assetFiles.write(denied, path, content)),
+    deniedRead: await failure(() => assetFiles.readText(denied, path)),
+    deniedSearch: (await assetFiles.search(denied, 'lime')).length,
     sameClip: clip.mediaItemId === asset.id && timeRange === JSON.stringify(clip.timeRange),
     clipGreen: ctx.getImageData(0, 0, 1, 1).data[1],
     clipWidth: clipFrame.width,
@@ -574,29 +587,31 @@ export async function editSvg() {
 }
 
 export async function inspectSvg() {
-  const fs = service()
+  const fs = fileContext()
   const entry = resolveLibraryEntry(svgPath)
   if (entry.kind !== 'asset') throw Error('Missing image')
-  const pixels = await fs.frame(svgPath)
+  const pixels = await assetFiles.frame(fs, svgPath)
   return {
     id: entry.asset.id,
-    stat: fs.stat(svgPath),
-    source: (await fs.readText(svgPath)).content,
+    stat: assetFiles.stat(fs, svgPath),
+    source: (await assetFiles.readText(fs, svgPath)).content,
     color: [...pixels.data.slice(0, 4)],
     storage: entry.asset.content.storageKind,
   }
 }
 
 export async function svgFailures() {
-  const fs = service()
-  await fs.write(svgPath, svgSource('red'))
+  const fs = fileContext()
+  await assetFiles.write(fs, svgPath, svgSource('red'))
   const before = await inspectSvg()
   const rejected = await failure(() =>
-    fs.edit(svgPath, [{ op: 'delete', startLine: 3, endLine: 3 }]),
+    assetFiles.edit(fs, svgPath, [{ op: 'delete', startLine: 3, endLine: 3 }]),
   )
-  const invalid = await failure(() => fs.write('/broken.svg', '<svg>'))
-  const limited = service({ memory: () => 1024 })
-  const budget = await failure(() => limited.write('/huge.svg', svgSource('lime', 4000)))
+  const invalid = await failure(() => assetFiles.write(fs, '/broken.svg', '<svg>'))
+  const limited = fileContext({ memory: () => 1024 })
+  const budget = await failure(() =>
+    assetFiles.write(limited, '/huge.svg', svgSource('lime', 4000)),
+  )
   const write = fileSystemService.writeFile
   let rollback
   try {
@@ -607,7 +622,7 @@ export async function svgFailures() {
         throw new Error('simulated failure after SVG meta write')
       }
     }
-    rollback = await failure(() => fs.write(svgPath, svgSource('lime', 64)))
+    rollback = await failure(() => assetFiles.write(fs, svgPath, svgSource('lime', 64)))
   } finally {
     fileSystemService.writeFile = write
   }
@@ -620,39 +635,39 @@ export async function svgFailures() {
     invalid,
     budget,
     rollback,
-    files: fs.list().map((item) => item.path),
+    files: assetFiles.list(fs).map((item) => item.path),
   }
 }
 
 export async function editLinkedSvg() {
-  const fs = service()
-  const before = await fs.readText(svgPath)
-  const same = await fs.write(svgPath, before.content)
-  const after = await fs.write(svgPath, svgSource('lime', 64))
+  const fs = fileContext()
+  const before = await assetFiles.readText(fs, svgPath)
+  const same = await assetFiles.write(fs, svgPath, before.content)
+  const after = await assetFiles.write(fs, svgPath, svgSource('lime', 64))
   await save()
   return { same: same.changed, changed: after.changed, image: await inspectSvg() }
 }
 
 export async function packageSvg() {
-  const fs = service()
-  const effect = await fs.createEffect('/badge')
+  const fs = fileContext()
+  const effect = await assetFiles.createEffect(fs, '/badge')
   const dir = resolveLibraryEntry(effect.path)
   if (dir.kind !== 'directory') throw Error('Missing effect')
   const source =
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="red"/></svg>'
   const path = effect.path + '/icon.svg'
-  await fs.write(path, source)
+  await assetFiles.write(fs, path, source)
   const configPath = effect.path + '/config.json'
-  const config = JSON.parse((await fs.readText(configPath)).content)
+  const config = JSON.parse((await assetFiles.readText(fs, configPath)).content)
   config.files.push('icon.svg')
-  await fs.write(configPath, config)
-  await fs.write(path, source.replace('red', 'blue'))
+  await assetFiles.write(fs, configPath, config)
+  await assetFiles.write(fs, path, source.replace('red', 'blue'))
   const result = await customEffectPackageRepository.readPackage(dir.directory.id)
   const image = result.files['icon.svg']
   if (!(image instanceof Uint8Array)) throw Error('Expected SVG image bytes')
   return {
     matched: new TextDecoder().decode(image) === source.replace('red', 'blue'),
-    blue: (await fs.frame(path)).data[2],
+    blue: (await assetFiles.frame(fs, path)).data[2],
   }
 }
 
@@ -660,9 +675,13 @@ export async function cancelLibraryQueue() {
   const { withProjectLibraryLock } = await import('@/core/directory/libraryLock')
   const store = useUnifiedStore()
   const scope = store.captureLibraryContext()
-  const fs = service()
-  await fs.writeArray('/a.npy', { dtype: 'uint8', shape: [1], data: new Uint8Array([7]) })
-  await fs.write('/keep.txt', 'old')
+  const fs = fileContext()
+  await assetFiles.writeArray(fs, '/a.npy', {
+    dtype: 'uint8',
+    shape: [1],
+    data: new Uint8Array([7]),
+  })
+  await assetFiles.write(fs, '/keep.txt', 'old')
   const history = store.getHistorySummary().commands.length
   const outcomes = []
   for (const action of ['rename', 'delete', 'overwrite']) {
@@ -674,14 +693,14 @@ export async function cancelLibraryQueue() {
     })
     await entered.promise
     const controller = new AbortController()
-    const pending = service({ signal: controller.signal })
+    const pending = fileContext({ signal: controller.signal })
     try {
       const operation =
         action === 'rename'
-          ? pending.rename('/a.npy', '/b.npy')
+          ? assetFiles.rename(pending, '/a.npy', '/b.npy')
           : action === 'delete'
-            ? pending.remove('/a.npy', { confirm: true })
-            : pending.write('/keep.txt', 'new')
+            ? assetFiles.remove(pending, '/a.npy', { confirm: true })
+            : assetFiles.write(pending, '/keep.txt', 'new')
       controller.abort()
       const cancelled = await operation.then(
         () => false,
@@ -699,7 +718,6 @@ export async function cancelLibraryQueue() {
     } finally {
       gate.resolve()
       await holder
-      await pending.close()
     }
   }
   await save()
@@ -707,22 +725,22 @@ export async function cancelLibraryQueue() {
 }
 
 export async function inspectLibraryQueue() {
-  const fs = service()
+  const fs = fileContext()
   return {
-    number: (await fs.readArray('/a.npy')).data[0],
-    body: (await fs.readText('/keep.txt')).content,
-    paths: fs
-      .list()
+    number: (await assetFiles.readArray(fs, '/a.npy')).data[0],
+    body: (await assetFiles.readText(fs, '/keep.txt')).content,
+    paths: assetFiles
+      .list(fs)
       .map((x) => x.path)
       .sort(),
   }
 }
 
 export async function cancelLibraryGroups() {
-  const fs = service()
-  await fs.mkdir('/folder')
-  await fs.write('/folder/one.txt', 'one')
-  await fs.write('/folder/two.txt', 'two')
+  const fs = fileContext()
+  await assetFiles.mkdir(fs, '/folder')
+  await assetFiles.write(fs, '/folder/one.txt', 'one')
+  await assetFiles.write(fs, '/folder/two.txt', 'two')
   const first = new AbortController()
   const remove = assetPersistenceService.deleteAssetFiles
   let removed = 0
@@ -735,8 +753,8 @@ export async function cancelLibraryGroups() {
       }
       return result
     }
-    await service({ signal: first.signal })
-      .remove('/folder', { confirm: true, recursive: true })
+    await assetFiles
+      .remove(fileContext({ signal: first.signal }), '/folder', { confirm: true, recursive: true })
       .catch((error) => {
         if (error !== first.signal.reason) throw error
       })
@@ -753,15 +771,15 @@ export async function cancelLibraryGroups() {
       second.abort()
       return asset
     }
-    await service({ signal: second.signal })
-      .createEffect('/incomplete')
+    await assetFiles
+      .createEffect(fileContext({ signal: second.signal }), '/incomplete')
       .catch((error) => {
         if (error !== second.signal.reason) throw error
       })
   } finally {
     assetPersistenceService.createTextAsset = create
   }
-  const incomplete = fs.list().some((x) => x.path === '/incomplete')
+  const incomplete = assetFiles.list(fs).some((x) => x.path === '/incomplete')
   // 另一个调用在失败清理开始前已移除旧目录，并用同一路径创建了自己的文件。
   const replaced = new AbortController()
   try {
@@ -769,13 +787,13 @@ export async function cancelLibraryGroups() {
       const old = await create.call(this, request)
       assetPersistenceService.createTextAsset = create
       replaced.abort()
-      await fs.remove('/replacement', { confirm: true, recursive: true })
-      await fs.mkdir('/replacement')
-      await fs.write('/replacement/other.txt', 'unrelated')
+      await assetFiles.remove(fs, '/replacement', { confirm: true, recursive: true })
+      await assetFiles.mkdir(fs, '/replacement')
+      await assetFiles.write(fs, '/replacement/other.txt', 'unrelated')
       return old
     }
-    await service({ signal: replaced.signal })
-      .createEffect('/replacement')
+    await assetFiles
+      .createEffect(fileContext({ signal: replaced.signal }), '/replacement')
       .catch((error) => {
         if (error !== replaced.signal.reason) throw error
       })
@@ -786,12 +804,12 @@ export async function cancelLibraryGroups() {
   return { removed, created, incomplete }
 }
 export async function inspectLibraryGroups() {
-  const fs = service()
-  const remaining = fs.list('/folder')
+  const fs = fileContext()
+  const remaining = assetFiles.list(fs, '/folder')
   return {
     count: remaining.length,
-    remaining: (await fs.readText(remaining[0]!.path)).content,
-    other: (await fs.readText('/replacement/other.txt')).content,
+    remaining: (await assetFiles.readText(fs, remaining[0]!.path)).content,
+    other: (await assetFiles.readText(fs, '/replacement/other.txt')).content,
   }
 }
 
@@ -800,7 +818,7 @@ export async function cancelEncoding(
 ) {
   const { Output, VideoSampleSource, Input } = await import('mediabunny')
   const controller = new AbortController()
-  const fs = service({ signal: controller.signal })
+  const fs = fileContext({ signal: controller.signal })
   const entered = Promise.withResolvers<void>(),
     gate = Promise.withResolvers<never>()
   const pause = () => {
@@ -832,9 +850,13 @@ export async function cancelEncoding(
         return result
       }
     const invoke = async () => {
-      const writer = await fs.createVideo(path, { width: 64, height: 48, fps: 30 })
-      await writer.write(picture(65))
-      await writer.finish()
+      const writer = await assetFiles.createVideo(fs, path, { width: 64, height: 48, fps: 30 })
+      try {
+        await writer.write(picture(65))
+        await writer.finish()
+      } finally {
+        await writer.abort()
+      }
     }
     const task = invoke()
     await Promise.race([
@@ -853,7 +875,6 @@ export async function cancelEncoding(
         if (error !== controller.signal.reason && error?.code !== 'cancelled') throw error
       },
     )
-    await fs.close()
   } finally {
     Output.prototype.start = start
     VideoSampleSource.prototype.add = add
@@ -862,12 +883,11 @@ export async function cancelEncoding(
     assetPersistenceService.importFile = register
     releasePublisher.resolve()
     if (phase !== 'registered' && phase !== 'publishing') gate.reject(Error('late encoder failure'))
-    await fs.close()
   }
-  const check = service()
-  const next = await check.createVideo('/next.webm', { width: 64, height: 48, fps: 30 })
+  const check = fileContext()
+  const next = await assetFiles.createVideo(check, '/next.webm', { width: 64, height: 48, fps: 30 })
   await next.abort()
-  const found = check.list().some((item) => item.path === path)
+  const found = assetFiles.list(check).some((item) => item.path === path)
   if (found) {
     const entry = resolveLibraryEntry(path)
     if (entry.kind === 'asset') await useUnifiedStore().waitForMediaItemReady(entry.asset.id)
@@ -876,6 +896,6 @@ export async function cancelEncoding(
   return { found, staging: (await fileSystemService.listDirectory('.lightcut-staging')).length }
 }
 export async function readRegisteredVideo() {
-  const result = await service().frame('/registered.webm', 0)
+  const result = await assetFiles.frame(fileContext(), '/registered.webm', 0)
   return [result.width, result.height]
 }

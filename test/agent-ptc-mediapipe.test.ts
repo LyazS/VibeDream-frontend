@@ -1,13 +1,20 @@
+import { ExecutionResources } from '@/core/agent/ptc/runtime/resources'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { createVisionStreams } from '@/core/agent/ptc/mediapipe'
-import { getPtcProgress } from '@/core/agent/ptc/progress'
-import { PtcError } from '@/core/agent/ptc/protocol'
+import { invokeVision } from '@/core/agent/ptc/modules/ai/mediapipe'
+import { getPtcProgress } from '@/core/agent/ptc/runtime/progress'
+import { PtcError } from '@/core/agent/ptc/shared/protocol'
 import { VisionCache } from '@/core/mediapipe/cache'
 import { analyze } from '@/core/mediapipe/client'
 import type { Command, Reply, Config, Input } from '@/core/mediapipe/protocol'
 import type { VisionMethod } from '@/core/mediapipe/catalog'
 
 const { loadResources } = vi.hoisted(() => ({ loadResources: vi.fn() }))
+// 分析用例直接注入 visualFile，不加载浏览器的文件和附件服务。
+vi.mock('@/core/agent/ptc/modules/access', () => ({
+  visualSource: () => {
+    throw Error('unexpected editor access')
+  },
+}))
 vi.mock('@/core/mediapipe/resources', () => ({ loadResources, versionOf: () => ['v1'] }))
 vi.mock('@/core/unifiedStore', () => ({
   useUnifiedStore: () => ({ ensureMediaReady: async () => {} }),
@@ -35,7 +42,18 @@ const asset = {
 }
 const visualFile = vi.fn()
 let controller: AbortController
-let streams: ReturnType<typeof createVisionStreams>
+let cache: VisionCache
+function invoke(req: Parameters<typeof invokeVision>[0]) {
+  return invokeVision(
+    req,
+    resources,
+    visualFile,
+    { signal: controller.signal, projectId: 'p', toolCallId: 'vision' },
+    current,
+    cache,
+  )
+}
+let resources: ExecutionResources
 let allowed = true
 const current = () => {
   controller.signal.throwIfAborted()
@@ -57,24 +75,20 @@ beforeEach(() => {
   loadResources.mockResolvedValue({})
   visualFile.mockReturnValue({ asset })
   controller = new AbortController()
-  streams = createVisionStreams(
-    visualFile,
-    { signal: controller.signal, projectId: 'p', toolCallId: 'vision' },
-    current,
-    new VisionCache(),
-  )
+  resources = new ExecutionResources()
+  cache = new VisionCache()
 })
 afterEach(async () => {
-  await streams.dispose()
+  await resources.dispose()
   expect(getPtcProgress('vision')).toBeUndefined()
   vi.unstubAllGlobals()
 })
 async function open(params: unknown = options, method: VisionMethod = name) {
-  const result = await streams.invoke({ name: method, args: [path, params], refs: [] })
+  const result = await invoke({ name: method, args: [path, params], refs: [] })
   if (!('streamId' in result) || !result.streamId) throw Error('no stream')
   const id = result.streamId
   const step = (action: 'next' | 'return' = 'next', caller: VisionMethod = method) =>
-    streams.invoke({ name: caller, refs: [], args: [], stream: { action, id } })
+    invoke({ name: caller, refs: [], args: [], stream: { action, id } })
   return { step, range: result.value }
 }
 
@@ -236,8 +250,8 @@ it.each(['resources', 'worker'])(
       await start.promise
       controller.abort()
       await expect(pending).rejects.toBe(controller.signal.reason)
-      await streams.dispose()
-      await streams.dispose()
+      await resources.dispose()
+      await resources.dispose()
       expect(getPtcProgress('vision')).toBeUndefined()
       expect(terminate).toHaveBeenCalledTimes(phase === 'worker' ? 1 : 0)
     } finally {

@@ -1,14 +1,21 @@
-import { getPtcProgress } from '@/core/agent/ptc/progress'
+import { ExecutionResources } from '@/core/agent/ptc/runtime/resources'
+import { getPtcProgress } from '@/core/agent/ptc/runtime/progress'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type * as trackingReader from '@/core/tracking/reader'
-import { createMaskStreams } from '@/core/agent/ptc/segmentation'
-import { PtcError, type Request } from '@/core/agent/ptc/protocol'
+import { invokeMask } from '@/core/agent/ptc/modules/ai/segmentation'
+import { PtcError, type Request } from '@/core/agent/ptc/shared/protocol'
 
 const { infer, dispose, release, readerClosed } = vi.hoisted(() => ({
   infer: vi.fn(),
   dispose: vi.fn(),
   release: vi.fn(),
   readerClosed: vi.fn(),
+}))
+// 分析用例直接注入 visualFile，不加载浏览器的文件和附件服务。
+vi.mock('@/core/agent/ptc/modules/access', () => ({
+  visualSource: () => {
+    throw Error('unexpected editor access')
+  },
 }))
 vi.mock('@/core/unifiedStore', () => ({
   useUnifiedStore: () => ({ ensureMediaReady: async () => {} }),
@@ -60,7 +67,19 @@ const seed = {
 }
 const visualFile = vi.fn()
 let controller: AbortController
-let streams: ReturnType<typeof createMaskStreams>
+function invoke(req: Request) {
+  return invokeMask(
+    req,
+    resources,
+    visualFile,
+    { signal: controller.signal, toolCallId: 'mask' },
+    () => {
+      controller.signal.throwIfAborted()
+      if (!allowed) throw new PtcError('unavailable', 'denied')
+    },
+  )
+}
+let resources: ExecutionResources
 let allowed: boolean
 beforeEach(() => {
   vi.clearAllMocks()
@@ -69,22 +88,19 @@ beforeEach(() => {
   visualFile.mockReturnValue({ asset })
   vi.stubGlobal('document', { createElement: () => ({ getContext: () => ctx }) })
   infer.mockResolvedValue(new Uint8Array(15).fill(255))
-  streams = createMaskStreams(visualFile, { signal: controller.signal, toolCallId: 'mask' }, () => {
-    controller.signal.throwIfAborted()
-    if (!allowed) throw new PtcError('unavailable', 'denied')
-  })
+  resources = new ExecutionResources()
 })
 afterEach(async () => {
-  await streams.dispose()
+  await resources.dispose()
   expect(getPtcProgress('mask')).toBeUndefined()
   vi.unstubAllGlobals()
 })
 async function open(options: Record<string, unknown>, pixels?: Request['pixels']) {
   const name = 'ai.segmentSubject'
-  const res = await streams.invoke({ name, refs: [], args: ['/a.mp4', options], pixels })
+  const res = await invoke({ name, refs: [], args: ['/a.mp4', options], pixels })
   if (!('streamId' in res) || !res.streamId) throw Error('no stream')
   const id = res.streamId
-  return () => streams.invoke({ name, refs: [], args: [], stream: { id, action: 'next' } })
+  return () => invoke({ name, refs: [], args: [], stream: { id, action: 'next' } })
 }
 
 it('draws rotated frames upright, checks each reverse frame and closes when the source changes', async () => {
@@ -183,12 +199,12 @@ it('counts the anchor and both sweeps once, including before the first mask is d
 
 it('clears portrait progress on early iterator return', async () => {
   const name = 'ai.segmentPortrait'
-  const res = await streams.invoke({ name, refs: [], args: ['/a.mp4', { start: 61 }] })
+  const res = await invoke({ name, refs: [], args: ['/a.mp4', { start: 61 }] })
   if (!('streamId' in res) || !res.streamId) throw Error('no stream')
   const id = res.streamId
-  await streams.invoke({ name, refs: [], args: [], stream: { id, action: 'next' } })
+  await invoke({ name, refs: [], args: [], stream: { id, action: 'next' } })
   expect(getPtcProgress('mask')?.percent).toBe(25)
-  await streams.invoke({ name, refs: [], args: [], stream: { id, action: 'return' } })
+  await invoke({ name, refs: [], args: [], stream: { id, action: 'return' } })
   expect(getPtcProgress('mask')).toBeUndefined()
 })
 
@@ -208,8 +224,8 @@ it('ends blocked inference before a late result, releasing the frame, engine and
     controller.abort()
     expect(inferenceSignal.aborted).toBe(true)
     await expect(pending).rejects.toBe(controller.signal.reason)
-    await streams.dispose()
-    await streams.dispose()
+    await resources.dispose()
+    await resources.dispose()
     expect(readerClosed).toHaveBeenCalledOnce()
     expect(dispose).toHaveBeenCalledOnce()
     expect(release).toHaveBeenCalledOnce()

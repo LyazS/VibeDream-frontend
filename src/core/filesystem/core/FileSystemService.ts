@@ -210,16 +210,11 @@ export class FileSystemService {
             assertWritable()
           }
 
-          try {
-            await this.adapter.writeFile(path, content, {
-              assertActive: assertWritable,
-              signal: options.signal,
-            })
-          } catch (error) {
-            if (commit === 'create')
-              await this.removeEmptyMetaAfterFailedCreate(path, options.workspaceKey)
-            throw error
-          }
+          // 失败时由持有原文件句柄的适配器清理，不能按路径删除后来出现的同名文件。
+          await this.adapter.writeFile(path, content, {
+            assertActive: assertWritable,
+            signal: options.signal,
+          })
           if (commit !== 'create') commit.onCommitted()
         },
         options,
@@ -227,17 +222,6 @@ export class FileSystemService {
     } catch (error) {
       options?.signal?.throwIfAborted()
       throw this.wrapError(error, `写入文件失败: ${path}`, path)
-    }
-  }
-
-  private async removeEmptyMetaAfterFailedCreate(path: string, workspaceKey: string | null) {
-    // An uncertain close can leave a committed record. Only remove confirmed empty files.
-    try {
-      if (workspaceKey !== this.workspaceKey) return
-      const file = await this.adapter.readFileAsBlob(path)
-      if (file.size === 0 && workspaceKey === this.workspaceKey) await this.adapter.deleteFile(path)
-    } catch {
-      // Leave the record for reconciliation if the filesystem cannot confirm the outcome.
     }
   }
 

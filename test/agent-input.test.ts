@@ -8,8 +8,8 @@ import AgentMessageDisplay from '../src/components/agent/AgentMessage.vue'
 import AgentInput from '../src/components/agent/AgentInput.vue'
 import AgentQueuedMessages from '../src/components/agent/AgentQueuedMessages.vue'
 import ToolCallDisplay from '../src/components/agent/ToolCallDisplay.vue'
-import { startPtcProgress } from '@/core/agent/ptc/progress'
-import { startSceneDetectionProgress } from '@/core/agent/ptc/sceneDetectionProgress'
+import { startPtcProgress } from '@/core/agent/ptc/runtime/progress'
+import { startSceneDetectionProgress } from '@/core/agent/ptc/modules/ai/sceneDetectionProgress'
 import AgentImagePreview from '../src/components/agent/AgentImage.vue'
 import { AGENT_MAX_IMAGE_COUNT } from '../src/core/agent/constants/visual'
 import type * as agentImageService from '../src/core/agent/services/agentImageService'
@@ -890,8 +890,7 @@ it('shows live scene detection progress on the collapsed tool and clears it on s
   await nextTick()
   expect(bar()).toBeUndefined()
 
-  startPtcProgress('scenes', 'scenes:1', controller.signal)
-  const { callbacks } = startSceneDetectionProgress('scenes:1', controller.signal)
+  const { callbacks } = startSceneDetectionProgress('scenes', controller.signal)
   for (const [stage, current, label] of [
     ['loading-model', 0, '加载模型'],
     ['analyzing-frames', 62, '分析画面'],
@@ -905,6 +904,13 @@ it('shows live scene detection progress on the collapsed tool and clears it on s
     ).toBeUndefined()
     expect(bar()?.children[0]?.props.style).toEqual({ width: `${current}%` })
   }
+  callbacks.onFallbackProgress(1, 2)
+  await nextTick()
+  expect(bar()?.props['aria-valuenow']).toBe(98)
+  callbacks.onFallback()
+  callbacks.onFallbackProgress(1, 4)
+  await nextTick()
+  expect(bar()?.props['aria-valuenow']).toBe(25)
   controller.abort()
   callbacks.onFallback()
   await nextTick()
@@ -1360,14 +1366,11 @@ it('hides transient progress in the group header without delaying individual too
   mountChat([{ id: 'a', role: 'assistant', parts }])
   const bar = () => findOptional((node) => node.props.role === 'progressbar', root)
   for (const duration of [50, 300]) {
-    const id = `3:${duration}`
-    const release = startPtcProgress('3', id)
-    const progress = startSceneDetectionProgress(id, new AbortController().signal)
+    const progress = startSceneDetectionProgress('3', new AbortController().signal)
     progress.callbacks.onFallbackProgress(3, 4)
     await nextTick()
     await vi.advanceTimersByTimeAsync(duration)
     expect(bar()?.props['aria-valuenow']).toBe(duration === 50 ? undefined : 75)
-    release()
     progress.dispose()
     await nextTick()
     await vi.advanceTimersByTimeAsync(300)
@@ -1408,9 +1411,8 @@ it('keeps script progress visible across toggles without extra text under the ti
   app = renderer.createApp(ToolCallDisplay, { item })
   app.mount(root)
   expectDescriptionOnly('查找切点')
-  for (const id of ['ptc:9', 'ptc:10']) {
-    const finish = startPtcProgress('ptc', id)
-    const progress = startSceneDetectionProgress(id, new AbortController().signal)
+  for (let i = 0; i < 2; i++) {
+    const progress = startSceneDetectionProgress('ptc', new AbortController().signal)
     progress.callbacks.onFallbackProgress(3, 4)
     await nextTick()
     expectDescriptionOnly('查找切点')
@@ -1420,7 +1422,6 @@ it('keeps script progress visible across toggles without extra text under the ti
     expect(findNode((node) => node.props.role === 'progressbar')).toBe(bar)
     await toggleToolCard()
     expect(findNode((node) => node.props.role === 'progressbar')).toBe(bar)
-    finish()
     progress.dispose()
   }
   mocks.store.agentToolResults = {
@@ -1430,7 +1431,8 @@ it('keeps script progress visible across toggles without extra text under the ti
           type: 'text',
           text: JSON.stringify({
             runtime: { state: 'ready', executionCount: 16 },
-            changes: [{ summary: '覆盖 /main.js' }],
+            shown: [],
+            subcalls: { succeeded: 1, failed: 0 },
           }),
         },
       ],
@@ -1484,7 +1486,8 @@ it('keeps failed cards description-only and preserves original script lines on e
           type: 'text',
           text: JSON.stringify({
             runtime: { state: 'ready', executionCount: 16 },
-            changes: [{ summary: '新建 /report.json' }],
+            shown: [],
+            subcalls: { succeeded: 1, failed: 0 },
             failure: { message: '切分失败', line: 2 },
           }),
         },

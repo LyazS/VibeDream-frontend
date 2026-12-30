@@ -5,7 +5,7 @@ import type {
   HandMesh,
   HolisticPerson,
   ObjectHit,
-} from '../agent/ptc/sdk.generated'
+} from '../agent/ptc/shared/sdk.generated'
 import type { TrackSource } from '../tracking/track'
 
 export type Config =

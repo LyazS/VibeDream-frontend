@@ -131,7 +131,7 @@ import {
 import { useUnifiedStore } from '@/core/unifiedStore'
 import { useAppI18n } from '@/core/composables/useI18n'
 import type { UsageTotal } from '@/core/agent/runtime/AgentUsage'
-import { memoryMetrics } from '@/core/agent/ptc/memory'
+import { memoryMetrics } from '@/core/agent/ptc/shared/memory'
 
 const store = useUnifiedStore()
 const { t, locale } = useAppI18n()

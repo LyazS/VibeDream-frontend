@@ -144,7 +144,7 @@ pages.set(
   ].join('\n'),
 )
 
-const output = 'src/core/agent/ptc/effectHelp.generated.ts'
+const output = 'src/core/agent/ptc/sdk/effectHelp.generated.ts'
 const content =
   '// 由 npm run generate:ptc-sdk 从 docs/custom-effect-js-sdk.md 和 .d.ts 生成。\n' +
   'export const effectPages: Record<string,string> = ' +

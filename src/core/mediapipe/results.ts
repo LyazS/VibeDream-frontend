@@ -18,7 +18,7 @@ import type {
   HolisticPerson,
   SubjectBox,
   VisionPoint,
-} from '../agent/ptc/sdk.generated'
+} from '../agent/ptc/shared/sdk.generated'
 
 type Size = { width: number; height: number }
 

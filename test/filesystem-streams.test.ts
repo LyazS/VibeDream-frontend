@@ -33,6 +33,34 @@ describe.each(['OPFS', 'FileSystemAccess'])('project streams on %s', (mode) => {
     return fs
   }
 
+  it.each([false, true])(
+    'only cleans its own failed Meta creation (replaced: %s)',
+    async (replaced) => {
+      const fs = await workspace()
+      const path = 'projects/p1/assets/source.meta'
+      await fs.createDirectory('projects/p1/assets')
+      const open = MemoryDirectory.prototype.getFileHandle
+      const replacement = Object.assign(new MemoryFile('source.meta'), {
+        isSameEntry: async () => false,
+      })
+      vi.spyOn(MemoryDirectory.prototype, 'getFileHandle').mockImplementation(async function (
+        this: MemoryDirectory,
+        name,
+        options,
+      ) {
+        const file = await open.call(this, name, options)
+        if (name === replacement.name && options?.create && replaced)
+          this.children.set(name, replacement)
+        return file
+      })
+      vi.spyOn(MemoryFile.prototype, 'createWritable').mockRejectedValueOnce(Error('open failed'))
+      await expect(
+        fs.commitLinkedMediaMeta(path, '{}', { workspaceKey: fs.workspaceKey }, 'create'),
+      ).rejects.toThrow()
+      expect(await fs.fileExists(path)).toBe(replaced)
+    },
+  )
+
   it('aborts a queued stream if the workspace changes before close', async () => {
     const fs = await workspace()
     const context = { projectId: 'p1', workspaceKey: fs.workspaceKey, assertActive: vi.fn() }

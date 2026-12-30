@@ -19,11 +19,7 @@ export function compileGrepPattern(pattern: string, caseSensitive: boolean): Reg
 
 /** 按换行切行；与读文件一致，保留原始行内容不做 trim。 */
 export function splitGrepLines(content: string): string[] {
-  if (content === '') return []
-  const body = content.endsWith('\r\n')
-    ? content.slice(0, -2)
-    : content.endsWith('\n')
-      ? content.slice(0, -1)
-      : content
-  return body.split(/\r?\n/)
+  const lines = content.split(/\r\n|\r|\n/)
+  if (lines.at(-1) === '') lines.pop()
+  return lines
 }

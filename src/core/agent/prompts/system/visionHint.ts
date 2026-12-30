@@ -1,4 +1,4 @@
-import type { Authorize } from '../../ptc/protocol'
+import type { Authorize } from '../../ptc/shared/protocol'
 
 const methods = [
   ['ai.detectFaces', '人脸框'],

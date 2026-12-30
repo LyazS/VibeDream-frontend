@@ -24,9 +24,12 @@ export function createUnifiedAgentModule(registry: ModuleRegistry) {
   // 作用域一旦释放，之前持有模块引用的调用方也不能再发起请求。
   const disposed = ref(false)
   const userId = computed(() => user.currentUser.value?.id ?? '')
-  // 生成用户消息的背景快照需要工程设置和时间轴都已就绪。
+  // 一个编辑器页面只加载一个工程。工程 ID 由设置预加载写入，时间轴就绪后才能读取历史。
   const projectReady = computed(
-    () => project.isProjectSettingsReady.value && project.isProjectTimelineReady.value,
+    () =>
+      !!config.projectId.value &&
+      project.isProjectSettingsReady.value &&
+      project.isProjectTimelineReady.value,
   )
   // 由会话模块统一管理内存消息、附件和持久化队列。
   const sessions = createAgentSessions(
@@ -40,14 +43,13 @@ export function createUnifiedAgentModule(registry: ModuleRegistry) {
         !disposed.value &&
         !identityInvalid.value &&
         userId.value &&
-        config.projectId.value &&
         projectReady.value &&
         !sessions.api.historyLoading.value &&
         !sessions.api.storageError.value,
     ),
   )
 
-  // 连接按需建立。跨工程时关闭旧连接，下次连接再读取当前工程 ID。
+  // 连接按需建立，使用本页工程 ID。
   const client = new AgentClient({
     onSettlement: sessions.onSettlement,
     url: () => {
@@ -84,18 +86,18 @@ export function createUnifiedAgentModule(registry: ModuleRegistry) {
     disconnect('IDENTITY_INVALID')
   })
 
-  // 只跟踪存储分区和工程就绪状态。余额刷新、会话选择均不会触发重载。
   const stopWatch = watch(
-    [userId, config.projectId, projectReady] as const,
-    ([id, projectId, isReady], previous) => {
-      // 首次进入直接加载。后续变化先同步隔离旧会话，再异步读取新分区。
-      if (previous.length) {
-        if (id !== previous[0]) {
-          identityInvalid.value = false
-          disconnect('IDENTITY_CHANGED')
-        } else if (projectId !== previous[1] || !isReady) leaveProject()
+    [userId, projectReady] as const,
+    ([id, isReady], [previousId, wasReady]) => {
+      if (previousId !== undefined && id !== previousId) {
+        identityInvalid.value = false
+        disconnect('IDENTITY_CHANGED')
+      } else if (wasReady && !isReady) leaveProject()
+      else if (wasReady === false && isReady) {
+        // 模块创建时可能还没有工程 ID，加载历史前用已就绪的工程建立空白会话。
+        sessions.reset()
       }
-      if (enabled && id && projectId && isReady && !identityInvalid.value) void sessions.load()
+      if (enabled && id && isReady && !identityInvalid.value) void sessions.load()
     },
     { immediate: true, flush: 'sync' },
   )

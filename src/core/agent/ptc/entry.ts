@@ -3,38 +3,40 @@ import { enabledApiCapabilities } from '@/config/apiCapabilities'
 import { buildSystemPrompt } from '../prompts/system'
 import type { ToolExecutionContext, ToolResult } from '../runtime/toolTypes'
 import type { ToolCall } from '../transport/AgentClient'
-import { askUserDefinition } from './askUser'
-import type { Authorize } from './protocol'
-import { createRunJsDefinition } from './runJs'
-import type { PtcTurn } from './turn'
-import { validate } from './validateToolCall'
+import { askUserDefinition } from './sdk/askUser'
+import type { Authorize } from './shared/protocol'
+import { createRunJsDefinition } from './sdk/runJs'
+import { PtcSession } from './runtime/session'
+import { validate } from './sdk/validateToolCall'
 
 export { validate }
 
-/** 普通聊天和提问不会加载编辑服务或启动 Worker。授权来自宿主，每次操作重新检查。 */
+/** 普通聊天只创建工具入口。执行权和超时由会话在加载编辑器前同步取得。 */
 export function createPtcEntry(allow: Authorize = () => enabledApiCapabilities.has('agent')) {
-  const turn = shallowRef<PtcTurn>()
+  const session = shallowRef<PtcSession>()
   const controller = new AbortController()
   async function execute(call: ToolCall, context: ToolExecutionContext): Promise<ToolResult> {
     const args = validate(call)
     if (!args) throw Error('TOOL_NOT_FOUND: ' + call.name)
-    const { PtcTurn } = await import('./turn')
-    if (!context.isCurrent()) throw Error('TOOL_CONTEXT_EXPIRED')
-    turn.value ??= new PtcTurn(allow)
-    return turn.value.execute(args, {
+    session.value ??= new PtcSession(allow)
+    return session.value.execute(args, {
       ...context,
       signal: AbortSignal.any([context.signal, controller.signal]),
     })
   }
   return {
-    definitions: [askUserDefinition, createRunJsDefinition(allow)],
-    prompt: buildSystemPrompt(allow),
+    get definitions() {
+      return [askUserDefinition, createRunJsDefinition(allow)]
+    },
+    get prompt() {
+      return buildSystemPrompt(allow)
+    },
     validate,
     execute,
     get memory() {
-      return turn.value?.memory
+      return session.value?.memory
     },
-    captureInput: () => turn.value?.captureInput(),
+    captureInput: () => session.value?.captureInput(),
     get stopped() {
       return controller.signal.aborted
     },
@@ -43,7 +45,7 @@ export function createPtcEntry(allow: Authorize = () => enabledApiCapabilities.h
     },
     dispose() {
       controller.abort()
-      turn.value?.dispose()
+      session.value?.dispose()
     },
   }
 }

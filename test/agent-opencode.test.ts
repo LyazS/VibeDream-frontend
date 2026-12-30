@@ -148,7 +148,6 @@ it('budgets the compact run_js response while still counting printed data', asyn
     const text = JSON.stringify({
       runtime: { state: 'ready', executionCount: 1, scriptPath: '/' + large + '.js' },
       subcalls: { succeeded: 1, failed: 0 },
-      changes: [],
       shown,
     })
     const session = {
@@ -279,7 +278,6 @@ it.each(['not_accepted', 'accepted', 'unknown'] as const)(
 it('replaces omitted and missing PTC previews in place without shifting later captions or exposing IDs', async () => {
   const text = JSON.stringify({
     runtime: { state: 'ready', executionCount: 1 },
-    changes: [],
     shown: [
       { type: 'text', text: '前\n' },
       { type: 'image', attachmentIndex: 0 },

@@ -1,9 +1,10 @@
+import { capabilities } from './fixtures/ptc'
 import { expect, it, vi } from 'vitest'
 import RELEASE_ASYNC from '@jitl/quickjs-wasmfile-release-asyncify'
 import { newQuickJSAsyncWASMModuleFromVariant } from 'quickjs-emscripten-core'
-import { MiB, jsHeapLimit } from '@/core/agent/ptc/memory'
-import type { Request, ToWorker } from '@/core/agent/ptc/protocol'
-import { createVm } from '@/core/agent/ptc/vm'
+import { MiB, jsHeapLimit } from '@/core/agent/ptc/shared/memory'
+import type { Request, ToWorker } from '@/core/agent/ptc/shared/protocol'
+import { createVm } from '@/core/agent/ptc/worker/vm'
 
 it('charges retained buffers across PTC runs and an Asyncify host call', async () => {
   const host = vi.fn(async (req: Request) => {
@@ -11,9 +12,17 @@ it('charges retained buffers across PTC runs and an Asyncify host call', async (
     return { value: { id: req.args[0] }, ref: 42 }
   })
   const emit = vi.fn()
+  let serial = 0
   const vm = await createVm(host, emit)
   const run = (source: string) =>
-    vm.run({ source, options: {}, filename: '@raw', deadline: Date.now() + 5000 })
+    vm.run({
+      executionCount: ++serial,
+      capabilities: capabilities(),
+      source,
+      options: {},
+      filename: '@raw',
+      deadline: Date.now() + 5000,
+    })
   try {
     expect(await run('state.a = new Uint8Array(48 * 1024 ** 2); state.a[0] = 77')).toEqual({
       closed: false,
@@ -38,9 +47,17 @@ it('charges retained buffers across PTC runs and an Asyncify host call', async (
 
 it('allows the guest to catch OOM, free retained buffers and allocate again', async () => {
   const emit = vi.fn()
+  let serial = 0
   const vm = await createVm(vi.fn(), emit)
   const run = (source: string) =>
-    vm.run({ source, options: {}, filename: '@raw', deadline: Date.now() + 5000 })
+    vm.run({
+      executionCount: ++serial,
+      capabilities: capabilities(),
+      source,
+      options: {},
+      filename: '@raw',
+      deadline: Date.now() + 5000,
+    })
   try {
     expect(
       await run(`
@@ -116,7 +133,7 @@ it('keeps the Worker OOM result when there is no space left to query heap usage'
     onmessage?: (event: { data: ToWorker }) => Promise<void>
   } = { postMessage: vi.fn() }
   vi.stubGlobal('self', worker)
-  vi.doMock('@/core/agent/ptc/vm', () => ({
+  vi.doMock('@/core/agent/ptc/worker/vm', () => ({
     createVm: async () => ({
       run: async () => result,
       usage: () => {
@@ -125,17 +142,24 @@ it('keeps the Worker OOM result when there is no space left to query heap usage'
     }),
   }))
   try {
-    await import('@/core/agent/ptc/worker')
+    await import('@/core/agent/ptc/worker/worker')
     await worker.onmessage?.({
       data: {
         type: 'run',
         generation: 1,
-        input: { source: '', filename: '@raw', options: {}, deadline: Date.now() + 5000 },
+        input: {
+          executionCount: 1,
+          capabilities: capabilities(),
+          source: '',
+          filename: '@raw',
+          options: {},
+          deadline: Date.now() + 5000,
+        },
       },
     })
     expect(worker.postMessage).toHaveBeenCalledWith({ type: 'done', generation: 1, result })
   } finally {
-    vi.doUnmock('@/core/agent/ptc/vm')
+    vi.doUnmock('@/core/agent/ptc/worker/vm')
     vi.unstubAllGlobals()
   }
 })

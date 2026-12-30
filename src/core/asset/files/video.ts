@@ -15,6 +15,7 @@ import {
 import { fileSystemService } from '@/core/managers/filesystem/fileSystemService'
 import { GRAY_TRACK_30, VIDEO_TRACK_30 } from '@/core/mediabunny/constant'
 import { createMaskSampler, maskEncoding, probeMaskCodec } from '@/core/segmentation/codec'
+import { EncoderProbes } from './encoderProbes'
 import { AssetFileError, checkBudget } from './errors'
 import { pixelCount, rgba, type Pixels } from './pixels'
 import type { AssetContentContext } from '../types'
@@ -38,6 +39,23 @@ const standardEncoding = {
   keyFrameInterval: 1,
   hardwareAcceleration: 'no-preference',
 } as const
+
+// 这里只判断是否展示 VP9 入口。MediaBunny 会把底层查询异常合并为不支持并缓存，
+// 因此基础探测直接区分原生异常与明确的 false。实际写入配置仍由 MediaBunny 检查和缓存。
+const vp9 = new EncoderProbes(async (Encoder: typeof VideoEncoder) => {
+  const result = await Encoder.isConfigSupported({
+    codec: 'vp09.00.30.08',
+    width: 640,
+    height: 360,
+    framerate: 30,
+    latencyMode: 'realtime',
+  })
+  return result.supported === true
+})
+
+export function supportsVideoWriting(signal?: AbortSignal) {
+  return vp9.supports(globalThis.VideoEncoder, 'media.webm', signal)
+}
 
 export async function supportsVideo(
   width: number,

@@ -118,10 +118,10 @@ export function decodeNpy(bytes: Uint8Array<ArrayBuffer>, meta: ArrayLayout): Nu
   return { dtype, shape, data }
 }
 
-export function encodeNpy(input: NumericArray, available = Infinity) {
+export function validateArray(input: NumericArray) {
   const bytes = arrayBytes(input)
   const { dtype, shape, data, offset = 0, strides } = input
-  const [descriptor, ArrayType] = types[dtype]
+  const ArrayType = types[dtype][1]
   if (
     !(data instanceof ArrayType) ||
     !Number.isSafeInteger(offset) ||
@@ -143,6 +143,13 @@ export function encodeNpy(input: NumericArray, available = Infinity) {
     }
     if (min < 0 || max >= data.length) invalid()
   } else if (offset + count > data.length) invalid()
+  return { bytes, count }
+}
+
+export function encodeNpy(input: NumericArray, available = Infinity) {
+  const { bytes, count } = validateArray(input)
+  const { dtype, shape, data, offset = 0, strides } = input
+  const [descriptor, ArrayType] = types[dtype]
   const dict =
     "{'descr': '" +
     descriptor +

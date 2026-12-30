@@ -1,4 +1,4 @@
-import type { Authorize } from '../../ptc/protocol'
+import type { Authorize } from '../../ptc/shared/protocol'
 import core from './core.txt?raw'
 import editing from './editing.txt?raw'
 import skills from './skills.txt?raw'

@@ -1,12 +1,18 @@
 import { selectionBox } from '@/core/tracking/segment'
 import { beforeEach, expect, it, vi } from 'vitest'
-import { analyzeSubject } from '@/core/agent/ptc/tracking'
-import { getPtcProgress } from '@/core/agent/ptc/progress'
+import { analyzeSubject } from '@/core/agent/ptc/modules/ai/tracking'
+import { getPtcProgress } from '@/core/agent/ptc/runtime/progress'
 import type { TrackingJob, TrackingReply } from '@/core/tracking/workerProtocol'
 
 const { run, terminate } = vi.hoisted(() => ({
   run: vi.fn<(job: TrackingJob, emit: (data: TrackingReply) => void) => void>(),
   terminate: vi.fn(),
+}))
+// 分析用例直接注入 visualFile，不加载浏览器的文件和附件服务。
+vi.mock('@/core/agent/ptc/modules/access', () => ({
+  visualSource: () => {
+    throw Error('unexpected editor access')
+  },
 }))
 vi.mock('@/core/unifiedStore', () => ({
   useUnifiedStore: () => ({ ensureMediaReady: async () => {} }),

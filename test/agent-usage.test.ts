@@ -6,7 +6,7 @@ import {
 } from '../src/core/agent/runtime/AgentUsage'
 import { AgentMessageRole, MessagePartType } from '../src/core/agent/types'
 import { textMessage } from '../src/core/agent/session/messages'
-import { memoryMetrics } from '../src/core/agent/ptc/memory'
+import { memoryMetrics } from '../src/core/agent/ptc/shared/memory'
 
 describe('Agent session usage', () => {
   it('displays the two memory limits independently and distinguishes zero from missing data', () => {

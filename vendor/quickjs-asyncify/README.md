@@ -1,6 +1,6 @@
 # LightCut PTC 的 QuickJS Asyncify
 
-主编辑器通过 `package.json` 的 `file:` 依赖加载本目录的版本化 npm 包。开发、CI 和生产构建都使用这份预编译产物，无需安装 Emscripten。只有 [PTC 虚拟机](../../src/core/agent/ptc/vm.ts) 使用此包。自定义效果继续使用官方同步版。
+主编辑器通过 `package.json` 的 `file:` 依赖加载本目录的版本化 npm 包。开发、CI 和生产构建都使用这份预编译产物，无需安装 Emscripten。只有 [PTC 虚拟机](../../src/core/agent/ptc/worker/vm.ts) 使用此包。自定义效果继续使用官方同步版。
 
 当前版本为 `0.32.0-lightcut.2`，基于 [quickjs-emscripten v0.32.0](https://github.com/justjake/quickjs-emscripten/tree/v0.32.0) 的 Bellard QuickJS。源码和依赖按以下方式维护。
 
@@ -14,7 +14,7 @@
 
 ## 内存口径
 
-[PTC 配置](../../src/core/agent/ptc/memory.ts) 将每个 Runtime 的 JS 堆上限设为 64 MiB，包含 64 KiB 的异常处理预留。分配前检查请求量，提交前再核对 `malloc_usable_size()`，释放时归还额度。扩容失败时保留旧数据。扩容期间新旧块短暂共存，实际峰值可能高于计费量。
+[PTC 配置](../../src/core/agent/ptc/shared/memory.ts) 将每个 Runtime 的 JS 堆上限设为 64 MiB，包含 64 KiB 的异常处理预留。分配前检查请求量，提交前再核对 `malloc_usable_size()`，释放时归还额度。扩容失败时保留旧数据。扩容期间新旧块短暂共存，实际峰值可能高于计费量。
 
 普通分配超出软上限时首先被拒绝，此后异常对象和报告代码可以使用剩余预留空间。占用回落并留出余量后再重置预留状态，避免构造异常过程中途关闭预留。脚本可以捕获 OOM 并释放对象。未捕获时，PTC 返回 `memory_exceeded` 并关闭本轮 VM。预留不保证反复捕获并继续申请内存时始终能生成异常。
 

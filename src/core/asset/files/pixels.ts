@@ -1,6 +1,7 @@
 import { abortable } from '@/core/utils/abortable'
 import { readLumaPlane, sampleTime, assertMaskSample } from '@/core/segmentation/frames'
 import type { UnifiedMediaItemData } from '@/core/mediaitem/types'
+import { EncoderProbes } from './encoderProbes'
 import { AssetFileError, checkBudget } from './errors'
 
 export interface Pixels {
@@ -36,18 +37,19 @@ export function rgba(frame: Pixels, available: number) {
   return result
 }
 
-export async function supportsImage(type: string, signal?: AbortSignal) {
-  signal?.throwIfAborted()
+async function probeImage(Canvas: typeof OffscreenCanvas, type: string) {
+  const canvas = new Canvas(1, 1)
   try {
-    const canvas = new OffscreenCanvas(1, 1)
-    return (
-      !!canvas.getContext('2d') &&
-      (await abortable(canvas.convertToBlob({ type }), signal)).type === type
-    )
-  } catch {
-    signal?.throwIfAborted()
-    return false
+    if (!canvas.getContext('2d')) throw new Error('无法创建探测画布')
+    return (await canvas.convertToBlob({ type })).type === type
+  } finally {
+    canvas.width = canvas.height = 0
   }
+}
+
+const probes = new EncoderProbes(probeImage)
+export function supportsImage(type: string, signal?: AbortSignal) {
+  return probes.supports(globalThis.OffscreenCanvas, type, signal)
 }
 
 export async function encodeImage(
@@ -65,8 +67,14 @@ export async function encodeImage(
     const ctx = canvas.getContext('2d')
     if (!ctx) throw new AssetFileError('encoder_unavailable', '无法创建图像画布')
     ctx.putImageData(new ImageData(data, frame.width, frame.height), 0, 0)
-    const blob = await abortable(canvas.convertToBlob({ type, quality: 0.96 }), signal)
-    if (blob.type !== type) throw new AssetFileError('encoder_unavailable', '不支持目标图片编码')
+    let blob: Blob
+    try {
+      blob = await abortable(canvas.convertToBlob({ type, quality: 0.96 }), signal)
+      if (blob.type !== type) throw new AssetFileError('encoder_unavailable', '不支持目标图片编码')
+    } catch (error) {
+      if (!signal?.aborted) probes.invalidate(type)
+      throw error
+    }
     checkBudget(data.byteLength * 3 + frame.data.byteLength + blob.size, available)
     return blob
   } finally {

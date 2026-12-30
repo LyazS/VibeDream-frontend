@@ -1,5 +1,5 @@
 import { addMoney, type MoneyString } from '@/utils/money'
-import type { RunOutput } from '../ptc/sdk.generated'
+import type { RunOutput } from '../ptc/shared/sdk.generated'
 import { AgentMessageRole, getMessageText, type AgentMessage } from '../types'
 
 export type AgentTokenUsage = {

@@ -39,11 +39,21 @@ const transport = vi.hoisted(() => ({
   settlement: undefined as ((id: string, record: AgentUsageRecord) => void) | undefined,
 }))
 const toolExecution = vi.hoisted(() => vi.fn())
-vi.mock('@/core/agent/ptc/turn', () => ({
-  PtcTurn: class {
+const lifecycle = vi.hoisted(() => ({ created: vi.fn(), disposed: vi.fn() }))
+vi.mock('@/core/agent/ptc/runtime/session', () => ({
+  PtcSession: class {
+    usage = ref<{ jsBytes: number; mediaBytes: number }>()
+    get memory() {
+      return this.usage.value
+    }
+    captureInput() {
+      return this.memory
+    }
+    constructor() {
+      lifecycle.created()
+    }
+    dispose = lifecycle.disposed
     execute = toolExecution
-    captureInput() {}
-    dispose() {}
   },
 }))
 const { prompt: systemPrompt, definitions: agentTools } = createPtcEntry()
@@ -180,6 +190,15 @@ function mountAgent() {
   scope = effectScope()
   agent = scope.run(() => createUnifiedAgentModule(registry))!
 }
+
+/** 打开另一个工程会离开当前页面，新页面有独立的模块和配置。 */
+function openAnotherProjectPage() {
+  windowTarget.dispatchEvent(new Event('pagehide'))
+  scope.stop()
+  config = { projectId: ref('p2'), projectName: ref('Other') }
+  mountAgent()
+}
+
 beforeEach(async () => {
   vi.clearAllMocks()
   vi.spyOn(agentProvider, 'getAgentProvider').mockResolvedValue({
@@ -819,7 +838,6 @@ describe('manual attachment orphan cleanup only', () => {
     expect(agent.historyLoading.value).toBe(false)
     user.currentUser.value = { id: 'u2', balance: '0' }
     agent.newChat()
-    config.projectId.value = 'p2'
     project.isProjectTimelineReady.value = false
     project.isProjectTimelineReady.value = true
     await vi.advanceTimersByTimeAsync(24 * 60 * 60 * 1000)
@@ -1197,7 +1215,7 @@ describe('per-session Agent draft', () => {
       agent.addDraftImages([new Blob(['old']), new Blob(['never started'])])
       if (event === 'clear') agent.clearDraft()
       if (event === 'account') user.currentUser.value = { id: 'u2', balance: '0' }
-      if (event === 'project') config.projectId.value = 'p2'
+      if (event === 'project') openAnotherProjectPage()
       if (event === 'leave') agent.leaveProject()
       if (event === 'notReady') project.isProjectTimelineReady.value = false
       if (event === 'identity') transport.identity!()
@@ -1638,7 +1656,7 @@ describe('per-session Agent draft', () => {
       agent.stop()
       expect(agent.busy.value).toBe(true)
       if (partition === 'account') user.currentUser.value = { id: 'u2', balance: '0' }
-      else config.projectId.value = 'p2'
+      else openAnotherProjectPage()
       await vi.waitFor(() => expect(agent.ready.value).toBe(true))
       agent.setDraftText('new partition draft')
       saved.resolve()
@@ -2125,10 +2143,7 @@ describe('persisted Agent sessions', () => {
       const sending = agent.send('old owner', [image()])
       await vi.waitFor(() => expect(upload).toHaveBeenCalledOnce())
       if (owner === 'user') user.currentUser.value = { id: 'u2', balance: '0' }
-      else {
-        agent.leaveProject()
-        config.projectId.value = 'p2'
-      }
+      else openAnotherProjectPage()
       await vi.waitFor(() => expect(agent.ready.value).toBe(true))
       await agent.send('new owner')
       pending.resolve(uploaded())
@@ -3740,6 +3755,27 @@ describe('text Agent orchestration', () => {
       { role: 'user', content: userContent('继续') },
     ])
   })
+  it('loads history only after the page receives its project ID, settings and timeline', async () => {
+    scope.stop()
+    transport.close.mockClear()
+    const list = vi.spyOn(AgentSessionStore.prototype, 'list')
+    config.projectId.value = ''
+    project.isProjectSettingsReady.value = false
+    project.isProjectTimelineReady.value = false
+    mountAgent()
+    expect(agent.ready.value).toBe(false)
+    config.projectId.value = 'p1'
+    project.isProjectSettingsReady.value = true
+    expect(list).not.toHaveBeenCalled()
+    project.isProjectTimelineReady.value = true
+    await vi.waitFor(() => expect(agent.ready.value).toBe(true))
+    expect(list).toHaveBeenCalledExactlyOnceWith('u1', 'p1')
+    expect(transport.close).not.toHaveBeenCalled()
+    await agent.send('hello')
+    const [input] = vi.mocked(AgentSessionStore.prototype.append).mock.calls[0]!
+    expect(input.session).toMatchObject({ userId: 'u1', projectId: 'p1' })
+  })
+
   it('creates one client without calling before the project and account are ready', async () => {
     expect(transport.created).toHaveBeenCalledOnce()
     expect(transport.calls).not.toHaveBeenCalled()
@@ -4225,9 +4261,8 @@ describe('PTC tool selection and session lifetime', () => {
     name: 'ask_user',
     args: { question: '下一步？', suggested_options: [] },
   }
-  const created = vi.fn()
-  const disposed = vi.fn()
-  const execute = vi.fn()
+  const { created, disposed } = lifecycle
+  const execute = toolExecution
   const MiB = 1024 ** 2
   function reportMemory(jsBytes: number, mediaBytes: number) {
     execute.mockImplementationOnce(async function (this: { usage: { value: unknown } }) {
@@ -4237,7 +4272,6 @@ describe('PTC tool selection and session lifetime', () => {
         output: JSON.stringify({
           runtime: { state: 'ready', executionCount: 1, jsBytes, mediaBytes },
           shown: [],
-          changes: [],
         }),
       }
     })
@@ -4245,25 +4279,8 @@ describe('PTC tool selection and session lifetime', () => {
   const lastMessages = () => (transport.calls.mock.lastCall![0] as StreamParams).messages
 
   beforeEach(() => {
-    vi.doMock('@/core/agent/ptc/turn', () => ({
-      PtcTurn: class {
-        usage = ref<{ jsBytes: number; mediaBytes: number }>()
-        get memory() {
-          return this.usage.value
-        }
-        captureInput() {
-          return this.memory
-        }
-        constructor() {
-          created()
-        }
-        dispose = disposed
-        execute = execute
-      },
-    }))
     execute.mockResolvedValue({ success: true, output: '{"shown":[]}' })
   })
-  afterEach(() => vi.doUnmock('@/core/agent/ptc/turn'))
 
   describe('PTC message queue', () => {
     function holdReply() {
@@ -4859,7 +4876,7 @@ describe('PTC tool selection and session lifetime', () => {
         reply.finish()
         await waitForQueuedWrite(selected.id)
         if (action === 'user') user.currentUser.value = { id: 'u2', balance: '0' }
-        if (action === 'project') config.projectId.value = 'p2'
+        if (action === 'project') openAnotherProjectPage()
         if (action === 'leave') agent.leaveProject()
         await vi.waitFor(() => expect(agent.ready.value).toBe(true))
         agent.setDraftText('new')
@@ -4934,7 +4951,7 @@ describe('PTC tool selection and session lifetime', () => {
         expect(agentFiles.has(path)).toBe(true)
         if (action === 'withdraw') agent.withdrawQueued(item.id)
         if (action === 'user') user.currentUser.value = { id: 'u2', balance: '0' }
-        if (action === 'project') config.projectId.value = 'p2'
+        if (action === 'project') openAnotherProjectPage()
         reply.finish([ask])
         await task
         if (action === 'delete') await agent.deleteSession(agent.currentSessionId.value)
@@ -4999,7 +5016,7 @@ describe('PTC tool selection and session lifetime', () => {
     expect(created).toHaveBeenCalledTimes(2)
   })
 
-  it('releases completed and waiting environments on session deletion and project reset', async () => {
+  it('releases completed and waiting environments on session deletion and pagehide', async () => {
     const a = agent.currentSessionId.value
     batchReply([script('a')])
     await agent.send('A')
@@ -5010,7 +5027,7 @@ describe('PTC tool selection and session lifetime', () => {
     await agent.deleteSession(a)
     expect(disposed).toHaveBeenCalledOnce()
     expect(disposed.mock.contexts[0]).toBe(execute.mock.contexts[0])
-    config.projectId.value = 'p2'
+    windowTarget.dispatchEvent(new Event('pagehide'))
     expect(disposed).toHaveBeenCalledTimes(2)
     expect(disposed.mock.contexts[1]).toBe(execute.mock.contexts[1])
   })
@@ -5220,9 +5237,10 @@ describe('PTC tool selection and session lifetime', () => {
       scriptPath: '/分析.js',
       revision: 'r1',
     }
-    const base = { runtime, shown: [], changes: [], subcalls: { succeeded: 2, failed: 0 } }
+    const base = { runtime, shown: [], subcalls: { succeeded: 2, failed: 0 } }
     const printed = JSON.stringify({ runtime, subcalls: 3 }) + '\n'
     const shown = [{ type: 'text', text: printed }]
+    // 已保存的旧结果可能携带额外字段。历史只展示显式输出。
     const changes = [
       { tool: 'fs.write', summary: '新建 /报告.json', paths: ['/报告.json'], undoable: false },
     ]
@@ -5256,7 +5274,7 @@ describe('PTC tool selection and session lifetime', () => {
     expect(results.map((m) => m.content)).toEqual([
       [{ type: 'text', text: '（脚本执行成功，无输出）' }],
       [{ type: 'text', text: printed }],
-      [{ type: 'text', text: '## 执行总结\n\n### 工程修改\n- 新建 `/报告.json`（不可撤销）' }],
+      [{ type: 'text', text: '（脚本执行成功，无输出）' }],
       [
         {
           type: 'text',
@@ -5268,9 +5286,6 @@ describe('PTC tool selection and session lifetime', () => {
             '- 错误信息：源帧越界',
             '- 位置：/分析.js:8:5，readFrame',
             '- 源码：media.readVisual(path, 193)',
-            '',
-            '### 已提交的工程修改',
-            '- 新建 `/报告.json`（不可撤销）',
           ].join('\n'),
         },
       ],
@@ -5281,79 +5296,6 @@ describe('PTC tool selection and session lifetime', () => {
     expect(agent.callStats.value.subcall.total).toBe(8)
   })
 
-  it('groups consecutive edits in model messages without losing order, warnings or local changes', async () => {
-    const project = { tool: 'project.update', summary: '修改工程信息', undoable: false }
-    const update = (id: string, property: string) => ({
-      tool: 'clip.update',
-      clipIds: [id],
-      summary: '更新 ' + property,
-      undoable: true,
-    })
-    const remove = (id: string) => ({
-      tool: 'clip.remove',
-      clipIds: [id],
-      summary: '移除片段',
-      undoable: true,
-    })
-    const track = (id: string) => ({
-      tool: 'timeline.moveTrack',
-      trackIds: [id],
-      summary: '移动轨道',
-      undoable: true,
-    })
-    const changes = [
-      project,
-      project,
-      update('a', 'visual.position'),
-      update('a', 'visual.size'),
-      update('b', 'visual.size'),
-      remove('b'),
-      remove('c'),
-      { ...remove('d'), warning: '请核对' },
-      remove('e'),
-      { ...remove('f'), undoable: false },
-      track('x'),
-      track('x'),
-      track('y'),
-      project,
-      { ...project, warning: '请核对画布' },
-      project,
-    ]
-    const output = JSON.stringify({
-      runtime: { state: 'ready', executionCount: 1 },
-      shown: [],
-      changes,
-      subcalls: { succeeded: 4, failed: 0 },
-    })
-    execute.mockResolvedValueOnce({ success: true, output })
-    batchReply([script('edits')])
-    await agent.send('编辑')
-    expect(lastMessages().at(-1)?.content).toEqual([
-      {
-        type: 'text',
-        text: [
-          '## 执行总结',
-          '',
-          '### 工程修改',
-          '- 修改工程信息 × 2（不可撤销）',
-          '- 更新 visual.position，片段 ID：`a`（可撤销）',
-          '- 更新 visual.size，片段 ID：`a`、`b`（均可撤销）',
-          '- 移除片段，片段 ID：`b`、`c`（均可撤销）',
-          '- 移除片段，片段 ID：`d`（可撤销）',
-          '  - 警告：请核对',
-          '- 移除片段，片段 ID：`e`（可撤销）',
-          '- 移除片段，片段 ID：`f`（不可撤销）',
-          '- 移动轨道，轨道 ID：`x` × 2、`y`（均可撤销）',
-          '- 修改工程信息（不可撤销）',
-          '- 修改工程信息（不可撤销）',
-          '  - 警告：请核对画布',
-          '- 修改工程信息（不可撤销）',
-        ].join('\n'),
-      },
-    ])
-    expect(agent.toolResults.value.edits.parts).toEqual([{ type: 'text', text: output }])
-  })
-
   it.each(['closed', 'uninitialized'])(
     'reports the %s environment with the original failure',
     async (state) => {
@@ -5361,7 +5303,6 @@ describe('PTC tool selection and session lifetime', () => {
       const output = JSON.stringify({
         runtime: { state, executionCount: 4 },
         shown: [],
-        changes: [],
         subcalls: { succeeded: 0, failed: 1 },
         failure,
       })
@@ -5410,16 +5351,6 @@ describe('PTC tool selection and session lifetime', () => {
         { type: 'text', text: '{"score":0.95}\n' },
       ],
       failure: { code: 'js_error', message: '分析失败', line: 8 },
-      changes: [
-        {
-          tool: 'clip.move',
-          summary: '移动片段',
-          clipIds: ['c1'],
-          trackIds: ['t1'],
-          undoable: true,
-          warning: '片段重叠',
-        },
-      ],
       subcalls: { succeeded: 3, failed: 0 },
     })
     execute.mockImplementationOnce(async (_call, ctx) => ({
@@ -5452,9 +5383,7 @@ describe('PTC tool selection and session lifetime', () => {
         { type: 'text', text: '{"score":0.95}\n' },
         {
           type: 'text',
-          text: expect.stringMatching(
-            /^## 执行总结.*js_error.*分析失败.*@raw:8.*已提交的工程修改.*t1.*c1.*可撤销.*片段重叠.*已重置/s,
-          ),
+          text: expect.stringMatching(/^## 执行总结.*js_error.*分析失败.*@raw:8.*已重置/s),
         },
       ])
       expect(agent.toolResults.value['preview-error']?.toolSuccess).toBe(false)
@@ -5481,7 +5410,6 @@ describe('PTC tool selection and session lifetime', () => {
       output: JSON.stringify({
         runtime: { state: 'ready', executionCount: 1 },
         shown,
-        changes: [],
         subcalls: { succeeded: 1, failed: 0 },
       }),
       attachIds: shown.map((_, i) =>
@@ -5526,7 +5454,7 @@ describe('PTC tool selection and session lifetime', () => {
     expect(Object.keys(agent.toolResults.value)).toEqual(['old', 'bad', 'question'])
     expect(agent.callStats.value.script).toEqual({ total: 1, failed: 1, cancelled: 0 })
   })
-  it('settles a cancelled script with committed changes before releasing the run', async () => {
+  it('settles a cancelled script with explicit output before releasing the run', async () => {
     const entered = deferred()
     const release = deferred()
     execute.mockImplementationOnce(async (_args, { signal }) => {
@@ -5535,7 +5463,12 @@ describe('PTC tool selection and session lifetime', () => {
       expect(signal.aborted).toBe(true)
       return {
         success: false,
-        output: '{"failure":{"code":"cancelled"},"changes":[{"paths":["/saved.txt"]}]}',
+        output: JSON.stringify({
+          shown: [{ type: 'text', text: '/saved.txt' }],
+          runtime: { state: 'closed', executionCount: 1 },
+          subcalls: { succeeded: 1, failed: 0 },
+          failure: { code: 'cancelled', message: '执行已取消' },
+        }),
       }
     })
     batchReply([script('a'), script('never')])
@@ -5555,7 +5488,7 @@ describe('PTC tool selection and session lifetime', () => {
     })
     expect(agent.busy.value).toBe(false)
   })
-  it('drops late results on owner loss and starts a new environment for the next project', async () => {
+  it('aborts active scripts on pagehide and drops late results', async () => {
     const entered = deferred()
     const release = deferred()
     execute.mockImplementationOnce(async () => {
@@ -5564,17 +5497,17 @@ describe('PTC tool selection and session lifetime', () => {
       return { success: true, output: 'late' }
     })
     batchReply([script('lost')])
-    const running = agent.send('切换工程')
+    const running = agent.send('执行脚本')
     await entered.promise
-    config.projectId.value = 'p2'
+    const tool = execute.mock.calls[0][1]
+    windowTarget.dispatchEvent(new Event('pagehide'))
+    expect(tool.signal.aborted).toBe(true)
+    expect(tool.isCurrent()).toBe(false)
     release.resolve()
     await running
-    await vi.waitFor(() => expect(agent.ready.value).toBe(true))
     expect(disposed).toHaveBeenCalledOnce()
+    expect(created).toHaveBeenCalledOnce()
     expect(agent.toolResults.value).toEqual({})
-    batchReply([script('next')])
-    await agent.send('继续')
-    expect(created).toHaveBeenCalledTimes(2)
-    expect(agent.toolResults.value.next.toolSuccess).toBe(true)
+    expect(agent.busy.value).toBe(false)
   })
 })

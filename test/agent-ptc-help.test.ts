@@ -1,12 +1,13 @@
+import { sdkHelp } from '@/core/agent/ptc/sdk/help'
+import { capabilities } from './fixtures/ptc'
 import { expect, it, vi } from 'vitest'
-import { localSignatures, cvConstants } from '@/core/agent/ptc/computeManifest'
-import { effectPages } from '@/core/agent/ptc/effectHelp.generated'
-import { sdkHelp } from '@/core/agent/ptc/protocol'
-import { signatures, type Shown } from '@/core/agent/ptc/sdk.generated'
-import { createVm } from '@/core/agent/ptc/vm'
+import { localSignatures, cvConstants } from '@/core/agent/ptc/shared/computeManifest'
+import { effectPages } from '@/core/agent/ptc/sdk/effectHelp.generated'
+import { signatures, type Shown } from '@/core/agent/ptc/shared/sdk.generated'
+import { createVm } from '@/core/agent/ptc/worker/vm'
 
 it('indexes every public method, constant, writer member and referenced type', () => {
-  const { index, pages } = sdkHelp(() => true)
+  const { index, pages } = sdkHelp(capabilities())
   expect(index.split('\n').map((line) => line.split(' ')[0])).toEqual([
     'global',
     'project',
@@ -85,17 +86,20 @@ it('indexes every public method, constant, writer member and referenced type', (
 it('retrieves the actual permitted pages in QuickJS without calling the editor or carrying old permissions', async () => {
   const shown: Shown[] = []
   const host = vi.fn()
+  let serial = 0
   const vm = await createVm(host, (items) => shown.push(...items))
-  const run = (source: string, help: ReturnType<typeof sdkHelp>) =>
+  const run = (source: string, snapshot: ReturnType<typeof capabilities>) =>
     vm.run({
+      executionCount: ++serial,
       source,
-      help: structuredClone(help),
+      capabilities: structuredClone(snapshot),
       options: {},
       filename: 'help.js',
       deadline: Date.now() + 5000,
     })
   try {
-    const full = sdkHelp(() => true, { image: ['media.webp'], video: ['media.webm'] })
+    const all = capabilities(() => true, { image: ['media.webp'], video: ['media.webm'] })
+    const full = sdkHelp(all)
     const keys = [
       'global',
       'types.cv',
@@ -119,7 +123,7 @@ it('retrieves the actual permitted pages in QuickJS without calling the editor o
         'state.help=help; for(const k of ' +
           JSON.stringify(keys) +
           ')outputText(help(k)); outputText(help())',
-        full,
+        all,
       ),
     ).toEqual({ closed: false })
     expect(shown.splice(0)).toEqual(
@@ -135,11 +139,15 @@ it('retrieves the actual permitted pages in QuickJS without calling the editor o
     expect(full.pages['fs.createVideo']).toContain("pixelFormat?: 'rgba' | 'gray8'")
     expect(full.pages['fs.createVideo']).not.toContain('lossless')
     expect(full.pages['media.readVisual']).toContain("pixelFormat: 'gray8'")
-    const limited = sdkHelp((n) => n === 'np.mean' || n === 'fs.write' || n === 'fs.createVideo', {
-      image: [],
-      video: [],
-    })
-    expect(await run('outputText(state.help(), state.help("np.statistics"))', limited)).toEqual({
+    const subset = capabilities(
+      (n) => n === 'np.mean' || n === 'fs.write' || n === 'fs.createVideo',
+      {
+        image: [],
+        video: [],
+      },
+    )
+    const limited = sdkHelp(subset)
+    expect(await run('outputText(state.help(), state.help("np.statistics"))', subset)).toEqual({
       closed: false,
     })
     expect(shown.splice(0)).toEqual([
@@ -170,7 +178,7 @@ it('retrieves the actual permitted pages in QuickJS without calling the editor o
       '__proto__',
       'constructor',
     ]) {
-      expect(await run('state.help("' + name + '")', limited), name).toMatchObject({
+      expect(await run('state.help("' + name + '")', subset), name).toMatchObject({
         failure: { code: 'unavailable' },
       })
     }
@@ -183,11 +191,13 @@ it('retrieves the actual permitted pages in QuickJS without calling the editor o
 it('keeps effect documentation separate from callable PTC members and refreshes access each run', async () => {
   const shown: Shown[] = []
   const host = vi.fn()
+  let serial = 0
   const vm = await createVm(host, (items) => shown.push(...items))
   const run = (source: string, enabled = true) =>
     vm.run({
+      executionCount: ++serial,
       source,
-      help: sdkHelp((name) => enabled || name !== 'effects.compile'),
+      capabilities: capabilities((name) => enabled || name !== 'effects.compile'),
       options: {},
       filename: 'effect-help.js',
       deadline: Date.now() + 5000,
