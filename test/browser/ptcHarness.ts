@@ -219,7 +219,7 @@ export async function interruptWriter(reason: 'cancelled' | 'worker_lost' | 'tim
       script: `
     const w=fs.createVideo("/pending.webm",{width:96,height:64,fps:30})
     const frame=cv.asMat(np.ones([64,96,4],"uint8"))
-    w.write(frame);image("首帧",frame)
+    w.write(frame);outputImage("首帧",frame)
     fs.write("/"+options.reason+".json",options);while(true){}
    `,
       timeoutMs: reason === 'timeout' ? 4000 : 20000,

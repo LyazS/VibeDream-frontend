@@ -156,7 +156,7 @@ const manual = [
   '[效果包 JavaScript · Effect Runtime]',
   '由 `npm run generate:ptc-sdk` 从[编程指南](custom-effect-js-sdk.md)和[独立声明](custom-effect-js-sdk.d.ts)生成。共 ' +
     members.size +
-    ' 个方法与帧字段。在 run_js 中用 `text(help("effect-js"))` 查目录，用 `text(help("effect-js/rg.renderTarget"))` 查单项。示例片段写在效果模块中，假设所用句柄已经创建。',
+    ' 个方法与帧字段。在 run_js 中用 `outputText(help("effect-js"))` 查目录，用 `outputText(help("effect-js/rg.renderTarget"))` 查单项。示例片段写在效果模块中，假设所用句柄已经创建。',
   '## ' + topics.get('overview'),
   '## 成员',
 ]

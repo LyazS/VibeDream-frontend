@@ -2,7 +2,7 @@ import { isVisionMethod } from '@/core/mediapipe/catalog'
 import { VisionCache } from '@/core/mediapipe/cache'
 import type { createVisionStreams } from './mediapipe'
 import type { SelectionCache, createMaskStreams } from './segmentation'
-import { image } from './media'
+import { outputImage } from './media'
 import type { ToolAttachmentRef } from '../runtime/toolTypes'
 import { useUnifiedStore } from '@/core/unifiedStore'
 import type { ToolExecutionContext } from '../runtime/toolTypes'
@@ -33,7 +33,8 @@ export function createDispatcher(
   let streams: ReturnType<typeof createMaskStreams> | undefined
   const store = useUnifiedStore()
   const { signal, toolCallId } = context
-  const authorized: Authorize = (name) => (name !== 'image' || !!context.stageImage) && allow(name)
+  const authorized: Authorize = (name) =>
+    (name !== 'outputImage' || !!context.stageImage) && allow(name)
   let help = sdkHelp(authorized)
   // 子调用串行，文件服务和切分命令会在异步准备完成后再次调用 assertActive。
   let method: HostMethod | undefined
@@ -75,7 +76,7 @@ export function createDispatcher(
     const { name, args, refs } = req
     assertActive()
     check(
-      Object.hasOwn(signatures, name) && !['text', 'help'].includes(name),
+      Object.hasOwn(signatures, name) && !['outputText', 'help'].includes(name),
       '未开放的 SDK 操作',
       'unavailable',
     )
@@ -101,10 +102,10 @@ export function createDispatcher(
       return response
     }
     switch (name) {
-      case 'image':
-        check(typeof first === 'string' && first.trim(), 'image 需要非空字符串 caption')
+      case 'outputImage':
+        check(typeof first === 'string' && first.trim(), 'outputImage 需要非空字符串 caption')
         check(second === null && req.pixels?.length === 1, '需要一张图像', 'invalid_handle')
-        await image(first, req.pixels[0]!, context, assertActive, output, attachments)
+        await outputImage(first, req.pixels[0]!, context, assertActive, output, attachments)
         return { value: undefined }
       case 'clip.get':
         return snapshots.get(store, first, second)

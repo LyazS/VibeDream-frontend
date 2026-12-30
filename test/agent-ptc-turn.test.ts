@@ -10,7 +10,7 @@ import { PtcError, sdkHelp } from '@/core/agent/ptc/protocol'
 vi.mock('@/core/agent/ptc/editing', () => ({ createSnapshots: () => ({}) }))
 vi.mock('@/core/agent/ptc/dispatch', () => ({ createDispatcher: vi.fn() }))
 vi.mock('@/core/unifiedStore', () => ({ useUnifiedStore: () => ({ projectId: 'p' }) }))
-vi.mock('@/core/agent/ptc/media', () => ({ image: vi.fn() }))
+vi.mock('@/core/agent/ptc/media', () => ({ outputImage: vi.fn() }))
 vi.mock('@/core/agent/ptc/files', () => ({
   asFailure: (e: Error) => e,
   createFiles: () => ({ close: vi.fn() }),
@@ -63,7 +63,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 async function run(owner = context): Promise<RunOutput> {
-  const result = await turn.execute({ script: 'text(1)', description: 'test' }, owner)
+  const result = await turn.execute({ script: 'outputText(1)', description: 'test' }, owner)
   return JSON.parse(result.output)
 }
 
@@ -246,7 +246,18 @@ it('rejects unknown SDK requests, legacy tools and model entry points before bus
   }
   const { createSnapshots } = await import('@/core/agent/ptc/editing')
   const host = real.createDispatcher(context, output, createSnapshots(), () => true)
-  const names = ['unknown', 'split_clip', 'run_js', 'ask_user', 'constructor', '__proto__', 'text']
+  const names = [
+    'unknown',
+    'split_clip',
+    'run_js',
+    'ask_user',
+    'constructor',
+    '__proto__',
+    'text',
+    'image',
+    'outputText',
+    'help',
+  ]
   for (const name of names) {
     expect(await host.call({ name: name as HostMethod, args: [], refs: [] })).toMatchObject({
       error: { code: 'unavailable', tool: name },
@@ -269,7 +280,7 @@ it('reports only available encoder formats in this invocation', () => {
 })
 
 it('formats each text once and keeps completed previews when a later statement fails', async () => {
-  const pending = turn.execute({ script: 'text()', description: '测试' }, context)
+  const pending = turn.execute({ script: 'outputText()', description: '测试' }, context)
   await Promise.resolve()
   const send = (data: FromWorker) => workers[0]!.onmessage!({ data })
   send({

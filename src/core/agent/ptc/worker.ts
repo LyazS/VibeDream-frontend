@@ -35,7 +35,13 @@ self.onmessage = async ({ data }: MessageEvent<ToWorker>) => {
       (refs) => send({ type: 'release', generation, refs }),
     )
     const result = await vm.run(data.input)
-    send({ type: 'done', generation, result: { ...result, usage: vm.usage() } })
+    try {
+      result.usage = vm.usage()
+    } catch (error) {
+      // 用量查询也会在 QuickJS 内分配对象。堆已耗尽时保留原始错误和关闭信号。
+      if (!result.closed || result.failure?.code !== 'memory_exceeded') throw error
+    }
+    send({ type: 'done', generation, result })
   } catch {
     send({
       type: 'done',

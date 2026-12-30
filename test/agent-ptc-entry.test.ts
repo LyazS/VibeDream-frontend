@@ -9,6 +9,10 @@ it('advertises run_js strings without single-character patterns to the model', (
   expect(entry.prompt).toContain('fs.readText')
   expect(entry.prompt).not.toContain('multi-subject.md')
   expect(runJs?.description).toContain('顶层 await')
+  expect(runJs?.description).toContain('SDK 保留名称')
+  expect(runJs?.description).toContain('outputText(...values)')
+  expect(runJs?.description).toContain('outputImage("原始画面",frame)')
+  expect(entry.prompt + runJs?.description).not.toMatch(/\b(text|image)\(/)
   expect(runJs?.parameters).toHaveProperty(
     'properties.script.description',
     expect.stringContaining('不要使用 await'),
@@ -25,10 +29,10 @@ it('checks outer arguments and never falls back to the legacy tools', () => {
     validate({
       name: 'run_js',
       id: 'run',
-      args: { description: '操作', script: 'text(1)', ...args },
+      args: { description: '操作', script: 'outputText(1)', ...args },
     })
   expect(() => check({})).not.toThrow()
-  const script = '\n  const a = 1\n  text(a)\n'
+  const script = '\n  const a = 1\n  outputText(a)\n'
   expect(check({ script })?.script).toBe(script)
   expect(() =>
     check({ mode: 'file', script: '/脚本/a.js', options: { v: [1, null, {}] } }),

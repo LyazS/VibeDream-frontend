@@ -197,7 +197,7 @@ try {
     '# PTC 全量接口参考',
     '由 `npm run generate:ptc-sdk` 根据运行时帮助生成。共 ' +
       members.length +
-      ' 个成员。实际可用范围由本轮权限和编码器决定。用 `text(help())` 查看根目录，按名称查询签名和示例。示例所用素材、快照和图像需事先准备。详见[调用约定](agent-js-sdk.md#全局对象)。',
+      ' 个成员。实际可用范围由本轮权限和编码器决定。用 `outputText(help())` 查看根目录，按名称查询签名和示例。示例所用素材、快照和图像需事先准备。详见[调用约定](agent-js-sdk.md#全局对象)。',
     [...groups.keys(), '类型目录']
       .map((n) => '[' + n + '](#' + n.toLowerCase().replaceAll('.', '') + ')')
       .join(' · '),

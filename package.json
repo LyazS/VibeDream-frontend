@@ -24,6 +24,7 @@
     "assets:publish": "npm run assets:verify && node scripts/publish-model-assets.mjs",
     "download:music-analysis-models": "node scripts/download-music-analysis-models.mjs",
     "build:music-analysis-wasm": "node scripts/build-music-analysis-wasm.mjs",
+    "build:quickjs-asyncify": "bash vendor/quickjs-asyncify/build.sh",
     "build-only": "vite build",
     "build-only:preview": "vite build --mode preview",
     "type-check": "npm run type-check:no-generate",
@@ -38,7 +39,7 @@
   },
   "dependencies": {
     "@imengyu/vue3-context-menu": "^1.5.2",
-    "@jitl/quickjs-wasmfile-release-asyncify": "0.32.0",
+    "@jitl/quickjs-wasmfile-release-asyncify": "file:vendor/quickjs-asyncify/jitl-quickjs-wasmfile-release-asyncify-0.32.0-lightcut.2.tgz",
     "@jitl/quickjs-wasmfile-release-sync": "0.32.0",
     "@mediabunny/mp3-encoder": "^1.55.7",
     "@mediapipe/tasks-vision": "1.5.0",

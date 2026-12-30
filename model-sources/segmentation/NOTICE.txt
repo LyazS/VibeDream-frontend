@@ -9,5 +9,5 @@ https://huggingface.co/facebook/sam2.1-hiera-base-plus/blob/main/sam2.1_hiera_ba
 
 Modifications for browser inference: split checkpoints into four FP32 ONNX
 graphs, fixed image grid, chunked attention, real-valued rotary embeddings,
-dynamic point prompts and a two-frame memory bank. See scripts/export.py.
-Per-model manifest.json files list checkpoint and exported SHA-256 digests.
+dynamic point prompts and a two-frame memory bank. See ../../scripts/export-onnx/.
+The legacy JSON digests apply only to the original experimental exports.

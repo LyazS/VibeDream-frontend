@@ -8,6 +8,7 @@ export default defineConfig({
     'agent-ptc.spec.ts',
     'linked-media.spec.ts',
     'segmentation.spec.ts',
+    'subject-models.spec.ts',
   ],
   fullyParallel: true,
   timeout: 60_000,

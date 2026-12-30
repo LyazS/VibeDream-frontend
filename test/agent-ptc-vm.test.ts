@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import { createVm } from '@/core/agent/ptc/vm'
-import type { Request } from '@/core/agent/ptc/protocol'
+import { sdkHelp, type Request } from '@/core/agent/ptc/protocol'
 import type { Shown } from '@/core/agent/ptc/sdk.generated'
 
 it('executes synchronous SDK calls across Asyncify, isolates locals and retains unforgeable references', async () => {
@@ -18,13 +18,13 @@ it('executes synchronous SDK calls across Asyncify, isolates locals and retains 
   try {
     expect(
       await run(
-        'const c = clip.get(options.id); state.c=c; state.fn=ai.detectScenes; text(c); c.id="edit"; return 123',
+        'const c = clip.get(options.id); state.c=c; state.fn=ai.detectScenes; outputText(c); c.id="edit"; return 123',
         { id: 'a' },
       ),
     ).toEqual({ closed: false })
     expect(
       await run(
-        'text(typeof c,options,state.fn(state.c).frames); try { ai.detectScenes({...state.c}) } catch(e){text(e.code)}',
+        'outputText(typeof c,options,state.fn(state.c).frames); try { ai.detectScenes({...state.c}) } catch(e){outputText(e.code)}',
       ),
     ).toEqual({ closed: false })
     expect(shown).toEqual([
@@ -60,15 +60,15 @@ it('executes synchronous SDK calls across Asyncify, isolates locals and retains 
   }
 })
 
-it('exposes text and image without legacy output bindings or help entries', async () => {
+it('exposes outputText and outputImage without legacy output bindings or help entries', async () => {
   const shown: Shown[] = []
   const vm = await createVm(vi.fn(), (items) => shown.push(...items))
   try {
     const result = await vm.run({
       source: `
         const names = help("global").split("\\n").map(line=>line.split("(")[0])
-        for (const key of ["text", "image", "print", "show", "save"]) {
-          text(typeof globalThis[key], names.includes(key))
+        for (const key of ["outputText", "outputImage", "text", "image", "print", "show", "save"]) {
+          outputText(typeof globalThis[key], names.includes(key))
         }
       `,
       options: {},
@@ -77,11 +77,110 @@ it('exposes text and image without legacy output bindings or help entries', asyn
     })
     expect(result).toEqual({ closed: false })
     expect(shown).toEqual(
-      [true, true, false, false, false].flatMap((available) => [
+      [true, true, false, false, false, false, false].flatMap((available) => [
         { type: 'text', text: available ? 'function' : 'undefined' },
         { type: 'json', value: available },
       ]),
     )
+  } finally {
+    vm.dispose()
+  }
+})
+
+it('rejects every SDK global as a binding before any statement, even with limited permissions', async () => {
+  const host = vi.fn()
+  const emit = vi.fn()
+  const vm = await createVm(host, emit)
+  const help = sdkHelp(() => false)
+  const run = (source: string) =>
+    vm.run({ source, options: {}, filename: '@raw', deadline: Date.now() + 5000, help })
+  try {
+    for (const name of [
+      'outputText',
+      'outputImage',
+      'help',
+      'state',
+      'options',
+      'project',
+      'time',
+      'fs',
+      'timeline',
+      'clip',
+      'effects',
+      'media',
+      'ai',
+      'cv',
+      'np',
+      'debug',
+    ]) {
+      const declaration = 'const ' + name + ' = 1'
+      const result = await run('state.changed = true; outputText(1)\n' + declaration)
+      expect(result, name).toMatchObject({
+        closed: false,
+        failure: {
+          code: 'js_syntax',
+          message: expect.stringContaining('“' + name + '”是 PTC SDK 保留的全局名称'),
+          line: 2,
+          frames: [{ file: '@raw', line: 2, column: 7, snippet: declaration }],
+        },
+      })
+    }
+    expect(emit).not.toHaveBeenCalled()
+    expect(await run('outputText(typeof state.changed, typeof options)')).toEqual({ closed: false })
+    expect(emit).toHaveBeenCalledWith([
+      { type: 'text', text: 'undefined' },
+      { type: 'text', text: 'object' },
+    ])
+    expect(host).not.toHaveBeenCalled()
+  } finally {
+    vm.dispose()
+  }
+})
+
+it('checks nested declarations and binding patterns, allowing keys, references and aliases', async () => {
+  const host = vi.fn()
+  const emit = vi.fn()
+  const vm = await createVm(host, emit)
+  const run = (source: string) =>
+    vm.run({ source, options: {}, filename: '/check.js', deadline: Date.now() + 5000 })
+  try {
+    for (const [source, name] of [
+      ['if (false) { let clip }', 'clip'],
+      ['function f() { var media }', 'media'],
+      ['function outputImage() {}', 'outputImage'],
+      ['const f = function help() {}', 'help'],
+      ['class timeline {}', 'timeline'],
+      ['const C = class project {}', 'project'],
+      ['const {nested: [,{state = 1}]} = row', 'state'],
+      ['for (const {value: time} of items) {}', 'time'],
+      ['for (let fs in obj) {}', 'fs'],
+      ['items.map(({a: [np]}) => 1)', 'np'],
+      ['function f(...cv) {}', 'cv'],
+      ['class C { run(options = {}) {} }', 'options'],
+      ['const f = ({...debug}) => 1', 'debug'],
+      ['try {} catch ({cause: ai}) {}', 'ai'],
+      ['const outputText = 1; const clip = 2', 'outputText'],
+      [String.raw`const cl\u0069p = 1`, 'clip'],
+    ] as const) {
+      const result = await run('fs.write("/side-effect.txt", "bad")\r\n' + source)
+      expect(result.failure, source).toMatchObject({
+        code: 'js_syntax',
+        message: expect.stringContaining('“' + name + '”'),
+        frames: [{ file: '/check.js', line: 2, snippet: source }],
+      })
+    }
+    expect(host).not.toHaveBeenCalled()
+    expect(
+      await run(`
+      // const media = 1
+      const text = "const clip = 1", image = { clip: 2, outputText() { return 3 } }
+      const {clip: item, state: fallback = state} = image
+      const obj = {help, options, [text]: image.outputText()}
+      class C { project() { return obj[text] } }
+      outputText(item, fallback === state, new C().project())
+    `),
+    ).toEqual({ closed: false })
+    expect(emit).toHaveBeenCalledWith([2, true, 3].map((value) => ({ type: 'json', value })))
   } finally {
     vm.dispose()
   }
@@ -98,10 +197,10 @@ it('protects bindings, rejects lossy JSON, and exposes only implemented help', a
   try {
     expect(
       await run(
-        'text(help("global"), help("fs.write"), typeof fetch,typeof require,typeof window, typeof process,typeof image)',
+        'outputText(help("global"), help("fs.write"), typeof fetch,typeof require,typeof window, typeof process,typeof outputImage)',
       ),
     ).toEqual({ closed: false })
-    expect(shown[0]).toMatchObject({ text: expect.stringContaining('image') })
+    expect(shown[0]).toMatchObject({ text: expect.stringContaining('outputImage') })
     expect(shown[1]).toMatchObject({ text: expect.stringContaining('type TextWriteResult') })
     expect(shown.slice(2).map((i) => 'text' in i && i.text)).toEqual([
       ...Array(4).fill('undefined'),
@@ -121,7 +220,7 @@ it('protects bindings, rejects lossy JSON, and exposes only implemented help', a
       'Object.assign(a,{a})',
       '{get x(){return 1}}',
     ]) {
-      expect(await run('const a={};text(' + v + ')'), v).toMatchObject({
+      expect(await run('const a={};outputText(' + v + ')'), v).toMatchObject({
         closed: false,
         failure: { code: 'not_serializable' },
       })
@@ -129,7 +228,7 @@ it('protects bindings, rejects lossy JSON, and exposes only implemented help', a
     expect(await run('fs.write = null')).toMatchObject({ failure: { code: 'js_error' } })
     expect(
       await run(
-        'Object.prototype.toJSON=()=>3; JSON.parse=null; JSON.stringify=null; text([],{},null)',
+        'Object.prototype.toJSON=()=>3; JSON.parse=null; JSON.stringify=null; outputText([],{},null)',
       ),
     ).toEqual({ closed: false })
     expect(shown.slice(-3)).toEqual([[], {}, null].map((value) => ({ type: 'json', value })))
@@ -181,7 +280,7 @@ it('releases temporary handles through 200 strict bodies and discards their retu
     }
     expect(emitText).not.toHaveBeenCalled()
     await vm.run({
-      source: 'text(state.n,help("ai"))',
+      source: 'outputText(state.n,help("ai"))',
       options: {},
       deadline: Date.now() + 1000,
       filename: '@raw',
@@ -276,7 +375,7 @@ it('keeps stream identifiers private, releases only delivered Mats and closes on
     ).toEqual({ closed: false })
     expect(actions.slice(0, 3)).toEqual(['next', 'next', 'return'])
     expect(actions).toHaveLength(103)
-    expect(await run('for (const value of state.pending) text(value)')).toMatchObject({
+    expect(await run('for (const value of state.pending) outputText(value)')).toMatchObject({
       failure: { code: 'invalid_handle' },
     })
   } finally {

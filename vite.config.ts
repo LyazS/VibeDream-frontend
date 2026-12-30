@@ -5,6 +5,7 @@ import { readFile, rm } from 'node:fs/promises'
 import {
   defaultClientConditions,
   defineConfig,
+  normalizePath,
   type Plugin,
   type ViteDevServer,
   type PreviewServer,
@@ -36,12 +37,37 @@ function isPackage(packageName: string, names: readonly string[]): boolean {
 // 开发服务器默认会改写 .mjs 并追加 sourcemap，破坏运行库的内容摘要。
 // 只透传清单指定的外置模块，保持本地和发布资源逐字节一致。
 function serveLocalModules(): Plugin {
+  const manifestId = normalizePath(
+    fileURLToPath(new URL('./src/generated/model-manifest.ts', import.meta.url)),
+  )
+  const localManifest = new URL('./.model-assets/manifests/models/latest.json', import.meta.url)
+  let localModule: string | undefined
   const paths = [wasmManifest.ortMjs, wasmManifest.mpJs].map(
     (entry) => '/.model-assets/' + entry.path,
   )
   return {
     name: 'serve-local-modules',
     apply: 'serve',
+    async configResolved() {
+      // 仅替换 resolveAssetUrl 从本地加载的主体模型和 ORT，保留线上资源版本。
+      if (
+        !existsSync(localManifest) ||
+        !existsSync(new URL('./.model-assets/models/tgtrack-s224', import.meta.url))
+      )
+        return
+      const { models, wasm, schemaVersion } = JSON.parse(await readFile(localManifest, 'utf8'))
+      if (schemaVersion !== 1 || !models?.['tgtrack-s224'] || !wasm?.ort || !wasm.ortMjs) return
+      const local = Object.fromEntries(
+        Object.entries(models).filter(([id]) => /^(mask-|sam2\.|tgtrack-)/.test(id)),
+      )
+      paths.push('/.model-assets/' + wasm.ortMjs.path)
+      const runtime = { ...wasmManifest, ort: wasm.ort, ortMjs: wasm.ortMjs }
+      localModule = `export const modelManifest = ${JSON.stringify({ ...modelManifest, ...local })}
+export const wasmManifest = ${JSON.stringify(runtime)}`
+    },
+    load(id) {
+      if (id === manifestId) return localModule
+    },
     configureServer(server) {
       server.middlewares.use((request, response, next) => {
         const path = request.url?.split('?')[0]

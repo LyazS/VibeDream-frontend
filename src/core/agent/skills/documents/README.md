@@ -16,9 +16,9 @@
 
 ```js
 const path = '/__internal__/skills'
-text(fs.glob('**/SKILL.md', { path }))
-text(fs.grep('遮挡', { path, outputMode: 'files_with_matches' }))
-text(fs.readText(path + '/segmentation/SKILL.md').content)
+outputText(fs.glob('**/SKILL.md', { path }))
+outputText(fs.grep('遮挡', { path, outputMode: 'files_with_matches' }))
+outputText(fs.readText(path + '/segmentation/SKILL.md').content)
 ```
 
-`fs.readText` 支持按行传入 `offset`（从 1 开始）和 `limit`，内部文档的 `revision` 为 null。技能说明操作步骤，可用接口以当前 `help()` 为准。用 `text(help())` 查看根目录，按目录名称逐层查询或直接用 `text(help("clip.get"))` 查看详情。
+`fs.readText` 支持按行传入 `offset`（从 1 开始）和 `limit`，内部文档的 `revision` 为 null。技能说明操作步骤，可用接口以当前 `help()` 为准。用 `outputText(help())` 查看根目录，按目录名称逐层查询或直接用 `outputText(help("clip.get"))` 查看详情。

@@ -5,6 +5,7 @@ import path from 'node:path'
 import { models, prepareMediaPipe, runtime, runtimeDir, sourceDir } from './mediapipe-assets.mjs'
 
 const projectRoot = process.cwd()
+const localOnly = process.argv.includes('--local-only')
 const modelSourcesDir = path.join(projectRoot, 'model-sources')
 const outputFile = path.join(projectRoot, 'src', 'generated', 'model-manifest.ts')
 const defaultAssetsDir = path.join(projectRoot, '.model-assets')
@@ -246,6 +247,8 @@ async function writeManifestFiles({ manifest, wasmManifest }) {
   await fs.writeFile(path.join(manifestDirectory, `${manifestVersion}.json`), `${manifestJson}\n`)
   await fs.writeFile(path.join(manifestDirectory, 'latest.json'), `${manifestJson}\n`)
 
+  // 本地验收保留发布清单。Vite 开发服务器只覆盖跟踪、分割及配套 ORT。
+  if (localOnly) return
   await fs.mkdir(path.dirname(outputFile), { recursive: true })
   const content = `export const modelManifest = ${JSON.stringify(manifest, null, 2)} as const
 
@@ -266,6 +269,6 @@ if (missing.length) {
   )
 }
 await prepareMediaPipe()
-await fs.rm(assetsDir, { recursive: true, force: true })
+if (!localOnly) await fs.rm(assetsDir, { recursive: true, force: true })
 const generated = await buildManifest()
 await writeManifestFiles(generated)

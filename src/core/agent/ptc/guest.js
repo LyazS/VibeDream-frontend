@@ -108,7 +108,7 @@ function _install(request, emit, input, manifest, drop, readHelp, installDebug, 
           received: 'released',
           expected: '有效句柄',
         })
-      if (name === 'text' && resource.kind === 'array' && path.length === 1)
+      if (name === 'outputText' && resource.kind === 'array' && path.length === 1)
         return encode(resource.meta, name)
       if (!slots || name === 'fs.writeText' || (name === 'fs.write' && path.length > 1))
         invalid(resource.kind === 'image' ? (resource.frame ? 'Frame' : 'Mat') : 'NDArray')
@@ -187,7 +187,7 @@ function _install(request, emit, input, manifest, drop, readHelp, installDebug, 
       if (page === undefined) fail('unavailable', '未开放该能力', name)
       return page
     }
-    if (name === 'text') return emit(encode(args, name))
+    if (name === 'outputText') return emit(encode(args, name))
     if ((name === 'fs.write' || name === 'fs.writeText') && isView(args[1]))
       fail('invalid_content_type', '不能直接保存二进制数据', name)
     if (!hasOwn(activeHelp.pages, name)) fail('unavailable', '操作未开放', name)

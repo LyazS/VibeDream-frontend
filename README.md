@@ -127,6 +127,9 @@ npm run test:filesystem
 
 ## 开发指南
 
+Agent 的 PTC 模式使用仓库内预编译的 [QuickJS Asyncify 定制包](vendor/quickjs-asyncify/README.md)。
+日常安装和构建无需 Emscripten。更新引擎或内存分配器时，按包内说明重新编译并验证。
+
 ### 代码规范
 
 - 使用TypeScript进行类型定义

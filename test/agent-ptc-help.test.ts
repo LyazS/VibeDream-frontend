@@ -24,7 +24,10 @@ it('indexes every public method, constant, writer member and referenced type', (
     'effect-js',
   ])
   expect(index).not.toMatch(/clip.get|np.mean|state|Frame/)
-  expect(pages.global).toContain('image(caption, frame)')
+  expect(pages.global).toContain('outputImage(caption, frame)')
+  expect(pages.global).toContain('outputText(...values)')
+  expect(pages.text).toBeUndefined()
+  expect(pages.image).toBeUndefined()
   expect(pages.global).toContain('state ·')
   expect(pages.fs).toContain('fs.readText(path, opts?)')
   expect(pages.fs).toContain('VideoWriter')
@@ -113,7 +116,9 @@ it('retrieves the actual permitted pages in QuickJS without calling the editor o
     ]
     expect(
       await run(
-        'state.help=help; for(const k of ' + JSON.stringify(keys) + ')text(help(k)); text(help())',
+        'state.help=help; for(const k of ' +
+          JSON.stringify(keys) +
+          ')outputText(help(k)); outputText(help())',
         full,
       ),
     ).toEqual({ closed: false })
@@ -134,7 +139,7 @@ it('retrieves the actual permitted pages in QuickJS without calling the editor o
       image: [],
       video: [],
     })
-    expect(await run('text(state.help(), state.help("np.statistics"))', limited)).toEqual({
+    expect(await run('outputText(state.help(), state.help("np.statistics"))', limited)).toEqual({
       closed: false,
     })
     expect(shown.splice(0)).toEqual([
@@ -142,6 +147,8 @@ it('retrieves the actual permitted pages in QuickJS without calling the editor o
       { type: 'text', text: limited.pages['np.statistics'] },
     ])
     expect(limited.index).not.toMatch(/cv ·|effect-js|debug ·|ai ·/)
+    expect(limited.pages.outputText).toBeDefined()
+    expect(limited.pages.outputImage).toBeUndefined()
     expect(limited.pages.np).toBe('np.statistics · 统计')
     expect(limited.pages['np.statistics']).toMatch(/^np.mean\([^\n]+$/)
     expect(limited.pages.fs).not.toMatch(/VideoWriter|fs.createVideo/)
@@ -189,7 +196,7 @@ it('keeps effect documentation separate from callable PTC members and refreshes 
     expect(
       await run(`
       state.lookup = help
-      text([help().includes("effect-js"), typeof rg, typeof ctx].join(" "))
+      outputText([help().includes("effect-js"), typeof rg, typeof ctx].join(" "))
       for (const line of help("effect-js/types").split("\\n").slice(1)) {
         const category=line.split(" ")[0]
         for(const key of help(category).split("\\n")[1].split("、")) {
@@ -198,7 +205,7 @@ it('keeps effect documentation separate from callable PTC members and refreshes 
       }
       for (const k of ["effect-js", "effect-js/rg", "effect-js/rg.renderTarget",
         "effect-js/DrawCell", "effect-js/Context", "effect-js/ctx.progress",
-        "effect-js/DrawCell.setUniform", "effect-js/example"]) text(help(k))
+        "effect-js/DrawCell.setUniform", "effect-js/example"]) outputText(help(k))
     `),
     ).toEqual({ closed: false })
     const texts = shown.map((item) => (item.type === 'text' ? item.text : ''))

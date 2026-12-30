@@ -33,7 +33,7 @@ export const localTypes: Record<string, string> = {
   ImageMat: definitions.ImageMat! + ' // OpenCV 返回的图像句柄，不能手工构造',
   NDArrayRef:
     definitions.NDArrayRef! +
-    ' // 数组句柄。text(a) 查看 shape、size 和 dtype。释放或环境重置后失效。',
+    ' // 数组句柄。outputText(a) 查看 shape、size 和 dtype。释放或环境重置后失效。',
   PositiveInt: definitions.PositiveInt!,
   Int: definitions.Int!,
   Point: definitions.Point!,
@@ -91,7 +91,7 @@ const details = methods.map((name) => {
     name.startsWith('cv.') && (spec.result === 'ImageMat' || spec.result === 'Gray8')
       ? '图像结果为新句柄，原图不变。'
       : spec.result.includes('NDArrayRef')
-        ? '数组句柄仅在当前环境有效，text 句柄只显示元数据。'
+        ? '数组句柄仅在当前环境有效，outputText 只显示句柄的元数据。'
         : ''
   const page = [
     signature,

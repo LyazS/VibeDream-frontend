@@ -3,14 +3,15 @@ import { createCompute } from './compute'
 import { jsHeapLimit } from './memory'
 import { createScriptTrace } from './scriptTrace'
 import debugGuest from './debugGuest.js?raw'
-import { localSignatures, cvConstants } from './computeManifest'
+import { cvConstants } from './computeManifest'
 import { newQuickJSAsyncWASMModuleFromVariant, newVariant, Scope } from 'quickjs-emscripten-core'
 import RELEASE_ASYNC from '@jitl/quickjs-wasmfile-release-asyncify'
 import wasmUrl from '@jitl/quickjs-wasmfile-release-asyncify/wasm?url'
 import guest from './guest.js?raw'
-import { signatures, type JsonValue } from './sdk.generated'
+import type { JsonValue } from './sdk.generated'
 import {
   sdkHelp,
+  sdkSignatures,
   type TextValue,
   type Execution,
   type Completion,
@@ -35,9 +36,10 @@ export async function createVm(
   const ctx = runtime.newContext()
   const trace = createScriptTrace()
   function jsBytes() {
+    // 定制 Asyncify 包用 malloc_size 执行限额。memory_used_size 只估算 JS 对象大小。
     return runtime
       .computeMemoryUsage()
-      .consume((info) => ctx.getProp(info, 'memory_used_size').consume((n) => ctx.getNumber(n)))
+      .consume((info) => ctx.getProp(info, 'malloc_size').consume((n) => ctx.getNumber(n)))
   }
   const expired: number[] = []
   function flush() {
@@ -85,7 +87,7 @@ export async function createVm(
       }),
     )
     const emit = scope.manage(
-      ctx.newFunction('text', (data) => {
+      ctx.newFunction('outputText', (data) => {
         const values: JsonValue[] = JSON.parse(ctx.getString(data))
         emitText(
           values.map((value) =>
@@ -108,7 +110,7 @@ export async function createVm(
     const manifest = scope.manage(
       ctx.newString(
         JSON.stringify({
-          signatures: { ...signatures, ...localSignatures },
+          signatures: sdkSignatures,
           constants: cvConstants,
         }),
       ),

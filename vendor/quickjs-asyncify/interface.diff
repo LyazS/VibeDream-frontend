@@ -1,0 +1,73 @@
+--- a/c/interface.c
++++ b/c/interface.c
+@@ -123,7 +123,15 @@
+ char *qts_host_normalize_module(JSRuntime *rt, JSContext *ctx, const char *module_base_name, const char *module_name);
+ #endif
+
++#if defined(QTS_ASYNCIFY) && !defined(QTS_USE_QUICKJS_NG)
++#define LC_ASYNCIFY_HEAP 1
++#include "lc-allocator.h"
++#endif
++
+ typedef struct qts_RuntimeData {
++#ifdef LC_ASYNCIFY_HEAP
++  LCHeap heap;
++#endif
+   bool debug_log;
+ } qts_RuntimeData;
+
+@@ -200,6 +208,9 @@
+  */
+ void QTS_RuntimeSetMemoryLimit(JSRuntime *rt, size_t limit) {
+   JS_SetMemoryLimit(rt, limit);
++#ifdef LC_ASYNCIFY_HEAP
++  qts_get_runtime_data(rt)->heap.in_oom = false;
++#endif
+ }
+
+ /**
+@@ -217,6 +228,14 @@
+
+   // Manually generated via editor-fu from JSMemoryUsage struct definition in quickjs.h
+   JS_SetPropertyStr(ctx, result, "malloc_limit", JS_NewInt64(ctx, s.malloc_limit));
++#ifdef LC_ASYNCIFY_HEAP
++  const LCHeap stats = qts_get_runtime_data(rt)->heap;
++  JS_SetPropertyStr(ctx, result, "malloc_size", JS_NewInt64(ctx, s.malloc_size));
++  JS_SetPropertyStr(ctx, result, "lc_soft_limit", JS_NewInt64(ctx, lc_soft_limit(s.malloc_limit)));
++  JS_SetPropertyStr(ctx, result, "lc_peak_bytes", JS_NewInt64(ctx, stats.peak));
++  JS_SetPropertyStr(ctx, result, "lc_refusals", JS_NewInt64(ctx, stats.refusals));
++  JS_SetPropertyStr(ctx, result, "lc_reserve_allocs", JS_NewInt64(ctx, stats.reserve_allocs));
++#endif
+   JS_SetPropertyStr(ctx, result, "memory_used_size", JS_NewInt64(ctx, s.memory_used_size));
+   JS_SetPropertyStr(ctx, result, "malloc_count", JS_NewInt64(ctx, s.malloc_count));
+   JS_SetPropertyStr(ctx, result, "memory_used_count", JS_NewInt64(ctx, s.memory_used_count));
+@@ -404,15 +423,26 @@
+  */
+
+ JSRuntime *QTS_NewRuntime() {
++#ifdef LC_ASYNCIFY_HEAP
++  qts_RuntimeData *data = calloc(1, sizeof(*data));
++  if (!data) return NULL;
++  JSRuntime *rt = JS_NewRuntime2(&lc_allocators, &data->heap);
++  if (!rt) {
++    free(data);
++    return NULL;
++  }
++  JS_SetRuntimeOpaque(rt, data);
++  return rt;
++#else
+   return JS_NewRuntime();
++#endif
+ }
+
+ void QTS_FreeRuntime(JSRuntime *rt) {
+   void *data = JS_GetRuntimeOpaque(rt);
+-  if (data) {
+-    free(data);
+-  }
+   JS_FreeRuntime(rt);
++  /* The allocation callbacks need their data through the last free. */
++  free(data);
+ }
+
+ enum QTS_Intrinsic {

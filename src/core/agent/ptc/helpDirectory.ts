@@ -19,8 +19,8 @@ const modules = {
 
 const summaries: Record<keyof Sdk, string> = {
   help: '按目录或名称查询帮助',
-  text: '输出文本或 JSON',
-  image: '展示带图注的预览图',
+  outputText: '输出文本或 JSON',
+  outputImage: '展示带图注的预览图',
   'project.get': '读取工程信息',
   'project.update': '更新工程设置',
   'time.code2frame': '时间码转帧号',

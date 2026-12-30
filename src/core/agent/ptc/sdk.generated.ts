@@ -532,8 +532,8 @@ export interface VideoWriter {
 }
 export interface Sdk {
   'help'(name?: string): string
-  'text'(...values: (JsonValue | NDArrayRef)[]): void
-  'image'(caption: string, frame: DisplayImage): void
+  'outputText'(...values: (JsonValue | NDArrayRef)[]): void
+  'outputImage'(caption: string, frame: DisplayImage): void
   'project.get'(): Project
   'project.update'(base: Project, changes: ProjectChanges): Project
   'time.code2frame'(code: Timecode): FrameNo
@@ -626,8 +626,8 @@ export interface Sdk {
 }
 export const shortForms = {
   help: 'name?',
-  text: '...values',
-  image: 'caption, frame',
+  outputText: '...values',
+  outputImage: 'caption, frame',
   'project.get': '',
   'project.update': 'base, changes',
   'time.code2frame': 'code',
@@ -678,13 +678,13 @@ export const shortForms = {
 }
 export const signatures = {
   help: { min: 0, max: 1, signatures: ['(name?: string): string'], types: [] },
-  text: {
+  outputText: {
     min: 0,
     max: null,
     signatures: ['(...values: (JsonValue | NDArrayRef)[]): void'],
     types: ['JsonValue', 'JsonObject', 'NDArrayRef'],
   },
-  image: {
+  outputImage: {
     min: 2,
     max: 2,
     signatures: ['(caption: string, frame: DisplayImage): void'],

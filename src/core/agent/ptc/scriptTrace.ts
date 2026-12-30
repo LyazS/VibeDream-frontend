@@ -1,4 +1,5 @@
-import { parse, type Node } from 'acorn'
+import { getLineInfo, parse, type AnyNode, type Identifier, type Pattern } from 'acorn'
+import { sdkGlobalNames } from './protocol'
 import type { RunFailure, ScriptFrame } from './sdk.generated'
 
 // Each strict body gets a private VM filename. Never interpolate a user path into executable code.
@@ -14,38 +15,70 @@ function snippet(line: string, column: number) {
   return line.slice(start, start + 200).trim()
 }
 
-function indexSource(text: string, file: string, body: Node): Source {
-  const starts = [0]
-  for (const m of text.matchAll(/\r\n|[\n\r\u2028\u2029]/g)) starts.push(m.index + m[0].length)
+function conflictMessage(name: string) {
+  return `“${name}”是 PTC SDK 保留的全局名称，请换用其他名称。本次脚本未执行。`
+}
+
+function inspectBody(text: string, body: AnyNode) {
+  let conflict: Identifier | undefined
+  // 只检查声明引入的名字。解构中的属性名、默认值表达式和普通读取均可引用 SDK。
+  function bind(pattern?: Pattern | null) {
+    if (!pattern || (conflict && pattern.start >= conflict.start)) return
+    switch (pattern.type) {
+      case 'Identifier':
+        if (sdkGlobalNames.has(pattern.name)) conflict = pattern
+        break
+      case 'ObjectPattern':
+        for (const p of pattern.properties) bind(p.type === 'Property' ? p.value : p.argument)
+        break
+      case 'ArrayPattern':
+        for (const item of pattern.elements) bind(item)
+        break
+      case 'AssignmentPattern':
+        bind(pattern.left)
+        break
+      case 'RestElement':
+        bind(pattern.argument)
+    }
+  }
+
   const functions: Span[] = []
-  // QuickJS labels arrows assigned to object properties <anonymous>. Keep their assignment names.
+  // QuickJS 将赋给属性的箭头函数标作 <anonymous>，保留赋值位置的名字供回溯。
+  function indexFunction(key: AnyNode, fn?: AnyNode | null) {
+    if (text.length > maxSource) return
+    if (fn?.type === 'ArrowFunctionExpression' || fn?.type === 'FunctionExpression') {
+      const name = text.slice(key.start - prefix.length, key.end - prefix.length)
+      if (/^[\w$.]{1,96}$/.test(name))
+        functions.push({ start: fn.start - prefix.length, end: fn.end - prefix.length, name })
+    }
+  }
+
   const nodes = [body]
   while (nodes.length) {
     const node = nodes.pop()!
-    if (
-      node.type === 'AssignmentExpression' ||
-      node.type === 'VariableDeclarator' ||
-      node.type === 'Property'
-    ) {
-      const item = node as Node & {
-        left?: Node
-        right?: Node
-        id?: Node
-        init?: Node
-        key?: Node
-        value?: Node
-      }
-      const key = item.left ?? item.id ?? item.key
-      const fn = item.right ?? item.init ?? item.value
-      if (
-        key &&
-        fn &&
-        (fn.type === 'ArrowFunctionExpression' || fn.type === 'FunctionExpression')
-      ) {
-        const name = text.slice(key.start - prefix.length, key.end - prefix.length)
-        if (/^[\w$.]{1,96}$/.test(name))
-          functions.push({ start: fn.start - prefix.length, end: fn.end - prefix.length, name })
-      }
+    switch (node.type) {
+      case 'FunctionDeclaration':
+      case 'FunctionExpression':
+      case 'ArrowFunctionExpression':
+        bind(node.id)
+        for (const param of node.params) bind(param)
+        break
+      case 'ClassDeclaration':
+      case 'ClassExpression':
+        bind(node.id)
+        break
+      case 'CatchClause':
+        bind(node.param)
+        break
+      case 'VariableDeclarator':
+        bind(node.id)
+        indexFunction(node.id, node.init)
+        break
+      case 'AssignmentExpression':
+        indexFunction(node.left, node.right)
+        break
+      case 'Property':
+        indexFunction(node.key, node.value)
     }
     for (const child of Object.values(node)) {
       if (Array.isArray(child)) {
@@ -53,7 +86,7 @@ function indexSource(text: string, file: string, body: Node): Source {
       } else if (child?.type) nodes.push(child)
     }
   }
-  return { text, file, starts, functions }
+  return { conflict, functions }
 }
 
 export function createScriptTrace() {
@@ -113,9 +146,17 @@ export function createScriptTrace() {
         fn.end !== program.length - 1
       )
         throw Error('脚本需要是完整的同步函数体')
+      // 只检查脚本体，跳过宿主包装函数的 options 形参。超出源码缓存上限也必须检查。
+      const { conflict, functions } = inspectBody(text, fn.body)
+      if (conflict)
+        throw Object.assign(new SyntaxError(conflictMessage(conflict.name)), {
+          loc: getLineInfo(program, conflict.start),
+        })
       if (text.length <= maxSource) {
-        const source = indexSource(text, file, fn.body)
-        sources.set(run, source)
+        const starts = [0]
+        for (const m of text.matchAll(/\r\n|[\n\r\u2028\u2029]/g))
+          starts.push(m.index + m[0].length)
+        sources.set(run, { text, file, starts, functions })
         retained += text.length
         while (sources.size > 128 || retained > maxSource) {
           const oldest = sources.keys().next().value!
@@ -133,9 +174,11 @@ export function createScriptTrace() {
       // 缺少右括号等错误可能指向包装函数的结尾。
       const column = sourceLine > lines.length ? lineText.length + 1 : (loc?.column ?? 0) + 1
       const message = e instanceof Error ? e.message.replace(/ \(\d+:\d+\)$/, '') : '语法错误'
+      // 顶层 const options 等与包装形参冲突，Acorn 会在产生 AST 前就报重名。
+      const duplicate = /^Identifier '([^']+)' has already been declared$/.exec(message)?.[1]
       const failure: RunFailure = {
         code: 'js_syntax',
-        message,
+        message: duplicate && sdkGlobalNames.has(duplicate) ? conflictMessage(duplicate) : message,
         line,
         frames: [
           {
