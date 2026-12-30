@@ -22,7 +22,14 @@ function track(store: Store, id: unknown) {
   check(t, '目标轨道不存在', 'track_not_found')
   return t
 }
-export async function insert(store: Store, path: unknown, opts: unknown, verify: () => void) {
+export async function insert(
+  store: Store,
+  path: unknown,
+  opts: unknown,
+  verify: () => void,
+  signal?: AbortSignal,
+) {
+  verify()
   check(typeof path === 'string' && path.startsWith('/'), '需要绝对路径', 'path_invalid')
   record(opts, ['trackId', 'start', 'sourceStart', 'sourceStop', 'duration'])
   const { trackId, start } = opts
@@ -51,11 +58,12 @@ export async function insert(store: Store, path: unknown, opts: unknown, verify:
           check(
             track(store, trackId) === t &&
               current.kind === 'directory' &&
-              current.directory.id === entry.directory.id,
+              current.directory === entry.directory,
             '轨道或效果包已变化',
             'match_failed',
           )
         },
+        signal,
       )
       return item.id
     } catch (error) {
@@ -76,11 +84,11 @@ export async function insert(store: Store, path: unknown, opts: unknown, verify:
     '素材与轨道类型不匹配',
     'invalid_track_type',
   )
-  const mediaItem = await ensureMediaReadyForInsert(store, asset.id).catch(() => undefined)
+  const mediaItem = await ensureMediaReadyForInsert(store, asset.id, signal).catch(() => undefined)
   verify()
   const current = resolveLibraryEntry(path)
   check(
-    track(store, trackId) === t && current.kind === 'asset' && current.asset.id === asset.id,
+    track(store, trackId) === t && current.kind === 'asset' && current.asset === asset,
     '轨道或素材已变化',
     'match_failed',
   )
@@ -206,6 +214,7 @@ export async function compile(
   store: Store,
   path: unknown,
   verify: () => void,
+  signal?: AbortSignal,
 ): Promise<CompileResult> {
   check(typeof path === 'string' && path.startsWith('/'))
   const entry = resolveLibraryEntry(path)
@@ -215,7 +224,7 @@ export async function compile(
     'not_an_effect_package',
   )
   try {
-    const result = await store.recompileCustomEffectPackage(entry.directory.id)
+    const result = await store.recompileCustomEffectPackage(entry.directory.id, 'manual', signal)
     verify()
     const failures = [...new Set(result.failures.map((f) => f.message).filter(Boolean))].map(
       (message) => ({ message }),

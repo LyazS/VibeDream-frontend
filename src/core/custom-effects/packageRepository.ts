@@ -20,22 +20,30 @@ export function resetCustomEffectPackageRepository(): void {
   directorySource = null
 }
 
-function requireDirectorySource(): CustomEffectDirectorySource {
+function requireDirectorySource(signal?: AbortSignal): CustomEffectDirectorySource {
   if (!directorySource) {
     throw new Error('自定义效果目录源尚未初始化')
   }
-  return directorySource
+  if (!signal) return directorySource
+  const source = directorySource
+  return {
+    ...source,
+    readPackageFile(assetId) {
+      signal.throwIfAborted()
+      return source.readPackageFile(assetId, signal)
+    },
+  }
 }
 
 export const customEffectPackageRepository = {
   /** 从虚拟目录树逐文件组装效果包。 */
-  async readPackage(directoryId: string): Promise<CustomEffectPackage> {
-    return assembleEffectPackage(directoryId, requireDirectorySource())
+  async readPackage(directoryId: string, signal?: AbortSignal): Promise<CustomEffectPackage> {
+    return assembleEffectPackage(directoryId, requireDirectorySource(signal))
   },
 
   /** 只读取并校验 config.json，不加载清单内的 JavaScript、Shader 或图片正文。 */
-  async readConfig(directoryId: string): Promise<CustomEffectConfig> {
-    const source = requireDirectorySource()
+  async readConfig(directoryId: string, signal?: AbortSignal): Promise<CustomEffectConfig> {
+    const source = requireDirectorySource(signal)
     return readCustomEffectConfig(directoryId, source)
   },
 

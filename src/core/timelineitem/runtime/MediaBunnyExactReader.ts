@@ -1,3 +1,4 @@
+import { abortable } from '@/core/utils/abortable'
 import { sampleTime, sourceFrameAt } from '@/core/segmentation/frames'
 import { AUDIO_ANOMALY_THRESHOLD, RENDERER_FPS } from '@/core/mediabunny/constant'
 import type { BunnyMedia } from '@/core/mediabunny/bunny-media'
@@ -49,14 +50,18 @@ export class MediaBunnyExactReader {
     throwIfAborted(signal)
     if (this.disposed || !isFrameInRange(timelineFrame, this.timeRange)) return null
 
-    await this.ensureReaders()
+    await abortable(this.ensureReaders(), signal)
     throwIfAborted(signal)
     if (this.disposed || !this.videoGetSample) return null
 
     const clipFrame = this.bunnyMedia.isWriterVideo
       ? sourceFrameAt(this.timeRange, timelineFrame)
       : this.getClipFrameForTimelineFrame(BigInt(timelineFrame))
-    const sample = await this.videoGetSample(sampleTime(clipFrame, this.bunnyMedia.isWriterVideo))
+    const sample = await abortable(
+      this.videoGetSample(sampleTime(clipFrame, this.bunnyMedia.isWriterVideo)),
+      signal,
+      (late) => late?.close(),
+    )
     if (signal?.aborted || this.disposed) {
       sample?.close()
       throwIfAborted(signal)

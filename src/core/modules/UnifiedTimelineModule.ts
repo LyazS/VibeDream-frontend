@@ -46,6 +46,19 @@ export function createUnifiedTimelineModule(registry: ModuleRegistry) {
     timelineItems.value.push(timelineItem)
   }
 
+  async function replaceTimelineItem(
+    original: UnifiedTimelineItemData<MediaType>,
+    replacements: UnifiedTimelineItemData<MediaType>[],
+  ) {
+    const index = timelineItems.value.indexOf(original)
+    if (index < 0) throw new Error('原片段已变化')
+    registry
+      .get<UnifiedSelectionModule>(MODULE_NAMES.SELECTION)
+      .clearSelectionsForTimelineItem(original.id)
+    timelineItems.value.splice(index, 1, ...replacements)
+    await cleanupTimelineItemBunny(original).catch((error) => console.warn('释放原片段失败', error))
+  }
+
   /**
    * 移除时间轴项目
    * @param timelineItemId 要移除的时间轴项目ID
@@ -64,11 +77,9 @@ export function createUnifiedTimelineModule(registry: ModuleRegistry) {
       selectionModule.clearSelectionsForTimelineItem(timelineItemId)
       console.log(`🗑️ 已从选择集合中移除已删除的项目: ${timelineItemId}`)
 
-      // 🆕 清理 Bunny 相关资源
-      await cleanupTimelineItemBunny(item)
-
-      // 从数组中移除
+      // 同步提交集合变化，异步释放只接触已摘下的对象。
       timelineItems.value.splice(index, 1)
+      await cleanupTimelineItemBunny(item).catch((error) => console.warn('释放片段资源失败', error))
     }
   }
 
@@ -195,6 +206,7 @@ export function createUnifiedTimelineModule(registry: ModuleRegistry) {
 
     // 方法
     addTimelineItem,
+    replaceTimelineItem,
     removeTimelineItem,
     getTimelineItem,
     getReadyTimelineItem,

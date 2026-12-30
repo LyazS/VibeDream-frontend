@@ -328,3 +328,32 @@ describe('storage configuration', () => {
     )
   })
 })
+
+it('keeps OPFS mutations serialized after dropping an aborted waiter', async () => {
+  const gate = Promise.withResolvers<void>(),
+    entered = Promise.withResolvers<void>()
+  const holding = adapter.writeStream('a', async () => {
+    entered.resolve()
+    await gate.promise
+  })
+  await entered.promise
+  const controller = new AbortController()
+  const skipped = vi.fn(async () => {}),
+    next = vi.fn(async () => {})
+  try {
+    const waiting = adapter.writeStream('b', skipped, { signal: controller.signal })
+    controller.abort()
+    await expect(waiting).rejects.toBe(controller.signal.reason)
+    const third = adapter.writeStream('c', next)
+    await Promise.resolve()
+    expect(next).not.toHaveBeenCalled()
+    gate.resolve()
+    await third
+    expect(next).toHaveBeenCalledOnce()
+    expect(skipped).not.toHaveBeenCalled()
+    expect(await adapter.fileExists('b')).toBe(false)
+  } finally {
+    gate.resolve()
+    await holding
+  }
+})

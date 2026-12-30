@@ -1,3 +1,4 @@
+import { abortable } from '@/core/utils/abortable'
 import { readLumaPlane, sampleTime, assertMaskSample } from '@/core/segmentation/frames'
 import type { UnifiedMediaItemData } from '@/core/mediaitem/types'
 import { AssetFileError, checkBudget } from './errors'
@@ -35,16 +36,27 @@ export function rgba(frame: Pixels, available: number) {
   return result
 }
 
-export async function supportsImage(type: string) {
+export async function supportsImage(type: string, signal?: AbortSignal) {
+  signal?.throwIfAborted()
   try {
     const canvas = new OffscreenCanvas(1, 1)
-    return !!canvas.getContext('2d') && (await canvas.convertToBlob({ type })).type === type
+    return (
+      !!canvas.getContext('2d') &&
+      (await abortable(canvas.convertToBlob({ type }), signal)).type === type
+    )
   } catch {
+    signal?.throwIfAborted()
     return false
   }
 }
 
-export async function encodeImage(frame: Pixels, type: string, available: number) {
+export async function encodeImage(
+  frame: Pixels,
+  type: string,
+  available: number,
+  signal?: AbortSignal,
+) {
+  signal?.throwIfAborted()
   const data = rgba(frame, available)
   if (typeof OffscreenCanvas === 'undefined')
     throw new AssetFileError('encoder_unavailable', '缺少图片编码器')
@@ -53,7 +65,7 @@ export async function encodeImage(frame: Pixels, type: string, available: number
     const ctx = canvas.getContext('2d')
     if (!ctx) throw new AssetFileError('encoder_unavailable', '无法创建图像画布')
     ctx.putImageData(new ImageData(data, frame.width, frame.height), 0, 0)
-    const blob = await canvas.convertToBlob({ type, quality: 0.96 })
+    const blob = await abortable(canvas.convertToBlob({ type, quality: 0.96 }), signal)
     if (blob.type !== type) throw new AssetFileError('encoder_unavailable', '不支持目标图片编码')
     checkBudget(data.byteLength * 3 + frame.data.byteLength + blob.size, available)
     return blob
@@ -67,7 +79,9 @@ export async function readFrame(
   index: number,
   available: number,
   pixelFormat?: 'gray8',
+  signal?: AbortSignal,
 ): Promise<Pixels> {
+  signal?.throwIfAborted()
   const bunny = media.runtime.bunny
   const { imageClip, bunnyMedia, originalWidth: width, originalHeight: height } = bunny ?? {}
   if (!width || !height || media.mediaStatus !== 'ready')
@@ -81,14 +95,15 @@ export async function readFrame(
   checkBudget(pixelCount(width, height) * 12, available)
   if (pixelFormat && imageClip)
     throw new AssetFileError('input_mismatch', '只有视频支持原始 Y 平面')
-  const sample = imageClip ? null : await bunnyMedia?.videoGetSample()?.(sampleTime(index, true))
+  const pending = imageClip ? null : bunnyMedia?.videoGetSample()?.(sampleTime(index, true))
+  const sample = pending ? await abortable(pending, signal, (late) => late?.close()) : null
   if (!imageClip && !sample) throw new AssetFileError('not_ready', '无法解码视频帧')
   try {
     if (pixelFormat === 'gray8' && sample) {
       if (bunnyMedia?.isWriterVideo) assertMaskSample(sample, index)
       const frame = sample.toVideoFrame()
       try {
-        const plane = await readLumaPlane(frame)
+        const plane = await abortable(readLumaPlane(frame), signal)
         if (plane.width !== width || plane.height !== height || bunnyMedia?.clockwiseRotation)
           throw new AssetFileError('unsupported_format', '原始 Y 平面要求未旋转的原尺寸视频')
         // 去掉共享缓冲区中的色度数据，跨 Worker 只复制并计量实际像素。

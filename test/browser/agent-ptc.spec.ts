@@ -666,19 +666,24 @@ test('searches text, performs ordered moves and previews recursive deletion, bui
   )
 })
 
-test('aborts a live video writer on cancellation, timeout and Worker loss, preserving only committed changes', async ({
+test('aborts a live video writer on cancellation, timeout, Worker loss and project invalidation, preserving committed files', async ({
   page,
 }) => {
-  for (const reason of ['cancelled', 'worker_lost', 'timeout']) {
+  for (const reason of ['cancelled', 'worker_lost', 'timeout', 'workspace_changed']) {
     const result = await invoke(page, 'interruptWriter', reason)
     expect(result).toMatchObject({
       failure: { code: reason },
       runtime: { state: 'closed' },
-      changes: [{ paths: ['/' + reason + '.json'] }],
       shown: [{ type: 'image', attachmentIndex: 0 }],
     })
+    if (reason !== 'workspace_changed')
+      expect(result.changes).toEqual([expect.objectContaining({ paths: ['/' + reason + '.json'] })])
     await invoke(page, 'end')
     expect(await invoke(page, 'stagingFiles')).toEqual([])
+    if (reason === 'workspace_changed') {
+      await page.reload()
+      await expect.poll(() => invoke(page, 'projectReady')).toBe(true)
+    }
     const fresh = await run(
       page,
       `
@@ -1399,4 +1404,59 @@ test('MediaPipe runs all six tasks on local frames and sampled video inside PTC'
   )
   expect(printed(repeated)).toBe('[2,6,10]')
   expect(headers).toHaveLength(started)
+})
+
+test('rolls back only untouched project fields and preserves a completed save', async ({
+  page,
+}) => {
+  for (const phase of ['queued', 'failed', 'edited', 'saved']) {
+    const result = await invoke(page, 'cancelProjectSave', phase)
+    const expected = phase === 'saved' ? { name: 'change', description: 'script' } : result.before
+    expect(result, phase).toMatchObject({
+      hit: true,
+      code: 'cancelled',
+      disk: expected,
+      memory: phase === 'edited' ? { ...expected, name: 'user edit' } : expected,
+    })
+  }
+  await page.reload()
+  await expect.poll(() => invoke(page, 'projectReady')).toBe(true)
+  const result = await run(page, 'outputText(project.get().name, project.get().description)')
+  expect(printed(result)).toBe('change script')
+})
+for (const operation of ['split', 'track', 'remove']) {
+  test('keeps one undoable edit when stopped during ' + operation, async ({ page }) => {
+    const result = await invoke(page, 'stopTimelineEdit', operation)
+    expect(result.code).toBe('cancelled')
+    expect(result.delta).toBe(1)
+    expect(result.after.ids).toHaveLength(operation === 'split' ? 2 : operation === 'track' ? 0 : 1)
+    expect(result.after.track).toBe(operation !== 'track')
+    expect(result.undo).toEqual(result.before)
+    expect(result.redo).toEqual(result.after)
+  })
+}
+
+test('stops local TransNetV2 at model readiness and completes a fresh detection', async ({
+  page,
+}) => {
+  test.skip(!existsSync('.model-assets/models/transnetv2'), 'local TransNetV2 model required')
+  test.setTimeout(150000)
+  // Worker 默认按模型清单走远端地址。验收只提供本机已校验的模型分片与 ORT 运行时。
+  await page
+    .context()
+    .route(/\/(models\/transnetv2|wasm\/onnxruntime)\/sha256-[a-f0-9]+\/[\w.-]+$/, (route) => {
+      const path = new URL(route.request().url()).pathname
+      if (!/^\/(models\/transnetv2|wasm\/onnxruntime)\//.test(path)) return route.continue()
+      return route.fulfill({
+        path: '.model-assets' + path,
+        headers: { 'access-control-allow-origin': '*' },
+      })
+    })
+  expect(await invoke(page, 'interruptSceneDetection')).toEqual({
+    afterStop: { code: 'cancelled', completed: 0, terminated: 1 },
+    completed: 1,
+    terminated: 2,
+    loads: 2,
+    retried: true,
+  })
 })

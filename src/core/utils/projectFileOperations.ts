@@ -189,6 +189,8 @@ export async function saveProject(
   projectTimeline?: UnifiedProjectTimeline,
   directoryConfig?: UnifiedDirectoryConfig,
   options?: {
+    signal?: AbortSignal
+    assertActive?: () => void
     configChanged?: boolean
     contentChanged?: boolean
     directoryChanged?: boolean
@@ -204,7 +206,11 @@ export async function saveProject(
     // Queue each snapshot at the same point, so a delayed full save cannot overwrite a
     // directory snapshot committed by an import started later.
     const writes: Promise<void>[] = []
-    const writeOptions = { workspaceKey: fileSystemService.workspaceKey }
+    const writeOptions = {
+      workspaceKey: fileSystemService.workspaceKey,
+      signal: options?.signal,
+      assertActive: options?.assertActive,
+    }
     if (configChanged && projectConfig) {
       const path = fileSystemService.paths.getProjectConfigPath(projectId)
       writes.push(

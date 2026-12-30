@@ -1,3 +1,4 @@
+import { abortable } from '@/core/utils/abortable'
 import { timecodeToFrames } from '@/core/utils/timeUtils'
 import { resolveLibraryEntry, parseLibraryPath } from '@/core/asset/files/libraryFileView'
 import type { ToolExecutionContext } from '../runtime/toolTypes'
@@ -110,7 +111,8 @@ export function createFiles(
   })
   let available = 0
   async function refresh() {
-    const estimate = await navigator.storage?.estimate?.()
+    assertActive()
+    const estimate = await abortable(Promise.resolve(navigator.storage?.estimate?.()), signal)
     available = (estimate?.quota ?? Number.MAX_SAFE_INTEGER) - (estimate?.usage ?? 0)
     assertActive()
   }
@@ -214,7 +216,7 @@ export function createFiles(
     const [first, second] = args
     if (name === 'media.readVisual')
       return { value: null, pixels: await readVisual(req, fs, context, assertActive) }
-    if (name === 'fs.glob') return { value: glob(fs, first, second) }
+    if (name === 'fs.glob') return { value: await glob(fs, first, signal, second) }
     if (name === 'fs.stat') return { value: stat(fs, first) }
     if (name === 'fs.grep') return { value: await grep(fs, first, signal, second) }
     if (name === 'fs.readText') return { value: await readText(first, second) }

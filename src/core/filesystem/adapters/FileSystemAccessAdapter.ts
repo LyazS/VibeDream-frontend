@@ -1,3 +1,5 @@
+import { writeFileInDirectory } from './writeFile'
+import type { MutationGuard } from '../interfaces/IFileSystemAdapter'
 import type { StreamProducer } from '../interfaces/IFileSystemAdapter'
 import { withStorageLock } from '@/core/storage/withStorageLock'
 import type { IFileSystemAdapter, PermissionCheckResult, FileSystemEntry } from '../interfaces'
@@ -173,29 +175,27 @@ export class FileSystemAccessAdapter implements IFileSystemAdapter {
     return await fileHandle.getFile()
   }
 
-  async writeFile(path: string, content: string | Blob): Promise<void> {
-    return this.write(path, content)
+  async writeFile(path: string, content: string | Blob, guard?: MutationGuard): Promise<void> {
+    return this.write(path, content, guard)
   }
 
-  writeStream(path: string, produce: StreamProducer): Promise<void> {
-    return this.write(path, produce)
+  writeStream(path: string, produce: StreamProducer, guard?: MutationGuard): Promise<void> {
+    return this.write(path, produce, guard)
   }
 
-  private async write(path: string, content: string | Blob | StreamProducer): Promise<void> {
-    const fileHandle = await this.getFileHandle(path, { create: true })
-    const writable = await fileHandle.createWritable()
-    try {
-      if (typeof content === 'function') {
-        await content((position, data) => writable.write({ type: 'write', position, data }))
-      } else await writable.write(content)
-      await writable.close()
-    } catch (error) {
-      await writable.abort().catch(() => {})
-      throw error
-    }
+  private async write(
+    path: string,
+    content: string | Blob | StreamProducer,
+    guard?: MutationGuard,
+  ): Promise<void> {
+    const parts = path.split('/').filter(Boolean)
+    const name = parts.pop()
+    if (!name) throw new FileSystemError('无效的文件路径', ErrorCode.INVALID_PATH, path)
+    const parent = await this.getDirectoryHandle(parts.join('/'), { create: true }, guard)
+    return writeFileInDirectory(parent, name, content, guard)
   }
 
-  async deleteFile(path: string): Promise<void> {
+  async deleteFile(path: string, guard?: MutationGuard): Promise<void> {
     const workspace = this.workspaceHandle ?? (await this.requireWorkspaceHandle())
     const pathParts = path.split('/').filter((p) => p)
 
@@ -222,6 +222,8 @@ export class FileSystemAccessAdapter implements IFileSystemAdapter {
     // 删除文件
     const fileName = pathParts[pathParts.length - 1]
     try {
+      guard?.signal?.throwIfAborted()
+      guard?.assertActive?.()
       await currentHandle.removeEntry(fileName)
     } catch (error) {
       throw new FileSystemError(
@@ -247,7 +249,7 @@ export class FileSystemAccessAdapter implements IFileSystemAdapter {
 
   // ==================== 目录操作实现 ====================
 
-  async createDirectory(path: string): Promise<void> {
+  async createDirectory(path: string, guard?: MutationGuard): Promise<void> {
     const workspace = this.workspaceHandle ?? (await this.requireWorkspaceHandle())
     const pathParts = path.split('/').filter((p) => p)
 
@@ -256,6 +258,8 @@ export class FileSystemAccessAdapter implements IFileSystemAdapter {
     // 递归创建目录
     for (const part of pathParts) {
       try {
+        guard?.signal?.throwIfAborted()
+        guard?.assertActive?.()
         currentHandle = await currentHandle.getDirectoryHandle(part, { create: true })
       } catch (error) {
         // 如果是 NotFoundError，说明工作空间句柄已失效（目录被删除/移动）
@@ -419,14 +423,16 @@ export class FileSystemAccessAdapter implements IFileSystemAdapter {
           console.warn(`${this.debugPrefix} verifyPermission requestPermission about to run`, {
             handleName: handle.name,
             currentPermission: permission,
-            documentVisibility: typeof document !== 'undefined' ? document.visibilityState : 'unknown',
+            documentVisibility:
+              typeof document !== 'undefined' ? document.visibilityState : 'unknown',
             hasFocus: typeof document !== 'undefined' ? document.hasFocus() : false,
           })
           const requested = await handle.requestPermission({ mode: 'readwrite' })
           console.warn(`${this.debugPrefix} verifyPermission requestPermission resolved`, {
             handleName: handle.name,
             requested,
-            documentVisibility: typeof document !== 'undefined' ? document.visibilityState : 'unknown',
+            documentVisibility:
+              typeof document !== 'undefined' ? document.visibilityState : 'unknown',
             hasFocus: typeof document !== 'undefined' ? document.hasFocus() : false,
           })
           return requested === 'granted'
@@ -475,9 +481,12 @@ export class FileSystemAccessAdapter implements IFileSystemAdapter {
       // 验证权限
       const hasPermission = await this.verifyPermission(directoryHandle)
       if (!hasPermission) {
-        console.warn(`${this.debugPrefix} promptUserToSelectWorkspace permission denied after picker`, {
-          handleName: directoryHandle.name,
-        })
+        console.warn(
+          `${this.debugPrefix} promptUserToSelectWorkspace permission denied after picker`,
+          {
+            handleName: directoryHandle.name,
+          },
+        )
         return false
       }
 
@@ -614,6 +623,7 @@ export class FileSystemAccessAdapter implements IFileSystemAdapter {
   private async getDirectoryHandle(
     path: string,
     options?: { create?: boolean },
+    guard?: MutationGuard,
   ): Promise<FileSystemDirectoryHandle> {
     const workspace = this.workspaceHandle ?? (await this.requireWorkspaceHandle())
 
@@ -628,6 +638,8 @@ export class FileSystemAccessAdapter implements IFileSystemAdapter {
     // 遍历路径
     for (let i = 0; i < pathParts.length; i++) {
       try {
+        guard?.signal?.throwIfAborted()
+        guard?.assertActive?.()
         currentHandle = await currentHandle.getDirectoryHandle(pathParts[i], options)
       } catch (error) {
         throw new FileSystemError(

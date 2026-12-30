@@ -116,3 +116,10 @@ it('keeps unreliable masks out of tracking and pads reliable boxes', () => {
   expect(selectionBox(alpha, 20, 20, 0.7)).toEqual([0, 4, 10, 10])
   expect(selectionBox(alpha.fill(255), 20, 20, 1)).toBeNull()
 })
+
+it('does not start a job for an already aborted request', async () => {
+  const signal = AbortSignal.abort()
+  await expect(track({}, signal)).rejects.toBe(signal.reason)
+  expect(run).not.toHaveBeenCalled()
+  expect(terminate).not.toHaveBeenCalled()
+})

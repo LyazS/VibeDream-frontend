@@ -1,3 +1,4 @@
+import { abortable } from '@/core/utils/abortable'
 import {
   assertMaskSample,
   decodeMaskSample,
@@ -235,7 +236,8 @@ export class MediaBunnyTimelineClipRuntime implements TimelineClipRuntime {
     if (this.disposed || !this.capabilities.visual) return
 
     const requestedFrames = [...clipFrames]
-    await this.ensureReaders()
+    await abortable(this.ensureReaders(), options.signal)
+    throwIfAborted(options.signal)
     if (this.disposed) return
 
     const readAtTimestamps = this.videoSamplesAtTimestamps
@@ -249,7 +251,9 @@ export class MediaBunnyTimelineClipRuntime implements TimelineClipRuntime {
       try {
         while (true) {
           throwIfAborted(options.signal)
-          const result = await iterator.next()
+          const result = await abortable(iterator.next(), options.signal, (late) => {
+            if (!late.done) late.value?.close()
+          })
           if (result.done) {
             if (this.bunnyMedia.gray8 && index < requestedFrames.length)
               throw new Error('蒙版帧数不足')
@@ -284,7 +288,8 @@ export class MediaBunnyTimelineClipRuntime implements TimelineClipRuntime {
           index++
         }
       } finally {
-        await iterator.return?.()
+        const closing = iterator.return?.()
+        if (closing) await abortable(closing, options.signal)
       }
       return
     }
@@ -293,7 +298,11 @@ export class MediaBunnyTimelineClipRuntime implements TimelineClipRuntime {
 
     for (const clipFrame of requestedFrames) {
       throwIfAborted(options.signal)
-      const sample = await this.videoGetSample(sampleTime(clipFrame, this.bunnyMedia.isWriterVideo))
+      const sample = await abortable(
+        this.videoGetSample(sampleTime(clipFrame, this.bunnyMedia.isWriterVideo)),
+        options.signal,
+        (late) => late?.close(),
+      )
       if (options.signal?.aborted) {
         sample?.close()
         throwIfAborted(options.signal)

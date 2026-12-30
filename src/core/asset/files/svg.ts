@@ -1,3 +1,4 @@
+import { abortable } from '@/core/utils/abortable'
 import { BunnyProcessor, disposeBunnyObjects } from '@/core/bunnyUtils/BunnyProcessor'
 import { createMediaFileImportService } from '@/core/media-import/MediaFileImportService'
 import type { UnifiedMediaItemData } from '@/core/mediaitem/types'
@@ -50,7 +51,7 @@ export async function writeSvgSource(
   input.signal = context.signal
   input.checkImageSize = guard.checkImageSize
   try {
-    await assetRegistry.resolveAndValidateFile(input)
+    await abortable(assetRegistry.resolveAndValidateFile(input), context.signal)
   } catch (error) {
     guard.beforeCommit()
     if (error instanceof AssetFileError) throw error
@@ -71,22 +72,34 @@ export async function writeSvgSource(
         signal: context.signal,
       })
     } else {
-      if (target.mediaStatus !== 'ready') await store.ensureMediaReady(target.id)
+      if (target.mediaStatus !== 'ready')
+        await abortable(store.ensureMediaReady(target.id), context.signal)
       const info = await inspectMedia(input, 'svg', 'image')
+      guard.beforeCommit()
       const staged: UnifiedMediaItemData = { ...target, runtime: {} }
+      // 解码未结束时由异步任务释放；成功交接后才由本次保存负责回收。
+      const decoding = new BunnyProcessor().processMedia(staged, file)
+      let received = false
       try {
-        await new BunnyProcessor().processMedia(staged, file)
+        await abortable(decoding, context.signal)
+        received = true
         guard.beforeCommit()
         await assetPersistenceService.saveContent(
           target,
           { kind: 'binary', value: file },
           {
             ...guard,
+            signal: context.signal,
             svgInfo: info,
           },
         )
       } catch (error) {
-        await disposeBunnyObjects(staged.runtime.bunny)
+        const release = () =>
+          disposeBunnyObjects(staged.runtime.bunny).catch((cleanupError) =>
+            console.warn('清理图片失败', cleanupError),
+          )
+        if (received) await release()
+        else void decoding.then(release, release)
         throw error
       }
       await store.replaceImageRuntime(target, staged.runtime.bunny!)

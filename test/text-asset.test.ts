@@ -678,3 +678,127 @@ describe('text content save guards', () => {
     expect(metaDeletes.length).toBeGreaterThanOrEqual(2)
   })
 })
+
+it.each(['read', 'overwrite', 'remove'] as const)(
+  'ends %s without waiting for blocked storage and leaves the original intact',
+  async (action) => {
+    const { module, assetModule } = createHarness()
+    const created = await module.createTextAsset({
+      name: 'keep',
+      ext: '.txt',
+      parentDirectoryId: 'dir_root',
+      content: 'original',
+    })
+    if (!created.success) throw Error(created.error)
+    const { id } = created.asset
+    const before = new Map(memory.files)
+    const gate = Promise.withResolvers<void>(),
+      entered = Promise.withResolvers<void>()
+    const controller = new AbortController()
+    const holder = withProjectLibraryLock(
+      { projectId: 'project', workspaceKey: null },
+      async () => {
+        entered.resolve()
+        await gate.promise
+      },
+    )
+    const read = Promise.withResolvers<Blob>()
+    await entered.promise
+    try {
+      const { signal } = controller
+      if (action === 'read')
+        vi.mocked(fileSystemService.readFileAsBlob).mockImplementationOnce(() => read.promise)
+      const pending =
+        action === 'read'
+          ? module.ensureTextContent(id, signal)
+          : action === 'remove'
+            ? assetModule.removeAsset(id, { signal })
+            : module.saveTextContent(id, 'changed', { signal })
+      controller.abort()
+      await expect(pending).rejects.toBe(signal.reason)
+      gate.resolve()
+      await withProjectLibraryLock({ projectId: 'project', workspaceKey: null }, async () => {})
+      expect(memory.files).toEqual(before)
+      expect(assetModule.getAsset(id)?.name).toBe('keep.txt')
+      await expect(module.ensureTextContent(id)).resolves.toMatchObject({ content: 'original' })
+    } finally {
+      gate.resolve()
+      if (action === 'read') read.reject(Error('late'))
+      await holder
+    }
+  },
+)
+it('finishes deletion after removeEntry is issued and rejects late meta writes', async () => {
+  const { module, assetModule } = createHarness()
+  const result = await module.createTextAsset({
+    name: 'gone',
+    ext: '.txt',
+    parentDirectoryId: 'dir_root',
+    content: 'text',
+  })
+  if (!result.success) throw Error(result.error)
+  const controller = new AbortController()
+  const entered = Promise.withResolvers<void>(),
+    gate = Promise.withResolvers<void>()
+  vi.mocked(fileSystemService.deleteFile).mockImplementationOnce(async (path) => {
+    entered.resolve()
+    await gate.promise
+    memory.files.delete(path)
+  })
+  const operation = assetModule.removeAsset(result.asset.id, { signal: controller.signal })
+  try {
+    await entered.promise
+    controller.abort()
+    gate.resolve()
+    await operation
+    expect(assetModule.getAsset(result.asset.id)).toBeUndefined()
+    expect(await assetPersistenceService.saveMeta(result.asset)).toBe(false)
+    expect([...memory.files.keys()].filter((p) => p.includes(result.asset.id))).toEqual([])
+  } finally {
+    gate.resolve()
+  }
+})
+
+it.each(['meta failure', 'delete failure'] as const)(
+  'recovers the original content and metadata on cancellation during %s',
+  async (phase) => {
+    const { module, assetModule } = createHarness()
+    const result = await module.createTextAsset({
+      name: 'stable',
+      ext: '.txt',
+      parentDirectoryId: 'dir_root',
+      content: 'saved',
+    })
+    if (!result.success) throw Error(result.error)
+    const { asset } = result
+    const before = new Map(memory.files)
+    const controller = new AbortController()
+    const { signal } = controller
+    if (phase === 'meta failure') {
+      vi.mocked(fileSystemService.writeFile)
+        .mockImplementationOnce(async (path, content) => {
+          memory.files.set(path, content)
+          controller.abort()
+        })
+        .mockRejectedValueOnce(new Error('metadata not writable'))
+      await expect(
+        assetPersistenceService.saveContent(asset, { kind: 'text', value: 'new text' }, { signal }),
+      ).rejects.toThrow()
+    } else {
+      vi.mocked(fileSystemService.deleteFile)
+        .mockImplementationOnce(async (path) => {
+          memory.files.delete(path)
+          controller.abort()
+        })
+        .mockRejectedValueOnce(new Error('cannot remove body'))
+      const error = await assetModule.removeAsset(asset.id, { signal }).catch((error) => error)
+      expect(error).toBe(signal.reason)
+    }
+    expect(signal.aborted).toBe(true)
+    expect(memory.files).toEqual(before)
+    expect(assetModule.getAsset(asset.id)).toBe(asset)
+    expect(asset.content.byteLength).toBe(5)
+    expect(await assetPersistenceService.saveMeta(asset)).toBe(true)
+    await expect(module.ensureTextContent(asset.id)).resolves.toMatchObject({ content: 'saved' })
+  },
+)

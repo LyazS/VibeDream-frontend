@@ -18,6 +18,7 @@ const mediaLoader = vi.hoisted(() => ({
 
 const persistence = vi.hoisted(() => ({
   initialize: vi.fn(async () => {}),
+  captureContext: () => ({ assertActive() {} }),
 }))
 
 vi.mock('@/core/managers/filesystem/fileSystemService', async () => {

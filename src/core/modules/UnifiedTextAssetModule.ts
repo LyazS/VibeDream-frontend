@@ -83,6 +83,7 @@ export function createUnifiedTextAssetModule(registry: ModuleRegistry) {
       const asset = await assetPersistenceService.createTextAsset({
         name: resolution.name,
         lock: request.lock,
+        signal: request.signal,
         beforeCommit: request.beforeCommit,
         ext: request.ext,
         parentDirectoryId: request.parentDirectoryId,
@@ -90,6 +91,7 @@ export function createUnifiedTextAssetModule(registry: ModuleRegistry) {
       })
       return { success: true, asset: asset as TextLibraryAssetData }
     } catch (error) {
+      request.signal?.throwIfAborted()
       return failure(error, '创建文本文件失败')
     }
   }
@@ -98,20 +100,26 @@ export function createUnifiedTextAssetModule(registry: ModuleRegistry) {
    * 按需读取正文。每次调用都读盘并返回内容版本；调用方持有结果，
    * 框架层不缓存，因此「重新加载」与「重试」天然读到磁盘最新内容。
    */
-  async function ensureTextContent(assetId: string): Promise<TextContentResult> {
+  async function ensureTextContent(
+    assetId: string,
+    signal?: AbortSignal,
+  ): Promise<TextContentResult> {
+    signal?.throwIfAborted()
     const asset = getTextAsset(assetId)
     if (!asset) {
       return { success: false, error: '文本资产不存在', code: 'item_not_found' }
     }
 
-    assetRuntimeStore.setStatus(assetId, 'loading')
+    if (!signal) assetRuntimeStore.setStatus(assetId, 'loading')
     try {
-      const result = await assetPersistenceService.readContent(asset)
+      const result = await assetPersistenceService.readContent(asset, { signal })
+      signal?.throwIfAborted()
       if (result.content.kind !== 'text') throw new Error('文本正文不是字符串')
       if (result.revision === null) throw new Error('文本正文缺少内容版本')
       if (getTextAsset(assetId) === asset) assetRuntimeStore.setStatus(assetId, 'ready')
       return { success: true, content: result.content.value, revision: result.revision }
     } catch (error) {
+      signal?.throwIfAborted()
       const code = error instanceof AssetOperationError ? error.code : 'read_failed'
       const missing = code === 'content_missing'
       const message = error instanceof Error ? error.message : '读取正文失败'
@@ -139,7 +147,8 @@ export function createUnifiedTextAssetModule(registry: ModuleRegistry) {
     if (!asset) return { success: false, error: '文本资产不存在', code: 'path_not_found' }
 
     const hadContent = assetRuntimeStore.getState(assetId).contentStatus === 'ready'
-    assetRuntimeStore.setStatus(assetId, 'saving')
+    options.signal?.throwIfAborted()
+    if (!options.signal) assetRuntimeStore.setStatus(assetId, 'saving')
     try {
       const saved = await assetPersistenceService.saveContent(
         asset,
@@ -147,10 +156,13 @@ export function createUnifiedTextAssetModule(registry: ModuleRegistry) {
         options,
       )
       if (!saved.revision) throw new Error('文本正文缺少内容版本')
-      assetRuntimeStore.setStatus(assetId, 'ready')
-      assetRuntimeStore.bumpContentVersion(assetId)
+      if (getTextAsset(assetId) === asset) {
+        assetRuntimeStore.setStatus(assetId, 'ready')
+        assetRuntimeStore.bumpContentVersion(assetId)
+      }
       return { success: true, revision: saved.revision }
     } catch (error) {
+      options.signal?.throwIfAborted()
       const message = error instanceof Error ? error.message : '保存正文失败'
       const code =
         error instanceof AssetOperationError || error instanceof AssetFileError

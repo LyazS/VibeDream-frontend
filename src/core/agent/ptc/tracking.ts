@@ -1,3 +1,4 @@
+import { abortable } from '@/core/utils/abortable'
 import { reactive } from 'vue'
 import type { createAssetFileService } from '@/core/asset/files'
 import { useUnifiedStore } from '@/core/unifiedStore'
@@ -27,11 +28,17 @@ export function parseSubjectBox(box: unknown, width: number, height: number): Bo
   return [x, y, w, h]
 }
 
-export async function videoSource(path: unknown, visualFile: VisualFile, verify: () => void) {
+export async function videoSource(
+  path: unknown,
+  visualFile: VisualFile,
+  verify: () => void,
+  signal?: AbortSignal,
+) {
+  verify()
   check(typeof path === 'string' && path.startsWith('/'), '需要工程绝对路径', 'path_invalid')
   const { asset } = visualFile(path)
   check(asset.mediaType === 'video', '仅支持视频', 'unsupported_asset_type')
-  await useUnifiedStore().ensureMediaReady(asset.id)
+  await abortable(useUnifiedStore().ensureMediaReady(asset.id), signal)
   verify()
   const media = asset.runtime.bunny?.bunnyMedia
   check(
@@ -56,10 +63,16 @@ export async function videoSource(path: unknown, visualFile: VisualFile, verify:
   return { media, source: { width, height, rotation }, duration, version, current }
 }
 
-async function video(req: Request, visualFile: VisualFile, verify: () => void) {
+async function video(
+  req: Request,
+  visualFile: VisualFile,
+  verify: () => void,
+  signal?: AbortSignal,
+) {
+  verify()
   const [path, input] = req.args
   record(input, ['frame', 'box', 'start', 'stop', 'direction', 'model', 'stopBelow'])
-  const { media, source, duration, current } = await videoSource(path, visualFile, verify)
+  const { media, source, duration, current } = await videoSource(path, visualFile, verify, signal)
   const {
     frame: pivot,
     box,
@@ -111,9 +124,10 @@ export async function analyzeSubject(
   { signal, toolCallId }: Pick<ToolExecutionContext, 'signal' | 'toolCallId'>,
   verify: () => void,
 ) {
-  const { job, current } = await video(req, visualFile, verify)
+  const { job, current } = await video(req, visualFile, verify, signal)
+  current()
   const progress = reactive({ percent: 0 })
-  const release = startPtcProgress(toolCallId, progress)
+  const release = startPtcProgress(toolCallId, progress, signal)
   try {
     const result = await runSubjectJob(job, signal, (percent) => {
       progress.percent = percent

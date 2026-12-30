@@ -20,8 +20,8 @@ export function abortable<T>(
         if (cancelled) {
           try {
             releaseLate?.(value)
-          } catch {
-            /* 迟到结果的清理失败不能再次影响已经取消的调用。 */
+          } catch (error) {
+            console.warn('清理迟到的读取结果失败', error)
           }
         } else resolve(value)
       },
@@ -31,4 +31,11 @@ export function abortable<T>(
       },
     )
   })
+}
+
+/** 长扫描分批让出主线程，使停止事件有机会到达。 */
+export async function yieldToMain(signal?: AbortSignal): Promise<void> {
+  signal?.throwIfAborted()
+  await new Promise<void>((resolve) => setTimeout(resolve, 0))
+  signal?.throwIfAborted()
 }

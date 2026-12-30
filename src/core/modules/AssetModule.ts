@@ -17,7 +17,11 @@ import {
   withProjectLibraryLock,
   type ProjectLibraryLockContext,
 } from '@/core/directory/libraryLock'
-import { assetPersistenceService, type AssetPersistenceLibrary } from '@/core/asset/persistence'
+import {
+  assetPersistenceService,
+  type CommitGuard,
+  type AssetPersistenceLibrary,
+} from '@/core/asset/persistence'
 import { assetRuntimeStore } from '@/core/asset/runtimeStore'
 import type { ModuleRegistry } from './ModuleRegistry'
 
@@ -189,58 +193,96 @@ export function createAssetModule(_registry: ModuleRegistry) {
     return { ok: true }
   }
 
-  async function renameAsset(assetId: string, newName: string): Promise<AssetRenameResult> {
+  async function renameAsset(
+    assetId: string,
+    newName: string,
+    guard?: CommitGuard,
+  ): Promise<AssetRenameResult> {
+    guard?.signal?.throwIfAborted()
     const asset = getAsset(assetId)
     if (!asset) {
       return { success: false, error: '素材不存在', code: 'item_not_found' }
     }
 
-    const scope = getAssetLibraryLockScope(asset)
-    return withProjectLibraryLock(scope, () => renameAssetInLock(assetId, newName))
-  }
-  async function renameAssetInLock(assetId: string, newName: string): Promise<AssetRenameResult> {
-    const asset = getAsset(assetId)
-    if (!asset) {
-      return { success: false, error: '素材不存在', code: 'item_not_found' }
-    }
-
-    const validation = validateAssetName(assetId, newName)
-    if (!validation.ok) {
-      return { success: false, error: validation.error, code: validation.code }
-    }
-
+    const scope = assetPersistenceService.contextForAsset(asset)
     const previousName = asset.name
-    asset.name = validation.normalizedName
-    const persisted = await assetPersistenceService.saveMeta(asset).catch(() => false)
-    if (persisted) {
-      return { success: true }
+    const assertActive = () => {
+      guard?.signal?.throwIfAborted()
+      scope.assertActive()
+      if (getAsset(assetId) !== asset || asset.name !== previousName) throw new Error('素材已变化')
+      guard?.beforeCommit?.()
     }
-
-    if (getAsset(assetId) !== asset || asset.name !== validation.normalizedName) {
-      return {
-        success: false,
-        error: '保存素材名称失败，素材已变化，无法回滚',
-        code: 'rollback_failed',
-      }
-    }
-
-    asset.name = previousName
-    const rolledBack = await assetPersistenceService.saveMeta(asset).catch(() => false)
-    return rolledBack
-      ? { success: false, error: '保存素材名称失败，已恢复原名称', code: 'persistence_failed' }
-      : {
-          success: false,
-          error: '保存素材名称失败，内存名称已恢复，但 Meta 回滚失败',
-          code: 'rollback_failed',
+    return withProjectLibraryLock(
+      scope,
+      async () => {
+        assertActive()
+        const validation = validateAssetName(assetId, newName)
+        if (!validation.ok) {
+          return { success: false, error: validation.error, code: validation.code }
         }
+
+        if (guard) {
+          // 先提交副本，避免自动保存观察到尚可取消的改名。
+          const staged = { ...asset, name: validation.normalizedName }
+          const saved = await assetPersistenceService.saveMeta(staged, {
+            ...scope,
+            assertActive,
+            signal: guard.signal,
+          })
+          if (!saved) {
+            assertActive()
+            return { success: false, error: '保存素材名称失败', code: 'persistence_failed' }
+          }
+          scope.assertActive()
+          if (getAsset(assetId) === asset && asset.name === previousName) {
+            asset.name = staged.name
+            asset.updatedAt = staged.updatedAt
+          }
+          return { success: true }
+        }
+        asset.name = validation.normalizedName
+        const persisted = await assetPersistenceService.saveMeta(asset).catch(() => false)
+        if (persisted) {
+          return { success: true }
+        }
+
+        if (getAsset(assetId) !== asset || asset.name !== validation.normalizedName) {
+          return {
+            success: false,
+            error: '保存素材名称失败，素材已变化，无法回滚',
+            code: 'rollback_failed',
+          }
+        }
+
+        asset.name = previousName
+        const rolledBack = await assetPersistenceService.saveMeta(asset).catch(() => false)
+        return rolledBack
+          ? { success: false, error: '保存素材名称失败，已恢复原名称', code: 'persistence_failed' }
+          : {
+              success: false,
+              error: '保存素材名称失败，内存名称已恢复，但 Meta 回滚失败',
+              code: 'rollback_failed',
+            }
+      },
+      guard?.signal,
+    )
   }
 
-  async function removeAsset(assetId: string): Promise<void> {
+  async function removeAsset(assetId: string, guard?: CommitGuard): Promise<void> {
+    guard?.signal?.throwIfAborted()
     const asset = getAsset(assetId)
     if (!asset) return
 
-    const scope = getAssetLibraryLockScope(asset)
-    await withProjectLibraryLock(scope, (lockContext) => removeAssetInLock(asset.id, lockContext))
+    const scope = assetPersistenceService.contextForAsset(asset)
+    await withProjectLibraryLock(
+      scope,
+      (lockContext) => {
+        scope.assertActive()
+        if (getAsset(assetId) !== asset) throw new Error('删除目标已变化')
+        return removeAssetInLock(asset.id, lockContext, guard)
+      },
+      guard?.signal,
+    )
   }
 
   /**
@@ -250,6 +292,7 @@ export function createAssetModule(_registry: ModuleRegistry) {
   async function removeAssetInLock(
     assetId: string,
     lockContext: ProjectLibraryLockContext,
+    guard?: CommitGuard,
   ): Promise<void> {
     if (!isHoldingProjectLibraryLock(lockContext)) {
       throw new Error('删除素材需要持有工程素材库锁')
@@ -258,25 +301,34 @@ export function createAssetModule(_registry: ModuleRegistry) {
     const asset = getAsset(assetId)
     if (!asset) return
 
+    guard?.signal?.throwIfAborted()
+    guard?.beforeCommit?.()
+    const context = assetPersistenceService.contextForAsset(asset)
+    context.assertActive()
     notifyLifecycle('onAssetRemoving', asset)
     try {
       const deleteResult = await assetPersistenceService.deleteAssetFiles(asset, {
+        ...guard,
         linkedLockHeld: true,
       })
       if (!deleteResult.success) {
         throw new Error(deleteResult.error || `删除素材失败: ${asset.name}`)
       }
     } catch (error) {
-      notifyLifecycle('onAssetRemoveFailed', asset)
+      if (getAsset(assetId) === asset) notifyLifecycle('onAssetRemoveFailed', asset)
       throw error
     }
 
+    context.assertActive()
+    if (getAsset(assetId) !== asset) return
     const handler = familyHandlers.get(asset.family)
     if (handler?.cleanupRuntime) {
       await handler.cleanupRuntime(asset).catch((error) => {
         console.warn(`[AssetModule] 清理素材运行时资源失败: ${asset.id}`, error)
       })
     }
+    context.assertActive()
+    if (getAsset(assetId) !== asset) return
     // 正文不缓存，删除后只需丢弃展示状态，不依赖 Family 是否注册 cleanupRuntime。
     assetRuntimeStore.reset(asset.id)
 

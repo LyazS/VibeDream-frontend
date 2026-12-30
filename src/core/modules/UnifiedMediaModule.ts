@@ -92,33 +92,38 @@ export function createUnifiedMediaModule(registry: ModuleRegistry) {
 
   // ==================== 异步等待方法 ====================
 
-  function waitForMediaItemReady(mediaItemId: string): Promise<boolean> {
+  async function waitForMediaItemReady(
+    mediaItemId: string,
+    signal?: AbortSignal,
+  ): Promise<boolean> {
+    signal?.throwIfAborted()
     const mediaItem = getMediaItem(mediaItemId)
-
-    if (!mediaItem) {
-      return Promise.reject(new Error(`找不到媒体项目: ${mediaItemId}`))
-    }
-
+    if (!mediaItem) throw new Error(`找不到媒体项目: ${mediaItemId}`)
     return new Promise((resolve, reject) => {
-      let unwatch: (() => void) | null = null
-
-      unwatch = watch(
-        () => mediaItem.mediaStatus,
-        (newStatus) => {
-          if (newStatus === 'ready') {
-            unwatch?.()
-            resolve(true)
-          } else if (
-            newStatus === 'error' ||
-            newStatus === 'cancelled' ||
-            newStatus === 'missing'
-          ) {
-            unwatch?.()
-            reject(new Error(`媒体项目解析失败: ${mediaItem.name}, 状态: ${newStatus}`))
-          }
-        },
-        { immediate: true },
-      )
+      const cleanup = () => {
+        unwatch()
+        signal?.removeEventListener('abort', abort)
+      }
+      const abort = () => {
+        cleanup()
+        reject(signal?.reason)
+      }
+      const inspect = () => {
+        const status = mediaItem.mediaStatus
+        if (getMediaItem(mediaItemId) !== mediaItem) {
+          cleanup()
+          reject(new Error('媒体项目已替换'))
+        } else if (status === 'ready') {
+          cleanup()
+          resolve(true)
+        } else if (status === 'error' || status === 'cancelled' || status === 'missing') {
+          cleanup()
+          reject(new Error(`媒体项目解析失败: ${mediaItem.name}, 状态: ${status}`))
+        }
+      }
+      const unwatch = watch([() => getMediaItem(mediaItemId), () => mediaItem.mediaStatus], inspect)
+      signal?.addEventListener('abort', abort, { once: true })
+      inspect()
     })
   }
 

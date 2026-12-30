@@ -44,6 +44,10 @@ export class SplitTimelineItemCommand implements SimpleCommand {
     splitPoints: number[] | ClipCut[], // 手动切分传时间轴帧，Agent 可提供已校验的双侧切点
     private timelineModule: {
       addTimelineItem: (item: UnifiedTimelineItemData<MediaType>) => Promise<void>
+      replaceTimelineItem: (
+        original: UnifiedTimelineItemData<MediaType>,
+        replacements: UnifiedTimelineItemData<MediaType>[],
+      ) => Promise<void>
       removeTimelineItem: (id: string) => void
       getTimelineItem: (id: string) => UnifiedTimelineItemData<MediaType> | undefined
     },
@@ -112,51 +116,56 @@ export class SplitTimelineItemCommand implements SimpleCommand {
 
     const splitItems: UnifiedTimelineItemData<MediaType>[] = []
 
-    // 为每个片段创建时间轴项目
-    for (let i = 0; i < allSplitPoints.length - 1; i++) {
-      const fragmentStartTime = allSplitPoints[i]
-      const fragmentEndTime = allSplitPoints[i + 1]
+    try {
+      // 为每个片段创建时间轴项目
+      for (let i = 0; i < allSplitPoints.length - 1; i++) {
+        this.beforeFirstCommit?.()
+        const fragmentStartTime = allSplitPoints[i]
+        const fragmentEndTime = allSplitPoints[i + 1]
 
-      // 创建片段的时间范围
-      const fragmentTimeRange: UnifiedTimeRange = {
-        clipStartTime: sourceBounds[i],
-        clipEndTime: sourceBounds[i + 1],
-        timelineStartTime: fragmentStartTime,
-        timelineEndTime: fragmentEndTime,
-      }
+        // 创建片段的时间范围
+        const fragmentTimeRange: UnifiedTimeRange = {
+          clipStartTime: sourceBounds[i],
+          clipEndTime: sourceBounds[i + 1],
+          timelineStartTime: fragmentStartTime,
+          timelineEndTime: fragmentEndTime,
+        }
 
-      console.log(`🔄 创建片段 ${i + 1}/${this.splitItemIds.length}:`, {
-        id: this.splitItemIds[i],
-        timeRange: fragmentTimeRange,
-      })
-
-      const rebuildResult = await TimelineItemFactory.buildForDag({
-        originalTimelineItemData: {
-          ...this.originalTimelineItemData,
+        console.log(`🔄 创建片段 ${i + 1}/${this.splitItemIds.length}:`, {
           id: this.splitItemIds[i],
           timeRange: fragmentTimeRange,
-          markers: cloneTimelineMarkers(this.originalTimelineItemData.markers),
-          aiMarks: cloneAIMarks(this.originalTimelineItemData.aiMarks),
-        },
-        getMediaItem: this.mediaModule.getMediaItem,
-        logIdentifier: `SplitTimelineItemCommand rebuildSplitItems fragment ${i + 1}`,
-      })
+        })
 
-      if (!rebuildResult.success) {
-        throw new Error(`重建片段 ${i + 1} 失败: ${rebuildResult.error}`)
+        const rebuildResult = await TimelineItemFactory.buildForDag({
+          originalTimelineItemData: {
+            ...this.originalTimelineItemData,
+            id: this.splitItemIds[i],
+            timeRange: fragmentTimeRange,
+            markers: cloneTimelineMarkers(this.originalTimelineItemData.markers),
+            aiMarks: cloneAIMarks(this.originalTimelineItemData.aiMarks),
+          },
+          getMediaItem: this.mediaModule.getMediaItem,
+          logIdentifier: `SplitTimelineItemCommand rebuildSplitItems fragment ${i + 1}`,
+        })
+
+        if (!rebuildResult.success) {
+          throw new Error(`重建片段 ${i + 1} 失败: ${rebuildResult.error}`)
+        }
+
+        const fragmentItem = rebuildResult.timelineItem
+
+        console.log(`✅ [SplitTimelineItemCommand] 片段 ${i + 1} 构建完成`, {
+          timelineItemId: fragmentItem.id,
+          timelineStatus: fragmentItem.timelineStatus,
+          isInitialized: fragmentItem.runtime.isInitialized,
+        })
+
+        splitItems.push(fragmentItem)
       }
-
-      const fragmentItem = rebuildResult.timelineItem
-
-      console.log(`✅ [SplitTimelineItemCommand] 片段 ${i + 1} 构建完成`, {
-        timelineItemId: fragmentItem.id,
-        timelineStatus: fragmentItem.timelineStatus,
-        isInitialized: fragmentItem.runtime.isInitialized,
-      })
-
-      splitItems.push(fragmentItem)
+    } catch (error) {
+      await Promise.allSettled(splitItems.map((item) => cleanupTimelineItemBunny(item)))
+      throw error
     }
-
     console.log('🔄 重建分割项目完成:', {
       fragmentCount: splitItems.length,
       cuts: this.cuts,
@@ -215,17 +224,16 @@ export class SplitTimelineItemCommand implements SimpleCommand {
       this.beforeFirstCommit = undefined
       try {
         guard?.()
+        if (this.timelineModule.getTimelineItem(this.originalTimelineItemId) !== originalItem)
+          throw new Error('原片段已变化')
       } catch (error) {
         await Promise.allSettled(splitItems.map((item) => cleanupTimelineItemBunny(item)))
         throw error
       }
 
-      // 1. 删除原始项目
-      await this.timelineModule.removeTimelineItem(this.originalTimelineItemId)
-
-      // 2. 添加分割后的所有项目
+      await this.timelineModule.replaceTimelineItem(originalItem, splitItems)
       for (const item of splitItems) {
-        await this.timelineModule.addTimelineItem(item)
+        if (!this.timelineModule.getTimelineItem(item.id)) continue
         if (TimelineItemQueries.isLoading(item)) {
           console.log('🔗 [SplitTimelineItemCommand] trigger timeline item resolve', {
             timelineItemId: item.id,
@@ -248,6 +256,8 @@ export class SplitTimelineItemCommand implements SimpleCommand {
       const mediaItem = this.mediaModule.getMediaItem(this.originalTimelineItemData.mediaItemId)
       console.error(`❌ 分割时间轴项目失败: ${mediaItem?.name || '未知素材'}`, error)
       throw error
+    } finally {
+      this.beforeFirstCommit = undefined
     }
   }
 

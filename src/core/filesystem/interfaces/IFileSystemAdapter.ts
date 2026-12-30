@@ -1,3 +1,8 @@
+export interface MutationGuard {
+  signal?: AbortSignal
+  assertActive?: () => void
+}
+
 import type { WorkspaceInfo } from '../core/types'
 
 /**
@@ -73,15 +78,15 @@ export interface IFileSystemAdapter {
   /**
    * 写入文件
    */
-  writeFile(path: string, content: string | Blob): Promise<void>
+  writeFile(path: string, content: string | Blob, guard?: MutationGuard): Promise<void>
 
   /** 适配器负责关闭或中止流。 */
-  writeStream?(path: string, produce: StreamProducer): Promise<void>
+  writeStream?(path: string, produce: StreamProducer, guard?: MutationGuard): Promise<void>
 
   /**
    * 删除文件
    */
-  deleteFile(path: string): Promise<void>
+  deleteFile(path: string, guard?: MutationGuard): Promise<void>
 
   /**
    * 检查文件是否存在
@@ -93,7 +98,7 @@ export interface IFileSystemAdapter {
   /**
    * 创建目录（递归创建）
    */
-  createDirectory(path: string): Promise<void>
+  createDirectory(path: string, guard?: MutationGuard): Promise<void>
 
   /**
    * 删除目录

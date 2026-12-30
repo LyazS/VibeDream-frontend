@@ -48,7 +48,11 @@ export class PtcTurn {
 
   private closeWorker(force: boolean) {
     const worker = this.worker
-    this.analysis.engine?.dispose()
+    try {
+      this.analysis.engine?.dispose()
+    } catch (error) {
+      console.warn('释放脚本分析引擎失败', error)
+    }
     this.analysis = {}
     this.worker = undefined
     if (!worker) return
@@ -80,6 +84,7 @@ export class PtcTurn {
     const controller = new AbortController()
     const { signal } = controller
     const cancel = () => controller.abort(new PtcError('cancelled', '执行已取消'))
+    const invalidate = () => controller.abort(new PtcError('workspace_changed', '工程实例已切换'))
     const timeout = args.timeoutMs ?? 120000
     const deadline = Date.now() + timeout
     const timer = setTimeout(
@@ -112,6 +117,9 @@ export class PtcTurn {
         this.allow,
         this.analysis,
       )
+      dispatcher.invalidated?.addEventListener('abort', invalidate, { once: true })
+      if (dispatcher.invalidated?.aborted) invalidate()
+      signal.throwIfAborted()
       let source = args.script
       if (args.mode === 'file') {
         const file = await dispatcher.script(args.script)
@@ -158,6 +166,7 @@ export class PtcTurn {
       }
     } finally {
       clearTimeout(timer)
+      dispatcher?.invalidated?.removeEventListener('abort', invalidate)
       context.signal.removeEventListener('abort', cancel)
       await dispatcher?.close()
       // 文件收尾期间 Worker 也可能退出。保留已完成的结果，同时告知模型下次需要重建状态。

@@ -21,20 +21,25 @@ const activeLockTokens = new Map<string, symbol>()
 export function withProjectLibraryLock<T>(
   scope: ProjectLibraryScope,
   run: (context: ProjectLibraryLockContext) => Promise<T>,
+  signal?: AbortSignal,
 ): Promise<T> {
   const key = projectLibraryKey(scope)
-  return withStorageLock(`project-library:${key}`, async () => {
-    const context: ProjectLibraryLockContext = {
-      scope: { projectId: scope.projectId, workspaceKey: scope.workspaceKey ?? null },
-      token: Symbol('project-library-lock'),
-    }
-    activeLockTokens.set(key, context.token)
-    try {
-      return await run(context)
-    } finally {
-      if (activeLockTokens.get(key) === context.token) activeLockTokens.delete(key)
-    }
-  })
+  return withStorageLock(
+    `project-library:${key}`,
+    async () => {
+      const context: ProjectLibraryLockContext = {
+        scope: { projectId: scope.projectId, workspaceKey: scope.workspaceKey ?? null },
+        token: Symbol('project-library-lock'),
+      }
+      activeLockTokens.set(key, context.token)
+      try {
+        return await run(context)
+      } finally {
+        if (activeLockTokens.get(key) === context.token) activeLockTokens.delete(key)
+      }
+    },
+    signal,
+  )
 }
 
 /** Validate that a context is the currently executing holder of the project library lock. */

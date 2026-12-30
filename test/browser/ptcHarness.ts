@@ -203,7 +203,11 @@ export async function seedImages() {
   return ids
 }
 
-export async function interruptWriter(reason: 'cancelled' | 'worker_lost' | 'timeout') {
+export async function interruptWriter(
+  reason: 'cancelled' | 'worker_lost' | 'timeout' | 'workspace_changed',
+) {
+  const { watch } = await import('vue')
+  const { assetPersistenceService } = await import('@/core/asset/persistence')
   const Native = window.Worker
   let simulateLoss: (() => void) | undefined
   window.Worker = class extends Native {
@@ -225,14 +229,23 @@ export async function interruptWriter(reason: 'cancelled' | 'worker_lost' | 'tim
       timeoutMs: reason === 'timeout' ? 4000 : 20000,
     })
     const store = useUnifiedStore()
-    let done = false
-    void result.finally(() => {
-      done = true
-    })
-    while (!done && !store.getAllAssets().some((a) => a.name === reason + '.json'))
-      await new Promise((resolve) => setTimeout(resolve, 10))
-    if (reason === 'cancelled') entry.stop()
-    else if (reason === 'worker_lost') simulateLoss?.()
+    const registered = Promise.withResolvers<void>()
+    const stopWatching = watch(
+      () => store.getAllAssets().some((a) => a.name === reason + '.json'),
+      (present) => {
+        if (present) registered.resolve()
+      },
+      { immediate: true },
+    )
+    try {
+      await Promise.race([registered.promise, result])
+      if (reason === 'cancelled') entry.stop()
+      else if (reason === 'worker_lost') simulateLoss?.()
+      else if (reason === 'workspace_changed')
+        await assetPersistenceService.initialize(store.projectId!)
+    } finally {
+      stopWatching()
+    }
     return await result
   } finally {
     window.Worker = Native
@@ -242,4 +255,138 @@ export async function interruptWriter(reason: 'cancelled' | 'worker_lost' | 'tim
 export async function stagingFiles() {
   const { fileSystemService } = await import('@/core/managers/filesystem/fileSystemService')
   return fileSystemService.listDirectory('.lightcut-staging')
+}
+
+export async function cancelProjectSave(phase: 'queued' | 'saved' | 'failed' | 'edited') {
+  const { fileSystemService } = await import('@/core/managers/filesystem/fileSystemService')
+  const store = useUnifiedStore()
+  const projectId = store.projectId
+  const before = { name: store.projectName, description: store.projectDescription }
+  const path = fileSystemService.paths.getProjectConfigPath(projectId)
+  const original = fileSystemService.writeFile
+  const entered = Promise.withResolvers<void>(),
+    gate = Promise.withResolvers<void>()
+  const holder =
+    phase === 'queued'
+      ? fileSystemService.writeStream(
+          fileSystemService.paths.getProjectPath(projectId) + '/holder',
+          () => {
+            entered.resolve()
+            return gate.promise
+          },
+          store.captureLibraryContext(),
+        )
+      : undefined
+  if (holder) await entered.promise
+  let hit = false
+  try {
+    fileSystemService.writeFile = async function (...args) {
+      if (args[0] !== path || !args[2]?.signal) return original.apply(this, args)
+      hit = true
+      if (phase === 'queued' || phase === 'saved') {
+        const writing = original.apply(this, args)
+        if (phase === 'saved') await writing
+        entry.stop()
+        return writing
+      }
+      if (phase === 'edited') store.projectName = 'user edit'
+      entry.stop()
+      throw Error('injected config failure')
+    }
+    const result = await run({
+      script: 'project.update(project.get(),{name:"change",description:"script"})',
+    })
+    gate.resolve()
+    await holder
+    const disk = JSON.parse(await fileSystemService.readFile(path))
+    return {
+      hit,
+      code: result.failure?.code,
+      before,
+      memory: { name: store.projectName, description: store.projectDescription },
+      disk: { name: disk.name, description: disk.description },
+    }
+  } finally {
+    fileSystemService.writeFile = original
+    gate.resolve()
+    await holder
+    end()
+  }
+}
+
+export async function stopTimelineEdit(operation: 'split' | 'track' | 'remove') {
+  const { watch } = await import('vue')
+  const id = await prepareClip(true)
+  const store = useUnifiedStore()
+  const trackId = store.timelineItems[0]!.trackId
+  const split = 'clip.split(clip.get(timeline.clips()[0].id),{timeBase:"source",frames:[30]})'
+  if (operation !== 'split') {
+    const prepared = await run({ script: split })
+    if (prepared.failure) throw Error(prepared.failure.message)
+  }
+  const snapshot = () => ({
+    ids: store.timelineItems.map((item) => item.id).sort(),
+    track: !!store.getTrack(trackId),
+  })
+  const before = snapshot(),
+    count = store.getHistorySummary().commands.length
+  const stop = watch(
+    () => store.timelineItems.length,
+    () => entry.stop(),
+    { flush: 'sync', once: true },
+  )
+  try {
+    const script =
+      operation === 'split'
+        ? split
+        : operation === 'track'
+          ? 'timeline.removeTrack(timeline.tracks({trackIds:[options.trackId]})[0])'
+          : 'clip.remove(timeline.clips())'
+    const result = await run({ script, options: { trackId } })
+    const after = snapshot(),
+      delta = store.getHistorySummary().commands.length - count
+    await store.undo()
+    const undo = snapshot()
+    await store.redo()
+    return { id, code: result.failure?.code, before, after, delta, undo, redo: snapshot() }
+  } finally {
+    stop()
+    end()
+  }
+}
+
+/** 等真实模型报告已就绪再停止，第二次调用必须由新 Worker 完成推理。 */
+export async function interruptSceneDetection() {
+  const id = await prepareClip(true)
+  const Native = window.Worker
+  let loads = 0,
+    completed = 0,
+    terminated = 0
+  window.Worker = class extends Native {
+    constructor(url: string | URL, options?: WorkerOptions) {
+      super(url, options)
+      if (!String(url).includes('transnetv2.worker')) return
+      this.addEventListener('message', ({ data }) => {
+        if (data.type === 'progress' && data.event.stage === 'model-ready' && ++loads === 1)
+          entry.stop()
+        if (data.type === 'done') completed++
+      })
+      this.terminate = () => {
+        terminated++
+        super.terminate()
+      }
+    }
+  }
+  try {
+    const detect = () =>
+      run({ script: 'outputText(ai.detectScenes(clip.get(options.id)))', options: { id } })
+    const first = await detect()
+    const afterStop = { code: first.failure?.code, completed, terminated }
+    end()
+    const second = await detect()
+    return { afterStop, completed, terminated, loads, retried: !second.failure }
+  } finally {
+    window.Worker = Native
+    end()
+  }
 }

@@ -90,20 +90,15 @@ export function createUnifiedTrackModule(registry: ModuleRegistry) {
     const affectedEffectItems = timelineModule.customEffectItems.value.filter(
       (item) => item.trackId === trackId,
     )
-    for (const item of affectedEffectItems) {
-      await timelineModule.removeCustomEffectItem(item.id)
-    }
-
-    // 删除该轨道上的所有时间轴项目
-    for (const item of affectedItems) {
-      await timelineModule.removeTimelineItem(item.id)
-    }
-
-    // 删除轨道
-    const index = tracks.value.findIndex((t) => t.id === trackId)
-    if (index > -1) {
-      tracks.value.splice(index, 1)
-    }
+    // 在同一个同步区间摘下轨道及片段。释放旧解码器时不再通过 ID 查找对象。
+    const releases = [
+      ...affectedEffectItems.map((item) => timelineModule.removeCustomEffectItem(item.id)),
+      ...affectedItems.map((item) => timelineModule.removeTimelineItem(item.id)),
+    ]
+    const index = tracks.value.indexOf(trackToRemove)
+    if (index >= 0) tracks.value.splice(index, 1)
+    for (const result of await Promise.allSettled(releases))
+      if (result.status === 'rejected') console.warn('轨道资源释放失败', result.reason)
 
     console.log('🗑️ 删除轨道:', {
       removedTrackId: trackId,

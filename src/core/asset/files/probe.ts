@@ -1,3 +1,4 @@
+import { abortable } from '@/core/utils/abortable'
 import type { InputFormat } from 'mediabunny'
 import type { MediaFormatCategory } from '../definitions/mediaFormats'
 import type { AssetFileInput } from '../types'
@@ -32,15 +33,18 @@ export async function inspectMedia(
     category === 'image'
       ? await inspectImage(input, id)
       : await inspectContainer(file, id, category, signal)
-  signal?.throwIfAborted()
+  if (signal?.aborted) {
+    takeInspectedBitmap(file)?.close()
+    signal.throwIfAborted()
+  }
   inspected.set(file, info)
   return info
 }
 
 async function inspectImage(input: AssetFileInput, id: string): Promise<MediaInfo> {
-  const { file } = input
+  const { file, signal } = input
   // 部分浏览器会容错解码缺失结束标记的图片。
-  const tail = new Uint8Array(await file.slice(-12).arrayBuffer())
+  const tail = new Uint8Array(await abortable(file.slice(-12).arrayBuffer(), signal))
   if (
     (id === 'png' &&
       ![0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130].every((b, i) => tail[i] === b)) ||
@@ -49,16 +53,25 @@ async function inspectImage(input: AssetFileInput, id: string): Promise<MediaInf
   )
     throw new Error('图片被截断')
   if (id === 'webp' || id === 'bmp') {
-    const size = new DataView(await file.slice(0, 12).arrayBuffer()).getUint32(
+    const size = new DataView(await abortable(file.slice(0, 12).arrayBuffer(), signal)).getUint32(
       id === 'bmp' ? 2 : 4,
       true,
     )
     if (size + (id === 'webp' ? 8 : 0) !== file.size) throw new Error('图片长度不符')
   }
-  const image = await openImage(file, id === 'svg', input.checkImageSize)
+  signal?.throwIfAborted()
+  const image = await abortable(
+    openImage(file, id === 'svg', input.checkImageSize, signal),
+    signal,
+    (late) => late.close(),
+  )
   if (!image.width || !image.height || image.width * image.height > 40_000_000) {
     image.close()
     throw new Error('图片尺寸无效或超过 4000 万像素')
+  }
+  if (signal?.aborted) {
+    image.close()
+    signal.throwIfAborted()
   }
   bitmaps.set(file, new WeakRef(image))
   return { width: image.width, height: image.height }
@@ -68,13 +81,15 @@ export async function openImage(
   blob: Blob,
   svg: boolean,
   checkSize?: AssetFileInput['checkImageSize'],
+  signal?: AbortSignal,
 ) {
   if (!svg) return createImageBitmap(blob)
   const url = URL.createObjectURL(blob.slice(0, blob.size, 'image/svg+xml'))
   try {
     const image = new Image()
     image.src = url
-    await image.decode()
+    await abortable(image.decode(), signal)
+    signal?.throwIfAborted()
     // 只有 viewBox 的 SVG 没有固定像素尺寸，位图解码需要显式传入浏览器算出的画幅。
     const { naturalWidth: width, naturalHeight: height } = image
     if (!width || !height || width * height > 40_000_000)
@@ -120,24 +135,32 @@ async function inspectContainer(
     ['mp3', MP3],
     ['aac', ADTS],
   ] as const)
+  signal?.throwIfAborted()
   const input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS })
   try {
-    const container = await input.getFormat()
+    const container = await abortable(input.getFormat(), signal)
     if (expected.has(id) && expected.get(id) !== container)
       throw new Error('媒体容器与扩展名不匹配')
     const track =
-      category === 'video' ? await input.getPrimaryVideoTrack() : await input.getPrimaryAudioTrack()
+      category === 'video'
+        ? await abortable(input.getPrimaryVideoTrack(), signal)
+        : await abortable(input.getPrimaryAudioTrack(), signal)
     if (!track) throw new Error('媒体容器缺少适用的流')
     signal?.throwIfAborted()
-    const packet = await new EncodedPacketSink(track).getFirstPacket()
+    const packet = await abortable(new EncodedPacketSink(track).getFirstPacket(), signal)
     if (!packet?.byteLength) throw new Error('媒体流为空')
-    const seconds = await track.computeDuration()
+    const seconds = await abortable(track.computeDuration(), signal)
     if (!Number.isFinite(seconds) || seconds <= 0) throw new Error('媒体时长无效')
     if (!track.isVideoTrack()) return { seconds, hasAudio: true }
-    const width = await track.getDisplayWidth(),
-      height = await track.getDisplayHeight()
+    const width = await abortable(track.getDisplayWidth(), signal),
+      height = await abortable(track.getDisplayHeight(), signal)
     if (!width || !height) throw new Error('视频尺寸无效')
-    return { width, height, seconds, hasAudio: !!(await input.getPrimaryAudioTrack()) }
+    return {
+      width,
+      height,
+      seconds,
+      hasAudio: !!(await abortable(input.getPrimaryAudioTrack(), signal)),
+    }
   } finally {
     input.dispose()
   }

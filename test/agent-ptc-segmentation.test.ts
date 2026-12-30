@@ -129,7 +129,7 @@ it('returns a copy of a single confirmed anchor without loading a worker', async
 it('uses the input anchor even when the initialization result differs', async () => {
   const next = await open({ start: 62, frame: 62, stop: 64, mask: null }, [seed])
   await expect(next()).resolves.toMatchObject({ value: { frame: 62 }, pixels: { data: seed.data } })
-  expect(infer).toHaveBeenCalledWith(expect.anything(), [], true, controller.signal, {
+  expect(infer).toHaveBeenCalledWith(expect.anything(), [], true, expect.any(AbortSignal), {
     kind: 'anchor',
     alpha: seed.data,
   })
@@ -190,4 +190,31 @@ it('clears portrait progress on early iterator return', async () => {
   expect(getPtcProgress('mask')?.percent).toBe(25)
   await streams.invoke({ name, refs: [], args: [], stream: { id, action: 'return' } })
   expect(getPtcProgress('mask')).toBeUndefined()
+})
+
+it('ends blocked inference before a late result, releasing the frame, engine and progress once', async () => {
+  const start = Promise.withResolvers<void>(),
+    gate = Promise.withResolvers<Uint8Array>()
+  infer.mockImplementationOnce(() => {
+    start.resolve()
+    return gate.promise
+  })
+  const next = await open({ start: 60, frame: 63, mask: null }, [seed])
+  const pending = next()
+  try {
+    await start.promise
+    const inferenceSignal = infer.mock.calls[0]![3] as AbortSignal
+    expect(inferenceSignal.aborted).toBe(false)
+    controller.abort()
+    expect(inferenceSignal.aborted).toBe(true)
+    await expect(pending).rejects.toBe(controller.signal.reason)
+    await streams.dispose()
+    await streams.dispose()
+    expect(readerClosed).toHaveBeenCalledOnce()
+    expect(dispose).toHaveBeenCalledOnce()
+    expect(release).toHaveBeenCalledOnce()
+    expect(getPtcProgress('mask')).toBeUndefined()
+  } finally {
+    gate.resolve(new Uint8Array(15))
+  }
 })

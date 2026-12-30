@@ -1,3 +1,4 @@
+import { watch } from 'vue'
 import type { SnapshotStore } from './snapshotStore'
 import { isEqual } from 'lodash'
 import type { useUnifiedStore } from '@/core/unifiedStore'
@@ -78,6 +79,7 @@ export function createProjectSnapshots(snapshots: SnapshotStore) {
     req: Request,
     changes: Change[],
     verify: () => void,
+    signal?: AbortSignal,
   ): Promise<Response> {
     if (req.name === 'project.get') return get(store)
     const base = saved.get(req.refs[0] ?? 0)
@@ -94,21 +96,55 @@ export function createProjectSnapshots(snapshots: SnapshotStore) {
     check(description === undefined || typeof description === 'string')
     const size = v.canvas === undefined ? oldSize : canvas(v.canvas)
     check(size, '画布参数无效')
+    const scope = store.captureLibraryContext()
+    verify()
+    scope.assertActive()
+    if (name !== undefined) store.projectName = name.trim()
+    if (description !== undefined) store.projectDescription = description
+    if (v.canvas !== undefined) store.setVideoResolution(size)
+    if (isEqual(getCurrentProjectInfo(store), before)) return get(store)
+
+    // 同值也可能经过后续编辑。同步记录被再次修改的字段，回滚不受原脚本信号影响。
+    const edited = new Set<keyof Project>()
+    const stops = keys.map((key) =>
+      watch(
+        () =>
+          key === 'canvas'
+            ? store.videoResolution
+            : key === 'name'
+              ? store.projectName
+              : store.projectDescription,
+        () => edited.add(key),
+        { flush: 'sync', deep: true },
+      ),
+    )
     try {
-      if (name !== undefined) store.projectName = name.trim()
-      if (description !== undefined) store.projectDescription = description
-      if (v.canvas !== undefined) store.setVideoResolution(size)
-      const after = get(store)
-      if (isEqual(after.value, before)) return after
-      await store.saveCurrentProject({ configChanged: true })
-      changes.push({ tool: req.name, summary: '修改工程信息', undoable: false })
-      return after
+      await store.saveCurrentProject({
+        configChanged: true,
+        signal,
+        assertActive: () => {
+          scope.assertActive()
+          verify()
+          check(!edited.size, '工程信息已变化', 'match_failed')
+        },
+      })
     } catch {
+      try {
+        scope.assertActive()
+        if (name !== undefined && !edited.has('name')) store.projectName = before.name
+        if (description !== undefined && !edited.has('description'))
+          store.projectDescription = before.description
+        if (v.canvas !== undefined && !edited.has('canvas')) store.setVideoResolution(oldSize)
+      } catch {
+        throw new PtcError('workspace_changed', '工程已切换')
+      }
       verify()
-      store.projectName = before.name
-      store.projectDescription = before.description
-      if (v.canvas !== undefined) store.setVideoResolution(oldSize)
       throw new PtcError('persistence_failed', '工程配置保存失败')
+    } finally {
+      stops.forEach((stop) => stop())
     }
+    verify()
+    changes.push({ tool: req.name, summary: '修改工程信息', undoable: false })
+    return get(store)
   }
 }

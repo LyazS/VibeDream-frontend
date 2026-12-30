@@ -1,3 +1,5 @@
+import { isEqual } from 'lodash'
+import { abortable } from '@/core/utils/abortable'
 import { SnapshotStore } from './snapshotStore'
 import { convertTime, createProjectSnapshots, frame } from './project'
 import { createTrackSnapshots } from './tracks'
@@ -151,7 +153,14 @@ export function createSnapshots() {
   }
   const originals = snapshots.table<Snapshot | 'effect'>()
   const scenes = snapshots.table<number>()
-  async function get(store: Store, id: unknown, opts: unknown = {}) {
+  async function get(
+    store: Store,
+    id: unknown,
+    opts: unknown = {},
+    verify?: () => void,
+    signal?: AbortSignal,
+  ) {
+    verify?.()
     check(typeof id === 'string' && id.trim())
     record(opts, ['groups'])
     const item = store.getTimelineItem(id) ?? store.getCustomEffectItem(id)
@@ -166,18 +175,32 @@ export function createSnapshots() {
       'group_not_supported',
     )
     const duration = base.stop - base.start
-    const ref = allocate()
     if (!('mediaType' in item)) {
       const dir = item.effectDirectoryId
       const path = store.getDirectory(dir) ? formatDirectoryPath(dir) : null
       const value = { ...base, duration, path }
       if (groups.includes('effect')) {
-        const definitions = await store.getCustomEffectParamDefinitions(dir)
+        const directory = store.getDirectory(dir)
+        const version = item.runtime.recompileId
+        const definitions = await abortable(
+          store.getCustomEffectParamDefinitions(dir, signal),
+          signal,
+        )
+        verify?.()
+        check(
+          item.effectDirectoryId === dir &&
+            item.runtime.recompileId === version &&
+            store.getDirectory(dir) === directory &&
+            isEqual(reference(item), base),
+          '效果已变化',
+          'clip_changed',
+        )
         Object.assign(value, {
           effect: { definitions, params: resolveEffectParams(definitions, item.effectParams) },
         })
       }
       check(item === store.getCustomEffectItem(id), '效果已删除', 'clip_changed')
+      const ref = allocate()
       link(store, value, ref, opts)
       originals.set(ref, 'effect')
       return { ref, value }
@@ -197,6 +220,7 @@ export function createSnapshots() {
       check(props, '片段属性尚未就绪', 'clip_not_ready')
       Object.assign(value, { [group]: props })
     }
+    const ref = allocate()
     link(store, value, ref, opts)
     originals.set(ref, snapshot)
     return { ref, value }
@@ -299,11 +323,13 @@ export function createSnapshots() {
     req: Request,
     verify: () => void,
     changes: Change[],
+    signal?: AbortSignal,
   ): Promise<Response> {
+    verify()
     const { name, refs, args } = req
     const [first, second, third] = args
     const ref = refs[0]
-    if (name.startsWith('project.')) return project(store, req, changes, verify)
+    if (name.startsWith('project.')) return project(store, req, changes, verify, signal)
     if (name === 'time.resolveCut') {
       const snap = read(ref)
       check(snap.mediaType !== 'image', '静态图像无源区间', 'unsupported_clip_type')
@@ -317,11 +343,11 @@ export function createSnapshots() {
       return { value: resolveClipCut(r, third, second) }
     }
     if (name.startsWith('time.')) return { value: convertTime(name, first) }
-    if (name === 'effects.compile') return { value: await compile(store, first, verify) }
+    if (name === 'effects.compile') return { value: await compile(store, first, verify, signal) }
     if (name === 'timeline.clips') return list(store, clips(store, first))
     if (name === 'clip.split') return list(store, await split(store, refs, second, verify, changes))
     if (name === 'timeline.insert') {
-      const id = await insert(store, first, second, verify)
+      const id = await insert(store, first, second, verify, signal)
       const change: Change = { tool: name, clipIds: [id], summary: '插入片段', undoable: true }
       changes.push(change)
       const item = store.getTimelineItem(id) ?? store.getCustomEffectItem(id)
@@ -338,6 +364,8 @@ export function createSnapshots() {
         changes,
         (o) => clips(store, o),
         (c) => link(store, c),
+        verify,
+        signal,
       )
     if (name === 'clip.remove') {
       check(Array.isArray(first) && first.length && req.listRefs?.length === first.length)
@@ -362,6 +390,7 @@ export function createSnapshots() {
       '未开放该操作',
       'unavailable',
     )
+    verify()
     const { value, options } = lookup(store, ref)
     const changed =
       name === 'clip.move'
@@ -385,7 +414,7 @@ export function createSnapshots() {
     }
     if (changed) changes.push(change)
     verify()
-    const result = await get(store, value.id, options)
+    const result = await get(store, value.id, options, verify, signal)
     if (name !== 'clip.update') {
       const info = overlap(store, result.value)
       Object.assign(result.value, info)

@@ -1,3 +1,4 @@
+import { abortable } from '@/core/utils/abortable'
 import type { TimelineClipRuntime } from '@/core/timelineitem/runtime/TimelineClipRuntime'
 import type { TrackSource } from './track'
 
@@ -29,6 +30,7 @@ export async function* readFrames(
   last: number,
   signal: AbortSignal,
 ) {
+  signal.throwIfAborted()
   const reverse = start > last
   const step = reverse ? -1 : 1
   const budget = Math.floor((48 * 1024 * 1024) / (source.width * source.height * 4))
@@ -44,15 +46,24 @@ export async function* readFrames(
       )
       if (reverse) batch.reverse()
       let read = 0
-      for await (const { clipFrame, videoFrame, clockwiseRotation } of reader.iterateVisualFrames(
-        batch,
-        { signal },
-      )) {
-        signal.throwIfAborted()
-        if (!videoFrame || clockwiseRotation !== source.rotation || clipFrame !== batch[read++])
-          throw new Error('Missing or changed video sample')
-        if (reverse) pending.push({ index: clipFrame, image: videoFrame.clone() })
-        else yield { index: clipFrame, image: videoFrame }
+      const iterator = reader.iterateVisualFrames(batch, { signal })
+      try {
+        while (true) {
+          signal.throwIfAborted()
+          const result = await abortable(iterator.next(), signal)
+          if (result.done) break
+          const { clipFrame, videoFrame, clockwiseRotation } = result.value
+          signal.throwIfAborted()
+          if (!videoFrame || clockwiseRotation !== source.rotation || clipFrame !== batch[read++])
+            throw new Error('Missing or changed video sample')
+          if (reverse) pending.push({ index: clipFrame, image: videoFrame.clone() })
+          else yield { index: clipFrame, image: videoFrame }
+        }
+      } finally {
+        // 帧是借用的，迭代器负责关闭。取消时不等不可打断的 next 返回。
+        const closing = iterator.return()
+        if (signal.aborted) void closing.catch((error) => console.warn('关闭帧源失败', error))
+        else await closing
       }
       if (read !== batch.length) throw new Error('Incomplete video samples')
       while (pending.length) {

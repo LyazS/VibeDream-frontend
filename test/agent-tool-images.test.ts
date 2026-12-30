@@ -1,3 +1,5 @@
+import { executeToolBatch } from '@/core/agent/loop/executeToolBatch'
+import type { ToolExecutionContext } from '@/core/agent/runtime/toolTypes'
 import { appendLast, seedSession, readSessions } from './helpers/agent-history'
 const uploadScope = {
   provider: { id: 'dashscope', route_hash: 'a'.repeat(64) },
@@ -364,3 +366,53 @@ it('resolves a committed failed script preview after reloading the session', asy
   })
   expect(await store.readImage(data, observed.id, { requireUserReference: true })).toBeUndefined()
 })
+
+it.each([true, false])(
+  'settles interrupted run_js results and images only once while the session is current (%s)',
+  async (owned) => {
+    let current = true
+    const controller = new AbortController()
+    const run = {
+      session: session(),
+      controller,
+      tools: {
+        stopped: true,
+        execute: async (_: unknown, context: ToolExecutionContext) => {
+          const ref = context.stageImage!(image())
+          current = owned
+          return {
+            success: false,
+            output: JSON.stringify({ failure: { code: 'cancelled' } }),
+            attachIds: [ref],
+          }
+        },
+      },
+    }
+    const commitResult = vi.fn(async () => false)
+    const call = {
+      type: MessagePartType.TOOL_CALL as const,
+      tool_call_id: 't',
+      tool_name: 'run_js',
+      args: {},
+    }
+    await executeToolBatch(
+      run as Parameters<typeof executeToolBatch>[0],
+      { isCurrent: () => current } as Parameters<typeof executeToolBatch>[1],
+      { modelCallId: 'm', calls: [call], pending: new Map(), commitResult },
+    )
+    expect(controller.signal.aborted).toBe(true)
+    expect(commitResult).toHaveBeenCalledTimes(owned ? 1 : 0)
+    if (owned)
+      expect(commitResult).toHaveBeenCalledWith(
+        call,
+        expect.objectContaining({ output: JSON.stringify({ failure: { code: 'cancelled' } }) }),
+        [
+          expect.objectContaining({
+            userId: 'user',
+            projectId: 'project',
+            recordKind: 'tool_image',
+          }),
+        ],
+      )
+  },
+)

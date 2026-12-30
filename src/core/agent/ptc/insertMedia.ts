@@ -1,3 +1,4 @@
+import { abortable } from '@/core/utils/abortable'
 import type {
   AudioMediaConfig,
   ImageMediaConfig,
@@ -23,7 +24,9 @@ export function validateTrackCompatibility(
 export async function ensureMediaReadyForInsert(
   store: Store,
   mediaId: string,
+  signal?: AbortSignal,
 ): Promise<UnifiedMediaItemData> {
+  signal?.throwIfAborted()
   const mediaItem = store.getMediaItem(mediaId)
 
   if (!mediaItem) {
@@ -35,7 +38,7 @@ export async function ensureMediaReadyForInsert(
   }
 
   if (mediaItem.mediaStatus === 'pending') {
-    await store.ensureMediaReady(mediaId)
+    await abortable(store.ensureMediaReady(mediaId), signal)
   }
 
   if (
@@ -43,11 +46,11 @@ export async function ensureMediaReadyForInsert(
     mediaItem.mediaStatus === 'asyncprocessing' ||
     mediaItem.mediaStatus === 'decoding'
   ) {
-    await store.waitForMediaItemReady(mediaId)
+    await store.waitForMediaItemReady(mediaId, signal)
   }
 
   const resolvedMediaItem = store.getMediaItem(mediaId)
-  if (!resolvedMediaItem) {
+  if (resolvedMediaItem !== mediaItem) {
     throw new Error(`素材 ${mediaId} 加载完成后未能重新读取`)
   }
 

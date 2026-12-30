@@ -1,3 +1,4 @@
+import { yieldToMain } from '@/core/utils/abortable'
 import type { createAssetFileService } from '@/core/asset/files'
 import { resolveLibraryEntry, parseLibraryPath } from '@/core/asset/files/libraryFileView'
 import { textFormats } from '@/core/asset/files/text'
@@ -21,7 +22,8 @@ function root(v: unknown = '/') {
   check(typeof v === 'string' && v.startsWith('/'), '需要工程绝对路径', 'path_invalid')
   return '/' + parseLibraryPath(v).segments.join('/')
 }
-function entries(fs: Files, path: string) {
+async function entries(fs: Files, path: string, signal: AbortSignal) {
+  signal.throwIfAborted()
   if (isInternalPath(path)) {
     const file = (path: string) => ({
       path,
@@ -36,9 +38,13 @@ function entries(fs: Files, path: string) {
     })
     const listing = listInternalDescendants(path)
     const items = listing.entries.map((e) => (e.kind === 'file' ? file(e.path) : directory(e.path)))
-    return items.sort((a, b) => a.path.localeCompare(b.path))
+    return {
+      items: items.sort((a, b) => a.path.localeCompare(b.path)),
+      verify: () => signal.throwIfAborted(),
+    }
   }
-  return fs.list(path, { recursive: true }).sort((a, b) => a.path.localeCompare(b.path))
+  const { items, verify } = await fs.scan(path)
+  return { items: items.sort((a, b) => a.path.localeCompare(b.path)), verify }
 }
 function bounded(n: unknown, low: number, high: number) {
   check(
@@ -58,7 +64,7 @@ function pattern(value: unknown, sensitive?: boolean) {
     throw new PtcError('invalid_pattern', '搜索模式非法')
   }
 }
-export function glob(fs: Files, value: unknown, opts: unknown = {}) {
+export async function glob(fs: Files, value: unknown, signal: AbortSignal, opts: unknown = {}) {
   record(opts, ['path', 'family', 'include', 'limit'])
   const { include = 'files', family, limit = 100 } = opts,
     path = root(opts.path)
@@ -73,7 +79,10 @@ export function glob(fs: Files, value: unknown, opts: unknown = {}) {
   const max = bounded(limit, 1, 500),
     matcher = pattern(value)
   const found: Entry[] = []
-  for (const item of entries(fs, path)) {
+  const { items, verify } = await entries(fs, path, signal)
+  let truncated = false
+  for (const [i, item] of items.entries()) {
+    if (i && i % 128 === 0) await yieldToMain(signal)
     if (
       item.kind === 'file'
         ? include === 'directories' || (family && family !== item.family)
@@ -81,7 +90,10 @@ export function glob(fs: Files, value: unknown, opts: unknown = {}) {
     )
       continue
     if (!matcher.test(item.path.slice(path === '/' ? 1 : path.length + 1))) continue
-    if (found.length === max) return { entries: found, truncated: true }
+    if (found.length === max) {
+      truncated = true
+      break
+    }
     const owner =
       !item.path.startsWith('/__internal__/') &&
       resolveLibraryEntry(item.path).owner === 'custom-effect'
@@ -94,7 +106,8 @@ export function glob(fs: Files, value: unknown, opts: unknown = {}) {
       ...(item.kind === 'file' ? { family: item.family } : {}),
     } as Entry)
   }
-  return { entries: found, truncated: false }
+  verify()
+  return { entries: found, truncated }
 }
 export function stat(fs: Files, path: unknown) {
   check(typeof path === 'string')
@@ -144,9 +157,8 @@ export async function grep(fs: Files, value: unknown, signal: AbortSignal, opts:
     limit = bounded(maxMatches, 1, 200),
     deadline = Date.now() + bounded(timeoutMs, 1000, 15000)
   const matcher = pattern(value, caseSensitive)
-  const files = entries(fs, root(opts.path)).filter(
-    (e) => e.kind === 'file' && textFormats.includes(e.format),
-  )
+  const { items, verify } = await entries(fs, root(opts.path), signal)
+  const files = items.filter((e) => e.kind === 'file' && textFormats.includes(e.format))
   const result: GrepResult<LineHit | FileHit | string> = {
     matches: [],
     matchCount: 0,
@@ -154,6 +166,7 @@ export async function grep(fs: Files, value: unknown, signal: AbortSignal, opts:
     truncated: false,
   }
   const scan = result.scanned
+  signal.throwIfAborted()
   const worker = new Worker(new URL('./grep.worker.ts', import.meta.url), { type: 'module' })
   try {
     for (const { path } of files) {
@@ -179,6 +192,7 @@ export async function grep(fs: Files, value: unknown, signal: AbortSignal, opts:
         scan.skipped.push({ path, reason: e instanceof Error ? e.message : '读取失败' })
         continue
       }
+      signal.throwIfAborted()
       scan.files++
       scan.bytes += new TextEncoder().encode(content).length
       if (scan.bytes > GREP_MAX_BYTES) {
@@ -193,6 +207,7 @@ export async function grep(fs: Files, value: unknown, signal: AbortSignal, opts:
             reject(signal.reason)
           }
           function cleanup() {
+            worker.onmessage = worker.onerror = null
             clearTimeout(timer)
             signal.removeEventListener('abort', abort)
           }
@@ -206,7 +221,12 @@ export async function grep(fs: Files, value: unknown, signal: AbortSignal, opts:
             cleanup()
             reject(new PtcError('read_failed', '无法运行搜索'))
           }
-          worker.postMessage({ matcher, content, limit: limit - result.matchCount, context })
+          try {
+            worker.postMessage({ matcher, content, limit: limit - result.matchCount, context })
+          } catch (error) {
+            cleanup()
+            reject(error)
+          }
         },
       )
       if (!batch) {
@@ -225,6 +245,7 @@ export async function grep(fs: Files, value: unknown, signal: AbortSignal, opts:
         break
       }
     }
+    verify()
     result.truncated = !!result.stopReason
     return result
   } finally {

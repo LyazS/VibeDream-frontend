@@ -26,9 +26,24 @@ export abstract class BaseBatchCommand implements SimpleCommand {
   /**
    * 批量执行：依次执行所有子命令
    */
-  async execute(): Promise<void> {
-    for (const command of this.subCommands) {
-      await command.execute()
+  async execute(isCurrent: () => boolean = () => true): Promise<void> {
+    const completed: SimpleCommand[] = []
+    try {
+      for (const command of this.subCommands) {
+        if (!isCurrent()) return
+        await command.execute()
+        completed.push(command)
+      }
+    } catch (error) {
+      for (const command of completed.reverse()) {
+        if (!isCurrent()) break
+        try {
+          await command.undo()
+        } catch (rollbackError) {
+          console.error('批量命令恢复失败', rollbackError)
+        }
+      }
+      throw error
     }
   }
 
@@ -239,6 +254,8 @@ export function createUnifiedHistoryModule(registry: ModuleRegistry) {
     console.warn('🧹 已移除失效历史命令:', command.historyLabel.key, reason)
   }
 
+  let generation = 0
+
   // ==================== 公共方法 ====================
 
   /**
@@ -248,8 +265,13 @@ export function createUnifiedHistoryModule(registry: ModuleRegistry) {
   async function executeCommand(command: SimpleCommand): Promise<void> {
     try {
       // 执行命令
+      const owner = generation
       await command.execute()
 
+      if (owner !== generation) {
+        disposeCommand(command)
+        return
+      }
       // 清除当前位置之后的所有命令（如果用户在历史中间执行了新命令）
       if (currentIndex < commands.length - 1) {
         const removedCommands = commands.splice(currentIndex + 1)
@@ -382,6 +404,7 @@ export function createUnifiedHistoryModule(registry: ModuleRegistry) {
    * 清空历史记录
    */
   function clear(): void {
+    generation++
     // 清理所有命令的资源
     const commandsToDispose = [...commands]
     commandsToDispose.forEach((command) => disposeCommand(command))
@@ -435,8 +458,13 @@ export function createUnifiedHistoryModule(registry: ModuleRegistry) {
    */
   async function executeBatchCommand(batchCommand: BaseBatchCommand): Promise<void> {
     try {
-      await batchCommand.execute()
+      const owner = generation
+      await batchCommand.execute(() => owner === generation)
 
+      if (owner !== generation) {
+        disposeCommand(batchCommand)
+        return
+      }
       // 添加到历史记录（作为单个条目）
       if (currentIndex < commands.length - 1) {
         const removedCommands = commands.splice(currentIndex + 1)

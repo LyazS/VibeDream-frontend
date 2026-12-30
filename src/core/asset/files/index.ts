@@ -1,3 +1,4 @@
+import { abortable, yieldToMain } from '@/core/utils/abortable'
 import { useUnifiedStore } from '@/core/unifiedStore'
 import { splitLibraryName } from '@/core/directory/libraryName'
 import { createMediaFileImportService } from '@/core/media-import/MediaFileImportService'
@@ -182,6 +183,56 @@ export function createAssetFileService(host: AssetFileHost) {
         host.allow('list', item.path, item.format),
     )
   }
+  /** 搜索按批枚举。返回前核对原对象和路径版本，不把跨两次编辑的结果交给调用方。 */
+  async function scan(path: string) {
+    check()
+    const root = directory(path).path
+    requireAccess('list', root)
+    const dirs = [...store.directories.values()]
+    const assets = store.getAllAssets()
+    const versions = [...dirs, ...assets].map((item) => ({
+      item,
+      name: item.name,
+      parent: 'parentId' in item ? item.parentId : item.parentDirectoryId,
+      version: 'updatedAt' in item ? item.updatedAt : undefined,
+    }))
+    const verify = () => {
+      check()
+      const current = [...store.directories.values(), ...store.getAllAssets()]
+      if (
+        current.length !== versions.length ||
+        versions.some(
+          ({ item, name, parent, version }, i) =>
+            current[i] !== item ||
+            item.name !== name ||
+            ('parentId' in item ? item.parentId : item.parentDirectoryId) !== parent ||
+            ('updatedAt' in item && item.updatedAt !== version),
+        )
+      )
+        fail('state_mismatch', '扫描期间素材库已变化')
+    }
+    const result: ReturnType<typeof entries> = []
+    for (const [i, { item }] of versions.entries()) {
+      if (i && i % 128 === 0) {
+        await yieldToMain(host.signal)
+        check()
+      }
+      const info =
+        'parentId' in item
+          ? { path: formatDirectoryPath(item.id), kind: 'directory' as const, format: item.type }
+          : publicAsset(item)
+      if (
+        info.path !== root &&
+        matches(info.path, root) &&
+        !internal(info.path) &&
+        host.allow('list', info.path, info.format)
+      )
+        result.push(info)
+    }
+    verify()
+    return { items: result, verify }
+  }
+
   function stat(path: string) {
     check()
     const entry = resolveLibraryEntry(path)
@@ -215,7 +266,9 @@ export function createAssetFileService(host: AssetFileHost) {
     if (internal(path)) {
       if (execute) fail('permission_denied', '不能执行内部文档')
       requireAccess('read', path)
-      content = (await host.document?.(path)) ?? fail('path_not_found', '内部文档不存在')
+      content =
+        (await abortable(Promise.resolve(host.document?.(path)), host.signal)) ??
+        fail('path_not_found', '内部文档不存在')
       revision = null
       requireAccess('read', path)
     } else {
@@ -342,7 +395,7 @@ export function createAssetFileService(host: AssetFileHost) {
       requireAccess('write', entry.path, format.id, input)
       const now = resolveLibraryTarget(entry.path)
       if (now.kind !== 'missing') fail('path_exists', '目标已存在')
-      if (now.parentDirectory.id !== entry.parentDirectory.id)
+      if (now.parentDirectory !== entry.parentDirectory)
         fail('directory_not_found', '目标目录已变化')
     }
     return { entry, format, beforeCommit }
@@ -357,10 +410,13 @@ export function createAssetFileService(host: AssetFileHost) {
     checkBudget(blob.size, Math.min(host.storage(), format.maxBytes ?? Infinity))
     const file = new File([blob], entry.name, { type: format.mimeTypes?.[0] ?? blob.type })
     if (dimensions) {
-      const info = await inspectMedia(
-        createAssetFileInput(file, 'media'),
-        format.id.slice(6),
-        dimensions.frames ? 'video' : 'image',
+      const info = await abortable(
+        inspectMedia(
+          { ...createAssetFileInput(file, 'media'), signal: host.signal },
+          format.id.slice(6),
+          dimensions.frames ? 'video' : 'image',
+        ),
+        host.signal,
       )
       if (info.width !== dimensions.width || info.height !== dimensions.height)
         fail('invalid_data', '编码尺寸与原图不符')
@@ -380,6 +436,7 @@ export function createAssetFileService(host: AssetFileHost) {
       format.family === 'media'
         ? await createMediaFileImportService(store).importFile(file, entry.parentDirectory.id, {
             ...options,
+            readPersisted: !!dimensions?.frames,
             waitUntilReady: true,
           })
         : await assetPersistenceService.importFile({
@@ -411,7 +468,7 @@ export function createAssetFileService(host: AssetFileHost) {
     if (content.kind !== 'binary' || content.value.size !== asset.content.byteLength)
       return fail('invalid_data', '数组长度与登记信息不符')
     checkRead(asset, actual)
-    const data = new Uint8Array(await content.value.arrayBuffer())
+    const data = new Uint8Array(await abortable(content.value.arrayBuffer(), host.signal))
     checkRead(asset, actual)
     return decodeNpy(data, asset.metadata as unknown as ArrayLayout)
   }
@@ -420,7 +477,12 @@ export function createAssetFileService(host: AssetFileHost) {
     checkBudget(1, host.storage())
     return publish(
       target,
-      await encodeImage(pixels, target.format.mimeTypes![0]!, host.memory()),
+      await encodeImage(pixels, target.format.mimeTypes![0]!, host.memory(), host.signal).catch(
+        (error) => {
+          check()
+          throw error
+        },
+      ),
       pixels,
     )
   }
@@ -436,9 +498,9 @@ export function createAssetFileService(host: AssetFileHost) {
   }
   async function frame(path: string, index = 0, pixelFormat?: 'gray8') {
     const { asset, path: actual } = visualFile(path)
-    await store.ensureMediaReady(asset.id)
+    await abortable(store.ensureMediaReady(asset.id), host.signal)
     checkRead(asset, actual)
-    const pixels = await readFrame(asset, index, host.memory(), pixelFormat)
+    const pixels = await readFrame(asset, index, host.memory(), pixelFormat, host.signal)
     checkRead(asset, actual)
     return pixels
   }
@@ -470,7 +532,7 @@ export function createAssetFileService(host: AssetFileHost) {
   async function importAttachment(id: string, parent: string) {
     requireAccess('attachment', normalize(parent))
     const dir = directory(parent)
-    const original = await host.original?.(id)
+    const original = await abortable(Promise.resolve(host.original?.(id)), host.signal)
     if (!original) return fail('permission_denied', '当前会话未引用这张用户原图')
     const format = assetRegistry.getFormatByExtension(
       splitLibraryName(original.name).extension,
@@ -481,7 +543,7 @@ export function createAssetFileService(host: AssetFileHost) {
     const guard = (name: string) => {
       requireAccess('attachment', dir.path)
       requireAccess('write', child(dir.path, name), format.id, 'attachment')
-      if (directory(dir.path).directory.id !== dir.directory.id)
+      if (directory(dir.path).directory !== dir.directory)
         fail('directory_not_found', '目标目录已变化')
       checkBudget(original.size, host.storage())
     }
@@ -501,8 +563,18 @@ export function createAssetFileService(host: AssetFileHost) {
       undoable: false,
     })
   }
-  function treeAccess(path: string, to?: string, preview = false) {
+  function entryObject(entry: ReturnType<typeof resolveLibraryEntry>) {
+    return entry.kind === 'directory' ? entry.directory : entry.asset
+  }
+  function treeAccess(
+    path: string,
+    to?: string,
+    preview = false,
+    original?: ReturnType<typeof resolveLibraryEntry>,
+  ) {
     const source = resolveLibraryEntry(path)
+    if (original && entryObject(source) !== entryObject(original))
+      fail('path_not_found', '原项目已变化')
     if (internal(source.path)) fail('internal_read_only', '内部文档只读')
     for (const item of entries())
       if (matches(item.path, source.path)) {
@@ -516,10 +588,12 @@ export function createAssetFileService(host: AssetFileHost) {
     if (!Array.isArray(paths) || paths.length < 1 || paths.length > 50)
       fail('invalid_arguments', '需要 1 至 50 个路径')
     const target = directory(targetDir)
+    const sources = paths.map((path) => resolveLibraryEntry(path))
     const beforeMove = () => {
-      for (const path of paths) {
-        const source = resolveLibraryEntry(path)
-        treeAccess(path, child(target.path, source.path.split('/').at(-1)!))
+      if (directory(targetDir).directory !== target.directory)
+        fail('directory_not_found', '目标目录已变化')
+      for (const source of sources) {
+        treeAccess(source.path, child(target.path, source.path.split('/').at(-1)!), false, source)
       }
     }
     beforeMove()
@@ -534,7 +608,11 @@ export function createAssetFileService(host: AssetFileHost) {
     const name = to.split('/').at(-1)!
     if (!source.parentPath || !name) fail('root_protected', '不能移动根目录')
     if (parent.path === source.parentPath)
-      return runLibraryCommand('rename', { path, newName: name }, command)
+      return runLibraryCommand(
+        'rename',
+        { path, newName: name },
+        { ...command, beforeCommit: () => treeAccess(path, to, false, source) },
+      )
     const entry = source.kind === 'directory' ? source.directory : source.asset
     const item = { id: entry.id, type: source.kind }
 
@@ -543,10 +621,11 @@ export function createAssetFileService(host: AssetFileHost) {
       { parentId: directory(source.parentPath).directory.id, name: entry.name },
       { parentId: parent.directory.id, name },
       () => {
-        if (directory(parentPath).directory.id !== parent.directory.id)
+        if (directory(parentPath).directory !== parent.directory)
           fail('directory_not_found', '目标目录已变化')
-        treeAccess(path, child(parent.path, name))
+        treeAccess(path, child(parent.path, name), false, source)
       },
+      host.signal,
     )
     return { path: child(parent.path, name), previousPath: source.path, changed: true }
   }
@@ -561,12 +640,19 @@ export function createAssetFileService(host: AssetFileHost) {
     requireAccess('write', normalize(path), 'custom-effect')
     const target = resolveLibraryTarget(path)
     if (target.kind !== 'missing') return fail('path_exists', '目标已存在')
-    return createEffectDirectory({ parentPath: target.parentPath, name: target.name }, command)
+    return createEffectDirectory(
+      { parentPath: target.parentPath, name: target.name },
+      { ...command, beforeCommit: () => requireAccess('write', normalize(path), 'custom-effect') },
+    )
   }
   async function remove(path: string, options: { confirm?: boolean; recursive?: boolean } = {}) {
     check()
-    treeAccess(path, undefined, !options.confirm)
-    return runLibraryCommand('delete', { ...options, path }, command)
+    const source = treeAccess(path, undefined, !options.confirm)
+    return runLibraryCommand(
+      'delete',
+      { ...options, path },
+      { ...command, beforeCommit: () => treeAccess(path, undefined, false, source) },
+    )
   }
   async function available(path: string, width = 640, height = 360) {
     check()
@@ -576,14 +662,19 @@ export function createAssetFileService(host: AssetFileHost) {
       !!assetRegistry.getFormat(format) &&
       host.allow('write', path, format, input)
     const videos =
-      allowed('video')(writableVideo) && (await supportsVideo(width, height)) ? [writableVideo] : []
+      allowed('video')(writableVideo) &&
+      (await abortable(supportsVideo(width, height), host.signal))
+        ? [writableVideo]
+        : []
     const image = []
-    for (const format of images)
+    for (const format of images) {
+      check()
       if (
         allowed('image')(format) &&
-        (await supportsImage(assetRegistry.getFormat(format)!.format.mimeTypes![0]!))
+        (await supportsImage(assetRegistry.getFormat(format)!.format.mimeTypes![0]!, host.signal))
       )
         image.push(format)
+    }
     check()
     return {
       text: textFormats.filter(allowed('text')),
@@ -601,6 +692,7 @@ export function createAssetFileService(host: AssetFileHost) {
   check()
   return {
     list,
+    scan,
     stat,
     search,
     readText: (path: string, window?: { offset: number; limit: number }) => readText(path, window),

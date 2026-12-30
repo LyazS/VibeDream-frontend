@@ -121,7 +121,7 @@ export class MaskInference {
         },
       ))
       return await new Promise<{ alpha: Uint8Array; score?: number }>((resolve, reject) => {
-        this.cancel = () => reject(new DOMException('已取消', 'AbortError'))
+        this.cancel = () => reject(signal.reason ?? new DOMException('已取消', 'AbortError'))
         const watchdog = () => {
           clearTimeout(timeout)
           timeout = window.setTimeout(() => reject(Error('推理超时')), 120000)
@@ -130,6 +130,7 @@ export class MaskInference {
         worker.onerror = (e) => reject(Error(e.message || '推理线程异常'))
         worker.onmessageerror = () => reject(Error('推理线程消息无效'))
         worker.onmessage = ({ data }) => {
+          if (this.worker !== worker || signal.aborted) return
           if (data.progress) {
             watchdog()
             this.status(data.progress)
@@ -157,8 +158,12 @@ export class MaskInference {
     return true
   }
   dispose() {
-    this.worker?.terminate()
+    if (this.worker) {
+      this.worker.onmessage = this.worker.onerror = this.worker.onmessageerror = null
+      this.worker.terminate()
+    }
     this.worker = undefined
     this.cancel?.()
+    this.cancel = undefined
   }
 }

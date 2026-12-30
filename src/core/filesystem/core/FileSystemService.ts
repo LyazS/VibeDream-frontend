@@ -1,3 +1,4 @@
+import { abortable } from '@/core/utils/abortable'
 import type { StreamProducer } from '../interfaces/IFileSystemAdapter'
 import { withStorageLock } from '@/core/storage/withStorageLock'
 import type { IFileSystemAdapter, PermissionCheckResult, FileSystemEntry } from '../interfaces'
@@ -9,6 +10,7 @@ import { ErrorCode } from '../errors/ErrorCodes'
 export interface ProjectWriteOptions {
   workspaceKey: string | null
   assertActive?: () => void
+  signal?: AbortSignal
 }
 
 function projectFilesKey(workspaceKey: string | null, projectId: string) {
@@ -77,12 +79,21 @@ export class FileSystemService {
     options?: ProjectWriteOptions,
     rootOperation?: 'create' | 'delete',
   ): Promise<T> {
+    options?.signal?.throwIfAborted()
     const [root, projectId, ...parts] = path.split('/').filter(Boolean)
-    if (root !== 'projects' || !projectId || !this.adapter.getWorkspaceKey)
-      return run(() => options?.assertActive?.())
+    if (root !== 'projects' || !projectId || !this.adapter.getWorkspaceKey) {
+      const check = () => {
+        options?.signal?.throwIfAborted()
+        if (options && options.workspaceKey !== this.workspaceKey) throw new Error('工作区已切换')
+        options?.assertActive?.()
+      }
+      check()
+      return run(check)
+    }
 
     const workspaceKey = options ? options.workspaceKey : this.workspaceKey
     const assertActive = () => {
+      options?.signal?.throwIfAborted()
       if (!workspaceKey || workspaceKey !== this.workspaceKey) throw new Error('工作区已切换')
       options?.assertActive?.()
     }
@@ -95,17 +106,26 @@ export class FileSystemService {
     const deletesProject = rootOperation === 'delete' && parts.length === 0
     if (deletesProject) this.deletingProjects.add(lockKey)
     try {
-      return await withStorageLock(lockKey, async () => {
-        assertActive()
-        if (!(rootOperation === 'create' && parts.length === 0) && !deletesProject) {
-          if (this.deletingProjects.has(lockKey)) throw new Error('工程正在删除')
-          if (!(await this.adapter.directoryExists(this.paths.getProjectPath(projectId)))) {
-            throw new Error('工程目录不存在')
+      return await withStorageLock(
+        lockKey,
+        async () => {
+          assertActive()
+          if (!(rootOperation === 'create' && parts.length === 0) && !deletesProject) {
+            if (this.deletingProjects.has(lockKey)) throw new Error('工程正在删除')
+            if (
+              !(await abortable(
+                this.adapter.directoryExists(this.paths.getProjectPath(projectId)),
+                options?.signal,
+              ))
+            ) {
+              throw new Error('工程目录不存在')
+            }
+            assertWritable()
           }
-          assertWritable()
-        }
-        return run(assertWritable)
-      })
+          return run(assertWritable)
+        },
+        options?.signal,
+      )
     } finally {
       if (deletesProject) this.deletingProjects.delete(lockKey)
     }
@@ -139,8 +159,14 @@ export class FileSystemService {
     options?: ProjectWriteOptions,
   ): Promise<void> {
     try {
-      await this.mutateProjectPath(path, () => this.adapter.writeFile(path, content), options)
+      await this.mutateProjectPath(
+        path,
+        (assertActive) =>
+          this.adapter.writeFile(path, content, { assertActive, signal: options?.signal }),
+        options,
+      )
     } catch (error) {
+      options?.signal?.throwIfAborted()
       throw this.wrapError(error, `写入文件失败: ${path}`, path)
     }
   }
@@ -151,14 +177,18 @@ export class FileSystemService {
       path,
       async (assertWritable) => {
         if (!this.adapter.writeStream) throw new Error('当前文件系统不支持流式写入')
-        await this.adapter.writeStream(path, async (write) => {
-          assertWritable()
-          await produce((position, data) => {
+        await this.adapter.writeStream(
+          path,
+          async (write) => {
             assertWritable()
-            return write(position, data)
-          })
-          assertWritable()
-        })
+            await produce((position, data) => {
+              assertWritable()
+              return write(position, data)
+            })
+            assertWritable()
+          },
+          { assertActive: assertWritable, signal: options.signal },
+        )
       },
       options,
     )
@@ -181,7 +211,10 @@ export class FileSystemService {
           }
 
           try {
-            await this.adapter.writeFile(path, content)
+            await this.adapter.writeFile(path, content, {
+              assertActive: assertWritable,
+              signal: options.signal,
+            })
           } catch (error) {
             if (commit === 'create')
               await this.removeEmptyMetaAfterFailedCreate(path, options.workspaceKey)
@@ -192,6 +225,7 @@ export class FileSystemService {
         options,
       )
     } catch (error) {
+      options?.signal?.throwIfAborted()
       throw this.wrapError(error, `写入文件失败: ${path}`, path)
     }
   }
@@ -209,8 +243,13 @@ export class FileSystemService {
 
   async deleteFile(path: string, options?: ProjectWriteOptions): Promise<void> {
     try {
-      await this.mutateProjectPath(path, () => this.adapter.deleteFile(path), options)
+      await this.mutateProjectPath(
+        path,
+        (assertActive) => this.adapter.deleteFile(path, { assertActive, signal: options?.signal }),
+        options,
+      )
     } catch (error) {
+      options?.signal?.throwIfAborted()
       throw this.wrapError(error, `删除文件失败: ${path}`, path)
     }
   }
@@ -229,11 +268,13 @@ export class FileSystemService {
     try {
       await this.mutateProjectPath(
         path,
-        () => this.adapter.createDirectory(path),
+        (assertActive) =>
+          this.adapter.createDirectory(path, { assertActive, signal: options?.signal }),
         options,
         'create',
       )
     } catch (error) {
+      options?.signal?.throwIfAborted()
       throw this.wrapError(error, `创建目录失败: ${path}`, path)
     }
   }

@@ -1,3 +1,6 @@
+import { enqueueStorageOperation } from '@/core/storage/withStorageLock'
+import { writeFileInDirectory } from './writeFile'
+import type { MutationGuard } from '../interfaces/IFileSystemAdapter'
 import type { StreamProducer } from '../interfaces/IFileSystemAdapter'
 import type { FileSystemEntry, IFileSystemAdapter, PermissionCheckResult } from '../interfaces'
 import type { WorkspaceInfo } from '../core/types'
@@ -67,18 +70,19 @@ export class OPFSAdapter implements IFileSystemAdapter {
     return this.read(path, () => this.getFile(path))
   }
 
-  writeFile(path: string, content: string | Blob): Promise<void> {
-    return this.mutate(path, () => this.write(path, content))
+  writeFile(path: string, content: string | Blob, guard?: MutationGuard): Promise<void> {
+    return this.mutate(path, () => this.write(path, content, guard), guard)
   }
 
-  writeStream(path: string, produce: StreamProducer): Promise<void> {
+  writeStream(path: string, produce: StreamProducer, guard?: MutationGuard): Promise<void> {
     // 每个写入器独占随机暂存路径。等待下一帧期间必须允许其他工程提交。
-    if (/^\.lightcut-staging\/[\da-f-]+\.(mp4|webm)$/.test(path)) return this.write(path, produce)
-    return this.mutate(path, () => this.write(path, produce))
+    if (/^\.lightcut-staging\/[\da-f-]+\.(mp4|webm)$/.test(path))
+      return this.write(path, produce, guard)
+    return this.mutate(path, () => this.write(path, produce, guard), guard)
   }
 
-  deleteFile(path: string): Promise<void> {
-    return this.mutate(path, () => this.removeFile(path))
+  deleteFile(path: string, guard?: MutationGuard): Promise<void> {
+    return this.mutate(path, () => this.removeFile(path, guard), guard)
   }
 
   fileExists(path: string): Promise<boolean> {
@@ -94,10 +98,14 @@ export class OPFSAdapter implements IFileSystemAdapter {
     })
   }
 
-  createDirectory(path: string): Promise<void> {
-    return this.mutate(path, async () => {
-      await this.getDirectory(this.parts(path, true), true)
-    })
+  createDirectory(path: string, guard?: MutationGuard): Promise<void> {
+    return this.mutate(
+      path,
+      async () => {
+        await this.getDirectory(this.parts(path, true), true, guard)
+      },
+      guard,
+    )
   }
 
   deleteDirectory(path: string, recursive = false): Promise<void> {
@@ -189,13 +197,27 @@ export class OPFSAdapter implements IFileSystemAdapter {
   }
 
   /** 修改串行执行，读操作等待调用前已排队的修改；错误不阻塞后续操作。 */
-  private mutate<T>(path: string, operation: () => Promise<T>): Promise<T> {
-    const pending = this.mutations.then(() => this.run(path, operation))
-    this.mutations = pending.then(
-      () => undefined,
-      () => undefined,
+  private async mutate<T>(
+    path: string,
+    operation: () => Promise<T>,
+    guard?: MutationGuard,
+  ): Promise<T> {
+    guard?.signal?.throwIfAborted()
+    const { tail, result } = enqueueStorageOperation(
+      this.mutations,
+      () => {
+        guard?.assertActive?.()
+        return this.run(path, operation)
+      },
+      guard?.signal,
     )
-    return pending
+    this.mutations = tail
+    try {
+      return await result
+    } catch (error) {
+      guard?.signal?.throwIfAborted()
+      throw error
+    }
   }
 
   private read<T>(path: string, operation: () => Promise<T>): Promise<T> {
@@ -245,10 +267,16 @@ export class OPFSAdapter implements IFileSystemAdapter {
     return this.parts(source).join('/') === this.parts(dest).join('/')
   }
 
-  private async getDirectory(parts: string[], create = false): Promise<FileSystemDirectoryHandle> {
+  private async getDirectory(
+    parts: string[],
+    create = false,
+    guard?: MutationGuard,
+  ): Promise<FileSystemDirectoryHandle> {
     let directory = await this.getRoot()
     for (const part of parts) {
       try {
+        guard?.signal?.throwIfAborted()
+        guard?.assertActive?.()
         directory = await directory.getDirectoryHandle(part, { create })
       } catch (error) {
         throw this.failure(error, parts.join('/'), ErrorCode.DIRECTORY_NOT_FOUND)
@@ -276,31 +304,23 @@ export class OPFSAdapter implements IFileSystemAdapter {
     }
   }
 
-  private async write(path: string, content: string | Blob | StreamProducer): Promise<void> {
-    const handle = await this.getFileHandle(path, true)
-    let writable: FileSystemWritableFileStream | undefined
-    try {
-      writable = await handle.createWritable()
-      if (typeof content === 'function') {
-        const stream = writable
-        await content((position, data) => stream.write({ type: 'write', position, data }))
-      } else await writable.write(content)
-      await writable.close()
-    } catch (error) {
-      try {
-        await writable?.abort()
-      } catch {
-        // 关闭失败后流可能已终止，保留最初的写入错误。
-      }
-      throw this.failure(error, path)
-    }
+  private async write(
+    path: string,
+    content: string | Blob | StreamProducer,
+    guard?: MutationGuard,
+  ): Promise<void> {
+    const parts = this.parts(path)
+    const parent = await this.getDirectory(parts.slice(0, -1), true, guard)
+    return writeFileInDirectory(parent, parts.at(-1)!, content, guard)
   }
 
-  private async removeFile(path: string): Promise<void> {
+  private async removeFile(path: string, guard?: MutationGuard): Promise<void> {
     const parts = this.parts(path)
     await this.getFileHandle(path)
     const parent = await this.getDirectory(parts.slice(0, -1))
     try {
+      guard?.signal?.throwIfAborted()
+      guard?.assertActive?.()
       await parent.removeEntry(parts[parts.length - 1]!)
     } catch (error) {
       throw this.failure(error, path, ErrorCode.FILE_NOT_FOUND)

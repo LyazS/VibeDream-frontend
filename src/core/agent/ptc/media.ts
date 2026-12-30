@@ -1,3 +1,4 @@
+import { abortable } from '@/core/utils/abortable'
 import type { Pixels, createAssetFileService } from '@/core/asset/files'
 import { pixelCount, rgba } from '@/core/asset/files/pixels'
 import { useUnifiedStore } from '@/core/unifiedStore'
@@ -12,13 +13,16 @@ import { check, record, PtcError, type Request } from './protocol'
 export async function original(context: ToolExecutionContext, id: string, verify: () => void) {
   const { sessionId, userId, projectId } = context
   verify()
-  const image = await new AgentSessionStore().readImage({ id: sessionId, userId, projectId }, id, {
-    requireUserReference: true,
-  })
+  const image = await abortable(
+    new AgentSessionStore().readImage({ id: sessionId, userId, projectId }, id, {
+      requireUserReference: true,
+    }),
+    context.signal,
+  )
   verify()
   check(image?.recordKind === 'user_attachment', '当前会话未引用此图片', 'attachment_not_found')
   try {
-    const bytes = await readAgentImageSource(image)
+    const bytes = await abortable(readAgentImageSource(image), context.signal)
     verify()
     return new File([bytes], image.original.fileName, { type: image.original.mimeType })
   } catch {
@@ -45,6 +49,7 @@ export async function readVisual(
   context: ToolExecutionContext,
   verify: () => void,
 ) {
+  verify()
   const store = useUnifiedStore()
   const [src, at, options] = req.args
   const { signal } = context
@@ -81,7 +86,7 @@ export async function readVisual(
       check(src.startsWith('/'), '需要工程绝对路径', 'path_invalid')
       const { asset } = fs.visualFile(src)
       check(asset.mediaType === 'video' ? timed : at === undefined, '仅视频需要源帧序号')
-      await store.ensureMediaReady(asset.id)
+      await abortable(store.ensureMediaReady(asset.id), signal)
       verify()
       check(asset.mediaStatus === 'ready', '素材不可用', 'asset_not_ready')
       if (timed) check(at < (asset.duration ?? 0), '源帧越界', 'time_out_of_range')
@@ -98,9 +103,13 @@ export async function readVisual(
     record(src, ['attachmentId'])
     check(typeof src.attachmentId === 'string' && src.attachmentId.trim())
     check(at === undefined, '静态附件不接受帧号')
-    const bitmap = await createImageBitmap(await original(context, src.attachmentId, verify), {
-      imageOrientation: 'from-image',
-    })
+    const file = await original(context, src.attachmentId, verify)
+    verify()
+    const bitmap = await abortable(
+      createImageBitmap(file, { imageOrientation: 'from-image' }),
+      signal,
+      (late) => late.close(),
+    )
     try {
       verify()
       return copyImage(bitmap)
@@ -135,7 +144,7 @@ export async function outputImage(
       .getContext('2d')!
       .putImageData(new ImageData(rgba(frame, 640 * 1024 ** 2), width, height), 0, 0)
     preview.getContext('2d')!.drawImage(full, 0, 0, preview.width, preview.height)
-    const { blob } = await encodeAgentCanvas(preview, context.signal)
+    const { blob } = await abortable(encodeAgentCanvas(preview, context.signal), context.signal)
     verify()
     const id = context.stageImage({
       blob,

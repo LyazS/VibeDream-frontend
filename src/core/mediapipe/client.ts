@@ -1,3 +1,4 @@
+import { abortable } from '@/core/utils/abortable'
 import type { Command, Config, Delegate, Input, Job, Reply, Resources, Stage } from './protocol'
 import { loadResources } from './resources'
 
@@ -16,6 +17,7 @@ async function* run(job: Job, resources: Resources, signal: AbortSignal) {
   let rejectPending: ((reason: unknown) => void) | undefined
   let lost = false
   function terminate() {
+    if (lost) return
     lost = true
     worker.terminate()
     rejectPending?.(signal.reason ?? new AnalysisFailure('Worker'))
@@ -28,6 +30,7 @@ async function* run(job: Job, resources: Resources, signal: AbortSignal) {
     return new Promise<Reply>((resolve, reject) => {
       rejectPending = reject
       worker.onmessage = ({ data }: MessageEvent<Reply>) => {
+        if (lost) return
         rejectPending = undefined
         resolve(data)
       }
@@ -68,7 +71,14 @@ export async function* analyze(
   current: () => void,
   delegate: Delegate = preferredDelegate,
 ) {
-  const resources = await loadResources(config.name, signal, progress).catch(() => {
+  signal.throwIfAborted()
+  const resources = await abortable(
+    loadResources(config.name, signal, (ratio) => {
+      if (!signal.aborted) progress(ratio)
+    }),
+    signal,
+  ).catch(() => {
+    signal.throwIfAborted()
     current()
     throw new AnalysisFailure('资源加载')
   })

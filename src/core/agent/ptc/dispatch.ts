@@ -33,6 +33,7 @@ export function createDispatcher(
   let streams: ReturnType<typeof createMaskStreams> | undefined
   const store = useUnifiedStore()
   const { signal, toolCallId } = context
+  const scope = store.captureLibraryContext()
   const authorized: Authorize = (name) =>
     (name !== 'outputImage' || !!context.stageImage) && allow(name)
   let help = sdkHelp(authorized)
@@ -40,6 +41,11 @@ export function createDispatcher(
   let method: HostMethod | undefined
   function assertActive() {
     signal.throwIfAborted()
+    try {
+      scope.assertActive()
+    } catch {
+      check(false, '工程实例已变化', 'workspace_changed')
+    }
     check(
       context.isCurrent() && store.projectId === context.projectId,
       '工程或会话已变化',
@@ -108,7 +114,7 @@ export function createDispatcher(
         await outputImage(first, req.pixels[0]!, context, assertActive, output, attachments)
         return { value: undefined }
       case 'clip.get':
-        return snapshots.get(store, first, second)
+        return snapshots.get(store, first, second, assertActive, signal)
       case 'ai.selectSubject': {
         const { selectSubject } = await import('./segmentation')
         assertActive()
@@ -134,7 +140,7 @@ export function createDispatcher(
       case 'ai.detectScenes':
         return snapshots.detect(store, refs[0] ?? 0, signal, id, assertActive)
       default:
-        return snapshots.invoke(store, req, assertActive, output.changes)
+        return snapshots.invoke(store, req, assertActive, output.changes, signal)
     }
   }
 
@@ -152,9 +158,12 @@ export function createDispatcher(
     } catch (error) {
       if (request.stream) {
         const group = isVisionMethod(request.name) ? vision : streams
-        await group?.close(request.stream.id)
+        await group
+          ?.close(request.stream.id)
+          .catch((cleanupError) => console.warn('关闭分析流失败', cleanupError))
       }
       counts.failed++
+      signal.throwIfAborted()
       const failure = asFailure(error)
       if (failure.code === 'workspace_changed' || failure.code === 'cancelled') throw error
       return { error: { ...failure, tool: request.name, subcallId } }
@@ -164,10 +173,25 @@ export function createDispatcher(
     }
   }
   async function close() {
-    if (!sessionCache) cache.engine?.dispose()
-    await vision?.dispose()
-    await streams?.dispose()
-    await files.close()
+    const release = [
+      () => {
+        if (!sessionCache) cache.engine?.dispose()
+      },
+      () => vision?.dispose(),
+      () => streams?.dispose(),
+      () => files.close(),
+    ]
+    const results = await Promise.allSettled(release.map(async (dispose) => dispose()))
+    for (const result of results)
+      if (result.status === 'rejected') console.warn('释放脚本资源失败', result.reason)
   }
-  return { call, assertActive, script, close, prepare, attachments }
+  return {
+    call,
+    assertActive,
+    script,
+    close,
+    prepare,
+    attachments,
+    invalidated: scope.invalidated,
+  }
 }

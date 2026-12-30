@@ -157,11 +157,15 @@ export function createUnifiedProjectModule(registry: ModuleRegistry) {
    * @param options 保存选项
    */
   async function saveCurrentProject(options?: {
+    signal?: AbortSignal
+    assertActive?: () => void
     configChanged?: boolean
     contentChanged?: boolean
     directoryChanged?: boolean // 🆕 新增目录变更选项
   }): Promise<void> {
     try {
+      options?.signal?.throwIfAborted()
+      options?.assertActive?.()
       isSaving.value = true
       console.log(`💾 保存项目: ${configModule.projectName.value}`)
       configModule.projectUpdatedAt.value = new Date().toISOString()
@@ -243,7 +247,24 @@ export function createUnifiedProjectModule(registry: ModuleRegistry) {
       let updatedDirectoryConfig: UnifiedDirectoryConfig | undefined = directoryChanged
         ? buildDirectoryConfig()
         : undefined
-      let saveOptions = options
+      const context = assetPersistenceService.captureContext()
+      const snapshot = updatedProjectConfig
+      const saveOptions = {
+        ...options,
+        assertActive: () => {
+          context.assertActive()
+          options?.assertActive?.()
+          // 其他保存可能已将临时配置排队。回滚后拒绝这样的过期快照。
+          if (
+            configChanged &&
+            snapshot &&
+            (snapshot.name !== configModule.projectName.value ||
+              snapshot.description !== configModule.projectDescription.value ||
+              snapshot.settings.videoResolution !== configModule.videoResolution.value)
+          )
+            throw new Error('工程配置在保存前已变化')
+        },
+      }
 
       // 调用项目文件操作工具进行智能保存（包含目录配置）
       for (let attempt = 0; ; attempt += 1) {
@@ -261,14 +282,18 @@ export function createUnifiedProjectModule(registry: ModuleRegistry) {
         if (JSON.stringify(latestDirectoryConfig) === JSON.stringify(updatedDirectoryConfig)) break
 
         updatedDirectoryConfig = latestDirectoryConfig
-        saveOptions = { ...options, directoryChanged: true }
+        saveOptions.assertActive()
       }
 
       if (contentChanged) timelineSaveFailed.value = false
       console.log(`✅ 项目保存成功: ${configModule.projectName.value}`)
 
       // 异步启动缩略图生成
-      if (configChanged && timelineModule.timelineItems.value.length > 0) {
+      if (
+        configChanged &&
+        !options?.signal?.aborted &&
+        timelineModule.timelineItems.value.length > 0
+      ) {
         thumbnailService
           .generateProjectThumbnail(
             configModule.projectId.value,

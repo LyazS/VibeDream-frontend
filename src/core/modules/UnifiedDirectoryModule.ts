@@ -1,3 +1,4 @@
+import type { CommitGuard } from '@/core/asset/persistence'
 import { ref, computed, shallowRef, triggerRef } from 'vue'
 import { isMediaAsset, type UnifiedLibraryAssetData } from '@/core/asset/types'
 import { withProjectLibraryLock } from '@/core/directory/libraryLock'
@@ -482,31 +483,36 @@ export function createUnifiedDirectoryModule(registry: ModuleRegistry) {
     from: { parentId: string; name: string },
     to: { parentId: string; name: string },
     check?: () => void,
+    signal?: AbortSignal,
   ) {
     const context = assetPersistenceService.captureContext()
-    return withProjectLibraryLock(context, async () => {
-      context.assertActive()
-      check?.()
-      const entry = item.type === 'directory' ? getDirectory(item.id) : getDirectoryAsset(item.id)
-      if (
-        !entry ||
-        entry.name !== from.name ||
-        ('parentId' in entry ? entry.parentId : entry.parentDirectoryId) !== from.parentId
-      )
-        return { success: false, code: 'state_mismatch', error: '来源位置或名称已变化' }
-      if (item.type === 'directory') {
-        entry.name = to.name
-        const result = moveDirectoryToParent(item.id, to.parentId)
-        if (!result.success) entry.name = from.name
-        return result
-      }
-      if (
-        splitLibraryName(from.name).extension.toLowerCase() !==
-        splitLibraryName(to.name).extension.toLowerCase()
-      )
-        return { success: false, code: 'invalid_extension', error: '改名须保留原扩展名' }
-      return moveAssetToDirectoryInLock(item.id, to.parentId, to.name)
-    })
+    return withProjectLibraryLock(
+      context,
+      async () => {
+        context.assertActive()
+        check?.()
+        const entry = item.type === 'directory' ? getDirectory(item.id) : getDirectoryAsset(item.id)
+        if (
+          !entry ||
+          entry.name !== from.name ||
+          ('parentId' in entry ? entry.parentId : entry.parentDirectoryId) !== from.parentId
+        )
+          return { success: false, code: 'state_mismatch', error: '来源位置或名称已变化' }
+        if (item.type === 'directory') {
+          entry.name = to.name
+          const result = moveDirectoryToParent(item.id, to.parentId)
+          if (!result.success) entry.name = from.name
+          return result
+        }
+        if (
+          splitLibraryName(from.name).extension.toLowerCase() !==
+          splitLibraryName(to.name).extension.toLowerCase()
+        )
+          return { success: false, code: 'invalid_extension', error: '改名须保留原扩展名' }
+        return moveAssetToDirectoryInLock(item.id, to.parentId, to.name)
+      },
+      signal,
+    )
   }
 
   async function moveAssetToDirectoryInLock(
@@ -698,12 +704,19 @@ export function createUnifiedDirectoryModule(registry: ModuleRegistry) {
   }
 
   // 目录与文件混合移动时，预检、执行和回滚共用一次工程锁。
-  function withMoveLock(run: (move: typeof moveAssetsAtomicallyInLock) => Promise<void>) {
+  function withMoveLock(
+    run: (move: typeof moveAssetsAtomicallyInLock) => Promise<void>,
+    signal?: AbortSignal,
+  ) {
     const context = assetPersistenceService.captureContext()
-    return withProjectLibraryLock(context, () => {
-      context.assertActive()
-      return run(moveAssetsAtomicallyInLock)
-    })
+    return withProjectLibraryLock(
+      context,
+      () => {
+        context.assertActive()
+        return run(moveAssetsAtomicallyInLock)
+      },
+      signal,
+    )
   }
 
   async function moveAssetsAtomicallyInLock(
@@ -1398,7 +1411,10 @@ export function createUnifiedDirectoryModule(registry: ModuleRegistry) {
    * 删除文件夹及其子树中的媒体。
    * 先完整删除媒体（包含关联时间线片段），全部成功后才改变目录树。
    */
-  async function deleteDirectory(dirId: string): Promise<{
+  async function deleteDirectory(
+    dirId: string,
+    guard?: CommitGuard,
+  ): Promise<{
     success: boolean
     deletedMediaIds: string[]
     error?: string
@@ -1444,19 +1460,47 @@ export function createUnifiedDirectoryModule(registry: ModuleRegistry) {
 
       // 步骤2: 先删除所有素材及其关联时间线片段。任一失败时保留目录树，
       // 未删除的素材和目录可供用户重试。
+      const targets = new Map([...allMediaIds].map((id) => [id, getDirectoryAsset(id)]))
+      const directoriesBefore = dirsToDelete.map((id) => directories.value.get(id))
+      const check = () => {
+        guard?.signal?.throwIfAborted()
+        guard?.beforeCommit?.()
+        if (directories.value.get(dirId) !== dir) throw new Error('删除目录已变化')
+      }
       for (const mediaId of allMediaIds) {
+        check()
+        if (getDirectoryAsset(mediaId) !== targets.get(mediaId)) throw new Error('删除目标已变化')
         const mediaDirectoryId = getAssetDirectoryId(mediaId)
         if (!mediaDirectoryId || !dirsToDelete.includes(mediaDirectoryId)) {
           throw new Error(`素材 ${mediaId} 的所属文件夹无效`)
         }
 
-        const result = await deleteAssetItem(mediaId, mediaDirectoryId)
+        const result = await deleteAssetItem(mediaId, mediaDirectoryId, {
+          ...guard,
+          beforeCommit: () => {
+            check()
+            if (getAssetDirectoryId(mediaId) !== mediaDirectoryId) throw new Error('素材目录已变化')
+          },
+        })
         if (!result.success) {
           throw new Error(result.error || `删除素材 ${mediaId} 失败`)
         }
         deletedMediaIds.push(mediaId)
       }
 
+      check()
+      if (
+        dirsToDelete.some((id, i) => {
+          const current = directories.value.get(id)
+          return (
+            !current ||
+            current !== directoriesBefore[i] ||
+            current.childDirIds.some((child) => !dirsToDelete.includes(child)) ||
+            getAssetIdsInDirectory(id).length
+          )
+        })
+      )
+        throw new Error('目录内容已变化')
       // 步骤3: 所有素材成功删除后，再从父文件夹中移除根文件夹。
       if (dir.parentId) {
         const parentDir = directories.value.get(dir.parentId)
@@ -1512,6 +1556,7 @@ export function createUnifiedDirectoryModule(registry: ModuleRegistry) {
 
       return { success: true, deletedMediaIds }
     } catch (error) {
+      guard?.signal?.throwIfAborted()
       console.error(`❌ [deleteDirectory] 删除文件夹失败: ${dir.name}`, error)
       return {
         success: false,
@@ -1528,6 +1573,7 @@ export function createUnifiedDirectoryModule(registry: ModuleRegistry) {
   async function deleteAssetItem(
     mediaId: string,
     dirId: string,
+    guard?: CommitGuard,
   ): Promise<{
     success: boolean
     deletedFile: boolean
@@ -1553,7 +1599,7 @@ export function createUnifiedDirectoryModule(registry: ModuleRegistry) {
 
       // removeAsset 会删除关联时间线片段、媒体文件和 Meta 文件。
       try {
-        await assetModule.removeAsset(mediaId)
+        await assetModule.removeAsset(mediaId, guard)
       } catch (error) {
         return {
           success: false,
@@ -1562,6 +1608,7 @@ export function createUnifiedDirectoryModule(registry: ModuleRegistry) {
         }
       }
 
+      if (getDirectoryAsset(mediaId)) throw new Error('素材已被替换')
       assetLocationIndex.value.remove(mediaId)
       notifyAssetLocationChanged()
 

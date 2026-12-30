@@ -1,3 +1,4 @@
+import { withProjectLibraryLock } from '@/core/directory/libraryLock'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createAssetModule } from '@/core/modules/AssetModule'
 import type { ModuleRegistry } from '@/core/modules/ModuleRegistry'
@@ -169,3 +170,46 @@ describe('AssetModule unified lifecycle', () => {
     expect(cleanupRuntime).not.toHaveBeenCalled()
   })
 })
+
+it.each(['rename', 'remove'])(
+  'cancels %s while waiting for the library and leaves the next owner queued',
+  async (action) => {
+    const module = createModule()
+    module.addAsset(createMediaAsset('a', 'one.mp4'))
+    const removing = vi.fn()
+    module.registerAssetLifecycleListener({ onAssetRemoving: removing })
+    const scope = { projectId: 'p1', workspaceKey: null }
+    const gate = Promise.withResolvers<void>(),
+      entered = Promise.withResolvers<void>()
+    const holder = withProjectLibraryLock(scope, async () => {
+      entered.resolve()
+      await gate.promise
+    })
+    await entered.promise
+    const controller = new AbortController()
+    const guard = { signal: controller.signal, beforeCommit: vi.fn() }
+    try {
+      const pending =
+        action === 'rename'
+          ? module.renameAsset('a', 'two.mp4', guard)
+          : module.removeAsset('a', guard)
+      controller.abort()
+      await expect(pending).rejects.toBe(controller.signal.reason)
+      const next = vi.fn(async () => {})
+      const third = withProjectLibraryLock(scope, next)
+      await Promise.resolve()
+      expect(next).not.toHaveBeenCalled()
+      gate.resolve()
+      await third
+      expect(next).toHaveBeenCalledOnce()
+      expect(guard.beforeCommit).not.toHaveBeenCalled()
+      expect(removing).not.toHaveBeenCalled()
+      expect(mocks.deleteAssetFiles).not.toHaveBeenCalled()
+      expect(mocks.saveMeta).not.toHaveBeenCalled()
+      expect(module.getAsset('a')?.name).toBe('one.mp4')
+    } finally {
+      gate.resolve()
+      await holder
+    }
+  },
+)

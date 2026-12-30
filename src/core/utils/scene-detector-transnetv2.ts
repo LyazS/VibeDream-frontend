@@ -12,6 +12,7 @@ export async function detectSceneTransNetV2(
     onProgress?: (event: TransNetV2ProgressEvent) => void
   } = {},
 ): Promise<bigint[]> {
+  config.signal?.throwIfAborted()
   if (typeof VideoFrame === 'undefined') {
     throw new Error('当前浏览器不支持 VideoFrame')
   }
@@ -24,19 +25,23 @@ export async function detectSceneTransNetV2(
     let settled = false
 
     const cleanup = () => {
-      worker.terminate()
       config.signal?.removeEventListener('abort', onAbort)
+      worker.onmessage = worker.onerror = worker.onmessageerror = null
+      worker.terminate()
     }
 
     const onAbort = () => {
       if (!settled) {
-        worker.postMessage({ type: 'abort' })
+        settled = true
+        cleanup()
+        reject(config.signal?.reason)
       }
     }
 
     config.signal?.addEventListener('abort', onAbort)
 
     worker.onmessage = (e: MessageEvent) => {
+      if (settled) return
       const { type } = e.data
 
       if (type === 'progress') {
@@ -44,8 +49,11 @@ export async function detectSceneTransNetV2(
       } else if (type === 'done') {
         settled = true
         cleanup()
-        const boundaries: bigint[] = (e.data.boundaries as string[]).map((s) => BigInt(s))
-        resolve(boundaries)
+        try {
+          resolve((e.data.boundaries as string[]).map((s) => BigInt(s)))
+        } catch (error) {
+          reject(error)
+        }
       } else if (type === 'error') {
         settled = true
         cleanup()
@@ -57,25 +65,39 @@ export async function detectSceneTransNetV2(
       }
     }
 
+    worker.onmessageerror = () => {
+      if (!settled) {
+        settled = true
+        cleanup()
+        reject(new Error('分镜回复无效'))
+      }
+    }
     worker.onerror = (e: ErrorEvent) => {
+      if (settled) return
       settled = true
       cleanup()
       reject(new Error(e.message || 'Worker 执行出错'))
     }
 
-    worker.postMessage({
-      type: 'detect',
-      file,
-      timeRange: {
-        timelineStartTime: timeRange.timelineStartTime,
-        timelineEndTime: timeRange.timelineEndTime,
-        clipStartTime: timeRange.clipStartTime,
-        clipEndTime: timeRange.clipEndTime,
-      },
-      config: {
-        threshold: config.threshold,
-        minShotFrames: config.minShotFrames,
-      },
-    })
+    try {
+      worker.postMessage({
+        type: 'detect',
+        file,
+        timeRange: {
+          timelineStartTime: timeRange.timelineStartTime,
+          timelineEndTime: timeRange.timelineEndTime,
+          clipStartTime: timeRange.clipStartTime,
+          clipEndTime: timeRange.clipEndTime,
+        },
+        config: {
+          threshold: config.threshold,
+          minShotFrames: config.minShotFrames,
+        },
+      })
+    } catch (error) {
+      settled = true
+      cleanup()
+      reject(error)
+    }
   })
 }

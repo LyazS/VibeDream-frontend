@@ -250,3 +250,49 @@ test('rejects malformed SVG and restores the previous image if metadata fails', 
 test('assembles edited viewBox-only SVG as image bytes in an effect package', async ({ page }) => {
   expect(await run(page, 'packageSvg')).toEqual({ matched: true, blue: 255 })
 })
+
+test('cancelled library operations skip their turn and leave the reopened files and history intact', async ({
+  page,
+}) => {
+  expect(await run(page, 'cancelLibraryQueue')).toEqual({
+    outcomes: Array(3).fill([true, false]),
+    historyDelta: 0,
+  })
+  await page.reload()
+  await expect.poll(() => run(page, 'projectReady')).toBe(true)
+  expect(await run(page, 'inspectLibraryQueue')).toEqual({
+    number: 7,
+    body: 'old',
+    paths: ['/a.npy', '/keep.txt'],
+  })
+})
+test('stops recursive deletion after one asset and cleans only the unfinished template', async ({
+  page,
+}) => {
+  expect(await run(page, 'cancelLibraryGroups')).toEqual({
+    removed: 1,
+    created: 1,
+    incomplete: false,
+  })
+  await page.reload()
+  await expect.poll(() => run(page, 'projectReady')).toBe(true)
+  expect(await run(page, 'inspectLibraryGroups')).toEqual({
+    count: 1,
+    remaining: 'two',
+    other: 'unrelated',
+  })
+})
+test('interrupts encoding and verification, then reopens a video cancelled after registration', async ({
+  page,
+}) => {
+  for (const phase of ['start', 'add', 'finalize', 'verify', 'publishing', 'registered']) {
+    const result = await page.evaluate(async (stage) => {
+      const path = '/test/browser/assetFilesHarness.ts'
+      return (await import(/* @vite-ignore */ path)).cancelEncoding(stage)
+    }, phase)
+    expect(result, phase).toEqual({ found: phase === 'registered', staging: 0 })
+  }
+  await page.reload()
+  await expect.poll(() => run(page, 'projectReady')).toBe(true)
+  expect(await run(page, 'readRegisteredVideo')).toEqual([64, 48])
+})

@@ -22,7 +22,7 @@ export interface CustomEffectDirectorySource {
   getDirectory(directoryId: string): VirtualDirectory | undefined
   getDirectoryContent(directoryId: string): DisplayItem[]
   getAsset(assetId: string): UnifiedLibraryAssetData | undefined
-  readPackageFile(assetId: string): Promise<AssetPackageFileContent>
+  readPackageFile(assetId: string, signal?: AbortSignal): Promise<AssetPackageFileContent>
 }
 
 function assertPathSegment(name: string, label: string): void {

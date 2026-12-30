@@ -775,13 +775,14 @@ export function createUnifiedMediaBunnyModule(
   async function recompileCustomEffectPackage(
     directoryId: string,
     trigger: 'manual' | 'offscreen' = 'manual',
+    signal?: AbortSignal,
   ): Promise<CustomEffectCompileResult> {
     const renderer = mWebGLRenderer
     if (!renderer) throw new Error('预览渲染器未初始化')
     const items = timelineModule.customEffectItems.value.filter(
       (item) => item.effectDirectoryId === directoryId,
     )
-    return renderer.recompileCustomEffectPackage(directoryId, items, trigger)
+    return renderer.recompileCustomEffectPackage(directoryId, items, trigger, signal)
   }
 
   // ==================== 截帧功能 ====================

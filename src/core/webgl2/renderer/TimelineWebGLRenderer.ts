@@ -292,8 +292,9 @@ export class TimelineWebGLRenderer {
     directoryId: string,
     customEffectItems: CustomEffectTimelineItemData[],
     trigger: 'manual' | 'offscreen' = 'manual',
+    signal?: AbortSignal,
   ): Promise<CustomEffectCompileResult> {
-    return this.effectRegistry.recompilePackage(directoryId, customEffectItems, trigger)
+    return this.effectRegistry.recompilePackage(directoryId, customEffectItems, trigger, signal)
   }
 
   clear(): void {

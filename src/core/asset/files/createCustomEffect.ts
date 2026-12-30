@@ -1,3 +1,4 @@
+import type { CommitGuard } from '../persistence'
 /** 按预设创建自定义效果包（默认空白包），并写一条撤销历史。 */
 
 import { isValidLibraryDirectoryName, normalizeLibraryName } from '@/core/directory/libraryName'
@@ -32,6 +33,7 @@ interface CustomEffectStore {
     name: string,
     parentDirectoryId: string,
     presetId?: string,
+    guard?: CommitGuard,
   ): Promise<
     { success: true; directoryId: string } | { success: false; error: string; code?: string }
   >
@@ -49,14 +51,18 @@ class CreateCustomEffectCommand implements SimpleCommand {
     private readonly presetId: string,
     private readonly store: CustomEffectStore,
     readonly historyLabel: HistoryLabel,
+    private guard?: CommitGuard,
   ) {}
 
   async execute(): Promise<void> {
     this.directoryId = null
+    const guard = this.guard
+    this.guard = undefined
     const result = await this.store.createCustomEffect(
       this.name,
       this.parentDirectoryId,
       this.presetId,
+      guard,
     )
     if (!result.success) {
       throw Object.assign(new Error(result.error), {
@@ -153,12 +159,22 @@ export async function createEffectDirectory(
     presetId,
     store,
     historyLabels.createCustomEffect(name),
+    {
+      signal: context.signal,
+      beforeCommit() {
+        context.signal?.throwIfAborted()
+        if (!context.isCurrent() || store.getDirectory(parent.directory.id) !== parent.directory)
+          throw new LibraryToolError('workspace_changed', '效果包父目录已变化')
+        context.beforeCommit?.()
+      },
+    },
   )
   try {
     const batch = store.startBatch(command.historyLabel)
     batch.addCommand(command)
     await store.executeBatchCommand(batch.build())
   } catch (error) {
+    context.signal?.throwIfAborted()
     if (error instanceof LibraryToolError) throw error
     const code =
       error && typeof error === 'object' && 'toolCode' in error

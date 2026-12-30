@@ -135,6 +135,7 @@ async function* samples(
   const progress = progressFor(context)
   const candidate = cache.begin()
   const iterator = analyze(config, input, context.signal, progress.downloading, current)
+  let closed = false
   let index = start
   try {
     for (let n = 1; n <= total; ++n, index += step) {
@@ -150,6 +151,7 @@ async function* samples(
       candidate.add(items)
       progress.completed(n / total)
       if (n === total) {
+        closed = true
         await iterator.return(undefined)
         current()
         candidate.commit(key(delegate))
@@ -162,7 +164,7 @@ async function* samples(
   } finally {
     candidate.discard()
     progress.release()
-    await iterator.return(undefined)
+    if (!closed) await iterator.return(undefined)
   }
 }
 
@@ -179,12 +181,14 @@ export function createVisionStreams(
       next: number
       range: Range
       current: () => void
+      controller: AbortController
       iterator: ReturnType<typeof samples>
     }
   >()
   async function close(id: string) {
     const stream = streams.get(id)
     streams.delete(id)
+    stream?.controller.abort()
     await stream?.iterator.return(undefined)
   }
   async function invoke(req: Request): Promise<Response> {
@@ -247,7 +251,7 @@ export function createVisionStreams(
       }
     }
     check(!req.pixels, '视频路径不能与图像混用', 'invalid_handle')
-    const source = await videoSource(first, visualFile, verify)
+    const source = await videoSource(first, visualFile, verify, context.signal)
     const { width, height } = source.source
     pixelCount(width, height)
     const { start = 0, stop = source.duration } = options
@@ -259,12 +263,15 @@ export function createVisionStreams(
     )
     const range = { start, stop, step }
     const id = crypto.randomUUID()
+    const controller = new AbortController()
+    const signal = AbortSignal.any([context.signal, controller.signal])
     streams.set(id, {
+      controller,
       name,
       next: start,
       range,
       current: source.current,
-      iterator: samples(source, config, range, context, cache),
+      iterator: samples(source, config, range, { ...context, signal }, cache),
     })
     return { streamId: id, value: { ...range, width, height } }
   }
@@ -272,7 +279,9 @@ export function createVisionStreams(
     invoke,
     close,
     async dispose() {
-      await Promise.allSettled([...streams.keys()].map(close))
+      for (const result of await Promise.allSettled([...streams.keys()].map(close))) {
+        if (result.status === 'rejected') console.warn('关闭 MediaPipe 分析流失败', result.reason)
+      }
     },
   }
 }

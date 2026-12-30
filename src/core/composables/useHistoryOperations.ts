@@ -1,3 +1,4 @@
+import type { CommitGuard } from '@/core/asset/persistence'
 import type { MediaType } from '@/core'
 import type {
   AIMarkMode,
@@ -154,15 +155,21 @@ export function useHistoryOperations(
     )
   }
 
-  async function renameAssetWithHistory(assetId: string, newName: string): Promise<void> {
-    await unifiedHistoryModule.executeCommand(new RenameAssetCommand(assetId, newName, assetModule))
+  async function renameAssetWithHistory(
+    assetId: string,
+    newName: string,
+    guard?: CommitGuard,
+  ): Promise<void> {
+    await unifiedHistoryModule.executeCommand(
+      new RenameAssetCommand(assetId, newName, assetModule, undefined, guard),
+    )
   }
 
   /**
    * 删除文本资产并保留正文快照，撤销时按原路径重建。
    * 媒体/字体/二进制删除仍走无历史的 removeAsset。
    */
-  async function deleteTextAssetWithHistory(assetId: string): Promise<void> {
+  async function deleteTextAssetWithHistory(assetId: string, guard?: CommitGuard): Promise<void> {
     const asset = assetModule.getAsset(assetId)
     if (!asset || !isTextAsset(asset)) {
       throw Object.assign(new Error('文本资产不存在'), { toolCode: 'path_not_found' })
@@ -173,10 +180,15 @@ export function useHistoryOperations(
         return candidate && isTextAsset(candidate) ? candidate : undefined
       },
       addAsset: (next) => assetModule.addAsset(next),
-      removeAsset: (id) => assetModule.removeAsset(id),
+      removeAsset: (id, options) => assetModule.removeAsset(id, options),
     }
     await unifiedHistoryModule.executeCommand(
-      new DeleteTextAssetCommand(assetId, operations, historyLabels.deleteTextAsset(asset.name)),
+      new DeleteTextAssetCommand(
+        assetId,
+        operations,
+        historyLabels.deleteTextAsset(asset.name),
+        guard,
+      ),
     )
   }
 
@@ -184,6 +196,7 @@ export function useHistoryOperations(
     items: DisplayItem[],
     targetDirectoryId: string,
     beforeCommit?: () => void,
+    signal?: AbortSignal,
   ): Promise<void> {
     if (!beforeCommit && items.length === 1 && items[0].type === 'directory') {
       await unifiedHistoryModule.executeCommand(
@@ -199,6 +212,7 @@ export function useHistoryOperations(
         unifiedDirectoryModule,
         undefined,
         beforeCommit,
+        signal,
       ),
     )
   }

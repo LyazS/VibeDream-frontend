@@ -37,6 +37,7 @@ export interface FileCommandContext {
   signal?: AbortSignal
   isCurrent(): boolean
   beforeMove?(): void
+  beforeCommit?(): void
 }
 const MAX_DELETE_PREVIEW_ITEMS = 20
 const MAX_TIMELINE_REF_ITEMS = 20
@@ -61,6 +62,23 @@ function assertCurrent(context: FileCommandContext): void {
   context.signal?.throwIfAborted()
   if (!context.isCurrent()) {
     throw new LibraryToolError('workspace_changed', '工具执行归属已失效。')
+  }
+}
+
+function entryGuard(entry: ResolvedLibraryEntry, context: FileCommandContext) {
+  return {
+    signal: context.signal,
+    beforeCommit() {
+      assertCurrent(context)
+      const current = resolveLibraryEntry(entry.path)
+      if (
+        entry.kind === 'directory'
+          ? current.kind !== 'directory' || current.directory !== entry.directory
+          : current.kind !== 'asset' || current.asset !== entry.asset
+      )
+        throw new LibraryToolError('state_mismatch', '目标已变化')
+      context.beforeCommit?.()
+    },
   }
 }
 
@@ -315,6 +333,7 @@ async function executeRename(args: Record<string, unknown>, context: FileCommand
     try {
       await store.renameDirectoryWithHistory(entry.directory.id, normalizedName)
     } catch (error) {
+      context.signal?.throwIfAborted()
       rethrowLibraryError(error)
     }
     assertCurrent(context)
@@ -350,8 +369,9 @@ async function executeRename(args: Record<string, unknown>, context: FileCommand
     }
   }
   try {
-    await store.renameAssetWithHistory(asset.id, normalizedName)
+    await store.renameAssetWithHistory(asset.id, normalizedName, entryGuard(entry, context))
   } catch (error) {
+    context.signal?.throwIfAborted()
     rethrowLibraryError(error)
   }
   assertCurrent(context)
@@ -420,8 +440,9 @@ async function executeMove(args: Record<string, unknown>, context: FileCommandCo
         throw new LibraryToolError('state_mismatch', '移动目标或来源路径已变化')
       context.beforeMove?.()
     }
-    await store.moveLibraryItemsWithHistory(items, targetEntry.directory.id, verify)
+    await store.moveLibraryItemsWithHistory(items, targetEntry.directory.id, verify, context.signal)
   } catch (error) {
+    context.signal?.throwIfAborted()
     rethrowLibraryError(error)
   }
   assertCurrent(context)
@@ -508,7 +529,7 @@ async function executeDelete(args: Record<string, unknown>, context: FileCommand
 
   if (entry.kind === 'asset') {
     if (isTextAsset(entry.asset)) {
-      await store.deleteTextAssetWithHistory(entry.asset.id)
+      await store.deleteTextAssetWithHistory(entry.asset.id, entryGuard(entry, context))
       assertCurrent(context)
       result.undoable = true
       return result
@@ -517,7 +538,7 @@ async function executeDelete(args: Record<string, unknown>, context: FileCommand
       directories: [],
       assets: subtree.assets,
     }).length
-    await store.removeAsset(entry.asset.id)
+    await store.removeAsset(entry.asset.id, entryGuard(entry, context))
     assertCurrent(context)
     return result
   }
@@ -544,7 +565,7 @@ async function executeDelete(args: Record<string, unknown>, context: FileCommand
     directories: subtree.directories.filter((directory) => !isCustomEffectDirectory(directory)),
     assets: subtree.assets,
   }).length
-  const removed = await store.deleteDirectory(directory.id)
+  const removed = await store.deleteDirectory(directory.id, entryGuard(entry, context))
   assertCurrent(context)
   if (!removed.success) {
     throw new LibraryToolError('persistence_failed', removed.error || '删除目录失败。')

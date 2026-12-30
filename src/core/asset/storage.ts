@@ -1,3 +1,4 @@
+import { abortable } from '@/core/utils/abortable'
 import { fileSystemService } from '@/core/managers/filesystem/fileSystemService'
 import type { ProjectWriteOptions } from '@/core/filesystem/core/FileSystemService'
 import { toContentBlob } from './content'
@@ -33,7 +34,7 @@ export interface AssetStorageFileSystem {
 export interface AssetStorageOptions {
   workspaceKey: string | null
   assertActive?: () => void
-  /** 读取取消信号；适配器按整文件读取，因此只在 I/O 边界检查。 */
+  /** 可中止读取和排队中的修改。 */
   signal?: AbortSignal
 }
 
@@ -56,17 +57,15 @@ export class AssetStorageService {
   }
 
   async ensureAssetsDirectory(projectId: string, options: AssetStorageOptions): Promise<void> {
-    const permission = await this.fileSystem.checkPermission()
+    options.signal?.throwIfAborted()
+    const permission = await abortable(this.fileSystem.checkPermission(), options.signal)
     options.assertActive?.()
     if (!permission.hasAccess) throw new Error('未设置工作目录')
 
     const path = this.getAssetsDirPath(projectId)
-    if (!(await this.fileSystem.directoryExists(path))) {
+    if (!(await abortable(this.fileSystem.directoryExists(path), options.signal))) {
       options.assertActive?.()
-      await this.fileSystem.createDirectory(path, {
-        workspaceKey: options.workspaceKey,
-        assertActive: options.assertActive,
-      })
+      await this.fileSystem.createDirectory(path, options)
     }
     options.assertActive?.()
   }
@@ -83,14 +82,15 @@ export class AssetStorageService {
     checkActive()
     const path = this.getContentPath(projectId, asset)
     if (asset.content.storageKind === 'text') {
-      const blob = await this.fileSystem.readFileAsBlob(path)
+      const blob = await abortable(this.fileSystem.readFileAsBlob(path), options.signal)
+      checkActive()
       const value = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(
-        await blob.arrayBuffer(),
+        await abortable(blob.arrayBuffer(), options.signal),
       )
       checkActive()
       return { kind: 'text', value }
     }
-    const blob = await this.fileSystem.readFileAsBlob(path)
+    const blob = await abortable(this.fileSystem.readFileAsBlob(path), options.signal)
     checkActive()
     return { kind: 'binary', value: blob }
   }
@@ -104,18 +104,12 @@ export class AssetStorageService {
     options.assertActive?.()
     await this.ensureAssetsDirectory(projectId, options)
     if (content.kind === 'text') {
-      await this.fileSystem.writeFile(this.getContentPath(projectId, asset), content.value, {
-        workspaceKey: options.workspaceKey,
-        assertActive: options.assertActive,
-      })
+      await this.fileSystem.writeFile(this.getContentPath(projectId, asset), content.value, options)
       return
     }
 
     const blob = toContentBlob(content.value)
-    await this.fileSystem.writeFile(this.getContentPath(projectId, asset), blob, {
-      workspaceKey: options.workspaceKey,
-      assertActive: options.assertActive,
-    })
+    await this.fileSystem.writeFile(this.getContentPath(projectId, asset), blob, options)
   }
 
   async contentExists(projectId: string, asset: LibraryAssetBase): Promise<boolean> {
@@ -162,15 +156,11 @@ export class AssetStorageService {
     options.assertActive?.()
     await this.ensureAssetsDirectory(projectId, options)
     const path = this.getMetaPath(projectId, assetId)
-    const writeOptions = {
-      workspaceKey: options.workspaceKey,
-      assertActive: options.assertActive,
-    }
     if (commit && this.fileSystem.commitLinkedMediaMeta) {
-      await this.fileSystem.commitLinkedMediaMeta(path, content, writeOptions, commit)
+      await this.fileSystem.commitLinkedMediaMeta(path, content, options, commit)
       return
     }
-    await this.fileSystem.writeFile(path, content, writeOptions)
+    await this.fileSystem.writeFile(path, content, options)
   }
 
   async scanMetaFiles(projectId: string, options: AssetStorageOptions): Promise<string[]> {
@@ -196,22 +186,16 @@ export class AssetStorageService {
 
     if (target !== 'meta') {
       const contentPath = this.getContentPath(projectId, asset)
-      if (await this.fileSystem.fileExists(contentPath)) {
-        await this.fileSystem.deleteFile(contentPath, {
-          workspaceKey: options.workspaceKey,
-          assertActive: options.assertActive,
-        })
+      if (await abortable(this.fileSystem.fileExists(contentPath), options.signal)) {
+        await this.fileSystem.deleteFile(contentPath, options)
         deletedContent = true
       }
     }
 
     if (target !== 'content') {
       const metaPath = this.getMetaPath(projectId, asset.id)
-      if (await this.fileSystem.fileExists(metaPath)) {
-        await this.fileSystem.deleteFile(metaPath, {
-          workspaceKey: options.workspaceKey,
-          assertActive: options.assertActive,
-        })
+      if (await abortable(this.fileSystem.fileExists(metaPath), options.signal)) {
+        await this.fileSystem.deleteFile(metaPath, options)
         deletedMeta = true
       }
     }

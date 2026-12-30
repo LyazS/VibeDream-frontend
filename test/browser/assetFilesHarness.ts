@@ -655,3 +655,227 @@ export async function packageSvg() {
     blue: (await fs.frame(path)).data[2],
   }
 }
+
+export async function cancelLibraryQueue() {
+  const { withProjectLibraryLock } = await import('@/core/directory/libraryLock')
+  const store = useUnifiedStore()
+  const scope = store.captureLibraryContext()
+  const fs = service()
+  await fs.writeArray('/a.npy', { dtype: 'uint8', shape: [1], data: new Uint8Array([7]) })
+  await fs.write('/keep.txt', 'old')
+  const history = store.getHistorySummary().commands.length
+  const outcomes = []
+  for (const action of ['rename', 'delete', 'overwrite']) {
+    const entered = Promise.withResolvers<void>(),
+      gate = Promise.withResolvers<void>()
+    const holder = withProjectLibraryLock(scope, () => {
+      entered.resolve()
+      return gate.promise
+    })
+    await entered.promise
+    const controller = new AbortController()
+    const pending = service({ signal: controller.signal })
+    try {
+      const operation =
+        action === 'rename'
+          ? pending.rename('/a.npy', '/b.npy')
+          : action === 'delete'
+            ? pending.remove('/a.npy', { confirm: true })
+            : pending.write('/keep.txt', 'new')
+      controller.abort()
+      const cancelled = await operation.then(
+        () => false,
+        (e) => e === controller.signal.reason,
+      )
+      let called = false
+      const next = withProjectLibraryLock(scope, async () => {
+        called = true
+      })
+      await Promise.resolve()
+      outcomes.push([cancelled, called])
+      gate.resolve()
+      await next
+      if (!called) throw Error('next operation lost')
+    } finally {
+      gate.resolve()
+      await holder
+      await pending.close()
+    }
+  }
+  await save()
+  return { outcomes, historyDelta: store.getHistorySummary().commands.length - history }
+}
+
+export async function inspectLibraryQueue() {
+  const fs = service()
+  return {
+    number: (await fs.readArray('/a.npy')).data[0],
+    body: (await fs.readText('/keep.txt')).content,
+    paths: fs
+      .list()
+      .map((x) => x.path)
+      .sort(),
+  }
+}
+
+export async function cancelLibraryGroups() {
+  const fs = service()
+  await fs.mkdir('/folder')
+  await fs.write('/folder/one.txt', 'one')
+  await fs.write('/folder/two.txt', 'two')
+  const first = new AbortController()
+  const remove = assetPersistenceService.deleteAssetFiles
+  let removed = 0
+  try {
+    assetPersistenceService.deleteAssetFiles = async function (...args) {
+      const result = await remove.apply(this, args)
+      if (result.success) {
+        removed++
+        first.abort()
+      }
+      return result
+    }
+    await service({ signal: first.signal })
+      .remove('/folder', { confirm: true, recursive: true })
+      .catch((error) => {
+        if (error !== first.signal.reason) throw error
+      })
+  } finally {
+    assetPersistenceService.deleteAssetFiles = remove
+  }
+  const second = new AbortController()
+  const create = assetPersistenceService.createTextAsset
+  let created = 0
+  try {
+    assetPersistenceService.createTextAsset = async function (request) {
+      const asset = await create.call(this, request)
+      created++
+      second.abort()
+      return asset
+    }
+    await service({ signal: second.signal })
+      .createEffect('/incomplete')
+      .catch((error) => {
+        if (error !== second.signal.reason) throw error
+      })
+  } finally {
+    assetPersistenceService.createTextAsset = create
+  }
+  const incomplete = fs.list().some((x) => x.path === '/incomplete')
+  // 另一个调用在失败清理开始前已移除旧目录，并用同一路径创建了自己的文件。
+  const replaced = new AbortController()
+  try {
+    assetPersistenceService.createTextAsset = async function (request) {
+      const old = await create.call(this, request)
+      assetPersistenceService.createTextAsset = create
+      replaced.abort()
+      await fs.remove('/replacement', { confirm: true, recursive: true })
+      await fs.mkdir('/replacement')
+      await fs.write('/replacement/other.txt', 'unrelated')
+      return old
+    }
+    await service({ signal: replaced.signal })
+      .createEffect('/replacement')
+      .catch((error) => {
+        if (error !== replaced.signal.reason) throw error
+      })
+  } finally {
+    assetPersistenceService.createTextAsset = create
+  }
+  await save()
+  return { removed, created, incomplete }
+}
+export async function inspectLibraryGroups() {
+  const fs = service()
+  const remaining = fs.list('/folder')
+  return {
+    count: remaining.length,
+    remaining: (await fs.readText(remaining[0]!.path)).content,
+    other: (await fs.readText('/replacement/other.txt')).content,
+  }
+}
+
+export async function cancelEncoding(
+  phase: 'start' | 'add' | 'finalize' | 'verify' | 'publishing' | 'registered',
+) {
+  const { Output, VideoSampleSource, Input } = await import('mediabunny')
+  const controller = new AbortController()
+  const fs = service({ signal: controller.signal })
+  const entered = Promise.withResolvers<void>(),
+    gate = Promise.withResolvers<never>()
+  const pause = () => {
+    entered.resolve()
+    return gate.promise
+  }
+  const start = Output.prototype.start,
+    add = VideoSampleSource.prototype.add,
+    finalize = Output.prototype.finalize
+  const track = Input.prototype.getPrimaryVideoTrack
+  const register = assetPersistenceService.importFile
+  const releasePublisher = Promise.withResolvers<void>()
+  const path = '/' + phase + '.webm'
+  try {
+    if (phase === 'start') Output.prototype.start = pause
+    if (phase === 'add') VideoSampleSource.prototype.add = pause
+    if (phase === 'finalize') Output.prototype.finalize = pause
+    if (phase === 'verify') Input.prototype.getPrimaryVideoTrack = pause
+    if (phase === 'publishing')
+      assetPersistenceService.importFile = async function (request) {
+        entered.resolve()
+        await releasePublisher.promise
+        return register.call(this, request)
+      }
+    if (phase === 'registered')
+      assetPersistenceService.importFile = async function (request) {
+        const result = await register.call(this, request)
+        entered.resolve()
+        return result
+      }
+    const invoke = async () => {
+      const writer = await fs.createVideo(path, { width: 64, height: 48, fps: 30 })
+      await writer.write(picture(65))
+      await writer.finish()
+    }
+    const task = invoke()
+    await Promise.race([
+      entered.promise,
+      task.then(() => {
+        throw Error('missed cancellation point')
+      }),
+    ])
+    controller.abort()
+    releasePublisher.resolve()
+    await task.then(
+      () => {
+        throw Error('expected cancellation')
+      },
+      (error) => {
+        if (error !== controller.signal.reason && error?.code !== 'cancelled') throw error
+      },
+    )
+    await fs.close()
+  } finally {
+    Output.prototype.start = start
+    VideoSampleSource.prototype.add = add
+    Output.prototype.finalize = finalize
+    Input.prototype.getPrimaryVideoTrack = track
+    assetPersistenceService.importFile = register
+    releasePublisher.resolve()
+    if (phase !== 'registered' && phase !== 'publishing') gate.reject(Error('late encoder failure'))
+    await fs.close()
+  }
+  const check = service()
+  const next = await check.createVideo('/next.webm', { width: 64, height: 48, fps: 30 })
+  await next.abort()
+  const found = check.list().some((item) => item.path === path)
+  if (found) {
+    const entry = resolveLibraryEntry(path)
+    if (entry.kind === 'asset') await useUnifiedStore().waitForMediaItemReady(entry.asset.id)
+    await save()
+  }
+  return { found, staging: (await fileSystemService.listDirectory('.lightcut-staging')).length }
+}
+export async function readRegisteredVideo() {
+  const result = await service().frame('/registered.webm', 0)
+  return [result.width, result.height]
+}

@@ -1,3 +1,4 @@
+import { abortable } from '@/core/utils/abortable'
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
 
 /**
@@ -361,6 +362,7 @@ export async function detectSceneAdv(
   itemData: UnifiedTimelineItemData,
   config: SceneDetectorAdvConfig = {},
 ): Promise<bigint[]> {
+  config.signal?.throwIfAborted()
   const clipRuntime = itemData.runtime.clipRuntime
   if (!clipRuntime?.capabilities.visual) {
     throw new Error('视觉运行时不存在')
@@ -405,16 +407,15 @@ export async function detectSceneAdv(
   try {
     // 遍历所有帧
     for (let frameOffset = 0n; frameOffset < totalFrames; frameOffset++) {
-      // 检查取消状态（循环顶部）
-      if (config.signal?.aborted) {
-        reportProgress(Number(frameOffset), totalFrames, '场景检测已取消')
-        return [] // 取消时返回空数组
-      }
-
+      config.signal?.throwIfAborted()
       const currentFrameN = startFrame + frameOffset
 
       // 获取当前帧
-      const visualFrame = await clonedClipRuntime.waitVisualFrame(Number(currentFrameN))
+      const visualFrame = await abortable(
+        clonedClipRuntime.waitVisualFrame(Number(currentFrameN), { signal: config.signal }),
+        config.signal,
+      )
+      config.signal?.throwIfAborted()
       const videoSample = visualFrame?.videoSample ?? null
 
       if (!videoSample) {
@@ -480,6 +481,7 @@ export async function detectSceneAdv(
       drawDiffChart(diffs, peaks, minProminence)
     }
 
+    config.signal?.throwIfAborted()
     return boundaries
   } finally {
     await clonedClipRuntime.dispose()

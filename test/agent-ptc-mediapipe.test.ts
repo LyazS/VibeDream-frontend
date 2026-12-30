@@ -218,3 +218,30 @@ it('evicts least recently used serialized rows and discards oversized candidates
   entry.commit('large')
   expect(cache.get('large')).toBeUndefined()
 })
+
+it.each(['resources', 'worker'])(
+  'cancels pending %s and closes progress exactly once',
+  async (phase) => {
+    const start = Promise.withResolvers<void>()
+    const gate = Promise.withResolvers<never>()
+    if (phase === 'resources')
+      loadResources.mockImplementationOnce(() => {
+        start.resolve()
+        return gate.promise
+      })
+    else post.mockImplementationOnce(() => start.resolve())
+    const { step } = await open()
+    const pending = step()
+    try {
+      await start.promise
+      controller.abort()
+      await expect(pending).rejects.toBe(controller.signal.reason)
+      await streams.dispose()
+      await streams.dispose()
+      expect(getPtcProgress('vision')).toBeUndefined()
+      expect(terminate).toHaveBeenCalledTimes(phase === 'worker' ? 1 : 0)
+    } finally {
+      if (phase === 'resources') gate.reject(Error('late resource failure'))
+    }
+  },
+)

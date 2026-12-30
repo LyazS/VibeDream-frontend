@@ -1,3 +1,5 @@
+import { abortable } from '@/core/utils/abortable'
+import type { CommitGuard } from '@/core/asset/persistence'
 import {
   cleanupTimelineItemBunny,
   setupTimelineItemBunny,
@@ -164,20 +166,22 @@ export const useUnifiedStore = defineStore('unified', () => {
     getDirectory: unifiedDirectoryModule.getDirectory,
     getDirectoryContent: unifiedDirectoryModule.getDirectoryContent,
     getAsset: assetModule.getAsset,
-    readPackageFile: async (assetId) => {
+    readPackageFile: async (assetId, signal) => {
+      const context = assetPersistenceService.captureContext()
       const asset = assetModule.getAsset(assetId)
       if (!asset) throw new Error(`效果包资产不存在: ${assetId}`)
       if (!assetRegistry.supports(asset, 'package.file')) {
         throw new Error(`效果包清单文件类型不支持: ${asset.name}`)
       }
       if (isMediaAsset(asset)) {
-        const ready = await unifiedMediaModule.waitForMediaItemReady(asset.id)
+        const ready = await unifiedMediaModule.waitForMediaItemReady(asset.id, signal)
         if (!ready || asset.mediaType !== 'image') {
           throw new Error(`图片素材不可用: ${asset.name}`)
         }
       }
-      const context = assetPersistenceService.captureContext()
-      return assetRegistry.readForCapability(asset, 'package.file', context)
+      context.assertActive()
+      signal?.throwIfAborted()
+      return assetRegistry.readForCapability(asset, 'package.file', { ...context, signal })
     },
   })
 
@@ -527,6 +531,7 @@ export const useUnifiedStore = defineStore('unified', () => {
     name: string,
     parentDirectoryId: string,
     presetId: string = DEFAULT_CUSTOM_EFFECT_PRESET_ID,
+    guard?: CommitGuard,
   ): Promise<
     { success: true; directoryId: string } | { success: false; error: string; code?: string }
   > {
@@ -553,6 +558,31 @@ export const useUnifiedStore = defineStore('unified', () => {
       ancestorId = ancestor.parentId
     }
 
+    const context = assetPersistenceService.captureContext()
+    const createdDirectories = new Map<
+      string,
+      ReturnType<typeof unifiedDirectoryModule.getDirectory>
+    >()
+    const createdAssets = new Map<
+      string,
+      { asset: ReturnType<typeof assetModule.getAsset>; parent: string; version: string }
+    >()
+    const remember = (item: { id: string; parentDirectoryId: string; updatedAt: string }) => {
+      createdAssets.set(item.id, {
+        asset: assetModule.getAsset(item.id),
+        parent: item.parentDirectoryId,
+        version: item.updatedAt,
+      })
+    }
+    const check = () => {
+      guard?.signal?.throwIfAborted()
+      context.assertActive()
+      guard?.beforeCommit?.()
+      for (const [id, dir] of createdDirectories)
+        if (!dir || unifiedDirectoryModule.getDirectory(id) !== dir)
+          throw new Error('效果包目录已变化')
+    }
+    check()
     const result = unifiedDirectoryModule.createDirectory(name, parentDirectoryId, {
       type: CUSTOM_EFFECT_DIRECTORY_TYPE,
     })
@@ -561,6 +591,7 @@ export const useUnifiedStore = defineStore('unified', () => {
     }
 
     const rootDirectoryId = result.directory.id
+    createdDirectories.set(rootDirectoryId, unifiedDirectoryModule.getDirectory(rootDirectoryId))
     try {
       const directoryIds = new Map<string, string>([['', rootDirectoryId]])
       const ensureDirectory = (relativePath: string): string => {
@@ -573,21 +604,29 @@ export const useUnifiedStore = defineStore('unified', () => {
         const parentId = ensureDirectory(segments.join('/'))
         const created = unifiedDirectoryModule.createDirectory(segment, parentId)
         if (!created.success) throw new Error(created.error)
+        createdDirectories.set(
+          created.directory.id,
+          unifiedDirectoryModule.getDirectory(created.directory.id),
+        )
         directoryIds.set(relativePath, created.directory.id)
         return created.directory.id
       }
 
       for (const [relativePath, content] of Object.entries(createCustomEffectPresetFiles(preset))) {
+        check()
         const slashIndex = relativePath.lastIndexOf('/')
         const relativeDirectory = slashIndex >= 0 ? relativePath.slice(0, slashIndex) : ''
         const fileName = relativePath.slice(slashIndex + 1)
         const created = await unifiedTextAssetModule.createTextAsset({
+          signal: guard?.signal,
+          beforeCommit: check,
           name: fileName,
           ext: resolveTextFileExtension(fileName),
           parentDirectoryId: ensureDirectory(relativeDirectory),
           content,
         })
         if (!created.success) throw new Error(created.error)
+        remember(created.asset)
       }
 
       const imageAssets = createCustomEffectPresetImageAssets(preset)
@@ -608,6 +647,7 @@ export const useUnifiedStore = defineStore('unified', () => {
         })
 
         for (const imageAsset of imageAssets) {
+          check()
           const slashIndex = imageAsset.path.lastIndexOf('/')
           const relativeDirectory = slashIndex >= 0 ? imageAsset.path.slice(0, slashIndex) : ''
           const fileName = imageAsset.path.slice(slashIndex + 1)
@@ -616,32 +656,73 @@ export const useUnifiedStore = defineStore('unified', () => {
           })
           await mediaImporter.importFile(file, ensureDirectory(relativeDirectory), {
             waitUntilReady: true,
+            signal: guard?.signal,
+            onRegistered: remember,
+            beforeCommit: check,
+            nameConflict: 'error',
           })
         }
       }
 
       const binaryAssets = createCustomEffectPresetBinaryAssets(preset)
       for (const binaryAsset of binaryAssets) {
+        check()
         const slashIndex = binaryAsset.path.lastIndexOf('/')
         const relativeDirectory = slashIndex >= 0 ? binaryAsset.path.slice(0, slashIndex) : ''
         const fileName = binaryAsset.path.slice(slashIndex + 1)
         const file = new File([binaryAsset.bytes as BlobPart], fileName, {
           type: binaryAsset.mimeType,
         })
-        await assetPersistenceService.importFile({
-          file,
-          targetDirectoryId: ensureDirectory(relativeDirectory),
-        })
+        remember(
+          await assetPersistenceService.importFile({
+            signal: guard?.signal,
+            beforeCommit: check,
+            nameConflict: 'error',
+            file,
+            targetDirectoryId: ensureDirectory(relativeDirectory),
+          }),
+        )
       }
       // 初始化完成后立即按目录树组装一次，提前暴露配置或资产问题。
-      await customEffectPackageRepository.readPackage(rootDirectoryId)
+      check()
+      await abortable(
+        customEffectPackageRepository.readPackage(rootDirectoryId, guard?.signal),
+        guard?.signal,
+      )
+      check()
       unifiedSelectionModule.selectLibraryAsset(rootDirectoryId)
       return { success: true, directoryId: rootDirectoryId }
     } catch (error) {
-      const cleanup = await unifiedDirectoryModule.deleteDirectory(rootDirectoryId)
-      if (!cleanup.success) {
-        console.warn('[custom-effect] 初始化失败后清理效果目录失败', cleanup.error)
+      // 不递归删除目录中途新增的文件。清理时独立核对工程、原对象和版本。
+      for (const [id, { asset, parent, version }] of createdAssets) {
+        const owned = () => {
+          context.assertActive()
+          if (
+            !asset ||
+            assetModule.getAsset(id) !== asset ||
+            asset.parentDirectoryId !== parent ||
+            asset.updatedAt !== version ||
+            unifiedDirectoryModule.getDirectory(parent) !== createdDirectories.get(parent)
+          )
+            throw new Error('效果包文件已变化，跳过清理')
+        }
+        try {
+          owned()
+          await assetModule.removeAsset(id, { beforeCommit: owned })
+        } catch (cleanupError) {
+          console.warn('[custom-effect] 清理文件失败', cleanupError)
+        }
       }
+      for (const [id, dir] of [...createdDirectories].reverse()) {
+        try {
+          context.assertActive()
+          if (dir && unifiedDirectoryModule.getDirectory(id) === dir)
+            unifiedDirectoryModule.removeEmptyDirectory(id)
+        } catch (cleanupError) {
+          console.warn('[custom-effect] 清理目录失败', cleanupError)
+        }
+      }
+      guard?.signal?.throwIfAborted()
       return {
         success: false,
         error: error instanceof Error ? error.message : String(error),
@@ -655,6 +736,7 @@ export const useUnifiedStore = defineStore('unified', () => {
     startFrame: number,
     durationFrames: number = CUSTOM_EFFECT_DEFAULT_DURATION_FRAMES,
     beforeCommit?: () => void,
+    signal?: AbortSignal,
   ): Promise<CustomEffectTimelineItemData> {
     const directory = unifiedDirectoryModule.getDirectory(effectDirectoryId)
     if (!directory || directory.type !== CUSTOM_EFFECT_DIRECTORY_TYPE) {
@@ -665,7 +747,11 @@ export const useUnifiedStore = defineStore('unified', () => {
       throw new Error('自定义效果只能创建在 effect 轨道')
     }
 
-    const effectPackage = await customEffectPackageRepository.readPackage(effectDirectoryId)
+    signal?.throwIfAborted()
+    const effectPackage = await abortable(
+      customEffectPackageRepository.readPackage(effectDirectoryId, signal),
+      signal,
+    )
 
     const item = createCustomEffectTimelineItem({
       effectDirectoryId,
@@ -744,8 +830,9 @@ export const useUnifiedStore = defineStore('unified', () => {
   }
   async function getCustomEffectParamDefinitions(
     effectDirectoryId: string,
+    signal?: AbortSignal,
   ): Promise<Record<string, CustomEffectParamDefinition>> {
-    const config = await customEffectPackageRepository.readConfig(effectDirectoryId)
+    const config = await customEffectPackageRepository.readConfig(effectDirectoryId, signal)
     return config.params ?? {}
   }
 
@@ -869,9 +956,17 @@ export const useUnifiedStore = defineStore('unified', () => {
       from: { parentId: string; name: string },
       to: { parentId: string; name: string },
       check: () => void,
+      signal?: AbortSignal,
     ) =>
       unifiedHistoryModule.executeCommand(
-        new RelocateLibraryItemCommand(item, from, to, unifiedDirectoryModule.relocateItem, check),
+        new RelocateLibraryItemCommand(
+          item,
+          from,
+          to,
+          unifiedDirectoryModule.relocateItem,
+          check,
+          signal,
+        ),
       ),
     renameAssetWithHistory: historyOperations.renameAssetWithHistory,
     deleteTextAssetWithHistory: historyOperations.deleteTextAssetWithHistory,

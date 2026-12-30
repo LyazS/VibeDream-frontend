@@ -1,3 +1,4 @@
+import { abortable } from '@/core/utils/abortable'
 import { reactive } from 'vue'
 import type { ToolExecutionContext } from '../runtime/toolTypes'
 import { startPtcProgress } from './progress'
@@ -167,10 +168,10 @@ class ReverseMasks {
     this.pending.push(packed)
     if (this.pending.length * this.stride >= 4 * 1024 ** 2) this.flush()
   }
-  async *ascending() {
+  async *ascending(signal: AbortSignal) {
     if (this.pending.length) this.flush()
     while (this.chunks.length) {
-      const bytes = new Uint8Array(await this.chunks.pop()!.arrayBuffer())
+      const bytes = new Uint8Array(await abortable(this.chunks.pop()!.arrayBuffer(), signal))
       for (let offset = bytes.length - this.stride; offset >= 0; offset -= this.stride) {
         const alpha = new Uint8Array(this.size)
         for (let i = 0; i < this.size; i++)
@@ -217,7 +218,10 @@ async function* masks(
       const init = !subject && index === start
       const run = () =>
         engine.infer(canvas, [], init, signal, undefined, restart && index === first)
-      const data = await (init ? initialize(engine, current, run) : run())
+      const data = await abortable(
+        init ? initialize(engine, current, run) : Promise.resolve(run()),
+        signal,
+      )
       current()
       frameDone()
       yield data
@@ -234,8 +238,11 @@ async function* masks(
     for await (const { image } of readFrames(runtime, source, anchor, anchor, signal)) {
       current()
       drawUpright(ctx, source, image)
-      await initialize(engine, current, () =>
-        engine.infer(canvas, [], true, signal, { kind: 'anchor', alpha }),
+      await abortable(
+        initialize(engine, current, () =>
+          engine.infer(canvas, [], true, signal, { kind: 'anchor', alpha }),
+        ),
+        signal,
       )
       current()
       frameDone()
@@ -243,13 +250,17 @@ async function* masks(
     if (start < anchor) {
       const buffer = new ReverseMasks(width * height)
       for await (const data of sweep(anchor - 1, start)) buffer.push(data)
-      yield* buffer.ascending()
+      yield* buffer.ascending(signal)
     }
     yield alpha
     if (anchor + 1 < stop) yield* sweep(anchor + 1, stop - 1, start < anchor)
   } finally {
     release()
-    engine.dispose()
+    try {
+      engine.dispose()
+    } catch (error) {
+      console.warn('释放分割引擎失败', error)
+    }
     canvas.width = canvas.height = 0
     await runtime.dispose()
   }
@@ -267,6 +278,7 @@ export function createMaskStreams(
       current: () => void
       next: number
       stop: number
+      controller: AbortController
       iterator: ReturnType<typeof masks>
       width: number
       height: number
@@ -275,22 +287,26 @@ export function createMaskStreams(
   async function close(id: string) {
     const stream = streams.get(id)
     streams.delete(id)
+    stream?.controller.abort()
     await stream?.iterator.return(undefined)
   }
   async function invoke(req: Request): Promise<Response> {
     if (!req.stream) {
-      const video = await videoSource(req.args[0], visualFile, verify)
+      const video = await videoSource(req.args[0], visualFile, verify, context.signal)
       const config = options(req, video)
       const id = crypto.randomUUID()
       const { start, stop, width, height } = config.range
+      const controller = new AbortController()
+      const signal = AbortSignal.any([context.signal, controller.signal])
       streams.set(id, {
+        controller,
         name: req.name,
         current: video.current,
         next: start,
         stop,
         width,
         height,
-        iterator: masks(video, config, context),
+        iterator: masks(video, config, { ...context, signal }),
       })
       return { value: config.range, streamId: id }
     }
@@ -322,7 +338,9 @@ export function createMaskStreams(
     invoke,
     close,
     async dispose() {
-      await Promise.allSettled([...streams.keys()].map(close))
+      for (const result of await Promise.allSettled([...streams.keys()].map(close))) {
+        if (result.status === 'rejected') console.warn('关闭分割流失败', result.reason)
+      }
     },
   }
 }

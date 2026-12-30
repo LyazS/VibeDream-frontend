@@ -9,7 +9,12 @@ import { PtcError, sdkHelp } from '@/core/agent/ptc/protocol'
 
 vi.mock('@/core/agent/ptc/editing', () => ({ createSnapshots: () => ({}) }))
 vi.mock('@/core/agent/ptc/dispatch', () => ({ createDispatcher: vi.fn() }))
-vi.mock('@/core/unifiedStore', () => ({ useUnifiedStore: () => ({ projectId: 'p' }) }))
+vi.mock('@/core/unifiedStore', () => ({
+  useUnifiedStore: () => ({
+    projectId: 'p',
+    captureLibraryContext: () => ({ assertActive: vi.fn() }),
+  }),
+}))
 vi.mock('@/core/agent/ptc/media', () => ({ outputImage: vi.fn() }))
 vi.mock('@/core/agent/ptc/files', () => ({
   asFailure: (e: Error) => e,
@@ -49,6 +54,7 @@ beforeEach(() => {
     isCurrent: () => true,
   }
   dispatcher = {
+    invalidated: undefined,
     call: vi.fn(),
     script: vi.fn(),
     attachments: [],

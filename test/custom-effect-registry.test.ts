@@ -321,4 +321,139 @@ describe('CustomEffectRegistry', () => {
     preview.dispose()
     offscreen.dispose()
   })
+
+  it.each(['subscriber', 'last', 'renderer'] as const)(
+    'detaches a cancelled compile %s and publishes only owned results',
+    async (mode) => {
+      const registry = new CustomEffectRegistry({} as WebGL2RenderingContext)
+      const entered = Promise.withResolvers<void>(),
+        gate = Promise.withResolvers<CustomEffectPackage>()
+      const item = createItem()
+      const controller = new AbortController()
+      mocks.readPackage.mockImplementationOnce(() => {
+        entered.resolve()
+        return gate.promise
+      })
+      try {
+        const pending = registry.recompilePackage('dir_effect', [item], 'manual', controller.signal)
+        await entered.promise
+        const other =
+          mode === 'renderer'
+            ? registry.ensureInstance(item)
+            : mode === 'subscriber'
+              ? registry.recompilePackage('dir_effect', [item])
+              : undefined
+        controller.abort()
+        await expect(pending).rejects.toBe(controller.signal.reason)
+        expect(mocks.readPackage).toHaveBeenCalledOnce()
+        const signal = mocks.readPackage.mock.calls[0]![1] as AbortSignal
+        expect(signal.aborted).toBe(mode === 'last')
+        gate.resolve(createPackage('shared'))
+        await other
+        if (mode === 'last') {
+          expect(mocks.instances).toHaveLength(0)
+          expect(item.runtime.recompileId).toBeUndefined()
+          mocks.readPackage.mockResolvedValueOnce(createPackage('next'))
+          await registry.recompilePackage('dir_effect', [item])
+        }
+        expect(item.runtime.effectInstance?.effectPackage.files['main.js']).toBe(
+          mode === 'last' ? 'next' : 'shared',
+        )
+        expect(mocks.instances).toHaveLength(1)
+      } finally {
+        gate.resolve(createPackage('late'))
+        registry.dispose()
+      }
+    },
+  )
+
+  it('rejects late completion after a same-ID item is replaced', async () => {
+    const registry = new CustomEffectRegistry({} as WebGL2RenderingContext)
+    const item = createItem(),
+      next = { ...createItem(), id: item.id }
+    const entered = Promise.withResolvers<void>(),
+      gate = Promise.withResolvers<void>()
+    mocks.readPackage.mockResolvedValue(createPackage('shared'))
+    mocks.compile.mockImplementationOnce(() => {
+      entered.resolve()
+      return gate.promise
+    })
+    try {
+      const pending = registry.ensureInstance(item)
+      await entered.promise
+      const instance = await registry.ensureInstance(next)
+      gate.resolve()
+      await expect(pending).rejects.toThrow(/失效/)
+      expect(item.runtime.effectInstance).toBeUndefined()
+      expect(next.runtime.effectInstance).toBe(instance)
+      expect(mocks.instances[0]!.dispose).toHaveBeenCalledOnce()
+    } finally {
+      gate.resolve()
+      registry.dispose()
+    }
+  })
+
+  it('keeps the previous preview if the last consumer stops during compilation', async () => {
+    const registry = new CustomEffectRegistry({} as WebGL2RenderingContext)
+    const item = createItem()
+    const controller = new AbortController()
+    const entered = Promise.withResolvers<void>(),
+      gate = Promise.withResolvers<void>()
+    mocks.readPackage
+      .mockResolvedValueOnce(createPackage('original'))
+      .mockResolvedValueOnce(createPackage('discarded'))
+      .mockResolvedValueOnce(createPackage('current'))
+    const first = await registry.ensureInstance(item)
+    mocks.compile.mockImplementationOnce(() => {
+      entered.resolve()
+      return gate.promise
+    })
+    try {
+      const pending = registry.recompilePackage('dir_effect', [item], 'manual', controller.signal)
+      await entered.promise
+      controller.abort()
+      await expect(pending).rejects.toBe(controller.signal.reason)
+      expect(item.timelineStatus).toBe('ready')
+      expect(item.runtime.effectInstance).toBe(first)
+      expect(first.dispose).not.toHaveBeenCalled()
+      expect(mocks.instances[1]!.dispose).toHaveBeenCalledOnce()
+      await registry.recompilePackage('dir_effect', [item])
+      gate.resolve()
+      const current = await registry.ensureInstance(item)
+      expect(current.effectPackage.files['main.js']).toBe('current')
+      expect(first.dispose).toHaveBeenCalledOnce()
+      expect(mocks.instances[1]!.dispose).toHaveBeenCalledOnce()
+    } finally {
+      gate.resolve()
+      registry.dispose()
+    }
+  })
+
+  it('does not hand a pending package read to the renderer of a same-ID replacement', async () => {
+    const registry = new CustomEffectRegistry({} as WebGL2RenderingContext)
+    const item = createItem(),
+      next = { ...createItem(), id: item.id }
+    const entered = Promise.withResolvers<void>(),
+      gate = Promise.withResolvers<CustomEffectPackage>()
+    mocks.readPackage
+      .mockImplementationOnce(() => {
+        entered.resolve()
+        return gate.promise
+      })
+      .mockResolvedValueOnce(createPackage('replacement'))
+    try {
+      const pending = registry.recompilePackage('dir_effect', [item])
+      await entered.promise
+      const rendering = registry.ensureInstance(next)
+      await expect(pending).rejects.toThrow(/已变化/)
+      const instance = await rendering
+      gate.resolve(createPackage('discarded'))
+      expect(instance.effectPackage.files['main.js']).toBe('replacement')
+      expect(item.runtime.effectInstance).toBeUndefined()
+      expect(next.runtime.effectInstance).toBe(instance)
+    } finally {
+      gate.resolve(createPackage('late'))
+      registry.dispose()
+    }
+  })
 })

@@ -1,3 +1,4 @@
+import { abortable } from '@/core/utils/abortable'
 import type { useUnifiedStore } from '@/core/unifiedStore'
 import { assetPersistenceService, type CommitGuard } from '@/core/asset/persistence'
 import { isMediaAsset } from '@/core/asset/types'
@@ -6,11 +7,14 @@ import type { UnifiedMediaItemData } from '@/core/mediaitem/types'
 export interface MediaFileImportOptions extends Pick<CommitGuard, 'lock'> {
   /** Agent 必须等待就绪，手动导入默认在登记后返回，由后台完成处理。 */
   waitUntilReady?: boolean
+  /** 暂存视频在脚本退出时回收，解码须从已提交的工程文件读取。 */
+  readPersisted?: boolean
   nameConflict?: 'copy' | 'error'
   beforeCommit?: (name: string) => void
   projectId?: string
   signal?: AbortSignal
   isCurrent?: () => boolean
+  onRegistered?: (asset: UnifiedMediaItemData) => void
   onBackgroundError?: (error: unknown) => void
 }
 
@@ -45,17 +49,21 @@ export function createMediaFileImportService(store: MediaImportStore) {
   ): Promise<UnifiedMediaItemData> {
     const projectId = options.projectId ?? store.projectId
     const context = assetPersistenceService.captureContext()
-    const assertCurrent = () => {
-      options.signal?.throwIfAborted()
+    const assertOwner = () => {
       context.assertActive()
       if (
         !projectId ||
         store.projectId !== projectId ||
-        assetPersistenceService.currentProjectId !== projectId ||
-        (options.isCurrent && !options.isCurrent())
+        assetPersistenceService.currentProjectId !== projectId
       ) {
         throw new MediaFileImportError('context_expired', '导入所属账户或工程已变化。')
       }
+    }
+    const assertCurrent = () => {
+      options.signal?.throwIfAborted()
+      assertOwner()
+      if (options.isCurrent && !options.isCurrent())
+        throw new MediaFileImportError('context_expired', '导入所属账户或工程已变化。')
     }
     assertCurrent()
     const directoryId =
@@ -82,7 +90,8 @@ export function createMediaFileImportService(store: MediaImportStore) {
       })
       if (!isMediaAsset(imported)) throw new Error('导入文件不是媒体资产')
       mediaItem = imported
-      assertCurrent()
+      // 已提交的素材由媒体服务接管，脚本只能解除自己的订阅。
+      assertOwner()
       if (store.getMediaItem(mediaItem.id) !== mediaItem) {
         throw new Error('资产已登记但未进入媒体集合')
       }
@@ -95,13 +104,14 @@ export function createMediaFileImportService(store: MediaImportStore) {
         ...context,
         projectId,
         assertActive: () => {
-          assertCurrent()
+          assertOwner()
           if (store.getMediaItem(mediaItem.id) !== mediaItem) {
             throw new MediaFileImportError('import_failed', '导入中的素材已被删除。')
           }
         },
       }
     } catch (error) {
+      options.signal?.throwIfAborted()
       if (error instanceof MediaFileImportError || options.nameConflict) throw error
       throw new MediaFileImportError(
         'import_failed',
@@ -111,18 +121,21 @@ export function createMediaFileImportService(store: MediaImportStore) {
 
     const ready = (async () => {
       try {
-        assertCurrent()
+        assertOwner()
+        if (options.readPersisted && mediaItem.source.type === 'user-selected') {
+          const persisted = await assetPersistenceService.loadMediaFile(mediaItem, { context })
+          mediaItem.source.importContext?.assertActive?.()
+          mediaItem.source.selectedFile = persisted
+        }
         await store.ensureMediaReady(mediaItem.id)
-        assertCurrent()
+        assertOwner()
         if (mediaItem.mediaStatus !== 'ready' || !mediaItem.runtime.bunny) {
           throw new MediaFileImportError('import_failed', '素材解码或保存未完成。')
         }
         return mediaItem
       } catch (error) {
         mediaItem.mediaStatus =
-          options.signal?.aborted || (error instanceof Error && error.name === 'AbortError')
-            ? 'cancelled'
-            : 'error'
+          error instanceof Error && error.name === 'AbortError' ? 'cancelled' : 'error'
         mediaItem.source.errorMessage = error instanceof Error ? error.message : String(error)
         throw error
       } finally {
@@ -134,7 +147,8 @@ export function createMediaFileImportService(store: MediaImportStore) {
       }
     })()
 
-    if (options.waitUntilReady) return await ready
+    options.onRegistered?.(mediaItem)
+    if (options.waitUntilReady) return await abortable(ready, options.signal)
     void ready.catch((error) => {
       if (options.onBackgroundError) options.onBackgroundError(error)
       else console.error('[MediaImport] 素材导入失败', error)

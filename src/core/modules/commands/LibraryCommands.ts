@@ -1,3 +1,4 @@
+import type { CommitGuard } from '@/core/asset/persistence'
 import { generateCommandId } from '@/core/utils/idGenerator'
 import { normalizeLibraryName } from '@/core/directory/libraryName'
 import type { DisplayItem, VirtualDirectory } from '@/core/directory/types'
@@ -37,6 +38,7 @@ interface DirectoryOperations {
   getAssetDirectoryId(assetId: string): string | null
   withMoveLock?(
     run: (move: DirectoryOperations['moveAssetsAtomically']) => Promise<void>,
+    signal?: AbortSignal,
   ): Promise<void>
   moveAssetsAtomically(
     moves: Array<{ assetId: string; targetDirectoryId: string }>,
@@ -48,6 +50,7 @@ interface AssetOperations {
   renameAsset(
     assetId: string,
     name: string,
+    guard?: CommitGuard,
   ): Promise<{ success: boolean; error?: string; code?: string }>
 }
 
@@ -197,12 +200,20 @@ export class RelocateLibraryItemCommand extends LibraryCommandBase {
     private to: Location,
     private relocate: UnifiedDirectoryModule['relocateItem'],
     private check?: () => void,
+    private signal?: AbortSignal,
   ) {
     super(historyLabels.moveLibraryItems(1))
   }
   async execute() {
-    requireSuccess(await this.relocate(this.item, this.from, this.to, this.check), '无法移动项目')
-    this.check = undefined
+    try {
+      requireSuccess(
+        await this.relocate(this.item, this.from, this.to, this.check, this.signal),
+        '无法移动项目',
+      )
+    } finally {
+      this.check = undefined
+      this.signal = undefined
+    }
   }
   async undo() {
     requireSuccess(await this.relocate(this.item, this.to, this.from), '无法撤销移动')
@@ -335,6 +346,7 @@ export class RenameAssetCommand extends LibraryCommandBase {
     private readonly newName: string,
     private readonly assetModule: AssetOperations,
     historyLabel?: HistoryLabel,
+    private guard?: CommitGuard,
   ) {
     super(historyLabel ?? historyLabels.renameAsset(normalizeLibraryName(newName)))
   }
@@ -350,7 +362,12 @@ export class RenameAssetCommand extends LibraryCommandBase {
       throw new HistoryPreconditionError('素材名称已被修改，无法重做')
     }
 
-    requireSuccess(await this.assetModule.renameAsset(this.assetId, this.newName), '无法重命名素材')
+    const guard = this.guard
+    this.guard = undefined
+    requireSuccess(
+      await this.assetModule.renameAsset(this.assetId, this.newName, guard),
+      '无法重命名素材',
+    )
   }
 
   async undo(): Promise<void> {
@@ -379,6 +396,7 @@ export class MoveLibraryItemsCommand extends LibraryCommandBase {
     private readonly directoryModule: DirectoryOperations,
     historyLabel?: HistoryLabel,
     private beforeCommit?: () => void,
+    private signal?: AbortSignal,
   ) {
     super(historyLabel ?? historyLabels.moveLibraryItems(items.length))
   }
@@ -527,13 +545,18 @@ export class MoveLibraryItemsCommand extends LibraryCommandBase {
   }
 
   private inLock(run: (move: DirectoryOperations['moveAssetsAtomically']) => Promise<void>) {
-    if (this.directoryModule.withMoveLock) return this.directoryModule.withMoveLock(run)
+    if (this.directoryModule.withMoveLock)
+      return this.directoryModule.withMoveLock(run, this.signal)
     return run(this.directoryModule.moveAssetsAtomically.bind(this.directoryModule))
   }
 
   async execute(): Promise<void> {
-    await this.inLock((move) => this.executeInLock(move))
-    this.beforeCommit = undefined
+    try {
+      await this.inLock((move) => this.executeInLock(move))
+    } finally {
+      this.beforeCommit = undefined
+      this.signal = undefined
+    }
   }
 
   private async executeInLock(move: DirectoryOperations['moveAssetsAtomically']): Promise<void> {
@@ -662,13 +685,14 @@ export class MoveLibraryItemsCommand extends LibraryCommandBase {
 export interface TextContentOperations {
   getAsset(assetId: string): TextLibraryAssetData | undefined
   addAsset(asset: TextLibraryAssetData): void
-  removeAsset(assetId: string): Promise<void>
+  removeAsset(assetId: string, guard?: CommitGuard): Promise<void>
 }
 
 async function readTextContent(
   asset: TextLibraryAssetData,
+  signal?: AbortSignal,
 ): Promise<{ content: string; revision: string }> {
-  const result = await assetPersistenceService.readContent(asset)
+  const result = await assetPersistenceService.readContent(asset, { signal })
   if (result.content.kind !== 'text' || result.revision === null) {
     throw Object.assign(new HistoryPreconditionError('文本正文缺少内容版本'), {
       toolCode: 'persistence_failed',
@@ -704,6 +728,7 @@ export class DeleteTextAssetCommand extends LibraryCommandBase {
     private readonly assetId: string,
     private readonly operations: TextContentOperations,
     historyLabel?: HistoryLabel,
+    private guard?: CommitGuard,
   ) {
     super(historyLabel ?? historyLabels.deleteTextAsset(assetId))
   }
@@ -716,15 +741,26 @@ export class DeleteTextAssetCommand extends LibraryCommandBase {
       })
     }
 
+    const guard = this.guard
+    this.guard = undefined
+    const version = asset.updatedAt
+    const check = () => {
+      guard?.signal?.throwIfAborted()
+      guard?.beforeCommit?.()
+      if (this.operations.getAsset(this.assetId) !== asset || asset.updatedAt !== version)
+        throw new HistoryPreconditionError('文本资产已变化')
+    }
+    check()
     if (this.asset === null) {
-      const current = await readTextContent(asset)
+      const current = await readTextContent(asset, guard?.signal)
+      check()
       this.asset = asset
       this.content = current.content
       this.createdAt = asset.createdAt
       this.updatedAt = asset.updatedAt
     }
 
-    await this.operations.removeAsset(this.assetId)
+    await this.operations.removeAsset(this.assetId, { ...guard, beforeCommit: check })
     this.removed = true
   }
 
