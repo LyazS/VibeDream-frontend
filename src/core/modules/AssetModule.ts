@@ -345,7 +345,7 @@ export function createAssetModule(_registry: ModuleRegistry) {
 
   const persistenceLibrary: AssetPersistenceLibrary = {
     getAsset,
-    hasDirectory: () => false,
+    getDirectory: () => undefined,
     getSiblingItemNames: () => [],
     validateLibraryItemName: (name) => ({
       ok: true,

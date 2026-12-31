@@ -126,7 +126,7 @@ export function createBinaryFamilyDefinition(
       packageFile: {
         supports: () => true,
         async read(asset, context) {
-          return toPackageFileContent(await contentRepository.read(asset, context))
+          return toPackageFileContent(await contentRepository.read(asset, context), context.signal)
         },
       },
     },

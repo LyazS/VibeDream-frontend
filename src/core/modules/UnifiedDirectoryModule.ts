@@ -1,3 +1,4 @@
+import { captureDirectoryPaths } from '@/core/directory/directoryPath'
 import type { CommitGuard } from '@/core/asset/persistence'
 import { ref, computed, shallowRef, triggerRef } from 'vue'
 import { isMediaAsset, type UnifiedLibraryAssetData } from '@/core/asset/types'
@@ -1417,6 +1418,7 @@ export function createUnifiedDirectoryModule(registry: ModuleRegistry) {
   ): Promise<{
     success: boolean
     deletedMediaIds: string[]
+    code?: 'state_mismatch'
     error?: string
   }> {
     const dir = directories.value.get(dirId)
@@ -1431,76 +1433,66 @@ export function createUnifiedDirectoryModule(registry: ModuleRegistry) {
 
     const deletedMediaIds: string[] = []
 
+    const changed = new Error('删除目标或所属目录已变化')
     try {
-      // 步骤1: 收集所有需要删除的子文件夹。
-      const dirsToDelete: string[] = [dirId]
-      const allMediaIds = new Set<string>()
-
-      let index = 0
-      while (index < dirsToDelete.length) {
-        const currentDirId = dirsToDelete[index]
-        const currentDir = directories.value.get(currentDirId)
-
-        if (currentDir) {
-          // 收集子文件夹
-          dirsToDelete.push(...currentDir.childDirIds)
-
-          getAssetIdsInDirectory(currentDirId).forEach((mediaId) => allMediaIds.add(mediaId))
+      // 每项单独持锁，记录删除开始时的路径，防止继续删除已经移出目标树的内容。
+      const directoriesToDelete = new Set([dirId])
+      const targets = new Map<
+        string,
+        { asset: UnifiedLibraryAssetData; directoryId: string; name: string }
+      >()
+      for (const directoryId of directoriesToDelete) {
+        const current = getDirectory(directoryId)
+        if (!current) throw changed
+        for (const child of current.childDirIds) {
+          if (directoriesToDelete.has(child) || getDirectory(child)?.parentId !== directoryId)
+            throw changed
+          directoriesToDelete.add(child)
         }
-
-        index++
+        for (const id of getAssetIdsInDirectory(directoryId)) {
+          const asset = getDirectoryAsset(id)
+          if (!asset || asset.parentDirectoryId !== directoryId) throw changed
+          targets.set(id, { asset, directoryId, name: asset.name })
+        }
       }
-
-      console.log(`📊 [deleteDirectory] 收集完成:`, {
-        totalDirs: dirsToDelete.length,
-        totalMedia: allMediaIds.size,
-        dirs: dirsToDelete,
-        media: Array.from(allMediaIds),
-      })
-
-      // 步骤2: 先删除所有素材及其关联时间线片段。任一失败时保留目录树，
-      // 未删除的素材和目录可供用户重试。
-      const targets = new Map([...allMediaIds].map((id) => [id, getDirectoryAsset(id)]))
-      const directoriesBefore = dirsToDelete.map((id) => directories.value.get(id))
-      const check = () => {
-        guard?.signal?.throwIfAborted()
-        guard?.beforeCommit?.()
-        if (directories.value.get(dirId) !== dir) throw new Error('删除目录已变化')
-      }
-      for (const mediaId of allMediaIds) {
+      const pathUnchanged = captureDirectoryPaths(getDirectory, directoriesToDelete)
+      for (const [mediaId, { asset, directoryId, name }] of targets) {
+        const check = () => {
+          guard?.signal?.throwIfAborted()
+          if (
+            !pathUnchanged(directoryId) ||
+            getDirectoryAsset(mediaId) !== asset ||
+            asset.parentDirectoryId !== directoryId ||
+            asset.name !== name
+          )
+            throw changed
+          guard?.beforeCommit?.()
+        }
         check()
-        if (getDirectoryAsset(mediaId) !== targets.get(mediaId)) throw new Error('删除目标已变化')
-        const mediaDirectoryId = getAssetDirectoryId(mediaId)
-        if (!mediaDirectoryId || !dirsToDelete.includes(mediaDirectoryId)) {
-          throw new Error(`素材 ${mediaId} 的所属文件夹无效`)
-        }
-
-        const result = await deleteAssetItem(mediaId, mediaDirectoryId, {
+        const result = await deleteAssetItem(mediaId, directoryId, {
           ...guard,
-          beforeCommit: () => {
-            check()
-            if (getAssetDirectoryId(mediaId) !== mediaDirectoryId) throw new Error('素材目录已变化')
-          },
+          beforeCommit: check,
         })
         if (!result.success) {
+          check()
           throw new Error(result.error || `删除素材 ${mediaId} 失败`)
         }
         deletedMediaIds.push(mediaId)
       }
 
-      check()
-      if (
-        dirsToDelete.some((id, i) => {
-          const current = directories.value.get(id)
-          return (
-            !current ||
-            current !== directoriesBefore[i] ||
-            current.childDirIds.some((child) => !dirsToDelete.includes(child)) ||
-            getAssetIdsInDirectory(id).length
-          )
-        })
-      )
-        throw new Error('目录内容已变化')
+      guard?.signal?.throwIfAborted()
+      guard?.beforeCommit?.()
+      const dirsToDelete = [...directoriesToDelete]
+      for (const id of dirsToDelete) {
+        const current = getDirectory(id)
+        if (
+          !current ||
+          !pathUnchanged(id) ||
+          current.childDirIds.some((child) => !directoriesToDelete.has(child)) ||
+          getAssetIdsInDirectory(id).length
+        )
+          throw changed
+      }
       // 步骤3: 所有素材成功删除后，再从父文件夹中移除根文件夹。
       if (dir.parentId) {
         const parentDir = directories.value.get(dir.parentId)
@@ -1515,7 +1507,7 @@ export function createUnifiedDirectoryModule(registry: ModuleRegistry) {
       // 步骤4: 关闭显示被删除文件夹的标签页。
       const tabsToClose: string[] = []
       for (const tab of openTabs.value) {
-        if (dirsToDelete.includes(tab.dirId)) {
+        if (directoriesToDelete.has(tab.dirId)) {
           tabsToClose.push(tab.id)
         }
       }
@@ -1561,6 +1553,7 @@ export function createUnifiedDirectoryModule(registry: ModuleRegistry) {
       return {
         success: false,
         deletedMediaIds,
+        code: error === changed ? 'state_mismatch' : undefined,
         error: error instanceof Error ? error.message : '未知错误',
       }
     }
@@ -1636,7 +1629,7 @@ export function createUnifiedDirectoryModule(registry: ModuleRegistry) {
 
   assetModule.configurePersistenceLibrary({
     getAsset: assetModule.getAsset,
-    hasDirectory: (directoryId) => Boolean(directories.value.get(directoryId)),
+    getDirectory,
     getSiblingItemNames,
     validateLibraryItemName,
     addAsset: assetModule.addAsset,

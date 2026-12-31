@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { test, expect, type Page } from '@playwright/test'
 import type { RunOutput, RunJsArgs } from '@/core/agent/ptc/shared/sdk.generated'
 
@@ -192,22 +192,60 @@ test('cuts a trimmed retimed local video using scene detection and undoes just t
       .shown,
   ).toEqual([{ type: 'text', text: '3\n' }])
 })
-test('cancellation, timeout and pending jobs close the environment without reverting saved text', async ({
+for (const reason of ['cancelled', 'timeout']) {
+  test(
+    'discards the Worker during a suspended read (' + reason + ') and isolates late replies',
+    async ({ page }) => {
+      const sample = await invoke(page, 'interruptRead', reason)
+      expect(sample).toMatchObject({
+        workers: 2,
+        terminated: 1,
+        result: {
+          failure: { code: reason },
+          runtime: { state: 'closed', executionCount: 2 },
+          shown: [{ text: 'before\n' }],
+          subcalls: { succeeded: 0, failed: 1 },
+        },
+        resumed: {
+          runtime: { state: 'ready', executionCount: 1 },
+          shown: [{ text: '0 fresh 0\n' }],
+        },
+      })
+      expect(sample.resumed.failure).toBeUndefined()
+    },
+  )
+}
+
+test('forces a synchronous loop to stop and keeps the committed file in the new environment', async ({
   page,
 }) => {
   const cancelled = await invoke(page, 'cancel')
-  expect(cancelled).toMatchObject({
+  expect(cancelled.terminated).toBe(1)
+  expect(cancelled.immediate).toBe(true)
+  expect(cancelled.result).toMatchObject({
     runtime: { state: 'closed' },
     failure: { code: 'cancelled' },
   })
-  await invoke(page, 'end')
+  expect(
+    await run(page, `outputText(typeof state.old,fs.readText('/keep.txt').content)`),
+  ).toMatchObject({
+    runtime: { state: 'ready', executionCount: 1 },
+    shown: [{ text: 'undefined kept\n' }],
+  })
+})
+
+test('closes the environment on a JS deadline or pending jobs', async ({ page }) => {
   // 先确认旧状态已存在，避免把首次准备阶段超时误判为已创建的环境被关闭。
   expect(await run(page, 'state.old=true')).toMatchObject({
     runtime: { state: 'ready', executionCount: 1 },
   })
   expect(await run(page, 'while(true){}', { timeoutMs: 500 })).toMatchObject({
     failure: { code: 'timeout' },
-    runtime: { state: 'closed' },
+    runtime: { state: 'closed', executionCount: 2 },
+  })
+  expect(await run(page, 'outputText(typeof state.old)')).toMatchObject({
+    shown: [{ text: 'undefined\n' }],
+    runtime: { state: 'ready', executionCount: 1 },
   })
   expect(await run(page, `Promise.resolve().then(()=>fs.write('/keep.txt','late'))`)).toMatchObject(
     {
@@ -216,9 +254,31 @@ test('cancellation, timeout and pending jobs close the environment without rever
     },
   )
   expect(
-    await run(page, `outputText(typeof state.old,fs.readText('/keep.txt').content)`),
-  ).toMatchObject({
-    shown: [{ text: 'undefined kept\n' }],
+    await run(page, 'outputText(typeof state.old, fs.glob("**/keep.txt").entries.length)'),
+  ).toMatchObject({ shown: [{ text: 'undefined 0\n' }], runtime: { executionCount: 1 } })
+})
+
+test('loads the packaged Asyncify binary and creates a fresh VM after uncaught OOM', async ({
+  page,
+}) => {
+  const installed = new URL(import.meta.resolve('@jitl/quickjs-wasmfile-release-asyncify/wasm'))
+  let matched = false
+  // Worker 在 OOM 后立即销毁，事后无法再通过 Playwright 读取它的响应正文。
+  await page.context().route(/\/emscripten-module\.wasm(\?|$)/, async (route) => {
+    const response = await route.fetch()
+    if (response.headers()['content-type']?.includes('application/wasm'))
+      matched = (await response.body()).equals(readFileSync(installed))
+    await route.fulfill({ response })
+  })
+  const result = await run(page, 'state.old=true; state.huge=new ArrayBuffer(70 * 1024 ** 2)')
+  expect(matched).toBe(true)
+  expect(result).toMatchObject({
+    failure: { code: 'memory_exceeded' },
+    runtime: { state: 'closed', executionCount: 1 },
+  })
+  expect(await run(page, 'outputText(typeof state.old)')).toMatchObject({
+    runtime: { state: 'ready', executionCount: 1 },
+    shown: [{ text: 'undefined\n' }],
   })
 })
 
@@ -662,6 +722,49 @@ test('searches text, performs ordered moves and previews recursive deletion, bui
   )
 })
 
+test('closes first-frame encoders even when the capability probe outlives the script', async ({
+  page,
+}) => {
+  const errors: string[] = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  for (const phase of ['probe', 'gray-probe', 'abort', 'return', 'stop', 'flush']) {
+    const { result, staging, onReturn, late, encoded, cancellations } = await invoke(
+      page,
+      'watchEncoderCleanup',
+      phase,
+    )
+    const probing = phase === 'probe' || phase === 'gray-probe'
+    const stopped = phase !== 'abort' && phase !== 'return'
+    expect(result.failure?.code, phase).toBe(stopped ? 'cancelled' : undefined)
+    expect(result.runtime.state, phase).toBe(stopped ? 'closed' : 'ready')
+    expect(staging, phase).toBe(0)
+    if (phase !== 'flush') expect(onReturn, phase).toEqual(probing ? [] : ['closed'])
+    expect(late, phase).toEqual(['closed'])
+    expect(encoded, phase).toBe(probing ? 0 : 1)
+    expect(cancellations, phase).toBe(1)
+    expect(printed(await run(page, 'outputText(fs.glob("**/*.webm").entries.length)'))).toBe('0')
+  }
+  expect(errors).toEqual([])
+})
+
+for (const failures of [1, 2]) {
+  test(
+    'handles ' + failures + ' staging deletion failures after committing a video',
+    async ({ page }) => {
+      const { result, attempts, files } = await invoke(page, 'failStagingCleanup', failures)
+      expect(attempts).toHaveLength(2)
+      expect(attempts[0]).toBe(attempts[1])
+      expect(printed(result)).toBe('/published.webm')
+      expect(result.failure).toBeUndefined()
+      expect(result.runtime.state).toBe(failures === 1 ? 'ready' : 'closed')
+      expect(files).toBe(failures === 1 ? 0 : 1)
+      expect(printed(await run(page, 'outputText(fs.stat("/published.webm").path)'))).toBe(
+        '/published.webm',
+      )
+    },
+  )
+}
+
 test('aborts a live video writer on cancellation, timeout, Worker loss and session disposal, preserving committed files', async ({
   page,
 }) => {
@@ -673,7 +776,6 @@ test('aborts a live video writer on cancellation, timeout, Worker loss and sessi
       shown: [{ type: 'image', attachmentIndex: 0 }],
     })
     expect(result).not.toHaveProperty('changes')
-    await invoke(page, 'end')
     expect(await invoke(page, 'stagingFiles')).toEqual([])
     if (reason === 'dispose') {
       await page.reload()
@@ -688,6 +790,7 @@ test('aborts a live video writer on cancellation, timeout, Worker loss and sessi
       { options: { reason } },
     )
     expect(fresh.failure).toBeUndefined()
+    expect(fresh.runtime.executionCount).toBe(1)
     expect(printed(fresh)).toBe('[] ' + JSON.stringify({ reason }))
     await invoke(page, 'end')
   }
@@ -1369,7 +1472,15 @@ test('writes both mask streams losslessly and rejects invalid prompts, masks and
   await control.evaluate((c) => {
     c.stall = true
   })
-  expect((await run(page, script, { timeoutMs: 1500 })).failure?.code).toBe('timeout')
+  expect(
+    await run(page, 'state.stream=ai.segmentPortrait("/red.webm");state.stream.next()', {
+      timeoutMs: 1500,
+    }),
+  ).toMatchObject({ failure: { code: 'timeout' }, runtime: { state: 'closed' } })
+  expect(await run(page, 'outputText(typeof state.stream)')).toMatchObject({
+    runtime: { state: 'ready', executionCount: 1 },
+    shown: [{ text: 'undefined\n' }],
+  })
   expect(await control.evaluate((c) => c.states.size)).toBe(0)
 })
 
@@ -1457,6 +1568,7 @@ for (const operation of ['split', 'track', 'remove']) {
   test('keeps one undoable edit when stopped during ' + operation, async ({ page }) => {
     const result = await invoke(page, 'stopTimelineEdit', operation)
     expect(result.code).toBe('cancelled')
+    expect(result.state).toBe('closed')
     expect(result.delta).toBe(1)
     expect(result.after.ids).toHaveLength(operation === 'split' ? 2 : operation === 'track' ? 0 : 1)
     expect(result.after.track).toBe(operation !== 'track')
@@ -1482,7 +1594,8 @@ test('stops local TransNetV2 at model readiness and completes a fresh detection'
       })
     })
   expect(await invoke(page, 'interruptSceneDetection')).toEqual({
-    afterStop: { code: 'cancelled', completed: 0, terminated: 1 },
+    afterStop: { code: 'cancelled', state: 'closed', completed: 0, terminated: 1 },
+    count: 1,
     completed: 1,
     terminated: 2,
     loads: 2,
@@ -1547,4 +1660,154 @@ test('measures cold and warm PTC runs, actual VM initialization and permission c
     vp9: data.initialized.vp9,
   })
   expect(init).toEqual({ vm: 2, bindings: 2, help: 102 })
+})
+
+test('releases each offscreen WebGL context without evicting the preview', async ({ page }) => {
+  await invoke(page, 'importVideo')
+  const preview = page.locator('canvas.bunny-canvas')
+  const lost = (canvas: HTMLCanvasElement) => canvas.getContext('webgl2')?.isContextLost()
+  expect(await preview.evaluate(lost)).toBe(false)
+  const output = await run(
+    page,
+    `
+    project.update(project.get(),{canvas:{width:320,height:240}})
+    timeline.insert('/red.webm',{trackId:timeline.tracks({type:'video'})[0].id,start:0})
+    for(let i=0;i<32;i++) cv.release(media.readVisual(media.TIMELINE,0))
+    outputText('done')
+  `,
+    { timeoutMs: 30000 },
+  )
+  expect(output.failure).toBeUndefined()
+  expect(printed(output)).toBe('done')
+  expect(await preview.evaluate(lost)).toBe(false)
+})
+
+test('closes a probed bitmap on cancellation before the importer takes ownership', async ({
+  page,
+}) => {
+  const result = await page.evaluate(async () => {
+    const path = '/test/browser/ptcHarness.ts'
+    const harness = await import(/* @vite-ignore */ path)
+    const controller = new AbortController()
+    const gate = Promise.withResolvers<void>(),
+      entered = Promise.withResolvers<void>()
+    let bitmap: ImageBitmap | undefined
+    const create = window.createImageBitmap,
+      estimate = navigator.storage.estimate
+    try {
+      window.createImageBitmap = new Proxy(create, {
+        async apply(target, receiver, args) {
+          const decoded = await Reflect.apply(target, receiver, args)
+          if (args[0]?.name === 'cancel.png') bitmap = decoded
+          return decoded
+        },
+      })
+      navigator.storage.estimate = async function () {
+        if (bitmap) {
+          entered.resolve()
+          await gate.promise
+        }
+        return estimate.call(this)
+      }
+      const task = harness.run(
+        { script: 'fs.write("/cancel.png",cv.asMat(np.ones([64,96,4],"uint8")))' },
+        controller.signal,
+      )
+      await Promise.race([
+        entered.promise,
+        task.then(() => {
+          throw Error('storage check was skipped')
+        }),
+      ])
+      controller.abort()
+      const output = await task
+      return { failure: output.failure?.code, width: bitmap?.width }
+    } finally {
+      gate.resolve()
+      window.createImageBitmap = create
+      navigator.storage.estimate = estimate
+    }
+  })
+  expect(result).toEqual({ failure: 'cancelled', width: 0 })
+  expect(printed(await run(page, 'outputText(fs.glob("*.png").entries)'))).toBe('[]')
+})
+
+test('interrupts a pending offscreen font download and immediately accepts another script', async ({
+  page,
+}) => {
+  const setup = await run(
+    page,
+    `project.update(project.get(),{canvas:{width:320,height:240}})
+    fs.mkdir('/fonttest',{type:'custom-effect'})
+    fs.writeText('/fonttest/main.js',fs.readText('/fonttest/main.js').content.replace('function setup() {','function setup() { rg.font("ui", {family:"Noto Sans SC"});'))
+    timeline.insert('/fonttest',{trackId:timeline.addTrack('effect').id,start:0,duration:3})
+    effects.compile('/fonttest')`,
+  )
+  expect(setup.failure).toBeUndefined()
+  const result = await page.evaluate(async () => {
+    const path = '/test/browser/ptcHarness.ts'
+    const harness = await import(/* @vite-ignore */ path)
+    const gate = Promise.withResolvers<void>(),
+      entered = Promise.withResolvers<AbortSignal | undefined>()
+    const original = window.fetch
+    const rendererPath = '/src/core/webgl2/renderer/TimelineWebGLRenderer.ts'
+    const renderer = (await import(/* @vite-ignore */ rendererPath)).TimelineWebGLRenderer.prototype
+    const compile = renderer.compileCustomEffects
+    const controller = new AbortController()
+    let offscreen = false
+    renderer.compileCustomEffects = async function (...args: unknown[]) {
+      offscreen = true
+      try {
+        return await compile.apply(this, args)
+      } finally {
+        offscreen = false
+      }
+    }
+    window.fetch = async function (url, options) {
+      if (offscreen && String(url).includes('NotoSansSC-Regular.otf')) {
+        entered.resolve(options?.signal ?? undefined)
+        await gate.promise
+      }
+      return original.call(window, url, options)
+    }
+    try {
+      const task = harness.run({ script: 'media.readVisual(media.TIMELINE,0)' }, controller.signal)
+      const signal = await Promise.race([
+        entered.promise,
+        task.then(() => {
+          throw Error('font download was skipped')
+        }),
+      ])
+      controller.abort()
+      const output = await task
+      return {
+        aborted: signal?.aborted,
+        failure: output.failure?.code,
+        state: output.runtime.state,
+      }
+    } finally {
+      gate.resolve()
+      window.fetch = original
+      renderer.compileCustomEffects = compile
+    }
+  })
+  expect(result).toEqual({ aborted: true, failure: 'cancelled', state: 'closed' })
+  expect(printed(await run(page, 'outputText("ok")'))).toBe('ok')
+})
+
+test('cancels a stalled Gray8 probe and only caches the completed retry', async ({ page }) => {
+  const errors: string[] = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  const { first, released, retry, cached, copies, staging } = await invoke(
+    page,
+    'interruptGrayProbe',
+  )
+  expect(first.failure?.code).toBe('cancelled')
+  expect(first.runtime.state).toBe('closed')
+  expect(released).toBe(true)
+  expect(retry.failure).toBeUndefined()
+  expect(cached.failure).toBeUndefined()
+  expect(copies).toBe(4)
+  expect(staging).toBe(0)
+  expect(errors).toEqual([])
 })

@@ -79,12 +79,11 @@ export interface CustomEffectCompileResult {
 export type RecompilePreviewPackage = (
   directoryId: string,
   trigger: 'manual' | 'offscreen',
+  signal: AbortSignal,
 ) => Promise<CustomEffectCompileResult>
 
 export interface CustomEffectTimelineItemRuntime {
   isInitialized: boolean
-  /** 同包片段共享。手动重编译、离屏重编译读到新内容或编译失败时更新。 */
-  recompileId?: string
   effectInstance?: Raw<CustomEffectInstance>
   error?: string
   /**
@@ -152,6 +151,7 @@ export interface CustomEffectSlotBindings {
 }
 
 export interface CustomEffectRenderRequest {
+  signal?: AbortSignal
   inputTexture: WebGLTexture
   outputFramebuffer: WebGLFramebuffer | null
   width: number

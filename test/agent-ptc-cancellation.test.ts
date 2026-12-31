@@ -4,7 +4,6 @@ import { inspectMedia } from '@/core/asset/files/probe'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { PtcSession } from '@/core/agent/ptc/runtime/session'
 import { dispatch } from '@/core/agent/ptc/sdk/dispatch'
-import { getClip } from '@/core/agent/ptc/modules/clip'
 import type { ToWorker, FromWorker, Request, Authorize } from '@/core/agent/ptc/shared/protocol'
 import { SnapshotStore } from '@/core/agent/ptc/modules/snapshots/snapshotStore'
 import { ExecutionContext, ExecutionLease } from '@/core/agent/ptc/runtime/execution'
@@ -21,6 +20,8 @@ import * as libraryLock from '@/core/directory/libraryLock'
 import { withProjectLibraryLock } from '@/core/directory/libraryLock'
 import { ensureMediaReadyForInsert } from '@/core/agent/ptc/modules/insertMedia'
 import { readFrame } from '@/core/asset/files/pixels'
+import { JobRuntime } from '@/core/jobs/JobRuntime'
+import { setupTimelineItemBunny } from '@/core/bunnyUtils/timelineItemSetup'
 import type { UnifiedMediaItemData } from '@/core/mediaitem/types'
 
 const { read } = vi.hoisted(() => ({ read: vi.fn<() => Promise<Blob>>() }))
@@ -222,7 +223,8 @@ it.each(['file', 'prepare', 'estimate', 'grep', 'array'])(
       controller.abort()
       await expect(operation).rejects.toBe(service.signal.reason)
       expect(block).toHaveBeenCalledOnce()
-      if (phase === 'grep') expect(terminated).toHaveBeenCalledOnce()
+      // 首个文件尚未读出时不创建正则 Worker，避免在读取期间错过模块加载错误。
+      if (phase === 'grep') expect(WorkerStub.current).toBeUndefined()
     } finally {
       gate.reject(Error('late native error'))
       await service.close()
@@ -268,7 +270,9 @@ for (const kind of ['read', 'queued'] as const) {
         if (reason === 'dispose') turn.dispose()
         const output = JSON.parse((await result).output)
         expect(output.failure.code).toBe(reason === 'dispose' ? 'cancelled' : reason)
+        expect(output.runtime.state).toBe('closed')
         expect(terminated).toHaveBeenCalledOnce()
+        expect(output.subcalls).toEqual({ succeeded: 0, failed: 1 })
         gate.resolve()
         await withProjectLibraryLock(scope, async () => {})
         if (queue) expect(read).not.toHaveBeenCalled()
@@ -279,6 +283,21 @@ for (const kind of ['read', 'queued'] as const) {
     },
   )
 }
+
+it('refuses timeline changes when the captured workspace is replaced for the same project', async () => {
+  const addTrackWithHistory = vi.fn()
+  Object.assign(store, { addTrackWithHistory })
+  const service = harness()
+  try {
+    await assetPersistenceService.initialize('p')
+    await expect(
+      service.call({ name: 'timeline.addTrack', args: ['video'], refs: [] }),
+    ).rejects.toMatchObject({ code: 'workspace_changed' })
+    expect(addTrackWithHistory).not.toHaveBeenCalled()
+  } finally {
+    await service.close()
+  }
+})
 
 it('reads track membership without building clip details and still checks before deletion', async () => {
   store.tracks.push(
@@ -354,6 +373,69 @@ it.each(['fs.glob', 'timeline.tracks'] as const)(
     }
   },
 )
+
+it.each([true, false])(
+  'drops a cancelled shared job subscription (other subscriber: %s)',
+  async (shared) => {
+    const jobs = new JobRuntime()
+    const entered = Promise.withResolvers<AbortSignal>()
+    const gate = Promise.withResolvers<string>()
+    const released = Promise.withResolvers<void>()
+    const request = { type: 'media-ready' as const, key: 'video', input: 'video' }
+    const resolve = vi.fn(({ signal }: { signal: AbortSignal }) => {
+      entered.resolve(signal)
+      return gate.promise
+    })
+    jobs.registerResolver({ type: request.type, getKey: () => request.key, resolve })
+    jobs.onResourceEvent(({ type }) => {
+      if (type === 'resource:released') released.resolve()
+    })
+    const first = jobs.ensure(request, controller.signal)
+    const other = shared ? jobs.ensure(request) : undefined
+    try {
+      const jobSignal = await entered.promise
+      controller.abort()
+      await expect(first).rejects.toBe(controller.signal.reason)
+      expect(jobSignal.aborted).toBe(false)
+      expect(jobs.getNodes()[0]?.externalWaiterCount).toBe(shared ? 1 : 0)
+    } finally {
+      gate.resolve('ready')
+    }
+    if (other) await expect(other).resolves.toBe('ready')
+    await released.promise
+    await expect(jobs.ensure(request, controller.signal)).rejects.toBe(controller.signal.reason)
+    expect(resolve).toHaveBeenCalledOnce()
+    expect(jobs.getNodes()).toHaveLength(0)
+  },
+)
+
+it('cancels a fragment waiting for the source without creating a late clip runtime', async () => {
+  const entered = Promise.withResolvers<void>()
+  const gate = Promise.withResolvers<void>()
+  const fragment = { mediaType: 'video', runtime: { clipRuntime: undefined } }
+  const media = {
+    runtime: {
+      bunny: {
+        bunnyMedia: {
+          get ready() {
+            entered.resolve()
+            return gate.promise
+          },
+        },
+      },
+    },
+  }
+  const task = setupTimelineItemBunny(fragment as never, media as never, controller.signal)
+  try {
+    await entered.promise
+    controller.abort()
+    await expect(task).rejects.toBe(controller.signal.reason)
+  } finally {
+    gate.resolve()
+  }
+  await gate.promise
+  expect(fragment.runtime.clipRuntime).toBeUndefined()
+})
 
 it('removes only the cancelled media readiness subscription', async () => {
   store.addAsset({
@@ -445,7 +527,7 @@ it.each(['cancel', 'replace'] as const)(
       runtime: {},
       timeRange: { timelineStartTime: 0, timelineEndTime: 10 },
     }
-    const source = Object.assign(store, {
+    Object.assign(store, {
       getTimelineItem: () => undefined,
       getCustomEffectItem: () => item,
       getCustomEffectParamDefinitions: () => {
@@ -468,11 +550,211 @@ it.each(['cancel', 'replace'] as const)(
         expect(await reading).toMatchObject({ error: { code: 'clip_changed' } })
       }
       await gate.promise
-      const next = await getClip(snapshots, source as never, 'effect', { groups: [] })
-      expect(next.ref).toBe(1)
+      expect(snapshots.allocate()).toBe(1)
     } finally {
       gate.resolve([])
       await service.close()
+    }
+  },
+)
+
+it.each(['cancelled', 'timeout', 'worker_lost', 'dispose'])(
+  'releases clip.update before a blocked effect definition read returns on %s',
+  async (reason) => {
+    vi.useFakeTimers()
+    const entered = Promise.withResolvers<void>()
+    const gate = Promise.withResolvers<void>()
+    const item = {
+      id: 'effect',
+      effectDirectoryId: 'root',
+      trackId: 'v',
+      runtime: {},
+      effectParams: { blur: 1 },
+      timeRange: { timelineStartTime: 0, timelineEndTime: 10 },
+    }
+    const definitions = { blur: { type: 'number', default: 1, min: 0, max: 10 } }
+    const readParams = vi
+      .fn(async (_id: string, _signal: AbortSignal) => {
+        entered.resolve()
+        await gate.promise
+        return definitions
+      })
+      .mockResolvedValueOnce(definitions)
+    const commit = vi.fn()
+    Object.assign(store, {
+      getTimelineItem: () => undefined,
+      getCustomEffectItem: () => item,
+      getCustomEffectParamDefinitions: readParams,
+      setCustomEffectParams: commit,
+    })
+    request = { name: 'clip.get', args: [item.id], refs: [] }
+    const post = WorkerStub.prototype.postMessage
+    vi.spyOn(WorkerStub.prototype, 'postMessage').mockImplementation(function (
+      this: WorkerStub,
+      data,
+    ) {
+      if (data.type === 'run' && data.generation > 1) {
+        this.onmessage?.({
+          data: { type: 'done', generation: data.generation, result: { closed: false } },
+        })
+      } else if (data.type === 'reply' && data.id === 1 && !('error' in data.response)) {
+        const { value, ref } = data.response
+        this.onmessage?.({
+          data: {
+            type: 'call',
+            generation: data.generation,
+            id: 2,
+            request: { name: 'clip.update', args: [value, { 'effect.blur': 2 }], refs: [ref!] },
+          },
+        })
+      } else post.call(this, data)
+    })
+    const args = { script: '1', description: 'edit', timeoutMs: 1000 }
+    try {
+      const task = turn.execute(args, context())
+      await entered.promise
+      const signal = readParams.mock.calls[0]![1]
+      expect(readParams.mock.calls[1]![1]).toBe(signal)
+      if (reason === 'cancelled') controller.abort()
+      if (reason === 'timeout') vi.advanceTimersByTime(1000)
+      if (reason === 'worker_lost') WorkerStub.current!.onerror!()
+      if (reason === 'dispose') turn.dispose()
+      expect(signal.aborted).toBe(true)
+      expect(JSON.parse((await task).output)).toMatchObject({
+        failure: { code: reason === 'dispose' ? 'cancelled' : reason },
+        runtime: { state: 'closed' },
+        subcalls: { succeeded: 1, failed: 1 },
+      })
+      expect(terminated).toHaveBeenCalledOnce()
+      if (reason !== 'dispose') {
+        controller = new AbortController()
+        const next = await turn.execute(args, context())
+        expect(next.success).toBe(true)
+        expect(JSON.parse(next.output).runtime.executionCount).toBe(1)
+      }
+    } finally {
+      gate.resolve()
+      await gate.promise
+    }
+    expect(commit).not.toHaveBeenCalled()
+    expect(readParams).toHaveBeenCalledTimes(2)
+  },
+)
+
+it.each(['relink', 'deleted', 'rebound', 'replaced'] as const)(
+  'keeps a clip snapshot across media recovery but rejects stale edit targets (%s)',
+  async (change) => {
+    const media = {
+      name: 'video.mp4',
+      parentDirectoryId: 'root',
+      source: { type: 'linked-file', record: { handleId: 'first' } },
+      runtime: { bunny: { bunnyMedia: {} } },
+      content: {} as { contentSha256?: string },
+    }
+    let clip = {
+      id: 'clip',
+      mediaItemId: 'video',
+      mediaType: 'video',
+      trackId: 'v',
+      timelineStatus: 'ready',
+      timeRange: { timelineStartTime: 0, timelineEndTime: 10, clipStartTime: 0, clipEndTime: 10 },
+    }
+    const remove = vi.fn()
+    const getMediaItem = vi.fn<() => typeof media | undefined>(() => media)
+    Object.assign(store, {
+      getTimelineItem: () => clip,
+      getMediaItem,
+      removeTimelineItemWithHistory: remove,
+    })
+    const service = harness()
+    try {
+      const snapshot = await service.call({
+        name: 'clip.get',
+        args: [clip.id, { groups: [] }],
+        refs: [],
+      })
+      if ('error' in snapshot) throw snapshot.error
+      if (change === 'relink') {
+        media.source = { type: 'linked-file', record: { handleId: 'new' } }
+        media.content.contentSha256 = 'a'.repeat(64)
+        media.runtime.bunny = { bunnyMedia: {} }
+      }
+      if (change === 'deleted') getMediaItem.mockReturnValue(undefined)
+      if (change === 'rebound') clip.mediaItemId = 'another'
+      if (change === 'replaced') clip = { ...clip }
+      const result = await service.call({
+        name: 'clip.remove',
+        args: [[snapshot.value]],
+        refs: [],
+        listRefs: [snapshot.ref!],
+      })
+      if (change === 'relink') {
+        expect(result).toMatchObject({ value: { removedIds: [clip.id] } })
+        expect(remove).toHaveBeenCalledWith(clip.id)
+      } else {
+        expect(result).toMatchObject({ error: { code: 'clip_changed' } })
+        expect(remove).not.toHaveBeenCalled()
+      }
+    } finally {
+      await service.close()
+    }
+  },
+)
+
+it.each(['reauthorize', 'rebuild', 'replace path'] as const)(
+  'rechecks the insert destination after building a clip (%s)',
+  async (change) => {
+    const { insert } = await import('@/core/agent/ptc/modules/timeline')
+    const { BatchBuilder } = await import('@/core/modules/UnifiedHistoryModule')
+    const { TimelineItemFactory } = await import('@/core/timelineitem/runtime/factory')
+    const track = { id: 'track', type: 'video' }
+    const asset = {
+      id: 'm',
+      family: 'media',
+      mediaType: 'video',
+      format: 'media.mp4',
+      name: 'video.mp4',
+      parentDirectoryId: 'root',
+      mediaStatus: change === 'rebuild' ? 'pending' : 'ready',
+      duration: 10,
+      content: {},
+      source: { type: 'linked-file', record: { handleId: 'first' } },
+    }
+    store.addAsset(asset as never)
+    const commit = vi.fn()
+    Object.assign(store, {
+      getTrack: () => track,
+      getVideoOriginalResolution: () => null,
+      ensureMediaReady: async () => store.addAsset({ ...asset, mediaStatus: 'ready' } as never),
+      addTimelineItem: commit,
+      removeTimelineItem: vi.fn(),
+      startBatch: (label: ConstructorParameters<typeof BatchBuilder>[0]) => new BatchBuilder(label),
+      executeBatchCommand: (batch: { execute(): Promise<void> }) => batch.execute(),
+    })
+    vi.spyOn(TimelineItemFactory, 'buildForDag').mockImplementationOnce(
+      async ({ originalTimelineItemData }) => {
+        if (change === 'reauthorize') asset.source = { ...asset.source }
+        else if (change === 'replace path') {
+          asset.name = 'moved.mp4'
+          store.addAsset({ ...asset, id: 'other', name: 'video.mp4' } as never)
+        }
+        originalTimelineItemData.timelineStatus = 'ready'
+        return { success: true, timelineItem: originalTimelineItemData }
+      },
+    )
+    const pending = insert(
+      store as never,
+      '/video.mp4',
+      { trackId: track.id, start: 0 },
+      vi.fn(),
+      controller.signal,
+    )
+    if (change !== 'replace path') {
+      await pending
+      expect(commit).toHaveBeenCalledWith(expect.objectContaining({ mediaItemId: asset.id }))
+    } else {
+      await expect(pending).rejects.toMatchObject({ code: 'match_failed' })
+      expect(commit).not.toHaveBeenCalled()
     }
   },
 )
@@ -492,13 +774,24 @@ it('stops a pending insertion without interrupting the shared decoder or adding 
     mediaStatus: 'pending',
   } as never)
   const media = store.getMediaItem('m')!
+  const jobs = new JobRuntime()
+  const ready = { type: 'media-ready' as const, key: media.id, input: media.id }
+  jobs.registerResolver({
+    type: ready.type,
+    getKey: () => media.id,
+    async resolve({ signal }) {
+      entered.resolve()
+      await gate.promise
+      signal.throwIfAborted()
+      media.mediaStatus = 'ready'
+    },
+  })
   Object.assign(store, {
     getTrack: () => t,
     addTimelineItem: insert,
-    ensureMediaReady: async () => {
-      entered.resolve()
-      await gate.promise
-      media.mediaStatus = 'ready'
+    ensureMediaReady: (_id: string, signal: AbortSignal) => {
+      expect(signal).toBe(service.signal)
+      return jobs.ensure(ready, signal)
     },
   })
   const service = harness()
@@ -509,10 +802,11 @@ it('stops a pending insertion without interrupting the shared decoder or adding 
       refs: [],
     })
     await entered.promise
+    const other = jobs.ensure(ready)
     controller.abort()
     await expect(pending).rejects.toBe(service.signal.reason)
     gate.resolve()
-    await gate.promise
+    await other
     expect(media.mediaStatus).toBe('ready')
     expect(insert).not.toHaveBeenCalled()
     expect(store.timelineItems).toEqual([])
@@ -592,4 +886,165 @@ it('refreshes storage after acquiring the library lock and rechecks grants befor
     await busy
     await service.close()
   }
+})
+
+it.each(['timeline.clips', 'timeline.tracks'] as const)(
+  'returns observed %s values across yields but rejects writes to replaced or edited targets',
+  async (name) => {
+    const snapshots = new SnapshotStore()
+    const service = harness(snapshots)
+    const items = Array.from({ length: 260 }, (_, index) => ({
+      id: 'clip-' + index,
+      trackId: 'v',
+      mediaType: 'video',
+      timeRange: { timelineStartTime: index, timelineEndTime: index + 1 },
+    }))
+    const track = { id: 'v', name: 'V', type: 'video' }
+    store.tracks.push(track, { id: 'a', name: 'A', type: 'audio' })
+    const find = vi.fn((id: string) => items.find((item) => item.id === id))
+    const remove = vi.fn()
+    Object.assign(store, {
+      timelineItems: items,
+      getTimelineItem: find,
+      removeTimelineItemWithHistory: remove,
+      removeTrackWithHistory: remove,
+    })
+    const query = () =>
+      service.call({
+        name,
+        args: name === 'timeline.clips' ? [] : [{ includeClips: true }],
+        refs: [],
+      })
+    try {
+      const result = await query()
+      if ('error' in result) throw result.error
+      expect(snapshots.details.size).toBe(260)
+      expect(find).not.toHaveBeenCalled()
+      snapshots.clear()
+      const timers = await import('@/core/utils/abortable')
+      const yieldSpy = vi.spyOn(timers, 'yieldToMain')
+      yieldSpy.mockImplementationOnce(async () => {
+        items[0] = { ...items[0]! }
+        items[259]!.timeRange.timelineEndTime = 300
+        store.tracks[0] = { ...track }
+      })
+      const observed = await query()
+      if ('error' in observed) throw observed.error
+      expect(yieldSpy).toHaveBeenCalledTimes(2)
+      expect(find).not.toHaveBeenCalled()
+      expect(snapshots.details.size).toBe(260)
+      expect(snapshots.tracks.size).toBe(name === 'timeline.clips' ? 0 : 2)
+      expect(observed.value).toHaveProperty(
+        name === 'timeline.clips' ? '259.stop' : '0.clips.259.stop',
+        260,
+      )
+      for (const i of [0, 259]) {
+        const clip = observed.links![name === 'timeline.clips' ? i : i + 1]!
+        expect(
+          await service.call({ name: 'clip.remove', args: [[{}]], listRefs: [clip.ref], refs: [] }),
+        ).toMatchObject({ error: { code: 'clip_changed' } })
+      }
+      if (name === 'timeline.tracks') {
+        const refs = [observed.links![0]!.ref]
+        const rename = () =>
+          service.call({ name: 'timeline.updateTrack', args: [{}, { name: 'V' }], refs })
+        expect(await rename()).toMatchObject({ error: { code: 'match_failed' } })
+        store.tracks[0] = track
+        expect(
+          await service.call({ name: 'timeline.removeTrack', args: [{}], refs }),
+        ).toMatchObject({
+          error: { code: 'match_failed' },
+        })
+        track.name = 'edited'
+        expect(await rename()).toMatchObject({ error: { code: 'match_failed' } })
+      }
+      expect(remove).not.toHaveBeenCalled()
+      snapshots.clear()
+      yieldSpy.mockImplementation(async () => controller.abort())
+      await expect(query()).rejects.toBe(service.signal.reason)
+      expect(snapshots.details.size).toBe(0)
+      expect(snapshots.tracks.size).toBe(0)
+    } finally {
+      await service.close()
+    }
+  },
+)
+
+it('cancels the first insertion during clip runtime preparation and detaches the signal before redo', async () => {
+  const { addTimelineItem } = await import('@/core/agent/ptc/modules/insertMedia')
+  const { BatchBuilder } = await import('@/core/modules/UnifiedHistoryModule')
+  const { TimelineItemFactory } = await import('@/core/timelineitem/runtime/factory')
+  const item = {
+    id: 'c',
+    trackId: 't',
+    mediaType: 'video',
+    mediaItemId: 'm',
+    runtime: { isInitialized: true },
+    timeRange: { timelineStartTime: 0, timelineEndTime: 5, clipStartTime: 0, clipEndTime: 5 },
+    timelineStatus: 'ready',
+  }
+  const gate = Promise.withResolvers<void>()
+  const started = Promise.withResolvers<void>()
+  const bmedia = {
+    get ready() {
+      started.resolve()
+      return gate.promise
+    },
+  }
+  const media = { mediaStatus: 'ready', duration: 10, runtime: { bunny: { bunnyMedia: bmedia } } }
+  const commit = vi.fn()
+  let batch!: ReturnType<InstanceType<typeof BatchBuilder>['build']>
+  Object.assign(store, {
+    addTimelineItem: commit,
+    removeTimelineItem: vi.fn(),
+    getTimelineItem: () => item,
+    getMediaItem: () => media,
+    startBatch: (label: ConstructorParameters<typeof BatchBuilder>[0]) => new BatchBuilder(label),
+    executeBatchCommand: (command: typeof batch) => {
+      batch = command
+      return batch.execute()
+    },
+  })
+  const first = addTimelineItem(store as never, item as never, vi.fn(), controller.signal)
+  try {
+    await Promise.race([started.promise, first])
+    controller.abort()
+    await expect(first).rejects.toBe(controller.signal.reason)
+    expect(commit).not.toHaveBeenCalled()
+  } finally {
+    gate.resolve()
+  }
+  const next = new AbortController()
+  const verify = vi.fn()
+  const build = vi
+    .spyOn(TimelineItemFactory, 'buildForDag')
+    .mockResolvedValue({ success: true, timelineItem: item as never })
+  await addTimelineItem(store as never, item as never, verify, next.signal)
+  next.abort()
+  await batch.undo()
+  await batch.execute()
+  expect(build.mock.calls.map(([options]) => options.signal)).toEqual([next.signal, undefined])
+  expect(verify).toHaveBeenCalledOnce()
+  expect(commit).toHaveBeenCalledTimes(2)
+})
+
+it('closes a resolved sample without drawing when stopped just before resuming', async () => {
+  const draw = vi.fn()
+  const close = vi.fn()
+  const load = () => Promise.resolve({ draw, close })
+  const asset = {
+    mediaStatus: 'ready',
+    duration: 1,
+    runtime: {
+      bunny: { originalWidth: 2, originalHeight: 2, bunnyMedia: { videoGetSample: () => load } },
+    },
+  } as unknown as UnifiedMediaItemData
+  const canvas = vi.fn()
+  vi.stubGlobal('OffscreenCanvas', canvas)
+  const result = readFrame(asset, 0, 1000, undefined, controller.signal)
+  queueMicrotask(() => controller.abort())
+  await expect(result).rejects.toMatchObject({ name: 'AbortError' })
+  expect(canvas).not.toHaveBeenCalled()
+  expect(draw).not.toHaveBeenCalled()
+  expect(close).toHaveBeenCalledOnce()
 })

@@ -1,16 +1,11 @@
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
-import type { TransNetV2ProgressEvent } from './transnetv2/types'
+import type { TransNetV2DetectorConfig, TransNetV2ProgressEvent } from './transnetv2/types'
 import TransNetV2Worker from './transnetv2/transnetv2.worker.ts?worker'
 
 export async function detectSceneTransNetV2(
   itemData: UnifiedTimelineItemData,
   file: File,
-  config: {
-    threshold?: number
-    minShotFrames?: number
-    signal?: AbortSignal
-    onProgress?: (event: TransNetV2ProgressEvent) => void
-  } = {},
+  config: TransNetV2DetectorConfig = {},
 ): Promise<bigint[]> {
   config.signal?.throwIfAborted()
   if (typeof VideoFrame === 'undefined') {
@@ -57,11 +52,7 @@ export async function detectSceneTransNetV2(
       } else if (type === 'error') {
         settled = true
         cleanup()
-        if (e.data.message === '场景检测已取消') {
-          reject(new DOMException(e.data.message, 'AbortError'))
-        } else {
-          reject(new Error(e.data.message))
-        }
+        reject(new Error(e.data.message))
       }
     }
 

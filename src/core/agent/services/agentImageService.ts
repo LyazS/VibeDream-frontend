@@ -391,14 +391,20 @@ export async function readSessionImage(
   return { blob: await readAgentImageSource(image), fileName: image.original.fileName }
 }
 
-export async function readAgentImageSource(image: AgentAttachment): Promise<Blob> {
+export async function readAgentImageSource(
+  image: AgentAttachment,
+  signal?: AbortSignal,
+): Promise<Blob> {
+  signal?.throwIfAborted()
   try {
     return await fileSystemService.readAgentAttachment(
       image.projectId,
       image.id,
       image.original.relativePath,
+      signal,
     )
   } catch (error) {
+    signal?.throwIfAborted()
     if (isAgentImageSourceMissing(error))
       throw new AgentImageSourceError('AGENT_IMAGE_SOURCE_MISSING')
     throw error
@@ -511,7 +517,7 @@ class AgentImageResolver {
     isCurrent: () => boolean,
   ): Promise<ResolvedAgentImage> {
     check()
-    const image = await this.store.readImage(session, id)
+    const image = await this.store.readImage(session, id, { signal })
     check()
     if (!image) return { kind: 'unavailable', reason: 'record_missing' }
     const uploaderId = imageUploaderId(scope.provider)
@@ -536,7 +542,7 @@ class AgentImageResolver {
       }
       check()
       if (!validProviderUpload(upload, uploaderId)) throw new AgentImageUploadError()
-      if (!(await this.store.updateImageUpload(image, uploaderId, upload, isCurrent)))
+      if (!(await this.store.updateImageUpload(image, uploaderId, upload, isCurrent, signal)))
         throw new DOMException('图片准备已取消', 'AbortError')
       check()
       return upload
@@ -576,7 +582,7 @@ class AgentImageResolver {
     const fileName = image.original.fileName
     let source: Blob | undefined
     try {
-      source = await readAgentImageSource(image)
+      source = await readAgentImageSource(image, signal)
     } catch (error) {
       if (!(error instanceof AgentImageSourceError)) throw error
     }
@@ -679,6 +685,7 @@ export async function invalidateAgentImageUploads(
   session: AgentSession,
   store: AgentSessionStore,
   providerId: string,
+  signal: AbortSignal,
   isCurrent: () => boolean,
   references?: ReadonlySet<string>,
 ) {
@@ -692,15 +699,16 @@ export async function invalidateAgentImageUploads(
   )
   for (const id of ids) {
     if (!isCurrent()) return
-    const image = await store.readImage(session, id)
+    const image = await store.readImage(session, id, { signal })
     if (!image) continue
     const ref = image.providerUploads?.[providerId]?.reference
     if (references) {
       if (!ref || !references.has(ref)) continue
-      if (image.recordKind === 'user_attachment') await readAgentImageSource(image)
+      if (image.recordKind === 'user_attachment') await readAgentImageSource(image, signal)
       found.add(ref)
     }
-    const updated = await store.updateImageUpload(image, providerId, undefined, isCurrent)
+    signal.throwIfAborted()
+    const updated = await store.updateImageUpload(image, providerId, undefined, isCurrent, signal)
     if (references && !updated) return false
   }
   return !references || found.size === references.size

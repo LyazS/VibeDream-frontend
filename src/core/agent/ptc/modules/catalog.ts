@@ -1,6 +1,6 @@
-import { yieldToMain } from '@/core/utils/abortable'
-import { assetFiles, type FileOperationContext as Files } from '@/core/asset/files'
-import { resolveLibraryEntry, parseLibraryPath } from '@/core/asset/files/libraryFileView'
+import { abortable, yieldToMain } from '@/core/utils/abortable'
+import { assetFiles, type FileOperationContext } from '@/core/asset/files'
+import { parseLibraryPath } from '@/core/asset/files/libraryFileView'
 import { textFormats } from '@/core/asset/files/text'
 import { compileGlobPattern } from '@/core/asset/files/globPattern'
 import { compileGrepPattern, GREP_MAX_BYTES, GREP_MAX_FILES } from '@/core/asset/files/grepPattern'
@@ -13,6 +13,8 @@ import {
 import { check, record, PtcError } from '../shared/protocol'
 import type { Entry, LineHit, GrepResult, FileHit } from '../shared/sdk.generated'
 
+type Files = FileOperationContext & { readonly signal: AbortSignal }
+
 export function readDocument(path: string) {
   return readInternalContent(resolveInternalEntry(path))
 }
@@ -21,29 +23,21 @@ function root(v: unknown = '/') {
   check(typeof v === 'string' && v.startsWith('/'), '需要工程绝对路径', 'path_invalid')
   return '/' + parseLibraryPath(v).segments.join('/')
 }
-async function entries(fs: Files, path: string, signal: AbortSignal) {
-  signal.throwIfAborted()
-  if (isInternalPath(path)) {
-    const file = (path: string) => ({
-      path,
-      kind: 'file' as const,
-      family: 'text' as const,
-      format: 'text.md' as const,
-    })
-    const directory = (path: string) => ({
-      path,
-      kind: 'directory' as const,
-      format: 'directory' as const,
-    })
-    const listing = listInternalDescendants(path)
-    const items = listing.entries.map((e) => (e.kind === 'file' ? file(e.path) : directory(e.path)))
-    return {
-      items: items.sort((a, b) => a.path.localeCompare(b.path)),
-      verify: () => signal.throwIfAborted(),
-    }
-  }
-  const { items, verify } = await assetFiles.scan(fs, path)
-  return { items: items.sort((a, b) => a.path.localeCompare(b.path)), verify }
+async function entries(fs: Files, path: string) {
+  fs.signal.throwIfAborted()
+  const items = isInternalPath(path) ? internalEntries(fs, path) : await assetFiles.scan(fs, path)
+  return items.sort((a, b) => a.path.localeCompare(b.path))
+}
+function internalEntries(fs: Files, path: string) {
+  const listing = listInternalDescendants(path)
+  check(fs.allow('list', listing.root.path), '无权列出此目录', 'unavailable')
+  return listing.entries
+    .map(({ kind, path }) =>
+      kind === 'file'
+        ? { kind, path, owner: undefined, family: 'text', format: 'text.md' }
+        : { kind, path, owner: undefined, format: 'directory' },
+    )
+    .filter((item) => fs.allow('list', item.path, item.format))
 }
 function bounded(n: unknown, low: number, high: number) {
   check(
@@ -63,7 +57,7 @@ function pattern(value: unknown, sensitive?: boolean) {
     throw new PtcError('invalid_pattern', '搜索模式非法')
   }
 }
-export async function glob(fs: Files, value: unknown, signal: AbortSignal, opts: unknown = {}) {
+export async function glob(fs: Files, value: unknown, opts: unknown = {}) {
   record(opts, ['path', 'family', 'include', 'limit'])
   const { include = 'files', family, limit = 100 } = opts,
     path = root(opts.path)
@@ -78,10 +72,10 @@ export async function glob(fs: Files, value: unknown, signal: AbortSignal, opts:
   const max = bounded(limit, 1, 500),
     matcher = pattern(value)
   const found: Entry[] = []
-  const { items, verify } = await entries(fs, path, signal)
+  const items = await entries(fs, path)
   let truncated = false
   for (const [i, item] of items.entries()) {
-    if (i && i % 128 === 0) await yieldToMain(signal)
+    if (i && i % 128 === 0) await yieldToMain(fs.signal)
     if (
       item.kind === 'file'
         ? include === 'directories' || (family && family !== item.family)
@@ -93,53 +87,36 @@ export async function glob(fs: Files, value: unknown, signal: AbortSignal, opts:
       truncated = true
       break
     }
-    const owner =
-      !item.path.startsWith('/__internal__/') &&
-      resolveLibraryEntry(item.path).owner === 'custom-effect'
-        ? { owner: 'custom-effect' as const }
-        : {}
     found.push({
-      ...owner,
+      ...(item.owner === 'custom-effect' ? { owner: item.owner } : {}),
       path: item.path,
       kind: item.kind,
       ...(item.kind === 'file' ? { family: item.family } : {}),
     } as Entry)
   }
-  verify()
+  fs.signal.throwIfAborted()
   return { entries: found, truncated }
 }
 export function stat(fs: Files, path: unknown) {
   check(typeof path === 'string')
   const info = assetFiles.stat(fs, path)
-  const item = resolveLibraryEntry(path)
   check(
-    item.kind === 'asset' &&
-      info.kind === 'file' &&
-      info.status !== 'invalid' &&
-      info.status !== 'unsupported',
+    info.kind === 'file' && info.status !== 'invalid' && info.status !== 'unsupported',
     '需要已登记的文件',
     'unsupported_asset_type',
   )
-  const { asset } = item
-  const { family, format, byteLength, capabilities, width, height, shape, dtype } = info
-  const result = {
-    path: info.path,
-    family,
-    format,
-    byteLength,
-    capabilities,
-    updatedAt: asset.updatedAt,
-  }
-  if ('mediaType' in asset) {
-    const { mediaType, duration } = asset
+  const { family, format, byteLength, capabilities, updatedAt } = info
+  const { mediaType, width, height, duration, shape, dtype } = info
+  const result = { path: info.path, family, format, byteLength, capabilities, updatedAt }
+  if (mediaType)
     return {
       ...result,
       media: { mediaType, ...(mediaType === 'audio' ? {} : { width, height }), duration },
     }
-  }
   return { ...result, ...(shape ? { array: { shape, dtype } } : {}) }
 }
-export async function grep(fs: Files, value: unknown, signal: AbortSignal, opts: unknown = {}) {
+export async function grep(fs: Files, value: unknown, opts: unknown = {}) {
+  const script = fs.signal
   record(opts, ['path', 'caseSensitive', 'contextLines', 'maxMatches', 'timeoutMs', 'outputMode'])
   const {
     caseSensitive = false,
@@ -154,10 +131,20 @@ export async function grep(fs: Files, value: unknown, signal: AbortSignal, opts:
   )
   const context = bounded(contextLines, 0, 3),
     limit = bounded(maxMatches, 1, 200),
-    deadline = Date.now() + bounded(timeoutMs, 1000, 15000)
+    duration = bounded(timeoutMs, 1000, 15000)
   const matcher = pattern(value, caseSensitive)
-  const { items, verify } = await entries(fs, root(opts.path), signal)
-  const files = items.filter((e) => e.kind === 'file' && textFormats.includes(e.format))
+  const directory = root(opts.path)
+  script.throwIfAborted()
+  const timeout = new AbortController()
+  const signal = AbortSignal.any([script, timeout.signal])
+  const readContext = { ...fs, signal }
+  const deadline = performance.now() + duration
+  const timer = setTimeout(() => timeout.abort(), duration)
+  // 定时器打断挂起的读取。同步扫描或连续微任务期间，定时器可能还没机会执行。
+  const checkDeadline = () => {
+    if (performance.now() >= deadline) timeout.abort()
+    signal.throwIfAborted()
+  }
   const result: GrepResult<LineHit | FileHit | string> = {
     matches: [],
     matchCount: 0,
@@ -165,15 +152,13 @@ export async function grep(fs: Files, value: unknown, signal: AbortSignal, opts:
     truncated: false,
   }
   const scan = result.scanned
-  signal.throwIfAborted()
-  const worker = new Worker(new URL('./grep.worker.ts', import.meta.url), { type: 'module' })
+  let worker: Worker | undefined
   try {
-    for (const { path } of files) {
-      signal.throwIfAborted()
-      if (Date.now() >= deadline) {
-        result.stopReason = 'timeout'
-        break
-      }
+    const items = await abortable(entries(readContext, directory), signal)
+    checkDeadline()
+    for (const { path, kind, format } of items) {
+      checkDeadline()
+      if (kind !== 'file' || !textFormats.includes(format)) continue
       if (scan.files >= GREP_MAX_FILES) {
         result.stopReason = 'max_files'
         break
@@ -184,54 +169,33 @@ export async function grep(fs: Files, value: unknown, signal: AbortSignal, opts:
       }
       let content: string
       try {
-        content = (await assetFiles.readSource(fs, path)).content
+        content = (await abortable(assetFiles.readSource(readContext, path), signal)).content
       } catch (e) {
-        signal.throwIfAborted()
+        checkDeadline()
         if (e instanceof Error && 'code' in e && e.code === 'workspace_changed') throw e
         scan.skipped.push({ path, reason: e instanceof Error ? e.message : '读取失败' })
         continue
       }
-      signal.throwIfAborted()
+      checkDeadline()
       scan.files++
       scan.bytes += new TextEncoder().encode(content).length
       if (scan.bytes > GREP_MAX_BYTES) {
         result.stopReason = 'max_bytes'
         break
       }
-      const batch = await new Promise<{ hits: Omit<LineHit, 'path'>[]; more: boolean } | null>(
-        (resolve, reject) => {
-          const timer = setTimeout(() => finish(null), Math.max(0, deadline - Date.now()))
-          const abort = () => {
-            cleanup()
-            reject(signal.reason)
-          }
-          function cleanup() {
-            worker.onmessage = worker.onerror = null
-            clearTimeout(timer)
-            signal.removeEventListener('abort', abort)
-          }
-          function finish(data: null | { hits: Omit<LineHit, 'path'>[]; more: boolean }) {
-            cleanup()
-            resolve(data)
-          }
-          signal.addEventListener('abort', abort, { once: true })
-          worker.onmessage = ({ data }) => finish(data)
-          worker.onerror = () => {
-            cleanup()
+      const current = (worker ??= new Worker(new URL('./grep.worker.ts', import.meta.url), {
+        type: 'module',
+      }))
+      const batch = await abortable(
+        new Promise<{ hits: Omit<LineHit, 'path'>[]; more: boolean }>((resolve, reject) => {
+          current.onmessage = ({ data }) => resolve(data)
+          current.onerror = current.onmessageerror = () =>
             reject(new PtcError('read_failed', '无法运行搜索'))
-          }
-          try {
-            worker.postMessage({ matcher, content, limit: limit - result.matchCount, context })
-          } catch (error) {
-            cleanup()
-            reject(error)
-          }
-        },
+          current.postMessage({ matcher, content, limit: limit - result.matchCount, context })
+        }),
+        signal,
       )
-      if (!batch) {
-        result.stopReason = 'timeout'
-        break
-      }
+      checkDeadline()
       const count = batch.hits.length
       if (count) {
         result.matchCount += count
@@ -244,10 +208,18 @@ export async function grep(fs: Files, value: unknown, signal: AbortSignal, opts:
         break
       }
     }
-    verify()
-    result.truncated = !!result.stopReason
-    return result
+  } catch (error) {
+    script.throwIfAborted()
+    if (!timeout.signal.aborted) throw error
+    result.stopReason = 'timeout'
   } finally {
-    worker.terminate()
+    clearTimeout(timer)
+    if (worker) {
+      worker.onmessage = worker.onerror = worker.onmessageerror = null
+      worker.terminate()
+    }
   }
+  script.throwIfAborted()
+  result.truncated = !!result.stopReason
+  return result
 }

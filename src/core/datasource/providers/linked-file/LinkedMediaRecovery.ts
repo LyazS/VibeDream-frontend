@@ -15,6 +15,7 @@ import {
 import {
   assertExternalEntry,
   createLinkedMediaReader,
+  linkedBinding,
   LinkedMediaError,
   resolveLinkedFile,
   setLinkedMediaIssue,
@@ -46,11 +47,7 @@ function createRecovery(store: RecoveryStore, media: UnifiedMediaItemData, signa
     throw new LinkedMediaError('damaged')
   const scope = { projectId: context.projectId, workspaceKey: context.workspaceKey }
   const { handleId } = media.source.record
-  const group = store
-    .getAllMediaItems()
-    .filter(
-      (item) => item.source.type === 'linked-file' && item.source.record?.handleId === handleId,
-    )
+  const group = store.getAllMediaItems().filter((item) => linkedBinding(item, handleId))
   function assertActive(item = media) {
     signal?.throwIfAborted()
     context.assertActive?.()
@@ -60,7 +57,14 @@ function createRecovery(store: RecoveryStore, media: UnifiedMediaItemData, signa
     }
   }
   assertActive()
-  return { context, scope, group, assertActive, source: media.source }
+  return {
+    context,
+    scope,
+    group,
+    assertActive,
+    handleId,
+    permissionHandle: media.source.permissionHandle,
+  }
 }
 
 export async function reauthorizeLinkedMedia(
@@ -69,28 +73,35 @@ export async function reauthorizeLinkedMedia(
   signal?: AbortSignal,
   onProgress?: RecoveryProgressHandler,
 ) {
-  const { context, scope, group, assertActive, source } = createRecovery(store, media, signal)
-  if (!source.permissionHandle) throw new LinkedMediaError('unbound')
+  const { context, scope, group, assertActive, handleId, permissionHandle } = createRecovery(
+    store,
+    media,
+    signal,
+  )
+  if (!permissionHandle) throw new LinkedMediaError('unbound')
   // Call immediately from the click handler while the user activation is available.
-  if ((await source.permissionHandle.requestPermission({ mode: 'read' })) !== 'granted') {
-    throw new LinkedMediaError('permission')
-  }
+  const permission = await permissionHandle.requestPermission({ mode: 'read' })
+  assertActive()
+  if (permission !== 'granted') throw new LinkedMediaError('permission')
   const linkedReader = createLinkedMediaReader(scope, fileSystemService)
   const results: RecoveryResult[] = []
   onProgress?.({ current: 0, total: group.length })
   for (const [index, item] of group.entries()) {
     assertActive(item)
     try {
+      if (!linkedBinding(item, handleId)) continue
       const file = await assetPersistenceService.loadMediaFile(item, {
         linkedReader,
         context,
         signal,
       })
       assertActive(item)
-      if (item.mediaStatus !== 'ready') await store.reloadLinkedMedia(item, file)
+      if (item.mediaStatus !== 'ready' && linkedBinding(item, handleId))
+        await store.reloadLinkedMedia(item, file)
       results.push({ name: item.name })
     } catch (error) {
       assertActive(item)
+      if (!linkedBinding(item, handleId)) continue
       setLinkedMediaIssue(item, error)
       results.push({ name: item.name, issue: toLinkedMediaError(error).issue })
     } finally {
@@ -107,7 +118,13 @@ export async function relinkMediaFromPicker(
   signal?: AbortSignal,
   onProgress?: RecoveryProgressHandler,
 ) {
-  const { context, scope, group, assertActive } = createRecovery(store, media, signal)
+  const {
+    context,
+    scope,
+    group,
+    assertActive,
+    handleId: originalHandleId,
+  } = createRecovery(store, media, signal)
   const handle =
     kind === 'directory'
       ? await window.showDirectoryPicker({ mode: 'read' })
@@ -124,17 +141,16 @@ export async function relinkMediaFromPicker(
   try {
     for (const [index, item] of items.entries()) {
       assertActive(item)
-      if (item.source.type !== 'linked-file' || !item.source.record) {
+      const record = linkedBinding(item, originalHandleId)?.record
+      if (!record) {
         onProgress?.({ current: index + 1, total: items.length })
         continue
       }
-      const previous = item.source
-      const record = item.source.record
       const label = record.handleKind === 'directory' ? record.relativePath : item.name
       try {
         const fileHandle =
           handle.kind === 'directory' && record.handleKind === 'directory'
-            ? await resolveLinkedFile(handle, record.relativePath)
+            ? await resolveLinkedFile(handle, record.relativePath, signal)
             : handle
         if (fileHandle.kind !== 'file') throw new LinkedMediaError('damaged')
         await assertExternalEntry(managedRoot, fileHandle)
@@ -153,7 +169,7 @@ export async function relinkMediaFromPicker(
         const source = createLinkedFileSource(nextRecord)
         await withLinkedProjectLock(scope, async () => {
           assertActive(item)
-          if (previous !== item.source) throw new Error('链接来源已更新')
+          if (!linkedBinding(item, originalHandleId)) throw new Error('文件绑定已更新')
           if (
             !(await fileSystemService.directoryExists(
               fileSystemService.paths.getProjectPath(scope.projectId),
@@ -168,6 +184,7 @@ export async function relinkMediaFromPicker(
             item,
             {
               ...context,
+              signal,
               assertActive: () => assertActive(item),
             },
             {
@@ -180,7 +197,7 @@ export async function relinkMediaFromPicker(
           if (!saved) throw new Error('链接素材记录保存失败')
         })
         assertActive(item)
-        await store.reloadLinkedMedia(item, file)
+        if (linkedBinding(item, handleId)) await store.reloadLinkedMedia(item, file)
         results.push({ name: label })
       } catch (error) {
         assertActive(item)

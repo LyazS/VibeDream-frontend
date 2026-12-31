@@ -4,7 +4,6 @@ import { pixelCount, rgba } from '@/core/asset/files/pixels'
 import { original, fileContext } from './access'
 import { encodeAgentCanvas } from '../../services/agentImageService'
 import { AGENT_MAX_IMAGE_EDGE } from '../../constants/visual'
-import { timelineVersion, mediaVersion } from './mediaVersion'
 import type { ToolExecutionContext } from '../../runtime/toolTypes'
 import type { ResultCollector } from '../runtime/result'
 import type { Handler } from '../sdk/handler'
@@ -28,6 +27,7 @@ export async function readVisual(
   fs: FileOperationContext,
   context: ToolExecutionContext,
   verify: () => void,
+  onCleanupError?: (error: unknown) => void,
 ) {
   verify()
   const store = fs.store
@@ -47,38 +47,23 @@ export async function readVisual(
       check(at < store.totalDurationFrames, '工程帧越界', 'time_out_of_range')
       const { width, height } = store.videoResolution
       pixelCount(width, height)
-      const origin = timelineVersion(store)
       const capture = store.createTimelineFrameCaptureSession({
         signal,
-        prepareMedia: store.ensureMediaReady,
+        onCleanupError,
         frameNumbers: [at],
       })
       try {
-        const pixels = copyImage(await capture.renderToCanvas(at))
+        const canvas = await capture.renderToCanvas(at)
         verify()
-        check(origin === timelineVersion(store), '时间轴在渲染时发生变化', 'clip_changed')
-        return pixels
+        return copyImage(canvas)
       } finally {
         await capture.dispose()
       }
     }
     if (typeof src === 'string') {
       check(src.startsWith('/'), '需要工程绝对路径', 'path_invalid')
-      const { asset } = assetFiles.visualFile(fs, src)
-      check(asset.mediaType === 'video' ? timed : at === undefined, '仅视频需要源帧序号')
-      await abortable(store.ensureMediaReady(asset.id), signal)
-      verify()
-      check(asset.mediaStatus === 'ready', '素材不可用', 'asset_not_ready')
-      if (timed) check(at < (asset.duration ?? 0), '源帧越界', 'time_out_of_range')
-      const version = mediaVersion(asset)
-      const data = await assetFiles.frame(fs, src, timed ? at : 0, options ? 'gray8' : undefined)
-      verify()
-      check(
-        assetFiles.visualFile(fs, src).asset === asset && mediaVersion(asset) === version,
-        '素材读取时发生变化',
-        'clip_changed',
-      )
-      return data
+      check(at === undefined || timed, '需要非负整数帧号')
+      return await assetFiles.frame(fs, src, at, options ? 'gray8' : undefined)
     }
     record(src, ['attachmentId'])
     check(typeof src.attachmentId === 'string' && src.attachmentId.trim())
@@ -123,7 +108,7 @@ export async function outputImage(
       .getContext('2d')!
       .putImageData(new ImageData(rgba(frame, 640 * 1024 ** 2), width, height), 0, 0)
     preview.getContext('2d')!.drawImage(full, 0, 0, preview.width, preview.height)
-    const { blob } = await abortable(encodeAgentCanvas(preview, context.signal), context.signal)
+    const { blob } = await encodeAgentCanvas(preview, context.signal)
     verify()
     const id = context.stageImage({
       blob,
@@ -139,7 +124,9 @@ export async function outputImage(
 
 export const readFrame: Handler = async (ctx, req) => ({
   value: null,
-  pixels: await readVisual(req, fileContext(ctx), ctx.execution.tool, ctx.assertActive),
+  pixels: await readVisual(req, fileContext(ctx), ctx.execution.tool, ctx.assertActive, (error) =>
+    ctx.execution.resources.cleanupFailed(error),
+  ),
 })
 export const stageImage: Handler = async (ctx, req) => {
   const [caption] = req.args

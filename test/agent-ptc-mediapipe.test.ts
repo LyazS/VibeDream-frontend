@@ -21,13 +21,16 @@ vi.mock('@/core/unifiedStore', () => ({
 }))
 
 const terminate = vi.fn()
+const close = vi.fn()
 const post = vi.fn<(command: Command, send: (reply: Reply) => void) => void>()
 class WorkerStub {
   onmessage!: (event: { data: Reply }) => void
   terminate = terminate
   postMessage(command: Command) {
-    if (command.type === 'close') this.onmessage({ data: { type: 'closed' } })
-    else post(command, (data) => this.onmessage({ data }))
+    if (command.type === 'close') {
+      close()
+      this.onmessage({ data: { type: 'closed' } })
+    } else post(command, (data) => this.onmessage({ data }))
   }
 }
 const file = new File([], 'v.mp4')
@@ -102,6 +105,7 @@ it('opens lazily, counts samples and replays only complete identical ranges', as
   await expect(first.step()).resolves.toEqual({ value: { frame: 60, items: [] } })
   expect(getPtcProgress('vision')?.percent).toBe(40)
   await first.step('return')
+  expect(close).toHaveBeenCalledOnce()
   expect(terminate).toHaveBeenCalledOnce()
   expect(getPtcProgress('vision')).toBeUndefined()
   for (let i = 0; i < 2; i++) {
@@ -160,12 +164,13 @@ it.each(['clip_changed', 'unavailable', 'cancelled', 'timeout'])(
   async (code) => {
     const stream = await open()
     post.mockImplementationOnce((_, send) => {
-      if (code === 'clip_changed') visualFile.mockReturnValue({ asset: { ...asset } })
+      if (code === 'clip_changed') visualFile.mockReturnValue({ asset: { ...asset, id: 'other' } })
       else if (code === 'unavailable') allowed = false
       else controller.abort(new PtcError(code as 'cancelled' | 'timeout', code))
       send(sample(60))
     })
     await expect(stream.step()).rejects.toMatchObject({ code })
+    expect(close).toHaveBeenCalledTimes(controller.signal.aborted ? 0 : 1)
     expect(terminate).toHaveBeenCalledOnce()
     expect(getPtcProgress('vision')).toBeUndefined()
   },
@@ -176,15 +181,39 @@ it('does not substitute an empty detection for a missing video frame', async () 
   await expect(stream.step()).rejects.toMatchObject({ code: 'decode_failed' })
   expect(terminate).toHaveBeenCalledOnce()
 })
-it('does not reuse cached rows after the source changes', async () => {
+it('reuses cached rows across decoder rebuilds but rejects a different asset at the path', async () => {
   const { step } = await open()
   for (let i = 0; i < 3; i++) await step()
+  visualFile.mockReturnValue({
+    asset: { ...asset, source: {}, runtime: { bunny: { bunnyMedia: { ...media } } } },
+  })
   const cached = await open()
   await cached.step()
-  visualFile.mockReturnValue({ asset: { ...asset } })
+  visualFile.mockReturnValue({ asset: { ...asset, id: 'other' } })
   await expect(cached.step()).rejects.toMatchObject({ code: 'clip_changed' })
   expect(post).toHaveBeenCalledTimes(3)
 })
+
+it.each(['deleted', 'missing'] as const)(
+  'never replays cached detections after the original becomes %s',
+  async (state) => {
+    const { step } = await open()
+    for (let i = 0; i < 3; i++) await step()
+    const cached = await open()
+    if (state === 'deleted') {
+      visualFile.mockImplementationOnce(() => {
+        throw new PtcError('path_not_found', '素材已删除')
+      })
+    } else {
+      visualFile.mockReturnValue({ asset: { ...asset, mediaStatus: 'missing' } })
+    }
+    await expect(cached.step()).rejects.toMatchObject({
+      code: state === 'deleted' ? 'path_not_found' : 'asset_not_ready',
+    })
+    expect(resources.size).toBe(0)
+    expect(post).toHaveBeenCalledTimes(3)
+  },
+)
 
 const config: Config = { name, minScore: 0.5 }
 const input: Input = { file, range: options, source: { width: 640, height: 480, rotation: 90 } }

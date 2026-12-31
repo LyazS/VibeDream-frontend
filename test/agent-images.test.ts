@@ -89,6 +89,60 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+it('aborts only the pending attachment lookup and removes its listener', async () => {
+  const store = new AgentSessionStore()
+  const controller = new AbortController()
+  const { signal } = controller
+  const data = session()
+  await appendLast(store, data, [attachment()])
+  const remove = vi.spyOn(signal, 'removeEventListener')
+  const read = IDBObjectStore.prototype.get
+  const aborted = vi.fn()
+  vi.spyOn(IDBObjectStore.prototype, 'get').mockImplementationOnce(function (
+    this: IDBObjectStore,
+    key,
+  ) {
+    const request = read.call(this, key)
+    this.transaction.addEventListener('abort', aborted)
+    queueMicrotask(() => controller.abort())
+    return request
+  })
+  const options = { requireUserReference: true, signal }
+  await expect(store.readImage(data, 'image', options)).rejects.toMatchObject({
+    name: 'AbortError',
+  })
+  expect(aborted).toHaveBeenCalledOnce()
+  expect(remove).toHaveBeenCalledWith('abort', expect.any(Function))
+  await expect(store.readImage(data, 'image', options)).rejects.toBe(signal.reason)
+  expect((await store.readImage(data, 'image', { requireUserReference: true }))?.id).toBe('image')
+})
+
+it('keeps a committed message when cancellation races the IndexedDB completion event', async () => {
+  const store = new AgentSessionStore()
+  const controller = new AbortController()
+  const data = session()
+  const { id, userId, projectId, createdAt, updatedAt } = data
+  const get = IDBObjectStore.prototype.get
+  vi.spyOn(IDBObjectStore.prototype, 'get').mockImplementationOnce(function (
+    this: IDBObjectStore,
+    key,
+  ) {
+    this.transaction.addEventListener('complete', () => controller.abort())
+    return get.call(this, key)
+  })
+  await store.append(
+    {
+      session: { id, userId, projectId, createdAt, updatedAt },
+      message: data.messages[0]!,
+      parentId: null,
+      images: [attachment()],
+    },
+    controller.signal,
+  )
+  expect(controller.signal.aborted).toBe(true)
+  expect(await store.loadMessages(data)).toEqual(data.messages)
+})
+
 it('inspects actual signatures and dimensions before decoding', async () => {
   expect(inspectAgentImage(png())).toEqual({ mimeType: 'image/png', width: 100, height: 80 })
   expect(() => inspectAgentImage(new Uint8Array([1, 2, 3]))).toThrow('imageInvalid')
@@ -679,8 +733,46 @@ it.each(['permission', 'network'] as const)(
   },
 )
 
+it.each(['upload', 'invalidate'])(
+  'rolls back an uncommitted image cache %s when cancelled after put',
+  async (action) => {
+    const store = new AgentSessionStore()
+    const data = session()
+    const image = attachment()
+    await appendLast(store, data, [image])
+    rememberAgentImages(store, data, [image])
+    const upload = uploadResult()
+    vi.spyOn(agentProvider, 'uploadAgentImage').mockResolvedValue(upload)
+    if (action === 'invalidate')
+      await prepareAgentImages(data, store, uploadScope, new AbortController().signal, () => true)
+
+    const controller = new AbortController()
+    const aborted = vi.fn()
+    const put = IDBObjectStore.prototype.put
+    vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementationOnce(function (
+      this: IDBObjectStore,
+      value,
+    ) {
+      const request = put.call(this, value)
+      this.transaction.addEventListener('abort', aborted)
+      queueMicrotask(() => controller.abort())
+      return request
+    })
+    const pending =
+      action === 'upload'
+        ? prepareAgentImages(data, store, uploadScope, controller.signal, () => true)
+        : invalidateAgentImageUploads(data, store, 'dashscope', controller.signal, () => true)
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+    const saved = await store.readImage(data, image.id)
+    expect(aborted).toHaveBeenCalledOnce()
+    expect(saved?.providerUploads?.dashscope).toEqual(action === 'upload' ? undefined : upload)
+  },
+)
+
 it('coalesces image preparation while allowing a single waiter to cancel independently', async () => {
   const store = new AgentSessionStore()
+  const lookup = vi.spyOn(store, 'readImage')
+  const read = vi.spyOn(agentFileSystem, 'readAgentAttachment')
   const data = session()
   const image = attachment()
   await appendLast(store, data, [image])
@@ -704,7 +796,10 @@ it('coalesces image preparation while allowing a single waiter to cancel indepen
   await vi.waitFor(() => expect(upload).toHaveBeenCalledOnce())
   firstController.abort()
   await cancelled
-  expect(upload.mock.calls[0]![3]?.aborted).toBe(false)
+  const shared = upload.mock.calls[0]![3]!
+  expect(shared.aborted).toBe(false)
+  expect(lookup.mock.calls[0]![2]?.signal).toBe(shared)
+  expect(read.mock.calls[0]![3]).toBe(shared)
   finish(uploadResult())
   expect((await second).get('image')?.kind).toBe('image')
   expect(upload).toHaveBeenCalledOnce()
@@ -735,7 +830,13 @@ it('does not recreate a deleted record when a shared upload finishes late', asyn
   finish(uploadResult())
   await cancelled
   expect(await store.readImage(data, 'image')).toBeUndefined()
-  await invalidateAgentImageUploads(data, store, 'dashscope', () => true)
+  await invalidateAgentImageUploads(
+    data,
+    store,
+    'dashscope',
+    new AbortController().signal,
+    () => true,
+  )
 })
 
 it('reclaims orphan originals without deleting drafts, another account, another project or unrelated files', async () => {

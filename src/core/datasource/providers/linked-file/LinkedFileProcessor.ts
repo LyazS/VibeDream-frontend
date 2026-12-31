@@ -12,45 +12,61 @@ export class LinkedFileProcessor extends DataSourceProcessor {
     return 'linked-file'
   }
 
-  async processTaskDirectly(media: UnifiedMediaItemData) {
-    const prepared = await this.prepareMediaFileForDag(media)
-    await this.decodePreparedMediaFileForDag(media, prepared)
-  }
-
-  async prepareMediaFileForDag(media: UnifiedMediaItemData): Promise<PreparedMediaFile> {
+  async prepareMediaFileForDag(
+    media: UnifiedMediaItemData,
+    signal?: AbortSignal,
+  ): Promise<PreparedMediaFile> {
+    signal?.throwIfAborted()
     const source = media.source
     if (source.type !== 'linked-file') throw new Error('素材不是链接来源')
     assetPersistenceService.assertAssetActive(media)
     this.transitionMediaStatus(media, 'asyncprocessing')
+    // 只取走本次任务已核验的文件，不能在等待后清掉重授权刚交付的新文件。
+    const { checkedFile } = source
+    const handleId = source.record?.handleId
+    delete source.checkedFile
     try {
-      const file = source.checkedFile ?? (await assetPersistenceService.loadMediaFile(media))
-      delete source.checkedFile
+      const file = checkedFile ?? (await assetPersistenceService.loadMediaFile(media, { signal }))
+      signal?.throwIfAborted()
       assetPersistenceService.assertAssetActive(media)
-      source.progress = 100
+      if (media.source.type !== 'linked-file') throw new Error('图片已转为工程文件')
+      media.source.progress = 100
       return { file, mediaType: null }
     } catch (error) {
-      if (source === media.source) setLinkedMediaIssue(media, error)
+      signal?.throwIfAborted()
+      if (
+        media.mediaStatus === 'asyncprocessing' &&
+        media.source.type === 'linked-file' &&
+        !media.source.checkedFile
+      )
+        setLinkedMediaIssue(media, error, handleId)
       throw error
     }
   }
 
-  async decodePreparedMediaFileForDag(media: UnifiedMediaItemData, { file }: PreparedMediaFile) {
-    const source = media.source
+  async decodePreparedMediaFileForDag(
+    media: UnifiedMediaItemData,
+    { file }: PreparedMediaFile,
+    signal?: AbortSignal,
+  ) {
+    signal?.throwIfAborted()
+    if (media.source.type !== 'linked-file') throw new Error('图片已转为工程文件')
+    const handleId = media.source.record?.handleId
     assetPersistenceService.assertAssetActive(media)
     this.transitionMediaStatus(media, 'decoding')
-    // Decode into a temporary runtime so late work cannot publish after a relink or deletion.
     const draft: UnifiedMediaItemData = { ...media, runtime: {} }
     try {
-      const result = await this.bunnyProcessor.processMedia(draft, file)
+      const result = await this.bunnyProcessor.processMedia(draft, file, { signal })
+      signal?.throwIfAborted()
       assetPersistenceService.assertAssetActive(media)
-      if (source !== media.source || media.mediaStatus !== 'decoding')
-        throw new Error('素材来源已变化')
+      if (!this.canPublishDecode(media, draft)) throw new Error('解码结果已失效')
       media.runtime.bunny = result.bunnyObjects
       media.duration = Number(result.durationN)
     } catch (error) {
       await disposeBunnyObjects(draft.runtime.bunny).catch(() => {})
-      if (source === media.source && media.mediaStatus === 'decoding')
-        setLinkedMediaIssue(media, error)
+      signal?.throwIfAborted()
+      if (this.canPublishDecode(media, draft) && !media.source.checkedFile)
+        setLinkedMediaIssue(media, error, handleId)
       throw error
     }
   }

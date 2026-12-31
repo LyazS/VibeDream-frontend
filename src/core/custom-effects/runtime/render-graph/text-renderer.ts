@@ -1,3 +1,4 @@
+import { abortable } from '@/core/utils/abortable'
 import { createMsdfgen, type MsdfFont } from '@playcanvas/msdfgen-wasm'
 import msdfWasmUrl from '@playcanvas/msdfgen-wasm/msdfgen.wasm?url'
 import { fontWithGlyphIdCmap } from './font-binary'
@@ -185,12 +186,14 @@ export class TextRenderer {
     height: number,
     blend: TextBlend = 'premultiplied',
     key: object = run,
+    signal?: AbortSignal,
   ): Promise<void> {
     if (this.destroyed) throw new Error('Text renderer has been destroyed')
     const resource = graph.resources.get(run.font)
     if (!resource || resource.kind !== 'font' || !resource.data)
       throw new Error(`Font ${run.font} requires loaded TTF/OTF data`)
-    const atlas = await this.getAtlas(resource)
+    const atlas = await this.getAtlas(resource, signal)
+    signal?.throwIfAborted()
     const local = atlas.font.text.layout(
       run.text,
       {
@@ -384,6 +387,7 @@ export class TextRenderer {
     width: number,
     height: number,
     key: object,
+    signal?: AbortSignal,
   ): Promise<void> {
     if (this.destroyed) throw new Error('Text renderer has been destroyed')
     const plans: BatchPlan[] = []
@@ -393,7 +397,8 @@ export class TextRenderer {
       const resource = graph.resources.get(layout.font)
       if (!resource || resource.kind !== 'font' || !resource.data)
         throw new Error(`Font ${layout.font} requires loaded TTF/OTF data`)
-      const atlas = await this.getAtlas(resource)
+      const atlas = await this.getAtlas(resource, signal)
+      signal?.throwIfAborted()
       if (this.destroyed) throw new Error('Text renderer has been destroyed')
       const local = atlas.font.text.layout(layout.text, layout.style, resource.features)
       const chunks = this.getGeometry(atlas, local)
@@ -428,7 +433,7 @@ export class TextRenderer {
     return font
   }
 
-  private async getAtlas(resource: FontResource): Promise<Atlas> {
+  private async getAtlas(resource: FontResource, signal?: AbortSignal): Promise<Atlas> {
     const font = this.getFont(resource.data!)
     // 图集参数与构建期同一套校验；GPU 上限只做最后收敛，并且收敛结果必须仍放得下字形。
     const layout = resolveMsdfAtlasLayout(resource.id, resource.atlas)
@@ -452,7 +457,8 @@ export class TextRenderer {
     }
     if (!font.generator) {
       msdfModule ??= createMsdfgen({ moduleOverrides: { locateFile: () => msdfWasmUrl } })
-      const module = await msdfModule
+      const module = await abortable(msdfModule, signal)
+      signal?.throwIfAborted()
       if (this.destroyed) throw new Error('Text renderer has been destroyed')
       font.generator ??= module.loadFont(fontWithGlyphIdCmap(resource.data!)) ?? undefined
       if (!font.generator) throw new Error(`Unable to load font ${resource.id}`)

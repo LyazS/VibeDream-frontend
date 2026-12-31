@@ -106,6 +106,7 @@ export const selectSubject: Handler = async ({ execution, assertActive: verify }
       pixels: { width, height, layout: 'gray8', data: alpha },
     }
   } catch {
+    if (cache.engine === engine) cache.engine = undefined
     engine.dispose()
     verify()
     throw new PtcError('analysis_failed', '主体点选失败')
@@ -189,6 +190,7 @@ class ReverseMasks {
 }
 
 async function* masks(
+  resources: ExecutionResources,
   { source, media, current }: Source,
   { range, model, subject }: ReturnType<typeof options>,
   { signal, toolCallId }: Pick<ToolExecutionContext, 'signal' | 'toolCallId'>,
@@ -199,42 +201,50 @@ async function* masks(
     yield subject.alpha
     return
   }
-  const engine = new MaskInference(model, !single, () => {})
-  const runtime = new MediaBunnyTimelineClipRuntime('video', media, {
-    timelineStartTime: start,
-    timelineEndTime: stop,
-    clipStartTime: start,
-    clipEndTime: stop,
-  })
-  const canvas = document.createElement('canvas')
-  canvas.width = width
-  canvas.height = height
-  const ctx = canvas.getContext('2d')!
-  ctx.globalCompositeOperation = 'copy'
-  // 首帧推理完成前模型可能仍在加载。只统计实际推理，倒推缓存按序交付时不重复计数。
-  const progress = reactive<{ percent: number | undefined }>({ percent: undefined })
-  let completed = 0
-  function frameDone() {
-    progress.percent = (++completed / (stop - start)) * 100
-  }
-  async function* sweep(first: number, last: number, restart = false) {
-    for await (const { image, index } of readFrames(runtime, source, first, last, signal)) {
-      current()
-      drawUpright(ctx, source, image)
-      const init = !subject && index === start
-      const run = () =>
-        engine.infer(canvas, [], init, signal, undefined, restart && index === first)
-      const data = await abortable(
-        init ? initialize(engine, current, run) : Promise.resolve(run()),
-        signal,
-      )
-      current()
-      frameDone()
-      yield data
-    }
-  }
-  const release = startPtcProgress(toolCallId, progress, signal)
+  // 初始化也可能中途失败。取得资源即登记清理，不依赖流是否已经交付首帧。
+  const releases: Array<() => void | Promise<void>> = []
   try {
+    const canvas = document.createElement('canvas')
+    releases.push(() => {
+      canvas.width = canvas.height = 0
+    })
+    const engine = new MaskInference(model, !single, () => {})
+    releases.push(() => engine.dispose())
+    const runtime = new MediaBunnyTimelineClipRuntime('video', media, {
+      timelineStartTime: start,
+      timelineEndTime: stop,
+      clipStartTime: start,
+      clipEndTime: stop,
+    })
+    releases.push(() => runtime.dispose())
+    canvas.width = width
+    canvas.height = height
+    const ctx = canvas.getContext('2d')
+    if (!ctx) throw new Error('无法创建分割画布')
+    ctx.globalCompositeOperation = 'copy'
+    // 首帧推理完成前模型可能仍在加载。只统计实际推理，倒推缓存按序交付时不重复计数。
+    const progress = reactive<{ percent: number | undefined }>({ percent: undefined })
+    let completed = 0
+    function frameDone() {
+      progress.percent = (++completed / (stop - start)) * 100
+    }
+    const sweep = async function* (first: number, last: number, restart = false) {
+      for await (const { image, index } of readFrames(runtime, source, first, last, signal)) {
+        current()
+        drawUpright(ctx, source, image)
+        const init = !subject && index === start
+        const run = () =>
+          engine.infer(canvas, [], init, signal, undefined, restart && index === first)
+        const data = await abortable(
+          init ? initialize(engine, current, run) : Promise.resolve(run()),
+          signal,
+        )
+        current()
+        frameDone()
+        yield data
+      }
+    }
+    releases.push(startPtcProgress(toolCallId, progress, signal))
     if (!subject) {
       yield* sweep(start, stop - 1)
       return
@@ -261,14 +271,7 @@ async function* masks(
     yield alpha
     if (anchor + 1 < stop) yield* sweep(anchor + 1, stop - 1, start < anchor)
   } finally {
-    release()
-    try {
-      engine.dispose()
-    } catch (error) {
-      console.warn('释放分割引擎失败', error)
-    }
-    canvas.width = canvas.height = 0
-    await runtime.dispose()
+    await Promise.all(releases.reverse().map((release) => resources.cleanup(release)))
   }
 }
 
@@ -292,24 +295,19 @@ export async function invokeMask(
     const video = await videoSource(req.args[0], visualFile, verify, context.signal)
     const config = options(req, video)
     const { start, stop, width, height } = config.range
-    const controller = new AbortController()
-    const signal = AbortSignal.any([context.signal, controller.signal])
     const stream = {
       current: video.current,
       next: start,
       stop,
       width,
       height,
-      iterator: masks(video, config, { ...context, signal }),
+      iterator: masks(resources, video, config, context),
     }
     const id = await resources.register(
       'mask',
       req.name,
       stream,
-      async () => {
-        controller.abort()
-        await stream.iterator.return(undefined)
-      },
+      () => stream.iterator.return(undefined),
       verify,
     )
     return { value: config.range, streamId: id }

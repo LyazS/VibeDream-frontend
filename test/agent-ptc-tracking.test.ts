@@ -96,7 +96,20 @@ it.each([-0.01, 1.01, '0.35', null, NaN, Infinity])(
   },
 )
 
-it('discards results if the source was replaced while tracking', async () => {
+it('keeps results through a relink and a decoder rebuild of the same video', async () => {
+  run.mockImplementationOnce((_, emit) => {
+    const { asset } = visualFile(path)
+    visualFile.mockReturnValue({
+      path,
+      asset: { ...asset, source: {}, runtime: { bunny: { bunnyMedia: { ...media } } } },
+    })
+    emit({ type: 'done', result: [] })
+  })
+  await expect(track()).resolves.toEqual([])
+  expect(terminate).toHaveBeenCalledOnce()
+})
+
+it('discards results if another asset takes the video path while tracking', async () => {
   run.mockImplementationOnce((_, emit) => {
     visualFile.mockReturnValue({ path, asset: { id: 'replacement' } })
     emit({ type: 'done', result: [] })

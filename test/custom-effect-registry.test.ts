@@ -155,24 +155,27 @@ describe('CustomEffectRegistry', () => {
     expect(item.runtime.effectInstance?.effectPackage.files['main.js']).toBe('broken')
   })
 
-  it('invalidates prior observations on explicit package recompilation, including failed rebuilds', async () => {
+  it('rebuilds identical source on request and drops the preview if compilation fails', async () => {
     mocks.readPackage.mockResolvedValue(createPackage('same'))
     const registry = new CustomEffectRegistry({} as WebGL2RenderingContext)
     const item = createItem()
-    await registry.ensureInstance(item)
-    expect(item.runtime.recompileId).toBeUndefined()
+    const first = await registry.ensureInstance(item)
     await registry.recompilePackage('dir_effect', [item])
-    const revision = item.runtime.recompileId
-    expect(revision).toBeTruthy()
-    await registry.ensureInstance(item)
-    expect(item.runtime.recompileId).toBe(revision)
+    const next = await registry.ensureInstance(item)
+    expect(next).not.toBe(first)
+    expect(first.dispose).toHaveBeenCalledOnce()
+    expect(item.runtime.effectInstance).toBe(next)
     mocks.failCompile = true
     const result = await registry.recompilePackage('dir_effect', [item])
-    expect(result.failures).toHaveLength(1)
-    expect(item.runtime.recompileId).not.toBe(revision)
+    expect(result.failures).toEqual([{ itemId: item.id, message: 'compile failed' }])
+    expect(next.dispose).toHaveBeenCalledOnce()
+    expect(item.runtime.effectInstance).toBeUndefined()
+    expect(item.timelineStatus).toBe('error')
+    await expect(registry.ensureInstance(item)).rejects.toThrow('compile failed')
+    expect(mocks.readPackage).toHaveBeenCalledTimes(3)
   })
 
-  it('rebuilds previews for each offscreen session and keeps image IDs only for identical packages', async () => {
+  it('uses each offscreen snapshot for the preview without changing earlier snapshots', async () => {
     const registry = new CustomEffectRegistry({} as WebGL2RenderingContext)
     const item = createItem()
     const rebuild = () => registry.recompilePackage('dir_effect', [item], 'offscreen')
@@ -184,20 +187,50 @@ describe('CustomEffectRegistry', () => {
       .mockResolvedValueOnce(withImage(1))
       .mockResolvedValueOnce(withImage(1))
       .mockResolvedValue(withImage(2))
-    await rebuild()
+    const compiled = await rebuild()
     const first = item.runtime.effectInstance
-    const version = item.runtime.recompileId
-    await rebuild()
+    expect(compiled.snapshot).toBe(first?.effectPackage)
+    const identical = await rebuild()
     expect(first?.dispose).toHaveBeenCalledOnce()
     expect(item.runtime.effectInstance).not.toBe(first)
-    expect(item.runtime.recompileId).toBe(version)
-    await rebuild()
-    const changed = item.runtime.recompileId
-    expect(changed).not.toBe(version)
+    expect(identical.snapshot).toBe(item.runtime.effectInstance?.effectPackage)
+    expect(identical.snapshot).not.toBe(compiled.snapshot)
+    const changed = await rebuild()
+    expect(changed.snapshot?.files['a.png']).toEqual(new Uint8Array([2]))
+    expect(compiled.snapshot?.files['a.png']).toEqual(new Uint8Array([1]))
+    expect((await registry.ensureInstance(createItem())).effectPackage).toBe(changed.snapshot)
     mocks.readPackage.mockRejectedValueOnce(new Error('missing shader'))
-    expect((await rebuild()).failures).toHaveLength(1)
-    expect(item.runtime.recompileId).not.toBe(changed)
+    const failed = await rebuild()
+    expect(failed.failures).toEqual([{ itemId: item.id, message: 'missing shader' }])
+    expect(failed.snapshot).toBeUndefined()
+    expect(item.runtime.effectInstance).toBeUndefined()
     expect(mocks.readPackage).toHaveBeenCalledTimes(4)
+    mocks.readPackage.mockResolvedValueOnce(createPackage('fixed'))
+    expect((await registry.ensureInstance(createItem())).effectPackage.files['main.js']).toBe(
+      'fixed',
+    )
+    registry.dispose()
+  })
+
+  it('publishes an offscreen snapshot without waiting for a removed preview to read its package', async () => {
+    const registry = new CustomEffectRegistry({} as WebGL2RenderingContext)
+    const removed = createItem()
+    const pending = Promise.withResolvers<CustomEffectPackage>()
+    const snapshot = createPackage('current')
+    mocks.readPackage.mockReturnValueOnce(pending.promise).mockResolvedValueOnce(snapshot)
+    const preview = registry.ensureInstance(removed)
+    registry.disposeItem(removed.id)
+    try {
+      const captured = await registry.recompilePackage('dir_effect', [createItem()], 'offscreen')
+      expect(captured.snapshot).toBe(snapshot)
+      pending.resolve(createPackage('obsolete'))
+      await expect(preview).rejects.toThrow('效果项已移除')
+      expect((await registry.ensureInstance(createItem())).effectPackage).toBe(snapshot)
+      expect(mocks.readPackage).toHaveBeenCalledTimes(2)
+    } finally {
+      pending.resolve(createPackage('late'))
+      registry.dispose()
+    }
   })
 
   it('recompiles every item sharing the package with one package read', async () => {
@@ -212,7 +245,10 @@ describe('CustomEffectRegistry', () => {
 
     const result = await registry.recompilePackage('dir_effect', [firstItem, secondItem])
 
-    expect(firstItem.runtime.recompileId).toBe(secondItem.runtime.recompileId)
+    expect(firstItem.runtime.effectInstance).not.toBe(secondItem.runtime.effectInstance)
+    expect(firstItem.runtime.effectInstance?.effectPackage).toBe(
+      secondItem.runtime.effectInstance?.effectPackage,
+    )
     expect(result.compiledItemIds).toEqual([firstItem.id, secondItem.id])
     expect(result.failures).toEqual([])
     expect(mocks.readPackage).toHaveBeenCalledTimes(2)
@@ -352,7 +388,8 @@ describe('CustomEffectRegistry', () => {
         await other
         if (mode === 'last') {
           expect(mocks.instances).toHaveLength(0)
-          expect(item.runtime.recompileId).toBeUndefined()
+          expect(item.runtime.effectInstance).toBeUndefined()
+          expect(item.runtime.error).toBeUndefined()
           mocks.readPackage.mockResolvedValueOnce(createPackage('next'))
           await registry.recompilePackage('dir_effect', [item])
         }
@@ -389,6 +426,38 @@ describe('CustomEffectRegistry', () => {
       expect(mocks.instances[0]!.dispose).toHaveBeenCalledOnce()
     } finally {
       gate.resolve()
+      registry.dispose()
+    }
+  })
+
+  it('drops the last preview subscription immediately when an item is removed during a rebuild', async () => {
+    const registry = new CustomEffectRegistry({} as WebGL2RenderingContext)
+    const item = createItem()
+    const controller = new AbortController()
+    const gate = Promise.withResolvers<CustomEffectPackage>()
+    const entered = Promise.withResolvers<AbortSignal>()
+    mocks.readPackage
+      .mockResolvedValueOnce(createPackage('original'))
+      .mockImplementationOnce((_id, signal) => {
+        entered.resolve(signal)
+        return gate.promise
+      })
+    try {
+      await registry.ensureInstance(item)
+      const command = registry.recompilePackage('dir_effect', [item], 'manual', controller.signal)
+      const taskSignal = await entered.promise
+      const preview = registry.ensureInstance(item)
+      registry.disposeItem(item.id)
+      await expect(preview).rejects.toThrow('效果项已移除')
+      expect(taskSignal.aborted).toBe(false)
+      controller.abort()
+      expect(taskSignal.aborted).toBe(true)
+      await expect(command).rejects.toBe(controller.signal.reason)
+      gate.resolve(createPackage('cancelled'))
+      const next = await registry.ensureInstance(createItem())
+      expect(next.effectPackage.files['main.js']).toBe('original')
+    } finally {
+      gate.resolve(createPackage('late'))
       registry.dispose()
     }
   })
@@ -456,4 +525,118 @@ describe('CustomEffectRegistry', () => {
       registry.dispose()
     }
   })
+  it('publishes neither item nor snapshot when stopped during the last item of a package', async () => {
+    const registry = new CustomEffectRegistry({} as WebGL2RenderingContext)
+    const items = [createItem(), createItem()]
+    const entered = Promise.withResolvers<void>(),
+      gate = Promise.withResolvers<void>()
+    const controller = new AbortController()
+    mocks.readPackage
+      .mockResolvedValueOnce(createPackage('v1'))
+      .mockResolvedValueOnce(createPackage('v2'))
+    try {
+      await registry.recompilePackage('dir_effect', items)
+      const originals = items.map((item) => item.runtime.effectInstance)
+      mocks.compile.mockResolvedValueOnce(undefined).mockImplementationOnce(() => {
+        entered.resolve()
+        return gate.promise
+      })
+      const rebuilding = registry.recompilePackage(
+        'dir_effect',
+        items,
+        'offscreen',
+        controller.signal,
+      )
+      await entered.promise
+      controller.abort()
+      await expect(rebuilding).rejects.toBe(controller.signal.reason)
+      gate.resolve()
+      items.forEach((item, i) => {
+        expect(item.runtime.effectInstance).toBe(originals[i])
+        expect(item.timelineStatus).toBe('ready')
+        expect(item.runtime.error).toBeUndefined()
+        expect(originals[i]!.dispose).not.toHaveBeenCalled()
+        expect(mocks.instances[i + 2]!.dispose).toHaveBeenCalledOnce()
+      })
+      expect((await registry.ensureInstance(createItem())).effectPackage.files['main.js']).toBe(
+        'v1',
+      )
+      expect(mocks.readPackage).toHaveBeenCalledTimes(2)
+    } finally {
+      gate.resolve()
+      registry.dispose()
+    }
+  })
+
+  it('cancels private compilation and rendering without caching an error or losing a cleanup failure', async () => {
+    const cleanup = vi.fn()
+    const registry = new CustomEffectRegistry({} as WebGL2RenderingContext, cleanup)
+    const item = createItem()
+    const snapshot = createPackage('v1')
+    const compiler = new AbortController(),
+      renderer = new AbortController()
+    const gate = Promise.withResolvers<void>(),
+      drawing = Promise.withResolvers<void>()
+    const failure = new Error('dispose')
+    try {
+      mocks.compile.mockReturnValueOnce(gate.promise)
+      const first = registry.ensureInstance(item, snapshot, compiler.signal)
+      expect(mocks.instances[0]!.ensureCompiled).toHaveBeenCalledWith(compiler.signal)
+      mocks.instances[0]!.dispose.mockRejectedValueOnce(failure)
+      compiler.abort()
+      await expect(first).rejects.toBe(compiler.signal.reason)
+      expect(cleanup).toHaveBeenCalledWith(failure)
+      expect(item.runtime.effectInstance).toBeUndefined()
+      const instance = await registry.ensureInstance(item, snapshot)
+      mocks.instances[1]!.render.mockImplementationOnce(() => {
+        drawing.resolve()
+        return gate.promise
+      })
+      const render = registry.render(item, { signal: renderer.signal } as CustomEffectRenderRequest)
+      await drawing.promise
+      renderer.abort()
+      await expect(render).rejects.toBe(renderer.signal.reason)
+      gate.resolve()
+      expect(await registry.ensureInstance(item)).toBe(instance)
+      expect(item.timelineStatus).toBe('ready')
+    } finally {
+      gate.resolve()
+      registry.dispose()
+    }
+  })
+
+  it.each(['manual', 'offscreen', 'neither'] as const)(
+    'shares a rebuild across manual and offscreen requests when cancelling %s',
+    async (cancel) => {
+      const registry = new CustomEffectRegistry({} as WebGL2RenderingContext)
+      const item = createItem()
+      const snapshot = createPackage('same')
+      mocks.readPackage.mockResolvedValueOnce(createPackage('same')).mockResolvedValueOnce(snapshot)
+      const initial = await registry.ensureInstance(item)
+      const controller = new AbortController()
+      const request = (trigger: 'manual' | 'offscreen') =>
+        registry.recompilePackage(
+          'dir_effect',
+          [item],
+          trigger,
+          trigger === cancel ? controller.signal : undefined,
+        )
+      const early = cancel === 'manual' ? request('manual') : undefined
+      const capture = request('offscreen')
+      const explicit = early ?? request('manual')
+      if (cancel !== 'neither') {
+        controller.abort()
+        await expect(cancel === 'manual' ? explicit : capture).rejects.toBe(
+          controller.signal.reason,
+        )
+      }
+      if (cancel !== 'manual') expect(await explicit).not.toHaveProperty('snapshot')
+      if (cancel !== 'offscreen') expect((await capture).snapshot).toBe(snapshot)
+      expect(mocks.readPackage).toHaveBeenCalledTimes(2)
+      expect(mocks.instances).toHaveLength(2)
+      expect(initial.dispose).toHaveBeenCalledOnce()
+      expect(item.runtime.effectInstance?.effectPackage).toBe(snapshot)
+      registry.dispose()
+    },
+  )
 })

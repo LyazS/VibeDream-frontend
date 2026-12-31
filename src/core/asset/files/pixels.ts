@@ -99,19 +99,20 @@ export async function readFrame(
     index < 0 ||
     (imageClip ? index !== 0 : index >= (media.duration ?? 0))
   )
-    throw new AssetFileError('input_mismatch', '帧序号越界')
+    throw new AssetFileError('time_out_of_range', '帧序号越界')
   checkBudget(pixelCount(width, height) * 12, available)
   if (pixelFormat && imageClip)
     throw new AssetFileError('input_mismatch', '只有视频支持原始 Y 平面')
   const pending = imageClip ? null : bunnyMedia?.videoGetSample()?.(sampleTime(index, true))
   const sample = pending ? await abortable(pending, signal, (late) => late?.close()) : null
-  if (!imageClip && !sample) throw new AssetFileError('not_ready', '无法解码视频帧')
   try {
+    signal?.throwIfAborted()
+    if (!imageClip && !sample) throw new AssetFileError('not_ready', '无法解码视频帧')
     if (pixelFormat === 'gray8' && sample) {
       if (bunnyMedia?.isWriterVideo) assertMaskSample(sample, index)
       const frame = sample.toVideoFrame()
       try {
-        const plane = await abortable(readLumaPlane(frame), signal)
+        const plane = await readLumaPlane(frame, signal)
         if (plane.width !== width || plane.height !== height || bunnyMedia?.clockwiseRotation)
           throw new AssetFileError('unsupported_format', '原始 Y 平面要求未旋转的原尺寸视频')
         // 去掉共享缓冲区中的色度数据，跨 Worker 只复制并计量实际像素。

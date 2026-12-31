@@ -1,3 +1,4 @@
+import { abortable } from '@/core/utils/abortable'
 import type { UnifiedMediaItemData } from '@/core/mediaitem'
 import { MediaItemQueries } from '@/core/mediaitem'
 import { ThumbnailMode } from '@/constants/ThumbnailConstants'
@@ -12,12 +13,11 @@ import { RENDERER_FPS } from '../mediabunny/constant'
 
 /**
  * 使用BunnyClip的getSampleN方法生成视频缩略图
- * @param bunnyClip BunnyClip实例
+ * @param bunnyMedia 已打开的媒体资源
  * @param timeNPosition 帧位置（bigint），默认为视频中间位置
  * @param containerWidth 容器宽度（默认100px）
  * @param containerHeight 容器高度（默认60px）
  * @param mode 缩略图显示模式，默认为适应模式
- * @param shouldClone 是否克隆BunnyClip以避免影响原始实例，默认为true
  * @returns Promise<HTMLCanvasElement>
  */
 export async function generateVideoThumbnail(
@@ -26,67 +26,39 @@ export async function generateVideoThumbnail(
   containerWidth: number = 100,
   containerHeight: number = 60,
   mode: ThumbnailMode = ThumbnailMode.FIT,
+  signal?: AbortSignal,
 ): Promise<HTMLCanvasElement> {
-  let workingClip: BunnyClip | undefined
-
+  signal?.throwIfAborted()
+  await abortable(bunnyMedia.ready, signal)
+  signal?.throwIfAborted()
+  const clip = new BunnyClip(bunnyMedia)
   try {
-    await bunnyMedia.ready
-    const workingClip: BunnyClip = new BunnyClip(bunnyMedia)
-    // 如果没有指定帧位置，使用视频中间位置
-    const tickTimeN = timeNPosition ?? bunnyMedia.durationN / 2n
-    console.log('⏰ [ThumbnailGenerator] 获取视频帧时间位置:', tickTimeN, '帧')
-
-    // 使用workingClip获取指定时间的帧
-    console.log('🎞️ [ThumbnailGenerator] 开始getSampleN获取视频帧...')
-    const tickResult = await workingClip.getSampleN(tickTimeN)
-    console.log('📸 [ThumbnailGenerator] getSampleN结果:', {
-      state: tickResult.state,
-      hasVideo: !!tickResult.video,
-    })
-
-    if (tickResult.state !== 'success' || !tickResult.video) {
-      throw new Error('无法获取视频帧')
-    }
-
-    // 将VideoSample转换为VideoFrame
-    const videoFrame = tickResult.video.toVideoFrame()
-    // 立即关闭VideoSample以释放资源
-    tickResult.video.close()
-
-    // 获取视频的顺时针旋转角度
-    const clockwiseRotation = workingClip.clockwiseRotation
-    console.log('🔄 [ThumbnailGenerator] 视频旋转角度:', clockwiseRotation, '度')
-
-    // 计算缩略图尺寸
-    const sizeInfo = calculateThumbnailSize(
-      bunnyMedia.width,
-      bunnyMedia.height,
-      containerWidth,
-      containerHeight,
-      mode,
+    const result = await abortable(
+      clip.getSampleN(timeNPosition ?? bunnyMedia.durationN / 2n),
+      signal,
+      (late) => late.video?.close(),
     )
-    console.log('📐 [ThumbnailGenerator] 缩略图尺寸:', {
-      original: `${bunnyMedia.width}x${bunnyMedia.height}`,
-      container: `${sizeInfo.containerWidth}x${sizeInfo.containerHeight}`,
-      draw: `${sizeInfo.drawWidth}x${sizeInfo.drawHeight}`,
-      offset: `${sizeInfo.offsetX},${sizeInfo.offsetY}`,
-    })
-
-    // 创建缩略图canvas
-    console.log('🎨 [ThumbnailGenerator] 创建缩略图canvas...')
-    const canvas = createThumbnailCanvas(videoFrame, sizeInfo, clockwiseRotation)
-    console.log('✅ [ThumbnailGenerator] 缩略图canvas创建完成')
-
-    // 清理VideoFrame资源
-    videoFrame.close()
-
-    return canvas
-  } catch (error) {
-    console.error('❌ [ThumbnailGenerator] 生成视频缩略图失败:', error)
-    console.error('❌ [ThumbnailGenerator] 错误堆栈:', (error as Error).stack)
-    throw error
+    try {
+      signal?.throwIfAborted()
+      if (result.state !== 'success' || !result.video) throw new Error('无法获取视频帧')
+      const frame = result.video.toVideoFrame()
+      try {
+        const size = calculateThumbnailSize(
+          bunnyMedia.width,
+          bunnyMedia.height,
+          containerWidth,
+          containerHeight,
+          mode,
+        )
+        return createThumbnailCanvas(frame, size, clip.clockwiseRotation)
+      } finally {
+        frame.close()
+      }
+    } finally {
+      result.video?.close()
+    }
   } finally {
-    await workingClip?.dispose()
+    await clip.dispose()
   }
 }
 
@@ -139,17 +111,29 @@ export async function generateImageThumbnail(
   }
 }
 
+async function encodeThumbnail(canvas: HTMLCanvasElement, signal?: AbortSignal) {
+  try {
+    signal?.throwIfAborted()
+    return await abortable(canvasToBlob(canvas), signal, (late) => URL.revokeObjectURL(late))
+  } finally {
+    canvas.width = canvas.height = 0
+  }
+}
+
 export async function tryGetMediaCover(
   bunnyMedia: BunnyMedia,
   containerWidth: number = 100,
   containerHeight: number = 60,
   mode: ThumbnailMode = ThumbnailMode.FIT,
+  signal?: AbortSignal,
 ): Promise<string | undefined> {
+  signal?.throwIfAborted()
   try {
     console.log('🎵 [ThumbnailGenerator] 尝试获取音频封面...')
 
     // 获取音频文件的元数据标签
-    const metadata = await bunnyMedia.getMetadataTags()
+    const metadata = await abortable(bunnyMedia.getMetadataTags(), signal)
+    signal?.throwIfAborted()
 
     if (!metadata || !metadata.images || metadata.images.length === 0) {
       console.log('ℹ️ [ThumbnailGenerator] 音频文件没有封面图片')
@@ -179,24 +163,17 @@ export async function tryGetMediaCover(
     const blob = new Blob([imageData], { type: selectedImage.mimeType })
 
     // 创建ImageBitmap
-    const imageBitmap = await createImageBitmap(blob)
-    console.log('🖼️ [ThumbnailGenerator] ImageBitmap创建成功:', {
-      width: imageBitmap.width,
-      height: imageBitmap.height,
-    })
-
-    // 使用现有的图片缩略图生成函数
-    const canvas = await generateImageThumbnail(imageBitmap, containerWidth, containerHeight, mode)
-
-    // 清理ImageBitmap资源
-    imageBitmap.close()
-
-    // 转换为Blob URL
-    const thumbnailUrl = await canvasToBlob(canvas)
-    console.log('✅ [ThumbnailGenerator] 音频封面缩略图生成成功')
-
-    return thumbnailUrl
+    const imageBitmap = await abortable(createImageBitmap(blob), signal, (late) => late.close())
+    let canvas: HTMLCanvasElement
+    try {
+      signal?.throwIfAborted()
+      canvas = await generateImageThumbnail(imageBitmap, containerWidth, containerHeight, mode)
+    } finally {
+      imageBitmap.close()
+    }
+    return await encodeThumbnail(canvas, signal)
   } catch (error) {
+    signal?.throwIfAborted()
     console.error('❌ [ThumbnailGenerator] 获取音频封面失败:', error)
     return undefined
   }
@@ -217,7 +194,9 @@ export async function generateThumbnailForUnifiedMediaItemBunny(
   containerWidth: number = 100,
   containerHeight: number = 60,
   mode: ThumbnailMode = ThumbnailMode.FIT,
+  signal?: AbortSignal,
 ): Promise<string | undefined> {
+  signal?.throwIfAborted()
   try {
     let canvas: HTMLCanvasElement
 
@@ -228,8 +207,10 @@ export async function generateThumbnailForUnifiedMediaItemBunny(
         containerWidth,
         containerHeight,
         mode,
+        signal,
       )
       if (cover) return cover
+      signal?.throwIfAborted()
 
       // 将秒转换为帧位置，并确保不超过视频总时长
       let timeNPosition: bigint | undefined
@@ -240,7 +221,9 @@ export async function generateThumbnailForUnifiedMediaItemBunny(
         const clampedTimePosition = Math.min(timePosition, videoDuration)
         // 转换为帧位置
         timeNPosition = BigInt(Math.floor(clampedTimePosition * RENDERER_FPS))
-        console.log(`⏰ [ThumbnailGenerator] 请求时间: ${timePosition}s, 视频时长: ${videoDuration}s, 实际使用: ${clampedTimePosition}s`)
+        console.log(
+          `⏰ [ThumbnailGenerator] 请求时间: ${timePosition}s, 视频时长: ${videoDuration}s, 实际使用: ${clampedTimePosition}s`,
+        )
       }
       canvas = await generateVideoThumbnail(
         mediaItem.runtime.bunny.bunnyMedia,
@@ -248,6 +231,7 @@ export async function generateThumbnailForUnifiedMediaItemBunny(
         containerWidth,
         containerHeight,
         mode,
+        signal,
       )
       console.log('✅ 视频缩略图生成成功')
     } else if (MediaItemQueries.isImage(mediaItem) && mediaItem.runtime.bunny?.imageClip) {
@@ -266,6 +250,7 @@ export async function generateThumbnailForUnifiedMediaItemBunny(
         containerWidth,
         containerHeight,
         mode,
+        signal,
       )
     } else {
       console.error('❌ 不支持的媒体类型或缺少clip对象')
@@ -273,9 +258,9 @@ export async function generateThumbnailForUnifiedMediaItemBunny(
     }
 
     // 转换为Blob URL
-    const thumbnailUrl = await canvasToBlob(canvas)
-    return thumbnailUrl
+    return await encodeThumbnail(canvas, signal)
   } catch (error) {
+    signal?.throwIfAborted()
     console.error('❌ 缩略图生成失败:', error)
     return undefined
   }

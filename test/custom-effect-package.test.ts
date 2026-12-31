@@ -7,6 +7,7 @@ import type { MediaLibraryAssetData, UnifiedLibraryAssetData } from '@/core/asse
 import { createAssetMetaFile } from '@/core/asset/meta'
 import type { DisplayItem, VirtualDirectory } from '@/core/directory/types'
 import { createBinaryLibraryAssetData } from '@/core/binary-assets/types'
+import { createBinaryFamilyDefinition } from '@/core/asset/families/binary'
 import {
   assembleEffectPackage,
   readCustomEffectConfig,
@@ -347,6 +348,47 @@ describe('custom effect package presets', () => {
 })
 
 describe('custom effect package from virtual directories', () => {
+  it('stops a package read while its last binary file is materializing', async () => {
+    const fixture = createDirectorySource()
+    addDefaultPresetFiles(fixture)
+    fixture.addBinaryAsset('lut', 'grade.cube', 'dir_effect', new Uint8Array([1]))
+    setPackageConfig(fixture, {
+      schemaVersion: 3,
+      entry: 'main.js',
+      files: ['main.js', 'grade.cube'],
+    })
+    const controller = new AbortController()
+    const started = Promise.withResolvers<void>()
+    const gate = Promise.withResolvers<ArrayBuffer>()
+    const blob = new Blob(['data'])
+    vi.spyOn(blob, 'arrayBuffer').mockImplementation(() => {
+      started.resolve()
+      return gate.promise
+    })
+    const family = createBinaryFamilyDefinition({
+      storage: { readContent: async () => ({ kind: 'binary', value: blob }) } as never,
+    })
+    const read = fixture.source.readPackageFile
+    fixture.source.readPackageFile = async (id, signal) => {
+      if (id !== 'lut') return read(id, signal)
+      expect(signal).toBe(controller.signal)
+      return family.adapters.packageFile!.read(fixture.assets.get(id) as never, {
+        projectId: 'p1',
+        workspaceKey: 'w',
+        assertActive() {},
+        signal,
+      })
+    }
+    const task = assembleEffectPackage('dir_effect', fixture.source, controller.signal)
+    try {
+      await Promise.race([started.promise, task])
+      controller.abort()
+      await expect(task).rejects.toBe(controller.signal.reason)
+    } finally {
+      gate.resolve(new ArrayBuffer(0))
+    }
+  })
+
   it('assembles nested directories into package-relative paths', async () => {
     const fixture = createDirectorySource()
     addDefaultPresetFiles(fixture)

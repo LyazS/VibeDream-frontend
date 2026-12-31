@@ -111,3 +111,58 @@ it.each(['missing', 'z'])('rejects a missing or circular parent (%s)', async (pa
   )
   await expect(sessionStore.loadMessages(session)).rejects.toThrow('INVALID_AGENT_MESSAGE_PATH')
 })
+
+it.each(['queue', 'open'])(
+  'cancels a tool result waiting on %s without bypassing a previous writer',
+  async (stage) => {
+    const hold = Promise.withResolvers<void>(),
+      entered = Promise.withResolvers<void>()
+    const controller = new AbortController()
+    const open = indexedDBService.openDB.bind(indexedDBService)
+    const db = vi.spyOn(indexedDBService, 'openDB').mockImplementationOnce(async () => {
+      entered.resolve()
+      await hold.promise
+      return open()
+    })
+    const blocker =
+      stage === 'queue'
+        ? sessionStore.append({ session, parentId: 'z', message: message('holder') })
+        : undefined
+    const task = sessionStore.append(
+      {
+        session,
+        parentId: 'z',
+        message: {
+          ...message('tool'),
+          role: AgentMessageRole.TOOL,
+          toolName: 'run_js',
+          toolCallId: 't',
+        },
+      },
+      controller.signal,
+    )
+    try {
+      await entered.promise
+      controller.abort()
+      await expect(task).rejects.toBe(controller.signal.reason)
+      const next = sessionStore.append({
+        session,
+        parentId: blocker ? 'holder' : 'z',
+        message: message('next'),
+      })
+      if (blocker) {
+        await new Promise<void>((resolve) => setImmediate(resolve))
+        expect(db).toHaveBeenCalledOnce()
+      }
+      hold.resolve()
+      await blocker
+      await next
+      expect(db).toHaveBeenCalledTimes(2)
+      expect((await sessionStore.loadMessages(session)).map((row) => row.id)).toEqual(
+        blocker ? ['z', 'holder', 'next'] : ['z', 'next'],
+      )
+    } finally {
+      hold.resolve()
+    }
+  },
+)

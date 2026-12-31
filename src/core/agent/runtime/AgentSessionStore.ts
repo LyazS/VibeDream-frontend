@@ -1,5 +1,6 @@
 import { isAgentToolImage } from '../services/agentImageValidation'
 import { indexedDBService } from '@/core/storage/IndexedDBService'
+import { abortable } from '@/core/utils/abortable'
 import {
   sessionPreview,
   isImagePart,
@@ -86,6 +87,19 @@ export interface AppendMessageInput {
 
 type SessionIdentity = Pick<AgentSession, 'id' | 'userId' | 'projectId'>
 
+/** 事务可能已提交但尚未派发 complete。让事务自己的结束事件决定最终结果。 */
+function bindTransactionSignal(tx: IDBTransaction, signal?: AbortSignal) {
+  const cancel = () => {
+    try {
+      tx.abort()
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === 'InvalidStateError')) throw error
+    }
+  }
+  signal?.addEventListener('abort', cancel, { once: true })
+  return () => signal?.removeEventListener('abort', cancel)
+}
+
 /** 只检查新消息引用的图片。附件 ID 不得复用，重复写入由 add 的唯一键约束拦截。 */
 function prepareAttachments(
   message: AgentMessage,
@@ -152,6 +166,7 @@ export class AgentSessionStore {
 
   /** 先固定新消息及其父节点，排队后仅核对会话头，绝不读取或改写父消息。 */
   async append(input: AppendMessageInput, signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted()
     const { id, userId, projectId, createdAt, updatedAt } = input.session
     const { parentId, isCurrent = () => true } = input
     const message = snapshot(input.message)
@@ -162,7 +177,8 @@ export class AgentSessionStore {
     const key = JSON.stringify([owner, id])
 
     return this.enqueue(async () => {
-      const db = await indexedDBService.openDB()
+      signal?.throwIfAborted()
+      const db = await abortable(indexedDBService.openDB(), signal)
       signal?.throwIfAborted()
       if (!isCurrent()) throw new Error('TOOL_CONTEXT_EXPIRED')
       await new Promise<void>((resolve, reject) => {
@@ -175,16 +191,14 @@ export class AgentSessionStore {
           failure = reason
           tx.abort()
         }
-        const cancel = () => abort(signal?.reason)
-        const cleanup = () => signal?.removeEventListener('abort', cancel)
-        signal?.addEventListener('abort', cancel, { once: true })
+        const cleanup = bindTransactionSignal(tx, signal)
         tx.oncomplete = () => {
           cleanup()
           resolve()
         }
         tx.onabort = () => {
           cleanup()
-          reject(failure ?? tx.error ?? new Error('AGENT_APPEND_ABORTED'))
+          reject(failure ?? signal?.reason ?? tx.error ?? new Error('AGENT_APPEND_ABORTED'))
         }
         const sessions = tx.objectStore('agentSessions')
         const previous = sessions.get(key)
@@ -221,7 +235,7 @@ export class AgentSessionStore {
           }
         }
       })
-    })
+    }, signal)
   }
 
   /** 工程打开时只取列表元数据，不加载消息和图片。 */
@@ -307,13 +321,16 @@ export class AgentSessionStore {
   async readImage(
     session: SessionIdentity,
     id: string,
-    options: { requireUserReference?: boolean } = {},
+    options: { requireUserReference?: boolean; signal?: AbortSignal } = {},
   ): Promise<AgentAttachmentRecord | undefined> {
-    await this.queue
-    const db = await indexedDBService.openDB()
+    const { requireUserReference, signal } = options
+    signal?.throwIfAborted()
+    await abortable(this.queue, signal)
+    signal?.throwIfAborted()
+    const db = await abortable(indexedDBService.openDB(), signal)
+    signal?.throwIfAborted()
     const owner = this.owner(session.userId, session.projectId)
     const sessionKey = JSON.stringify([owner, session.id])
-    const { requireUserReference } = options
     return new Promise((resolve, reject) => {
       const tx = db.transaction(
         requireUserReference
@@ -323,8 +340,10 @@ export class AgentSessionStore {
       )
       const key = JSON.stringify([sessionKey, id])
       const request = tx.objectStore('agentAttachments').get(key)
+      const cleanup = bindTransactionSignal(tx, signal)
       let found: AgentAttachmentRecord | undefined
       request.onsuccess = () => {
+        if (signal?.aborted) return
         const image = request.result as AgentAttachmentRecord | undefined
         if (
           !isRecord(image) ||
@@ -358,8 +377,15 @@ export class AgentSessionStore {
             found = image
         }
       }
-      tx.oncomplete = () => resolve(found)
-      tx.onabort = () => reject(tx.error ?? new Error('AGENT_IMAGE_READ_FAILED'))
+      tx.oncomplete = () => {
+        cleanup()
+        if (signal?.aborted) reject(signal.reason)
+        else resolve(found)
+      }
+      tx.onabort = () => {
+        cleanup()
+        reject(signal?.reason ?? tx.error ?? new Error('AGENT_IMAGE_READ_FAILED'))
+      }
     })
   }
 
@@ -369,17 +395,22 @@ export class AgentSessionStore {
     providerId: string,
     upload: ProviderUpload | undefined,
     isCurrent: () => boolean,
+    signal?: AbortSignal,
   ): Promise<boolean> {
     return this.enqueue(async () => {
+      signal?.throwIfAborted()
       if (!isCurrent()) return false
-      const db = await indexedDBService.openDB()
+      const db = await abortable(indexedDBService.openDB(), signal)
+      signal?.throwIfAborted()
       if (!isCurrent()) return false
       return new Promise<boolean>((resolve, reject) => {
         let updated = false
         const transaction = db.transaction('agentAttachments', 'readwrite')
         const store = transaction.objectStore('agentAttachments')
         const request = store.get(image.key)
+        const cleanup = bindTransactionSignal(transaction, signal)
         request.onsuccess = () => {
+          if (signal?.aborted) return
           const existing = request.result as AgentAttachmentRecord | undefined
           if (
             isCurrent() &&
@@ -401,10 +432,16 @@ export class AgentSessionStore {
             updated = true
           }
         }
-        transaction.oncomplete = () => resolve(updated)
-        transaction.onerror = transaction.onabort = () => reject(transaction.error)
+        transaction.oncomplete = () => {
+          cleanup()
+          resolve(updated)
+        }
+        transaction.onabort = () => {
+          cleanup()
+          reject(signal?.reason ?? transaction.error ?? new Error('AGENT_IMAGE_UPLOAD_ABORTED'))
+        }
       })
-    })
+    }, signal)
   }
 
   /** 仅列出需要文件系统清理的用户原图；工具观察图随会话在数据库中删除。 */
@@ -428,12 +465,11 @@ export class AgentSessionStore {
   }
 
   /** 串行执行存储操作；单次失败仍向调用者报告，后续已授权保存可以继续排队。 */
-  private enqueue<T>(operation: () => Promise<T>): Promise<T> {
-    const pending = this.queue.then(operation)
-    this.queue = pending.then(
-      () => {},
-      () => {},
-    )
+  private enqueue<T>(operation: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    // 只取消排队阶段。后续写入仍要等真正的持有者，已发出的事务按自身事件结算。
+    const previous = this.queue
+    const pending = abortable(previous, signal).then(operation)
+    this.queue = Promise.allSettled([previous, pending]).then(() => {})
     return pending
   }
 }

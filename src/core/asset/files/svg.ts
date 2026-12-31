@@ -5,13 +5,13 @@ import type { UnifiedMediaItemData } from '@/core/mediaitem/types'
 import { useUnifiedStore } from '@/core/unifiedStore'
 import { computeTextRevision } from '../contentRevision'
 import { decodeTextFile } from '../definitions/textFormats'
-import { assetPersistenceService, AssetOperationError, type CommitGuard } from '../persistence'
+import { assetPersistenceService, type CommitGuard } from '../persistence'
 import { createAssetFileInput } from '../registry'
 import { assetRegistry } from '../registryInstance'
 import type { AssetContentContext, AssetFileInput } from '../types'
 import { AssetFileError, storageErrorCode } from './errors'
 import type { MissingLibraryLeaf } from './libraryFileView'
-import { inspectMedia } from './probe'
+import { inspectMedia, takeInspectedBitmap } from './probe'
 
 /** SVG 的工程正文是图片原件。只有源码操作受文本上限约束。 */
 export async function readSvgSource(
@@ -50,18 +50,22 @@ export async function writeSvgSource(
   const input = createAssetFileInput(file, 'media')
   input.signal = context.signal
   input.checkImageSize = guard.checkImageSize
+  let revision: string
   try {
-    await abortable(assetRegistry.resolveAndValidateFile(input), context.signal)
-  } catch (error) {
+    await abortable(assetRegistry.resolveAndValidateFile(input), context.signal).catch((error) => {
+      guard.beforeCommit()
+      if (error instanceof AssetFileError) throw error
+      throw new AssetFileError(
+        'invalid_data',
+        error instanceof Error ? error.message : 'SVG 图片无效',
+      )
+    })
+    revision = await computeTextRevision(content, context.signal)
     guard.beforeCommit()
-    if (error instanceof AssetFileError) throw error
-    throw new AssetFileError(
-      'invalid_data',
-      error instanceof Error ? error.message : 'SVG 图片无效',
-    )
+  } catch (error) {
+    takeInspectedBitmap(file)?.close()
+    throw error
   }
-  const revision = await computeTextRevision(content, context.signal)
-  guard.beforeCommit()
   try {
     if ('parentDirectory' in target) {
       await createMediaFileImportService(store).importFile(file, target.parentDirectory.id, {
@@ -72,13 +76,12 @@ export async function writeSvgSource(
         signal: context.signal,
       })
     } else {
-      if (target.mediaStatus !== 'ready')
-        await abortable(store.ensureMediaReady(target.id), context.signal)
+      if (target.mediaStatus !== 'ready') await store.ensureMediaReady(target.id, context.signal)
       const info = await inspectMedia(input, 'svg', 'image')
       guard.beforeCommit()
       const staged: UnifiedMediaItemData = { ...target, runtime: {} }
       // 解码未结束时由异步任务释放；成功交接后才由本次保存负责回收。
-      const decoding = new BunnyProcessor().processMedia(staged, file)
+      const decoding = new BunnyProcessor().processMedia(staged, file, { signal: context.signal })
       let received = false
       try {
         await abortable(decoding, context.signal)
@@ -108,8 +111,11 @@ export async function writeSvgSource(
   } catch (error) {
     if (error instanceof AssetFileError) throw error
     throw new AssetFileError(
-      error instanceof AssetOperationError ? error.code : storageErrorCode(error),
+      storageErrorCode(error),
       error instanceof Error ? error.message : '保存 SVG 失败',
     )
+  } finally {
+    // 新建由导入服务接管，覆盖时释放未被 staged 解码器取走的位图。
+    if (!('parentDirectory' in target)) takeInspectedBitmap(file)?.close()
   }
 }

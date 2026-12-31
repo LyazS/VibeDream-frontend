@@ -1,5 +1,6 @@
 import { useUnifiedStore } from '@/core/unifiedStore'
 import { TimelineItemQueries } from '@/core/timelineitem/queries'
+import { abortable } from '@/core/utils/abortable'
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
 import { isEqual } from 'lodash'
 import { coerceCustomEffectParamValue } from '@/core/custom-effects/config'
@@ -27,6 +28,7 @@ const EFFECT_PROPERTY_PATH_PREFIX = 'effect.'
 
 type UpdateClipPropertiesArgs = {
   beforeCommit?: () => void
+  signal?: AbortSignal
   clipId: string
   match: Record<string, unknown>
   apply: Record<string, unknown>
@@ -53,6 +55,7 @@ const PATH_VALIDATORS: Record<ClipPropertyPath, PathValidator> = {
 
 export class ClipPropertyEditService {
   async updateClipProperties(args: UpdateClipPropertiesArgs) {
+    args.signal?.throwIfAborted()
     const target = this.resolveItem(args.clipId)
     if (target.kind === 'custom-effect') {
       return this.updateCustomEffectProperties(target.item, args)
@@ -133,7 +136,11 @@ export class ClipPropertyEditService {
 
     const store = useUnifiedStore()
     const paths = Object.keys(args.apply)
-    const definitions = await store.getCustomEffectParamDefinitions(item.effectDirectoryId)
+    const definitions = await abortable(
+      store.getCustomEffectParamDefinitions(item.effectDirectoryId, args.signal),
+      args.signal,
+    )
+    args.signal?.throwIfAborted()
     const currentParams = resolveEffectParams(definitions, item.effectParams)
     const patch: Record<string, CustomEffectParamValue> = {}
     const before: Record<string, unknown> = {}

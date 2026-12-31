@@ -1,4 +1,5 @@
 import { computed, watch } from 'vue'
+import { takeInspectedBitmap } from '@/core/asset/files/probe'
 import { disposeBunnyObjects } from '@/core/bunnyUtils/BunnyProcessor'
 import {
   type UnifiedMediaItemData,
@@ -112,7 +113,7 @@ export function createUnifiedMediaModule(registry: ModuleRegistry) {
         const status = mediaItem.mediaStatus
         if (getMediaItem(mediaItemId) !== mediaItem) {
           cleanup()
-          reject(new Error('媒体项目已替换'))
+          reject(new Error('媒体项目已移除'))
         } else if (status === 'ready') {
           cleanup()
           resolve(true)
@@ -129,70 +130,73 @@ export function createUnifiedMediaModule(registry: ModuleRegistry) {
 
   // ==================== 数据源直接处理入口 ====================
 
-  async function processMediaSourceDirectly(mediaItem: UnifiedMediaItemData): Promise<void> {
-    console.log(`🚀 [UnifiedMediaModule] DAG处理媒体项目: ${mediaItem.name}`)
-
-    const dsRegistry = getDataSourceRegistry()
-    const processor = dsRegistry.getProcessor(mediaItem.source.type)
-
-    if (!processor) {
-      const error = new Error(`找不到对应的数据源处理器: ${mediaItem.source.type}`)
-      console.error(`❌ [UnifiedMediaModule] ${error.message}`)
-      UnifiedMediaItemActions.transitionTo(mediaItem, 'error')
-      throw error
-    }
-
-    await processor.processTaskDirectly(mediaItem)
+  function processorFor(mediaItem: UnifiedMediaItemData) {
+    const processor = getDataSourceRegistry().getProcessor(mediaItem.source.type)
+    if (processor) return processor
+    UnifiedMediaItemActions.transitionTo(mediaItem, 'error')
+    throw new Error(`找不到对应的数据源处理器: ${mediaItem.source.type}`)
   }
 
-  async function prepareMediaFileDirectly(mediaItem: UnifiedMediaItemData): Promise<void> {
+  function checkPreparedMedia(mediaItem: UnifiedMediaItemData, signal?: AbortSignal) {
+    signal?.throwIfAborted()
+    assetPersistenceService.assertAssetActive(mediaItem)
+    if (getMediaItem(mediaItem.id) !== mediaItem) throw new Error('媒体项目已移除')
+  }
+
+  async function processMediaSourceDirectly(
+    mediaItem: UnifiedMediaItemData,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    console.log(`🚀 [UnifiedMediaModule] DAG处理媒体项目: ${mediaItem.name}`)
+
+    await processorFor(mediaItem).processTaskDirectly(mediaItem, signal)
+  }
+
+  async function prepareMediaFileDirectly(
+    mediaItem: UnifiedMediaItemData,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    signal?.throwIfAborted()
     console.log(`📁 [UnifiedMediaModule] DAG准备媒体文件: ${mediaItem.name}`)
 
-    const dsRegistry = getDataSourceRegistry()
-    const processor = dsRegistry.getProcessor(mediaItem.source.type)
-
-    if (!processor) {
-      const error = new Error(`找不到对应的数据源处理器: ${mediaItem.source.type}`)
-      console.error(`❌ [UnifiedMediaModule] ${error.message}`)
-      UnifiedMediaItemActions.transitionTo(mediaItem, 'error')
+    const preparedFile = await processorFor(mediaItem).prepareMediaFileForDag(mediaItem, signal)
+    try {
+      checkPreparedMedia(mediaItem, signal)
+      preparedMediaFiles.set(mediaItem.id, preparedFile)
+    } catch (error) {
+      takeInspectedBitmap(preparedFile.file)?.close()
       throw error
     }
-
-    const source = mediaItem.source
-    const preparedFile = await processor.prepareMediaFileForDag(mediaItem)
-    assetPersistenceService.assertAssetActive(mediaItem)
-    if (source !== mediaItem.source) throw new Error('素材来源已变化')
-    preparedMediaFiles.set(mediaItem.id, preparedFile)
   }
 
   function forgetPreparedMediaFile(mediaId: string) {
+    const prepared = preparedMediaFiles.get(mediaId)
     preparedMediaFiles.delete(mediaId)
+    if (prepared) takeInspectedBitmap(prepared.file)?.close()
   }
 
   function hasPreparedMediaFile(mediaId: string): boolean {
     return preparedMediaFiles.has(mediaId)
   }
 
-  async function decodePreparedMediaFileDirectly(mediaItem: UnifiedMediaItemData): Promise<void> {
+  async function decodePreparedMediaFileDirectly(
+    mediaItem: UnifiedMediaItemData,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    signal?.throwIfAborted()
     console.log(`🎞️ [UnifiedMediaModule] DAG解码媒体文件: ${mediaItem.name}`)
 
-    const dsRegistry = getDataSourceRegistry()
-    const processor = dsRegistry.getProcessor(mediaItem.source.type)
+    const processor = processorFor(mediaItem)
 
-    if (!processor) {
-      const error = new Error(`找不到对应的数据源处理器: ${mediaItem.source.type}`)
-      console.error(`❌ [UnifiedMediaModule] ${error.message}`)
-      UnifiedMediaItemActions.transitionTo(mediaItem, 'error')
-      throw error
-    }
-
-    const preparedFile =
-      preparedMediaFiles.get(mediaItem.id) ?? (await processor.prepareMediaFileForDag(mediaItem))
-
+    // 同步取走本次准备的文件，旧解码任务的 finally 不得清掉新任务的文件。
+    const cached = preparedMediaFiles.get(mediaItem.id)
+    preparedMediaFiles.delete(mediaItem.id)
+    const prepared = cached ?? (await processor.prepareMediaFileForDag(mediaItem, signal))
     try {
-      await processor.decodePreparedMediaFileForDag(mediaItem, preparedFile)
+      checkPreparedMedia(mediaItem, signal)
+      await processor.decodePreparedMediaFileForDag(mediaItem, prepared, signal)
     } finally {
-      preparedMediaFiles.delete(mediaItem.id)
+      takeInspectedBitmap(prepared.file)?.close()
     }
   }
 
@@ -267,7 +271,7 @@ export function createUnifiedMediaModule(registry: ModuleRegistry) {
     cleanupRuntime: async (asset) => {
       if (!isMediaAsset(asset)) return
       await cleanupRelatedTimelineItems(asset.id)
-      preparedMediaFiles.delete(asset.id)
+      forgetPreparedMediaFile(asset.id)
       await disposeBunnyObjects(asset.runtime.bunny).catch((error) => {
         console.warn('释放素材解码资源失败', error)
       })

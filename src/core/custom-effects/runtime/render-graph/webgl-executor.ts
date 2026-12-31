@@ -1,3 +1,4 @@
+import { abortable } from '@/core/utils/abortable'
 import type {
   BlendEquation,
   BlendFactor,
@@ -218,13 +219,16 @@ export class WebGLExecutor {
 
   async execute(graph: RenderGraph, options: ExecuteGraphOptions): Promise<void> {
     if (this.destroyed) throw new Error('自定义效果执行器已销毁')
+    const { signal } = options
+    signal?.throwIfAborted()
     const state = this.captureState()
 
     try {
       // 只为本帧真正被引用的资源准备 GPU 对象；上一帧遗留的孤儿对象在这里回收。
       const live = collectLiveResources(graph)
       this.ensureTargets(graph, options.width, options.height, live)
-      await this.ensureExternalTextures(graph, live)
+      await this.ensureExternalTextures(graph, live, signal)
+      signal?.throwIfAborted()
       if (this.destroyed) throw new Error('自定义效果执行器已销毁')
       this.pruneUnusedMeshes(live)
       this.pruneUnusedPrograms(graph)
@@ -232,10 +236,11 @@ export class WebGLExecutor {
 
       for (const pass of graph.passes) {
         await this.executePass(pass, graph, options)
+        signal?.throwIfAborted()
         if (this.destroyed) throw new Error('自定义效果执行器已销毁')
       }
     } finally {
-      this.restoreState(state)
+      if (!this.destroyed) this.restoreState(state)
     }
   }
 
@@ -296,6 +301,7 @@ export class WebGLExecutor {
     const passHeight = target?.height ?? options.height
     const time = options.time
     for (let index = 0; index < pass.commands.length; ) {
+      options.signal?.throwIfAborted()
       if (this.destroyed) return
       const command = pass.commands[index]
       if (command.type === 'text') {
@@ -310,7 +316,14 @@ export class WebGLExecutor {
           }
           cells.push({ layout, blend: text.blend })
         }
-        await this.textRenderer.renderBatch(cells, graph, passWidth, passHeight, key)
+        await this.textRenderer.renderBatch(
+          cells,
+          graph,
+          passWidth,
+          passHeight,
+          key,
+          options.signal,
+        )
         continue
       }
       if (command.type === 'glyph-run') {
@@ -327,6 +340,7 @@ export class WebGLExecutor {
             passHeight,
             command.blend ?? 'premultiplied',
             command,
+            options.signal,
           )
         }
         continue
@@ -350,12 +364,14 @@ export class WebGLExecutor {
           passHeight,
           command.transform,
           command.opacity,
+          options.signal,
         )
         continue
       }
       this.executeMesh(command, graph, options)
     }
 
+    options.signal?.throwIfAborted()
     if (target?.mipmaps) this.regenerateTargetMipmaps(target)
   }
 
@@ -695,6 +711,7 @@ export class WebGLExecutor {
   private async ensureExternalTextures(
     graph: RenderGraph,
     live: ReadonlySet<string>,
+    signal?: AbortSignal,
   ): Promise<void> {
     const gl = this.gl
     const active = new Set<string>()
@@ -750,16 +767,23 @@ export class WebGLExecutor {
         this.configureSamplerParameters(descriptor, descriptor.mipmaps === true)
 
         if (resource.kind === 'image-texture') {
-          const response = await fetch(descriptor.source!)
+          const response = await fetch(descriptor.source!, { signal })
           if (!response.ok)
             throw new Error(`加载效果图片失败: ${descriptor.source} (${response.status})`)
           // ImageBitmap ignores UNPACK_FLIP_Y_WEBGL / UNPACK_PREMULTIPLY_ALPHA_WEBGL;
           // bake both the main-screen orientation and source RGBA into the bitmap.
-          const image = await createImageBitmap(await response.blob(), {
-            imageOrientation: 'flipY',
-            premultiplyAlpha: 'none',
-          })
+          const blob = await response.blob()
+          signal?.throwIfAborted()
+          const image = await abortable(
+            createImageBitmap(blob, {
+              imageOrientation: 'flipY',
+              premultiplyAlpha: 'none',
+            }),
+            signal,
+            (late) => late.close(),
+          )
           try {
+            signal?.throwIfAborted()
             if (this.destroyed) throw new Error('自定义效果执行器已销毁')
             gl.bindTexture(gl.TEXTURE_2D, texture)
             gl.texImage2D(

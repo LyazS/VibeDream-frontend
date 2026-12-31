@@ -48,7 +48,10 @@ export function createUnifiedProjectModule(registry: ModuleRegistry) {
   // ==================== 状态定义 ====================
 
   // 项目保存状态
-  const isSaving = ref(false)
+  const pendingSaves = ref(0)
+  const isSaving = computed(() => pendingSaves.value > 0)
+  let nextSave = 0
+  let lastCommittedSave = 0
   const timelineSaveFailed = ref(false)
 
   // 项目加载状态
@@ -163,12 +166,13 @@ export function createUnifiedProjectModule(registry: ModuleRegistry) {
     contentChanged?: boolean
     directoryChanged?: boolean // 🆕 新增目录变更选项
   }): Promise<void> {
+    const saveId = ++nextSave
+    pendingSaves.value++
     try {
       options?.signal?.throwIfAborted()
       options?.assertActive?.()
-      isSaving.value = true
       console.log(`💾 保存项目: ${configModule.projectName.value}`)
-      configModule.projectUpdatedAt.value = new Date().toISOString()
+      const updatedAt = new Date().toISOString()
 
       // 解构保存选项
       const {
@@ -199,7 +203,7 @@ export function createUnifiedProjectModule(registry: ModuleRegistry) {
           name: configModule.projectName.value,
           description: configModule.projectDescription.value,
           createdAt: configModule.projectCreatedAt.value,
-          updatedAt: configModule.projectUpdatedAt.value,
+          updatedAt,
           version: configModule.projectVersion.value,
           duration: calculatedDuration,
           settings: {
@@ -285,6 +289,11 @@ export function createUnifiedProjectModule(registry: ModuleRegistry) {
         saveOptions.assertActive()
       }
 
+      // 仅发布已经成功的保存。迟到的旧请求不能回退界面上更新的保存时间。
+      if ((configChanged || contentChanged || directoryChanged) && saveId > lastCommittedSave) {
+        lastCommittedSave = saveId
+        configModule.projectUpdatedAt.value = updatedAt
+      }
       if (contentChanged) timelineSaveFailed.value = false
       console.log(`✅ 项目保存成功: ${configModule.projectName.value}`)
 
@@ -309,7 +318,7 @@ export function createUnifiedProjectModule(registry: ModuleRegistry) {
       console.error('保存项目失败:', error)
       throw error
     } finally {
-      isSaving.value = false
+      pendingSaves.value--
     }
   }
 

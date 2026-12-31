@@ -1,6 +1,7 @@
 import { abortable } from '@/core/utils/abortable'
 import type { useUnifiedStore } from '@/core/unifiedStore'
 import { assetPersistenceService, type CommitGuard } from '@/core/asset/persistence'
+import { takeInspectedBitmap } from '@/core/asset/files/probe'
 import { isMediaAsset } from '@/core/asset/types'
 import type { UnifiedMediaItemData } from '@/core/mediaitem/types'
 
@@ -65,15 +66,16 @@ export function createMediaFileImportService(store: MediaImportStore) {
       if (options.isCurrent && !options.isCurrent())
         throw new MediaFileImportError('context_expired', '导入所属账户或工程已变化。')
     }
-    assertCurrent()
-    const directoryId =
-      targetDirectoryId ?? [...store.directories.values()].find((dir) => dir.parentId === null)?.id
-    if (!directoryId || !store.getDirectory(directoryId)) {
-      throw new MediaFileImportError('directory_not_found', '目标素材目录不存在。')
-    }
-
     let mediaItem: UnifiedMediaItemData
     try {
+      assertCurrent()
+      const directoryId =
+        targetDirectoryId ??
+        [...store.directories.values()].find((dir) => dir.parentId === null)?.id
+      if (!directoryId || !store.getDirectory(directoryId)) {
+        throw new MediaFileImportError('directory_not_found', '目标素材目录不存在。')
+      }
+
       const imported = await assetPersistenceService.importFile({
         file,
         lock: options.lock,
@@ -82,11 +84,10 @@ export function createMediaFileImportService(store: MediaImportStore) {
         projectId,
         signal: options.signal,
         nameConflict: options.nameConflict,
-        beforeCommit: () => {
+        beforeCommit: (name) => {
           assertCurrent()
-          if (options.nameConflict === 'error') options.beforeCommit?.(file.name)
+          options.beforeCommit?.(name)
         },
-        validateName: options.nameConflict === 'copy' ? options.beforeCommit : undefined,
       })
       if (!isMediaAsset(imported)) throw new Error('导入文件不是媒体资产')
       mediaItem = imported
@@ -111,6 +112,7 @@ export function createMediaFileImportService(store: MediaImportStore) {
         },
       }
     } catch (error) {
+      takeInspectedBitmap(file)?.close()
       options.signal?.throwIfAborted()
       if (error instanceof MediaFileImportError || options.nameConflict) throw error
       throw new MediaFileImportError(
@@ -139,6 +141,7 @@ export function createMediaFileImportService(store: MediaImportStore) {
         mediaItem.source.errorMessage = error instanceof Error ? error.message : String(error)
         throw error
       } finally {
+        takeInspectedBitmap(file)?.close()
         if (mediaItem.source.type === 'user-selected') {
           mediaItem.source.selectedFile = null
           delete mediaItem.source.importContext

@@ -39,6 +39,7 @@ export class AddTimelineItemCommand implements SimpleCommand {
     },
     private ensureTimelineItemResolved: (timelineItemId: string) => Promise<unknown>,
     private beforeFirstCommit?: () => void,
+    private signal?: AbortSignal,
   ) {
     this.id = generateCommandId()
 
@@ -51,6 +52,10 @@ export class AddTimelineItemCommand implements SimpleCommand {
    * 统一重建逻辑：每次执行都从原始素材重新创建（已知项目）或重建占位符（未知项目）
    */
   async execute(): Promise<void> {
+    // 历史只保留重建数据。首次执行的取消和校验不参与撤销或重做。
+    const { signal, beforeFirstCommit } = this
+    this.signal = undefined
+    this.beforeFirstCommit = undefined
     if (!this.originalTimelineItemData) {
       throw new Error('没有有效的时间轴项目数据')
     }
@@ -61,6 +66,7 @@ export class AddTimelineItemCommand implements SimpleCommand {
         originalTimelineItemData: this.originalTimelineItemData,
         getMediaItem: this.mediaModule.getMediaItem,
         logIdentifier: 'AddTimelineItemCommand execute',
+        signal,
       })
 
       if (!rebuildResult.success) {
@@ -69,11 +75,9 @@ export class AddTimelineItemCommand implements SimpleCommand {
 
       const newTimelineItem = rebuildResult.timelineItem
 
-      // 准备解码器期间可能取消或切换工程。重做不再依赖原调用。
-      const guard = this.beforeFirstCommit
-      this.beforeFirstCommit = undefined
       try {
-        guard?.()
+        signal?.throwIfAborted()
+        beforeFirstCommit?.()
       } catch (error) {
         await cleanupTimelineItemBunny(newTimelineItem)
         throw error

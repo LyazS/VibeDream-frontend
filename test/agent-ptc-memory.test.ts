@@ -126,8 +126,9 @@ it('uses the reserve to report OOM without charging diagnostics to it', async ()
   }
 })
 
-it('keeps the Worker OOM result when there is no space left to query heap usage', async () => {
+it('reports OOM without re-entering the closed VM to query heap usage', async () => {
   const result = { closed: true, failure: { code: 'memory_exceeded', message: 'out of memory' } }
+  const usage = vi.fn()
   const worker: {
     postMessage: ReturnType<typeof vi.fn>
     onmessage?: (event: { data: ToWorker }) => Promise<void>
@@ -136,9 +137,7 @@ it('keeps the Worker OOM result when there is no space left to query heap usage'
   vi.doMock('@/core/agent/ptc/worker/vm', () => ({
     createVm: async () => ({
       run: async () => result,
-      usage: () => {
-        throw new Error('out of memory')
-      },
+      usage,
     }),
   }))
   try {
@@ -157,6 +156,7 @@ it('keeps the Worker OOM result when there is no space left to query heap usage'
         },
       },
     })
+    expect(usage).not.toHaveBeenCalled()
     expect(worker.postMessage).toHaveBeenCalledWith({ type: 'done', generation: 1, result })
   } finally {
     vi.doUnmock('@/core/agent/ptc/worker/vm')

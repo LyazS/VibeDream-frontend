@@ -4112,6 +4112,71 @@ it('atomically commits generic tool images, preserves role and ordered captions,
   expect(upload).toHaveBeenCalledOnce()
 })
 
+it.each(['timeout', 'cancelled'])(
+  'preserves the %s result and delivered text when image storage fails',
+  async (reason) => {
+    batchReply([{ id: 'quota-call', name: 'run_js', args: projectArgs }])
+    const entered = deferred()
+    const release = deferred()
+    const result = {
+      runtime: { state: 'closed', executionCount: 1 },
+      shown: [
+        { type: 'text', text: '/saved.json\n' },
+        { type: 'image', attachmentIndex: 0 },
+      ],
+      subcalls: { succeeded: 2, failed: 0 },
+      failure: { code: reason, message: reason },
+    }
+    toolExecution.mockImplementationOnce(async (_args, context) => {
+      const image = context.stageImage({
+        blob: new Blob(['observed'], { type: 'image/webp' }),
+        width: 100,
+        height: 100,
+        description: '观察',
+      })
+      entered.resolve()
+      await release.promise
+      return { success: false, output: JSON.stringify(result), attachIds: [image] }
+    })
+    vi.mocked(AgentSessionStore.prototype.append).mockImplementation(function (input, signal) {
+      if (input.message.role === 'tool' && input.images?.length)
+        return Promise.reject(new DOMException('quota', 'QuotaExceededError'))
+      const pending = appendMessage.call(this, input, signal)
+      backgroundWrites.push(pending)
+      return pending
+    })
+    const run = agent.send('检查')
+    await entered.promise
+    const stopped = reason === 'cancelled'
+    if (stopped) agent.stop()
+    release.resolve()
+    await run
+    if (stopped) await agent.send('继续')
+    const request = transport.calls.mock.calls[1]![0] as StreamParams
+    const tool = request.messages.find((m) => m.role === 'tool')
+    const history = JSON.stringify(tool)
+    expect(history).toContain('/saved.json')
+    expect(history).toContain('tool_image_save_failed')
+    expect(history).toContain('运行环境已重置')
+    expect(agent.callStats.value.script).toEqual({
+      total: 1,
+      failed: stopped ? 0 : 1,
+      cancelled: stopped ? 1 : 0,
+    })
+    const [saved] = await readSessions(new AgentSessionStore(), 'u1', 'p1')
+    const parts = saved!.messages.find((m) => m.toolCallId === 'quota-call')!.parts
+    expect(parts).toHaveLength(1)
+    const part = parts[0]!
+    expect(part.type === 'text' && JSON.parse(part.text)).toEqual({
+      ...result,
+      shown: [
+        result.shown[0],
+        { type: 'text', text: expect.stringContaining('tool_image_save_failed') },
+      ],
+    })
+  },
+)
+
 it.each([true, false])(
   'tries the text fallback once after an image transaction fails (fallback succeeds: %s)',
   async (succeeds) => {
@@ -5327,6 +5392,34 @@ describe('PTC tool selection and session lifetime', () => {
     },
   )
 
+  it.each([
+    ['ready', '脚本尚未开始，原环境仍可用'],
+    ['closed', 'JS 运行环境已重置'],
+    ['uninitialized', '脚本尚未开始，未创建运行环境'],
+  ])('returns a %s timeout to the model without replaying the script', async (state, notice) => {
+    execute.mockResolvedValueOnce({
+      success: false,
+      output: JSON.stringify({
+        runtime: { state, executionCount: state === 'uninitialized' ? 0 : 1 },
+        shown: [],
+        subcalls: { succeeded: 0, failed: 0 },
+        failure: { code: 'timeout', message: '脚本执行超时' },
+      }),
+    })
+    batchReply([script('expired'), script('skip')])
+    await agent.send('限时分析')
+    expect(transport.calls).toHaveBeenCalledTimes(2)
+    expect(execute).toHaveBeenCalledOnce()
+    expect(Object.keys(agent.toolResults.value)).toEqual(['expired'])
+    const reply = JSON.stringify(
+      lastMessages().find(
+        (message) => message.role === 'tool' && message.tool_call_id === 'expired',
+      ),
+    )
+    expect(reply).toContain('timeout')
+    expect(reply).toContain(notice)
+  })
+
   it.each(['TOOL_ARGUMENTS_INVALID', '{"error":"旧记录"}'])(
     'preserves unstructured PTC errors (%s)',
     async (output) => {
@@ -5480,14 +5573,72 @@ describe('PTC tool selection and session lifetime', () => {
     release.resolve()
     await task
     expect(transport.calls).toHaveBeenCalledOnce()
-    expect(disposed).toHaveBeenCalledOnce()
+    expect(disposed).not.toHaveBeenCalled()
     expect(Object.keys(agent.toolResults.value)).toEqual(['a'])
     expect(agent.callStats.value.script).toEqual({ total: 1, failed: 0, cancelled: 1 })
     expect(agent.toolResults.value.a.parts[0]).toMatchObject({
       text: expect.stringContaining('saved.txt'),
     })
     expect(agent.busy.value).toBe(false)
+    expect(agent.jsMemory.value).toBeUndefined()
+    const a = agent.currentSessionId.value
+    agent.newChat()
+    batchReply([script('b')])
+    await agent.send('另一个会话')
+    expect(execute.mock.contexts[1]).not.toBe(execute.mock.contexts[0])
+    await agent.selectSession(a)
+    batchReply([script('reuse')])
+    await agent.send('继续')
+    expect(execute.mock.contexts[2]).toBe(execute.mock.contexts[0])
+    expect(execute.mock.calls[2][1].signal.aborted).toBe(false)
+    const history = JSON.stringify(lastMessages())
+    expect(history).not.toContain('原环境仍可用')
+    expect(history.match(/运行环境已重置/g)).toHaveLength(1)
+    const saved = (await readSessions(new AgentSessionStore(), 'u1', 'p1')).find((s) => s.id === a)!
+    expect(saved.messages.filter((m) => m.toolCallId === 'a')).toHaveLength(1)
   })
+  it.each([false, true])(
+    'waits for the old account script to drain (cancel waiting script=%s)',
+    async (cancelWaiting) => {
+      const entered = deferred()
+      const release = deferred()
+      execute.mockImplementationOnce(async () => {
+        entered.resolve()
+        await release.promise
+        return { success: false, output: 'obsolete' }
+      })
+      batchReply([script('old')])
+      const old = agent.send('旧任务')
+      await entered.promise
+      agent.stop()
+      user.currentUser.value = { id: 'u2', balance: '0' }
+      await vi.waitFor(() => expect(agent.ready.value).toBe(true))
+      batchReply([script('new')])
+      const next = agent.send('新任务')
+      try {
+        await vi.waitFor(() => expect(agent.toolExecutions.value.new).toBeDefined())
+        expect(execute).toHaveBeenCalledOnce()
+        expect(execute.mock.calls[0][1].isCurrent()).toBe(false)
+        if (cancelWaiting) {
+          agent.stop()
+          await next
+          expect(agent.busy.value).toBe(false)
+        }
+      } finally {
+        release.resolve()
+        await Promise.all([old, next])
+      }
+      if (cancelWaiting) {
+        expect(execute).toHaveBeenCalledOnce()
+        batchReply([script('new')])
+        await agent.send('重新执行')
+      }
+      expect(execute).toHaveBeenCalledTimes(2)
+      expect(execute.mock.calls[1][1].userId).toBe('u2')
+      expect(Object.keys(agent.toolResults.value)).toEqual(['new'])
+    },
+  )
+
   it('aborts active scripts on pagehide and drops late results', async () => {
     const entered = deferred()
     const release = deferred()

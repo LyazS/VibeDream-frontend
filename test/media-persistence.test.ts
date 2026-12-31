@@ -6,10 +6,15 @@ import { MediaItemLoader } from '@/core/managers/media/MediaItemLoader'
 import { createUnifiedMediaItemData } from '@/core/mediaitem/types'
 import { UserSelectedFileSourceFactory } from '@/core/datasource/providers/user-selected/UserSelectedFileSource'
 import { UserSelectedFileProcessor } from '@/core/datasource/providers/user-selected/UserSelectedFileProcessor'
+import { createLinkedFileSource } from '@/core/datasource/providers/linked-file/LinkedFileSource'
+import { reauthorizeLinkedMedia } from '@/core/datasource/providers/linked-file/LinkedMediaRecovery'
+import { hashFile } from '@/core/utils/hashFile'
 import { isMediaAsset } from '@/core/asset/types'
 import { generateMediaId } from '@/core/utils/idGenerator'
 import { extractExtension } from '@/core/utils/mediaPathUtils'
 import { createMediaFamilyDefinition } from '@/core/asset/families/media'
+
+const root = { name: 'root', parentId: null }
 
 const memory = vi.hoisted(() => ({
   files: new Map<string, string | Blob>(),
@@ -28,6 +33,7 @@ vi.mock('@/core/managers/filesystem/fileSystemService', async () => {
     fileSystemService: {
       paths,
       workspaceKey: 'workspace',
+      waitForProjectWrites: vi.fn(async () => {}),
       checkPermission: vi.fn(async () => ({ hasAccess: true })),
       directoryExists: vi.fn(async (path: string) => memory.directories.has(path)),
       createDirectory: vi.fn(async (path: string) => {
@@ -95,6 +101,107 @@ beforeEach(async () => {
 })
 
 describe('media file identity persistence', () => {
+  it.each(['refresh', 'relink'] as const)(
+    'only publishes a reauthorization to the binding that requested it (%s)',
+    async (phase) => {
+      const { item, file } = createMediaItem('clip.mp4')
+      const record = {
+        type: 'linked-file',
+        handleKind: 'file',
+        handleId: 'original',
+        size: file.size,
+        contentSha256: await hashFile(file),
+      } as const
+      item.source = createLinkedFileSource(record)
+      item.source.permissionHandle = {
+        requestPermission: async () => 'granted',
+      } as FileSystemFileHandle
+      item.mediaStatus = 'missing'
+      const store = {
+        projectId: 'project',
+        getMediaItem: () => item,
+        getAllMediaItems: () => [item],
+        reloadLinkedMedia: vi.fn(),
+      }
+      const read = vi
+        .spyOn(assetPersistenceService, 'loadMediaFile')
+        .mockImplementationOnce(async () => {
+          item.source = createLinkedFileSource({
+            ...record,
+            handleId: phase === 'relink' ? 'new' : record.handleId,
+          })
+          if (phase === 'relink') {
+            item.mediaStatus = 'ready'
+            throw new DOMException('old permission expired', 'NotAllowedError')
+          }
+          return file
+        })
+      try {
+        const results = await reauthorizeLinkedMedia(store, item)
+        if (phase === 'relink') {
+          expect(results).toEqual([])
+          expect(item.mediaStatus).toBe('ready')
+          expect(item.source.issue).toBeUndefined()
+          expect(store.reloadLinkedMedia).not.toHaveBeenCalled()
+        } else {
+          expect(results).toEqual([{ name: item.name }])
+          expect(store.reloadLinkedMedia).toHaveBeenCalledWith(item, file)
+        }
+      } finally {
+        read.mockRestore()
+      }
+    },
+  )
+
+  it.each(['refresh', 'relink', 'changed'] as const)(
+    'verifies linked bytes without rejecting a valid binding update (%s)',
+    async (phase) => {
+      const { item, file } = createMediaItem('clip.mp4')
+      const record = {
+        type: 'linked-file',
+        handleKind: 'file',
+        handleId: 'original',
+        size: file.size,
+        contentSha256: await hashFile(file),
+      } as const
+      item.source = createLinkedFileSource(record)
+      const linkedReader = {
+        async read() {
+          item.source = createLinkedFileSource({
+            ...record,
+            handleId: phase === 'relink' ? 'new' : record.handleId,
+          })
+          return phase === 'changed' ? new File([new Uint8Array(file.size)], file.name) : file
+        },
+      }
+      const pending = assetPersistenceService.loadMediaFile(item, {
+        linkedReader,
+        verifyContent: true,
+      })
+      if (phase === 'changed') await expect(pending).rejects.toMatchObject({ issue: 'changed' })
+      else await expect(pending).resolves.toBe(file)
+    },
+  )
+
+  it('does not overwrite a binding committed by another editor', async () => {
+    const { item, file } = createMediaItem('clip.mp4')
+    const record = {
+      type: 'linked-file',
+      handleKind: 'file',
+      handleId: 'new',
+      size: file.size,
+      contentSha256: await hashFile(file),
+    } as const
+    item.source = createLinkedFileSource(record)
+    const path = `projects/project/assets/${item.id}.meta`
+    const meta = JSON.stringify(createMediaFamilyDefinition().serializeMeta(item))
+    memory.files.set(path, meta)
+    item.source = createLinkedFileSource({ ...record, handleId: 'old' })
+    await expect(assetPersistenceService.saveMeta(item)).resolves.toBe(false)
+    expect(memory.files.get(path)).toBe(meta)
+    expect(fileSystemService.writeFile).not.toHaveBeenCalled()
+  })
+
   it.each([
     ['clip.MP4', '.mp4'],
     ['camera.take.MOV', '.mov'],
@@ -185,7 +292,7 @@ describe('media file identity persistence', () => {
     const readSpy = vi.spyOn(file, 'arrayBuffer')
     assetPersistenceService.configureLibrary({
       getAsset: () => undefined,
-      hasDirectory: () => true,
+      getDirectory: () => root,
       getSiblingItemNames: () => [],
       validateLibraryItemName: (name) => ({ ok: true, normalizedName: name }),
       addAsset: () => undefined,
@@ -203,6 +310,37 @@ describe('media file identity persistence', () => {
       .mocked(fileSystemService.writeFile)
       .mock.calls.find(([path]) => path === contentPath)
     expect(contentWrite?.[1]).toBe(file)
+  })
+
+  it('restores the latest committed autosave if deleting the body fails', async () => {
+    const { item } = createMediaItem('clip.mp4')
+    const meta = `projects/project/assets/${item.id}.meta`
+    const body = `projects/project/assets/${item.id}.mp4`
+    const controller = new AbortController()
+    memory.files.set(body, new Blob(['video']))
+    memory.files.set(meta, 'old')
+    vi.mocked(fileSystemService.waitForProjectWrites).mockImplementationOnce(async () => {
+      memory.files.set(meta, 'latest')
+    })
+    vi.mocked(fileSystemService.deleteFile)
+      .mockImplementationOnce(async (path) => {
+        memory.files.delete(path)
+      })
+      .mockRejectedValueOnce(new Error('body busy'))
+    await expect(
+      assetPersistenceService.deleteAssetFiles(item, { signal: controller.signal }),
+    ).resolves.toMatchObject({
+      success: false,
+      error: 'body busy',
+    })
+    expect(fileSystemService.waitForProjectWrites).toHaveBeenCalledWith(
+      'project',
+      'workspace',
+      controller.signal,
+    )
+    expect(memory.files.get(meta)).toBe('latest')
+    expect(memory.files.has(body)).toBe(true)
+    expect(() => assetPersistenceService.assertAssetActive(item)).not.toThrow()
   })
 
   it('reports a media deletion failure instead of allowing the caller to drop the asset', async () => {
@@ -244,7 +382,7 @@ describe('media file identity persistence', () => {
 
     assetPersistenceService.configureLibrary({
       getAsset: (id) => (id === item.id ? item : undefined),
-      hasDirectory: () => true,
+      getDirectory: () => root,
       getSiblingItemNames: () => [],
       validateLibraryItemName: (name) => ({ ok: true, normalizedName: name }),
       addAsset: () => undefined,
@@ -287,7 +425,7 @@ describe('media file identity persistence', () => {
 
     assetPersistenceService.configureLibrary({
       getAsset: (id) => (id === item.id ? item : undefined),
-      hasDirectory: () => true,
+      getDirectory: () => root,
       getSiblingItemNames: () => [],
       validateLibraryItemName: (name) => ({ ok: true, normalizedName: name }),
       addAsset: () => undefined,
@@ -341,7 +479,7 @@ describe('asset content read contract', () => {
     item.id = 'media_read_binary'
     assetPersistenceService.configureLibrary({
       getAsset: (id) => (id === item.id ? item : undefined),
-      hasDirectory: () => true,
+      getDirectory: () => root,
       getSiblingItemNames: () => [],
       validateLibraryItemName: (name) => ({ ok: true, normalizedName: name }),
       addAsset: () => undefined,
@@ -365,7 +503,7 @@ describe('asset content read contract', () => {
     item.id = 'media_read_binary_again'
     assetPersistenceService.configureLibrary({
       getAsset: (id) => (id === item.id ? item : undefined),
-      hasDirectory: () => true,
+      getDirectory: () => root,
       getSiblingItemNames: () => [],
       validateLibraryItemName: (name) => ({ ok: true, normalizedName: name }),
       addAsset: () => undefined,

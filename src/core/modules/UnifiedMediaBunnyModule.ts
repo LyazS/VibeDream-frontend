@@ -35,6 +35,7 @@ import { TimelineWebGLRenderer } from '@/core/webgl2/renderer/TimelineWebGLRende
 import {
   downloadBlob,
   type CaptureTimelineFrameOptions,
+  type TimelineFrameCaptureOptions,
   TimelineFrameCaptureSession,
 } from '@/core/utils/timelineFrameCapture'
 
@@ -60,7 +61,7 @@ export function createUnifiedMediaBunnyModule(
   registry: ModuleRegistry,
   contentEndTimeN: Ref<number>,
   playback: PreviewPlaybackBinding,
-  prepareMedia?: CaptureTimelineFrameOptions['prepareMedia'],
+  prepareMedia?: TimelineFrameCaptureOptions['prepareMedia'],
 ) {
   const timelineModule = registry.get<UnifiedTimelineModule>(MODULE_NAMES.TIMELINE)
   const mediaModule = registry.get<UnifiedMediaModule>(MODULE_NAMES.MEDIA_ASSET)
@@ -530,13 +531,13 @@ export function createUnifiedMediaBunnyModule(
   }
 
   /** 将本次渲染需要的视觉帧快照传给 WebGL。渲染串行执行，过期帧直接丢弃。 */
-  function renderToCanvasWrapper(
+  async function renderToCanvasWrapper(
     timelineItems: UnifiedTimelineItemData<MediaType>[],
     customEffectItems: CustomEffectTimelineItemData[],
     currentTimeN: number,
     tailPreview: boolean,
   ): Promise<void> {
-    if (!mCanvas || !mWebGLRenderer) return Promise.resolve()
+    if (!mCanvas || !mWebGLRenderer) return
     const frame = tailPreview ? currentTimeN + 1 : currentTimeN
     const copies = previewCopies.size
       ? [...previewCopies].filter((copy) => copy.frame === frame && !playback.isPlaying.value)
@@ -546,20 +547,18 @@ export function createUnifiedMediaBunnyModule(
       currentTimeN,
       tailPreview || !!copies?.length,
     )
-    if (!visualFrames) return Promise.resolve()
+    if (!visualFrames) return
     const source = mCanvas
-    const rendered = mWebGLRenderer.render(
+    const presented = await mWebGLRenderer.render(
       timelineItems,
       currentTimeN,
       visualFrames,
       customEffectItems,
     )
-    if (!copies?.length) return rendered
-    return rendered.then(() => {
-      for (const copy of copies) {
-        if (previewCopies.has(copy) && source === mCanvas) copy.read(source)
-      }
-    })
+    if (!presented || !copies?.length) return
+    for (const copy of copies) {
+      if (previewCopies.has(copy) && source === mCanvas) copy.read(source)
+    }
   }
 
   function requestCanvasRender(currentTimeN: number, tailPreview: boolean): void {
@@ -800,8 +799,9 @@ export function createUnifiedMediaBunnyModule(
       recompilePreviewPackage: recompileCustomEffectPackage,
       frameNumbers: options.frameNumbers,
       signal: options.signal,
+      onCleanupError: options.onCleanupError,
       timeoutMs: options.timeoutMs,
-      prepareMedia: options.prepareMedia ?? prepareMedia,
+      prepareMedia,
       tracks: trackModule.tracks.value.map((track) => ({
         id: track.id,
         isVisible: track.isVisible,

@@ -46,7 +46,9 @@ export async function loadResources(
       read('mp-wasm', mpWasm, 'application/wasm'),
     ])
     return { model, loader, wasm }
-  } finally {
-    controller.abort()
+  } catch (error) {
+    // 一项下载失败就停止另外两项。成功时保留正常的后台旧版本清理。
+    controller.abort(error)
+    throw error
   }
 }

@@ -100,3 +100,65 @@ it('releases a pending frame iterator even when next ignores its signal', async 
     gate.reject(Error('late sample'))
   }
 })
+
+it.each(['start', 'scan'])(
+  'cancels the fallback peak %s and frees its shared canvas',
+  async (phase) => {
+    const ctrl = new AbortController()
+    let frames = 0
+    const close = vi.fn(),
+      dispose = vi.fn()
+    const canvas = {
+      width: 1,
+      height: 1,
+      getContext: () => ({
+        drawImage: vi.fn(),
+        getImageData: () => ({
+          data: Uint8Array.from(frames % 4 < 2 ? [255, 0, 0, 255] : [0, 255, 0, 255]),
+        }),
+      }),
+    }
+    const create = vi.fn(function () {
+      return canvas
+    })
+    vi.stubGlobal('OffscreenCanvas', create)
+    const runtime = {
+      capabilities: { visual: true },
+      clone: () => ({
+        dispose,
+        waitVisualFrame: async () => {
+          frames++
+          return {
+            videoSample: { toVideoFrame: () => ({ displayWidth: 1, displayHeight: 1, close }) },
+          }
+        },
+      }),
+    }
+    const now = vi.spyOn(performance, 'now').mockReturnValue(0)
+    let elapsed = 0
+    const later = vi.fn()
+    try {
+      const result = detectSceneAdv({ ...clip, runtime: { clipRuntime: runtime } } as never, {
+        signal: ctrl.signal,
+        maxSize: 1,
+        onProgress(_current, _total, message) {
+          if (ctrl.signal.aborted) later()
+          if (!message.includes('开始峰值检测')) return
+          if (phase === 'start') ctrl.abort()
+          else {
+            now.mockImplementation(() => (elapsed += 20))
+            setTimeout(() => ctrl.abort(), 0)
+          }
+        },
+      })
+      await expect(result).rejects.toMatchObject({ name: 'AbortError' })
+    } finally {
+      now.mockRestore()
+    }
+    expect(later).not.toHaveBeenCalled()
+    expect(create).toHaveBeenCalledOnce()
+    expect(canvas).toMatchObject({ width: 0, height: 0 })
+    expect(close).toHaveBeenCalledTimes(30)
+    expect(dispose).toHaveBeenCalledOnce()
+  },
+)

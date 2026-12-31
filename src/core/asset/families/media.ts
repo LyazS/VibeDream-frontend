@@ -319,6 +319,7 @@ export function createMediaFamilyDefinition(
         async read(asset, context) {
           return toPackageFileContent(
             await contentRepository.read(asset as UnifiedMediaItemData, context),
+            context.signal,
           )
         },
       },

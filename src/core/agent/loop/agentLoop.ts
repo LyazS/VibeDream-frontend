@@ -9,6 +9,8 @@ import { executeToolBatch } from './executeToolBatch'
 export interface LoopServices {
   client: AgentClient
   sessions: AgentSessions
+  /** 切换账号可继续对话，下一段脚本仍要等待旧脚本完成工程写入与资源释放。 */
+  pendingScript?: Promise<void>
   isCurrent: (run: AgentRun) => boolean
   commitQueued: (run: AgentRun, batch: readonly QueuedInput[]) => Promise<void>
 }

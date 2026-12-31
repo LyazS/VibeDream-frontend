@@ -195,7 +195,13 @@ it('refreshes expired tool uploads using the saved Blob and preserves it on cach
   expect(await (upload.mock.calls[0]![0] as Blob).text()).toBe(await observed.blob.text())
   await prepareAgentImages(data, store, uploadScope, new AbortController().signal, () => true)
   expect(upload).toHaveBeenCalledOnce()
-  await invalidateAgentImageUploads(data, store, 'dashscope', () => true)
+  await invalidateAgentImageUploads(
+    data,
+    store,
+    'dashscope',
+    new AbortController().signal,
+    () => true,
+  )
   const record = await store.readImage(data, observed.id)
   expect(record?.providerUploads?.dashscope).toBeUndefined()
   if (record?.recordKind !== 'tool_image') throw new Error('missing Blob')
@@ -375,10 +381,14 @@ it.each([true, false])(
     const run = {
       session: session(),
       controller,
+      script: undefined as AbortController | undefined,
       tools: {
-        stopped: true,
         execute: async (_: unknown, context: ToolExecutionContext) => {
           const ref = context.stageImage!(image())
+          run.script!.abort()
+          expect(context.signal.aborted).toBe(true)
+          expect(controller.signal.aborted).toBe(false)
+          expect(() => context.stageImage!(image())).toThrow()
           current = owned
           return {
             success: false,

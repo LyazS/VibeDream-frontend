@@ -445,6 +445,7 @@ export function useHistoryOperations(
     timelineItemId: string,
     splitTimeFrames: number[] | ClipCut[],
     beforeFirstCommit?: () => void,
+    signal?: AbortSignal,
   ) {
     const timelineItem = getEditableTimelineItemOrWarn(timelineItemId, '分割')
     if (!timelineItem) {
@@ -459,6 +460,7 @@ export function useHistoryOperations(
       unifiedMediaModule,
       ensureTimelineItemResolved,
       beforeFirstCommit,
+      signal,
     )
     await unifiedHistoryModule.executeCommand(command)
     return command.splitItemIds

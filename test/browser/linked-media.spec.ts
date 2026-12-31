@@ -269,7 +269,9 @@ test('keeps the clip and reauthorizes a persisted directory after closing the ed
   expect(await call(reopened, 'originalDigest', 'shoot/card-b/take.webm')).toBe(b)
 })
 
-test('detects changed originals and protects a relink from a pending save', async ({ page }) => {
+test('detects changed originals and saves the latest binding after a queued relink', async ({
+  page,
+}) => {
   const id = await project(page)
   const a = await call(page, 'seedMedia', 'a.webm')
   await call(page, 'seedMedia', 'b.webm')
@@ -302,7 +304,7 @@ test('detects changed originals and protects a relink from a pending save', asyn
   await expect.poll(() => call(page, 'waitingForMetadataWrite')).toBe(true)
   const saving = call(page, 'saveMediaMetaAndReleaseWrite', first.id)
   expect(await relinking).toEqual([{ name: first.name }])
-  expect(await saving).toBe(false)
+  expect(await saving).toBe(true)
   await openProject(page, id)
   expect(await call(page, 'readMedia', first.id)).toBe(a)
   await expect.poll(() => call(page, 'getClip')).toEqual(clip)

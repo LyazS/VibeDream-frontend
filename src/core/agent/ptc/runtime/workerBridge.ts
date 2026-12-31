@@ -18,9 +18,8 @@ interface Channel {
   readonly dispatch: Dispatch
   readonly isolated: (method: Request['name']) => boolean
   readonly resolve: (result: Completion) => void
-  readonly reject: (reason: unknown) => void
   lastId: number
-  pending?: { id: number; work: Promise<Response>; isolated: boolean }
+  pending?: { work: Promise<Response>; isolated: boolean }
 }
 
 function validCompletion(result: Completion) {
@@ -55,7 +54,6 @@ export class WorkerBridge {
   private worker?: Worker
   private channel?: Channel
   private generation = 0
-  private barrier?: Promise<void>
   constructor(private readonly onLoss: () => void) {}
   get ready() {
     return !!this.worker
@@ -76,19 +74,18 @@ export class WorkerBridge {
       if (worker !== this.worker) return
       if (this.channel) this.channel.lease.stop(lost())
       else {
-        this.close(true)
+        this.close()
         this.onLoss()
       }
     }
     worker.onmessage = ({ data }: MessageEvent<FromWorker>) => {
       const channel = this.channel
-      if (!channel || this.worker !== worker || channel.worker !== worker) return
+      if (!channel || channel.worker !== worker) return
       if (data && Number.isSafeInteger(data.generation) && data.generation < channel.generation)
         return
-      if (data?.generation !== channel.generation || channel.pending)
-        return channel.lease.stop(lost())
       try {
         channel.execution.assertActive()
+        if (data?.generation !== channel.generation || channel.pending) throw lost()
         this.receive(channel, data)
       } catch (error) {
         channel.lease.stop(error instanceof PtcError ? error : lost())
@@ -106,7 +103,7 @@ export class WorkerBridge {
     execution.assertActive()
     const worker = this.open()
     const generation = ++this.generation
-    return new Promise<Completion>((resolve, reject) => {
+    const done = new Promise<Completion>((resolve) => {
       this.channel = {
         worker,
         generation,
@@ -115,16 +112,17 @@ export class WorkerBridge {
         dispatch,
         isolated,
         resolve,
-        reject,
         lastId: 0,
       }
-      lease.signal.addEventListener('abort', this.abort, { once: true })
-      try {
-        this.post(worker, { type: 'run', generation, input })
-      } catch {
-        lease.stop(lost())
-      }
     })
+    lease.signal.addEventListener('abort', this.abort, { once: true })
+    try {
+      this.post(worker, { type: 'run', generation, input })
+    } catch {
+      lease.stop(lost())
+      throw lost()
+    }
+    return done
   }
   private receive(channel: Channel, data: FromWorker) {
     const { execution, lease, worker, generation } = channel
@@ -137,7 +135,7 @@ export class WorkerBridge {
               item.type !== 'json' && (item.type !== 'text' || typeof item.text !== 'string'),
           )
         )
-          return lease.stop(lost())
+          throw lost()
         execution.result.text(data.shown)
         return
       case 'release':
@@ -145,28 +143,28 @@ export class WorkerBridge {
           !Array.isArray(data.refs) ||
           data.refs.some((id) => !Number.isSafeInteger(id) || id < 1)
         )
-          return lease.stop(lost())
+          throw lost()
         execution.session.snapshots.release(data.refs)
         return
       case 'done':
-        if (!validCompletion(data.result)) return lease.stop(lost())
-        if (lease.finish()) {
-          this.detach(channel)
-          channel.resolve(data.result)
-        }
+        if (!validCompletion(data.result)) throw lost()
+        if (!lease.finish()) return
+        this.detach(channel)
+        channel.resolve(data.result)
         return
       case 'call': {
         const { id, request } = data
-        if (id !== ++channel.lastId || typeof request?.name !== 'string') return lease.stop(lost())
+        if (id !== ++channel.lastId || typeof request?.name !== 'string') throw lost()
+        const isolated = channel.isolated(request.name)
         // 先登记再进入业务，防止同步编辑回调触发停止时漏掉提交屏障。
         const work = Promise.resolve().then(() => {
           execution.assertActive()
           return channel.dispatch(execution, request)
         })
-        channel.pending = { id, work, isolated: channel.isolated(request.name) }
+        channel.pending = { work, isolated }
         void work
           .then((response) => {
-            if (this.channel !== channel || channel.pending?.id !== id) return
+            if (this.channel !== channel) return
             execution.assertActive()
             channel.pending = undefined
             this.post(worker, { type: 'reply', generation, id, response })
@@ -175,7 +173,7 @@ export class WorkerBridge {
         return
       }
       default:
-        lease.stop(lost())
+        throw lost()
     }
   }
   private detach(channel: Channel) {
@@ -186,30 +184,19 @@ export class WorkerBridge {
     const channel = this.channel
     if (!channel) return
     this.detach(channel)
+    channel.execution.result.stop()
+    this.close()
+    // Worker 立即销毁。只有隔离读取允许迟到，写入、发布与资源操作必须先收尾。
+    const finish = () => channel.resolve({ closed: true })
     const { pending } = channel
-    if (pending && !pending.isolated)
-      this.barrier = pending.work.then(
-        () => {},
-        () => {},
-      )
-    this.close(true)
-    channel.reject(channel.lease.signal.reason)
+    if (pending && !pending.isolated) void pending.work.then(finish, finish)
+    else finish()
   }
-  async drain() {
-    await this.barrier
-    this.barrier = undefined
-  }
-  close(force: boolean) {
+  close() {
     const worker = this.worker
     if (!worker) return
     this.worker = undefined
     worker.onmessage = worker.onerror = worker.onmessageerror = null
-    if (force) worker.terminate()
-    else
-      try {
-        this.post(worker, { type: 'close' })
-      } catch {
-        worker.terminate()
-      }
+    worker.terminate()
   }
 }

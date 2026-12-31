@@ -144,9 +144,10 @@ describe('LUT asset registration and import', () => {
 
   it('imports the LUT and persists its metadata in the shared Meta envelope', async () => {
     const added: UnifiedLibraryAssetData[] = []
+    const root = { name: 'root', parentId: null }
     assetPersistenceService.configureLibrary({
       getAsset: (id) => added.find((asset) => asset.id === id),
-      hasDirectory: (id) => id === 'dir_root',
+      getDirectory: (id) => (id === 'dir_root' ? root : undefined),
       getSiblingItemNames: () => [],
       validateLibraryItemName: (name) => ({ ok: true, normalizedName: name }),
       addAsset: (asset) => {

@@ -9,6 +9,11 @@ export interface UnifiedTimeRange {
   clipEndTime: number
 }
 
+/** 截帧与效果纹理槽位都按左闭右开的工程帧区间取源。 */
+export function includesTimelineFrame(range: Readonly<UnifiedTimeRange>, frame: number): boolean {
+  return frame >= range.timelineStartTime && frame < range.timelineEndTime
+}
+
 export function areUnifiedTimeRangesEqual(
   left: Readonly<UnifiedTimeRange>,
   right: Readonly<UnifiedTimeRange>,

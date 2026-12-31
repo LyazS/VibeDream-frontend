@@ -1,3 +1,4 @@
+import { abortable } from '@/core/utils/abortable'
 import { normalizeEffectPackagePath } from '../../config'
 import { EffectVm, loadEffectEngine, ResourceRef, JsonSource } from './EffectVm'
 import { parseCubeLutValues } from '@/core/lut-assets/cube'
@@ -106,6 +107,7 @@ export interface CustomEffectFrameOptions {
 
 /** 编译期文件清单；声明后未列入清单的路径会得到明确错误。 */
 export interface CustomEffectRuntimeCompileOptions {
+  signal?: AbortSignal
   declaredFiles?: readonly string[]
   /** 入口文件相对路径，用于 JavaScript 报错和诊断定位。 */
   entryPath?: string
@@ -150,13 +152,15 @@ export class JsRenderRuntime {
     { document: SvgDocument; font?: string; fonts?: Record<string, string> }
   >()
   private creatingResources = false
-  private readonly fontLoader: (source: string) => Promise<Uint8Array>
+  private readonly fontLoader: (source: string, signal?: AbortSignal) => Promise<Uint8Array>
 
-  constructor(options: { loadFont?: (source: string) => Promise<Uint8Array> } = {}) {
+  constructor(
+    options: { loadFont?: (source: string, signal?: AbortSignal) => Promise<Uint8Array> } = {},
+  ) {
     this.fontLoader =
       options.loadFont ??
-      (async (source) => {
-        const response = await fetch(source)
+      (async (source, signal) => {
+        const response = await fetch(source, { signal })
         if (!response.ok) throw new Error(`字体加载失败 ${source}: ${response.status}`)
         return new Uint8Array(await response.arrayBuffer())
       })
@@ -167,6 +171,8 @@ export class JsRenderRuntime {
     files: Record<string, string | Uint8Array>,
     options: CustomEffectRuntimeCompileOptions = {},
   ): Promise<void> {
+    const { signal } = options
+    signal?.throwIfAborted()
     this.close()
     const generation = this.generation
     const entry = options.entryPath ?? 'main.js'
@@ -176,7 +182,8 @@ export class JsRenderRuntime {
     const snapshot = { ...files, [entry]: entrySource }
     const declared = new Set(options.declaredFiles ?? Object.keys(snapshot))
     try {
-      const engine = await loadEffectEngine()
+      const engine = await abortable(loadEffectEngine(), signal)
+      signal?.throwIfAborted()
       this.assertCurrent(generation)
       this.files = snapshot
       this.declaredFiles = declared
@@ -190,7 +197,8 @@ export class JsRenderRuntime {
       vm.initialize(snapshot, declared, this.createSdk(builder))
       this.creatingResources = false
       builder.seal()
-      await this.loadDeclaredFonts(builder, generation)
+      await this.loadDeclaredFonts(builder, generation, signal)
+      signal?.throwIfAborted()
       this.assertCurrent(generation)
       for (const { document, font, fonts } of this.vectorDocuments.values()) {
         if (!font) continue
@@ -1248,19 +1256,26 @@ export class JsRenderRuntime {
     return value
   }
 
-  private async loadDeclaredFonts(builder: RenderGraphBuilder, generation: number): Promise<void> {
+  private async loadDeclaredFonts(
+    builder: RenderGraphBuilder,
+    generation: number,
+    signal?: AbortSignal,
+  ): Promise<void> {
     let defaultFont: Promise<Uint8Array> | undefined
     for (const [id, font] of this.declaredFonts) {
+      signal?.throwIfAborted()
       let bytes: Uint8Array
       if (font.source) {
         this.assertDeclared(font.source, `字体 ${id}`)
         const source = this.files[font.source]
         if (!(source instanceof Uint8Array))
           throw new Error(`字体 ${id} 必须是二进制: ${font.source}`)
-        bytes = id.startsWith('__svg_font:') ? await decodeSvgFont(source) : source
+        bytes = id.startsWith('__svg_font:')
+          ? await abortable(decodeSvgFont(source), signal)
+          : source
       } else {
-        defaultFont ??= this.fontLoader(defaultFontUrl)
-        bytes = await defaultFont
+        defaultFont ??= this.fontLoader(defaultFontUrl, signal)
+        bytes = await abortable(defaultFont, signal)
       }
       this.assertCurrent(generation)
       builder.updateFontData(id, bytes)

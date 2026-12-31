@@ -2,11 +2,17 @@ import { ExecutionResources } from '@/core/agent/ptc/runtime/resources'
 import { getPtcProgress } from '@/core/agent/ptc/runtime/progress'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type * as trackingReader from '@/core/tracking/reader'
-import { invokeMask } from '@/core/agent/ptc/modules/ai/segmentation'
+import {
+  invokeMask,
+  selectSubject,
+  type SelectionCache,
+} from '@/core/agent/ptc/modules/ai/segmentation'
+import type { ExecutionContext } from '@/core/agent/ptc/runtime/execution'
 import { PtcError, type Request } from '@/core/agent/ptc/shared/protocol'
 
-const { infer, dispose, release, readerClosed } = vi.hoisted(() => ({
+const { infer, select, dispose, release, readerClosed } = vi.hoisted(() => ({
   infer: vi.fn(),
+  select: vi.fn(),
   dispose: vi.fn(),
   release: vi.fn(),
   readerClosed: vi.fn(),
@@ -22,6 +28,8 @@ vi.mock('@/core/unifiedStore', () => ({
 }))
 vi.mock('@/core/segmentation/inference', () => ({
   MaskInference: class {
+    constructor(readonly model: string) {}
+    select = select
     infer = infer
     dispose = dispose
     fallback = () => false
@@ -34,13 +42,19 @@ vi.mock('@/core/timelineitem/runtime/MediaBunnyTimelineClipRuntime', () => ({
 }))
 vi.mock('@/core/tracking/reader', async (importOriginal) => ({
   ...(await importOriginal<typeof trackingReader>()),
-  async *readFrames(_: unknown, _source: unknown, start: number, last: number) {
+  async *readFrames(
+    _: unknown,
+    _source: unknown,
+    start: number,
+    last: number,
+    signal: AbortSignal,
+  ) {
     const step = start > last ? -1 : 1
     try {
       for (let index = start; index !== last + step; index += step)
         yield { index, image: { index } }
     } finally {
-      readerClosed()
+      await readerClosed(signal)
     }
   },
 }))
@@ -103,10 +117,41 @@ async function open(options: Record<string, unknown>, pixels?: Request['pixels']
   return () => invoke({ name, refs: [], args: [], stream: { id, action: 'next' } })
 }
 
-it('draws rotated frames upright, checks each reverse frame and closes when the source changes', async () => {
+it('replaces a cancelled selection engine before retrying in the same session', async () => {
+  vi.stubGlobal('ImageData', class {})
+  const analysis: SelectionCache = {}
+  const request = () => {
+    const { signal } = controller
+    const execution = { session: { analysis }, signal, toolCallId: 'mask' } as ExecutionContext
+    return selectSubject(
+      { execution, method: 'ai.selectSubject', assertActive: () => signal.throwIfAborted() },
+      {
+        name: 'ai.selectSubject',
+        args: [null, { points: [{ x: 1, y: 1 }] }],
+        imageId: 1,
+        refs: [],
+        pixels: [seed],
+      },
+    )
+  }
+  select.mockImplementationOnce(() => {
+    controller.abort(new PtcError('cancelled', 'stopped'))
+    controller.signal.throwIfAborted()
+  })
+  await expect(request()).rejects.toMatchObject({ code: 'cancelled' })
+  expect(dispose).toHaveBeenCalledOnce()
+  expect(analysis.engine).toBeUndefined()
+  controller = new AbortController()
+  select.mockResolvedValueOnce({ alpha: new Uint8Array(15).fill(255), score: 1 })
+  await expect(request()).resolves.toMatchObject({ value: { score: 1 } })
+  expect(analysis.engine).toBeDefined()
+  expect(dispose).toHaveBeenCalledOnce()
+})
+
+it('draws rotated frames upright, checks each reverse frame and closes when the path points to another asset', async () => {
   const next = await open({ start: 60, frame: 63, mask: null }, [seed])
   infer.mockResolvedValueOnce(new Uint8Array(15).fill(255)).mockImplementationOnce(() => {
-    visualFile.mockReturnValue({ asset: { ...asset } })
+    visualFile.mockReturnValue({ asset: { ...asset, id: 'other' } })
     return new Uint8Array(15)
   })
   await expect(next()).rejects.toMatchObject({ code: 'clip_changed' })
@@ -234,3 +279,78 @@ it('ends blocked inference before a late result, releasing the frame, engine and
     gate.resolve(new Uint8Array(15))
   }
 })
+
+it('releases a partially opened mask stream when the canvas is unavailable', async () => {
+  const canvas = { getContext: () => null, width: 0, height: 0 }
+  vi.stubGlobal('document', { createElement: () => canvas })
+  const next = await open({ start: 0, stop: 3, frame: 0, mask: null }, [seed])
+  await expect(next()).rejects.toMatchObject({ code: 'analysis_failed' })
+  expect(resources.size).toBe(0)
+  expect(dispose).toHaveBeenCalledOnce()
+  expect(release).toHaveBeenCalledOnce()
+  expect(canvas).toMatchObject({ width: 0, height: 0 })
+})
+
+it('keeps the initialization error and reports every failed cleanup to the session', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const engineError = new Error('engine cleanup')
+  const runtimeError = new Error('runtime cleanup')
+  const canvas = { getContext: () => null, width: 0, height: 0 }
+  vi.stubGlobal('document', { createElement: () => canvas })
+  dispose.mockImplementationOnce(() => {
+    throw engineError
+  })
+  release.mockRejectedValueOnce(runtimeError)
+  try {
+    const next = await open({ start: 0, stop: 3, frame: 0, mask: null }, [seed])
+    await expect(next()).rejects.toMatchObject({ code: 'analysis_failed' })
+    expect(await resources.dispose()).toBe(false)
+    expect(warn).toHaveBeenCalledWith('释放脚本资源失败', engineError)
+    expect(warn).toHaveBeenCalledWith('释放脚本资源失败', runtimeError)
+    expect(canvas).toMatchObject({ width: 0, height: 0 })
+  } finally {
+    warn.mockRestore()
+  }
+})
+
+it.each(['last frame', 'return', 'dispose'])(
+  'waits for reader cleanup on %s and reports failures to the resource owner',
+  async (end) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const name = 'ai.segmentPortrait'
+    const stop = end === 'last frame' ? 1 : 2
+    const result = await invoke({ name, refs: [], args: ['/a.mp4', { stop }] })
+    if (!('streamId' in result) || !result.streamId) throw Error('no stream')
+    const id = result.streamId
+    const failure = Error('iterator close failed')
+    const entered = Promise.withResolvers<boolean>()
+    const gate = Promise.withResolvers<void>()
+    readerClosed.mockImplementationOnce(async (signal: AbortSignal) => {
+      entered.resolve(signal.aborted)
+      await gate.promise
+      throw failure
+    })
+    try {
+      const next = invoke({ name, refs: [], args: [], stream: { id, action: 'next' } })
+      if (end !== 'last frame') await next
+      const closing =
+        end === 'last frame'
+          ? next
+          : end === 'return'
+            ? invoke({ name, refs: [], args: [], stream: { id, action: 'return' } })
+            : resources.dispose()
+      expect(await entered.promise).toBe(false)
+      expect(dispose).not.toHaveBeenCalled()
+      gate.resolve()
+      await closing
+      expect(await resources.dispose()).toBe(false)
+      expect(warn).toHaveBeenCalledWith('释放脚本资源失败', failure)
+      expect(release).toHaveBeenCalledOnce()
+      expect(dispose).toHaveBeenCalledOnce()
+      expect(readerClosed).toHaveBeenCalledOnce()
+    } finally {
+      gate.resolve()
+      warn.mockRestore()
+    }
+  },
+)

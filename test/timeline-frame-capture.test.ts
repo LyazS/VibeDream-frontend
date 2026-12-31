@@ -208,7 +208,8 @@ it('keeps borrowed media resources and metadata from the initial snapshot across
   const options = mocks.rendererOptions.mock.calls[0]![0]
   expect(options.getMediaItem('photo').name).toBe('original')
   expect(options.getMediaItem('photo').runtime.bunny.imageClip).toBe(originalBitmap)
-  expect(getMediaItem).toHaveBeenCalledOnce()
+  // 一次取快照，交付前只看素材是否仍可用。
+  expect(getMediaItem).toHaveBeenCalledTimes(2)
   await capture.dispose()
   expect(close).not.toHaveBeenCalled()
 })
@@ -284,3 +285,225 @@ it('precompiles the union of the captured frames, and everything when the frames
   expect(compiledIds()).toEqual(['first', 'second', 'third'])
   await unknown.dispose()
 })
+
+it('reports independent shutdown failures and releases both clips even if the renderer throws', async () => {
+  const cleanup = vi.fn()
+  const rendererError = new Error('renderer')
+  const clipError = new Error('clip')
+  const dispose = vi.fn().mockRejectedValueOnce(clipError).mockResolvedValueOnce(undefined)
+  mocks.dispose.mockImplementationOnce(() => {
+    throw rendererError
+  })
+  vi.mocked(setupTimelineItemBunny).mockImplementation(async (item) => {
+    item.runtime.clipRuntime = { dispose } as never
+  })
+  const capture = new TimelineFrameCaptureSession({
+    videoWidth: 100,
+    videoHeight: 100,
+    tracks: [{ id: 'track', isVisible: true, isMuted: false }],
+    timelineItems: ['a', 'b'].map(
+      (id) =>
+        ({
+          id,
+          mediaItemId: 'media',
+          mediaType: 'video',
+          trackId: 'track',
+          timeRange: { timelineStartTime: 0, timelineEndTime: 60 },
+          baseRenderConfig: { visual: {} },
+          runtime: {},
+        }) as UnifiedTimelineItemData<'video'>,
+    ),
+    getMediaItem: () => ({ id: 'media', runtime: {} }) as UnifiedMediaItemData,
+    onCleanupError: cleanup,
+  })
+  await capture.initialize()
+  const canvas = capture.getCanvas()
+  await capture.dispose()
+  await capture.dispose()
+  expect(canvas.width).toBe(0)
+  expect(mocks.dispose).toHaveBeenCalledOnce()
+  expect(dispose).toHaveBeenCalledTimes(2)
+  expect(cleanup.mock.calls).toEqual([[rendererError], [clipError]])
+})
+
+it('prepares visible slot sources at renderer fps and adds only newly hit clips when jumping', async () => {
+  const media = new Map(
+    ['slot', 'later', 'hidden'].map((id) => [
+      id,
+      {
+        id,
+        runtime: { bunny: { imageClip: undefined as object | undefined } },
+      },
+    ]),
+  )
+  const item = (id: string, start: number, end: number) =>
+    ({
+      id,
+      mediaItemId: id,
+      mediaType: 'image',
+      trackId: id === 'hidden' ? 'hidden' : 'v',
+      timeRange: {
+        timelineStartTime: start,
+        timelineEndTime: end,
+        clipStartTime: 0,
+        clipEndTime: end - start,
+      },
+      baseRenderConfig: { visual: { x: 3000 } },
+      runtime: {},
+    }) as UnifiedTimelineItemData<'image'>
+  const effect = effectItem('fx', 'v', 30, 31)
+  effect.effectParams = { source: 'slot', other: 'later' }
+  const prepareMedia = vi.fn(async (id: string, signal: AbortSignal) => {
+    signal.throwIfAborted()
+    media.get(id)!.runtime.bunny.imageClip = {}
+  })
+  const dispose = vi.fn()
+  vi.mocked(setupTimelineItemBunny).mockImplementation(async (item, asset) => {
+    expect(asset?.runtime.bunny?.imageClip).toBeDefined()
+    item.runtime.clipRuntime = {
+      capabilities: { visual: true },
+      waitVisualFrame: async (frameNumber: number) => ({ frameNumber }),
+      dispose,
+    } as never
+  })
+  const capture = new TimelineFrameCaptureSession({
+    videoWidth: 100,
+    videoHeight: 100,
+    frameRate: 24,
+    frameNumbers: [24],
+    timelineItems: [item('slot', 30, 31), item('later', 31, 40), item('hidden', 0, 40)],
+    customEffectItems: [effect],
+    tracks: [
+      { id: 'v', isVisible: true, isMuted: false },
+      { id: 'hidden', isVisible: false, isMuted: false },
+    ],
+    getMediaItem: (id) => media.get(id) as unknown as UnifiedMediaItemData,
+    prepareMedia,
+  })
+  try {
+    await capture.renderToCanvas(24)
+    expect(prepareMedia).toHaveBeenCalledExactlyOnceWith('slot', expect.any(AbortSignal))
+    const [clips, frame, frames, effects] = mocks.render.mock.calls[0]!
+    expect(clips).toHaveLength(3)
+    expect(frame).toBe(30)
+    expect([...frames.keys()]).toEqual(['slot'])
+    expect(effects[0].effectParams).toEqual(effect.effectParams)
+    await capture.captureFrame(25)
+    expect(prepareMedia.mock.calls.map(([id]) => id)).toEqual(['slot', 'later'])
+    await capture.renderToCanvas(24)
+    expect(setupTimelineItemBunny).toHaveBeenCalledTimes(2)
+  } finally {
+    await capture.dispose()
+  }
+  expect(dispose).toHaveBeenCalledTimes(2)
+})
+
+it.each([
+  'relink',
+  'deleted',
+  'missing',
+  'cancel',
+  'edit',
+  'removedDuringRender',
+  'lostDuringRender',
+] as const)(
+  'uses the latest decoder for the original media ID and preserves the captured layout (%s)',
+  async (change) => {
+    const controller = new AbortController()
+    const track = { id: 'v', isVisible: true, isMuted: false }
+    const item = {
+      id: 'clip',
+      trackId: track.id,
+      mediaType: 'image',
+      mediaItemId: 'photo',
+      timeRange: { timelineStartTime: 10, timelineEndTime: 30, clipStartTime: 0, clipEndTime: 20 },
+      baseRenderConfig: { visual: { x: 10 } },
+      runtime: {},
+    } as UnifiedTimelineItemData<'image'>
+    const effect = effectItem('fx', track.id, 10, 30)
+    effect.effectParams = { mix: 0.1 }
+    const bitmap = { close: vi.fn() }
+    let asset = {
+      id: item.mediaItemId,
+      source: {},
+      mediaStatus: change === 'missing' ? 'missing' : 'pending',
+      runtime: { bunny: { imageClip: undefined as object | undefined } },
+    }
+    let deleted = false
+    const borrowed = change === 'removedDuringRender' || change === 'lostDuringRender'
+    if (borrowed) {
+      asset.mediaStatus = 'ready'
+      asset.runtime.bunny.imageClip = bitmap
+    }
+    const prepareMedia = vi.fn(async (id: string, signal: AbortSignal) => {
+      expect(id).toBe('photo')
+      expect(signal.aborted).toBe(false)
+      if (change === 'deleted') deleted = true
+      if (change === 'relink')
+        asset = { ...asset, source: {}, runtime: { bunny: { imageClip: undefined } } }
+      if (change === 'cancel') controller.abort()
+      if (change === 'edit') {
+        effect.effectParams!.mix = 0.7
+        track.isVisible = false
+        item.baseRenderConfig.visual.x = 80
+      }
+      asset.runtime.bunny.imageClip = bitmap
+    })
+    vi.mocked(setupTimelineItemBunny).mockImplementation(async (clone, prepared) => {
+      expect(prepared?.runtime.bunny?.imageClip).toBe(bitmap)
+      clone.runtime.clipRuntime = {
+        capabilities: { visual: true },
+        waitVisualFrame: async () => ({ imageBitmap: bitmap }),
+        dispose: vi.fn(),
+      } as never
+    })
+    const capture = new TimelineFrameCaptureSession({
+      timelineItems: [item],
+      customEffectItems: [effect],
+      tracks: [track],
+      frameNumbers: [9],
+      videoWidth: 100,
+      videoHeight: 100,
+      getMediaItem: () => (deleted ? undefined : (asset as unknown as UnifiedMediaItemData)),
+      prepareMedia,
+      signal: controller.signal,
+    })
+    try {
+      await capture.renderToCanvas(9)
+      expect(prepareMedia).not.toHaveBeenCalled()
+      mocks.render.mockClear()
+      if (borrowed) {
+        mocks.render.mockImplementationOnce(async () => {
+          if (change === 'removedDuringRender') deleted = true
+          else asset.mediaStatus = 'missing'
+        })
+        await expect(capture.captureFrame(10)).rejects.toMatchObject({ code: 'not_ready' })
+        expect(mocks.render).toHaveBeenCalledOnce()
+        expect(mocks.toBlob).not.toHaveBeenCalled()
+        expect(prepareMedia).not.toHaveBeenCalled()
+        return
+      }
+      const rendering = capture.renderToCanvas(10)
+      if (change === 'edit' || change === 'relink') {
+        await rendering
+        const [clips, , frames, effects] = mocks.render.mock.calls[0]!
+        expect(clips[0].baseRenderConfig.visual.x).toBe(10)
+        expect(effects[0].effectParams).toEqual({ mix: 0.1 })
+        expect(frames.get('clip').imageBitmap).toBe(bitmap)
+      } else {
+        if (change === 'cancel')
+          await expect(rendering).rejects.toMatchObject({ name: 'AbortError' })
+        else
+          await expect(rendering).rejects.toMatchObject({
+            code: 'not_ready',
+          })
+        expect(mocks.render).not.toHaveBeenCalled()
+        expect(setupTimelineItemBunny).not.toHaveBeenCalled()
+      }
+      expect(prepareMedia).toHaveBeenCalledTimes(change === 'missing' ? 0 : 1)
+    } finally {
+      await capture.dispose()
+    }
+    expect(bitmap.close).not.toHaveBeenCalled()
+  },
+)

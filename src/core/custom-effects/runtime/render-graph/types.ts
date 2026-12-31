@@ -347,6 +347,7 @@ export interface HostTextureBinding {
 }
 
 export interface ExecuteGraphOptions {
+  signal?: AbortSignal
   width: number
   height: number
   outputFramebuffer: WebGLFramebuffer | null

@@ -32,9 +32,13 @@ export class ResultCollector {
     this.shown.push({ type: 'image', attachmentIndex: this.attachments.length })
     this.attachments.push(id)
   }
-  seal(runtime: RunState, failure?: RunFailure): ToolResult {
+  /** 停止后仍需等待清理结果，期间只保留已交付的图文。 */
+  stop() {
     this.finish(false)
     this.sealed = true
+  }
+  seal(runtime: RunState, failure?: RunFailure): ToolResult {
+    this.stop()
     const output: RunOutput = { runtime, shown: this.shown, subcalls: this.subcalls, failure }
     return {
       success: !failure,

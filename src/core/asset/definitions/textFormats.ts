@@ -1,3 +1,4 @@
+import { abortable } from '@/core/utils/abortable'
 import type { AssetFormatDefinition, AssetFileInput } from '@/core/asset/types'
 import {
   TEXT_FILE_DEFINITIONS,
@@ -22,7 +23,8 @@ const textCapabilities = {
 
 const decodedText = new WeakMap<Uint8Array, string>()
 export async function decodeTextFile(input: AssetFileInput) {
-  const bytes = await input.readBytes()
+  input.signal?.throwIfAborted()
+  const bytes = await abortable(input.readBytes(), input.signal)
   input.signal?.throwIfAborted()
   const cached = decodedText.get(bytes)
   if (cached !== undefined) return cached

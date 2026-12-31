@@ -88,7 +88,7 @@ export async function selectImages(
       signal.throwIfAborted()
       const id = p.attachmentId
       if (!sizes.has(id)) {
-        const record = await store.readImage(session, id)
+        const record = await store.readImage(session, id, { signal })
         const size = record?.recordKind === 'tool_image' ? record.blob.size : record?.encodedBytes
         sizes.set(
           id,

@@ -44,8 +44,11 @@ export function executionSummary(output?: RunOutput, memory?: PtcMemory) {
   const sections: string[] = []
   if (output?.failure) sections.push(failureText(output.failure, output.runtime.scriptPath))
   const environment = []
+  const stopped = output?.failure?.code === 'cancelled' || output?.failure?.code === 'timeout'
+  if (stopped && output.runtime.state === 'ready') environment.push('脚本尚未开始，原环境仍可用。')
   if (output?.runtime.state === 'closed') environment.push(environmentReset)
-  if (output?.runtime.state === 'uninitialized') environment.push('JS 运行环境尚未初始化。')
+  if (output?.runtime.state === 'uninitialized')
+    environment.push(stopped ? '脚本尚未开始，未创建运行环境。' : 'JS 运行环境尚未初始化。')
   const high = memory && highMemorySummary(memory)
   if (high) environment.push('内存占用较高（' + high + '），请及时释放不再需要的资源。')
   if (environment.length) sections.push('### 运行环境\n- ' + environment.join('\n- '))

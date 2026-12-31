@@ -7,7 +7,7 @@ export async function compile(
   store: Store,
   path: unknown,
   verify: () => void,
-  signal?: AbortSignal,
+  signal: AbortSignal,
 ): Promise<CompileResult> {
   check(typeof path === 'string' && path.startsWith('/'))
   const entry = resolveLibraryEntry(path)

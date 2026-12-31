@@ -44,4 +44,4 @@ npm run build
 npm run lint
 ```
 
-[内存回归测试](../../test/agent-ptc-memory.test.ts) 覆盖跨轮次累计、等待宿主、释放后再分配、小对象耗尽时的异常预留和用量查询失败。发布前还应在浏览器中核对 Worker 加载的 Wasm 与包内 `dist/emscripten-module.wasm` 一致，并验证未捕获 OOM 后可以创建新 VM。
+[内存回归测试](../../test/agent-ptc-memory.test.ts) 覆盖跨轮次累计、等待宿主、释放后再分配、小对象耗尽时的异常预留和关闭后跳过用量查询。发布前还应在浏览器中核对 Worker 加载的 Wasm 与包内 `dist/emscripten-module.wasm` 一致，并验证未捕获 OOM 后可以创建新 VM。

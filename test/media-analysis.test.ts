@@ -11,6 +11,7 @@ import { analyzeMusicStructure } from '@/core/utils/music-analysis'
 import { VideoSegmentExportsResolver } from '@/core/jobs/resolvers/VideoSegmentExportsResolver'
 import { VideoSegmentOssUploadsResolver } from '@/core/jobs/resolvers/VideoSegmentOssUploadsResolver'
 import { MediaIndexTaskSubmitResolver } from '@/core/jobs/resolvers/MediaIndexTaskSubmitResolver'
+import { setLinkedMediaIssue } from '@/core/datasource/providers/linked-file/LinkedMediaReader'
 import {
   buildSegmentsFromBoundaries,
   createVideoSegmentExportsRequest,
@@ -308,7 +309,35 @@ describe('image indexing exports', () => {
       expect.any(Function),
       ctx.signal,
     )
-    expect(assetPersistenceService.loadMediaFile).toHaveBeenCalledWith(item)
+    expect(assetPersistenceService.loadMediaFile).toHaveBeenCalledWith(item, {
+      signal: ctx.signal,
+      verifyContent: false,
+    })
+  })
+
+  it('associates an indexing read error only with its original file binding', async () => {
+    const item = {
+      id: 'media_link',
+      mediaType: 'image',
+      source: { type: 'linked-file', record: { handleId: 'old' } },
+    } as UnifiedMediaItemData
+    const module = {
+      getMediaItem: () => item,
+      getProjectId: () => 'project',
+      ensureMediaReady: vi.fn(),
+    }
+    const ctx = context(createMediaIndexTaskSubmitRequest(item.id))
+    const error = new DOMException('access revoked', 'NotAllowedError')
+    vi.mocked(assetPersistenceService.loadMediaFile).mockImplementationOnce(async () => {
+      if (item.source.type === 'linked-file') item.source.record!.handleId = 'new'
+      throw error
+    })
+    await expect(new MediaIndexTaskSubmitResolver(module).resolve(ctx)).rejects.toBe(error)
+    expect(assetPersistenceService.loadMediaFile).toHaveBeenCalledWith(item, {
+      signal: ctx.signal,
+      verifyContent: true,
+    })
+    expect(setLinkedMediaIssue).toHaveBeenCalledWith(item, error, 'old')
   })
 
   it('resolves a completed video manifest before uploading any segment', async () => {

@@ -12,7 +12,7 @@ import {
 } from './insertMedia'
 import { ClipPropertyEditService } from '@/core/property-system/ClipPropertyEditService'
 import { frame } from '../shared/frames'
-import { reference, overlap, link, clips, list } from './snapshots/clips'
+import { reference, overlap, link, list } from './snapshots/clips'
 import type { Handler } from '../sdk/handler'
 import { check, PtcError, record } from '../shared/protocol'
 import type { ClipRef } from '../shared/sdk.generated'
@@ -29,7 +29,7 @@ export async function insert(
   path: unknown,
   opts: unknown,
   verify: () => void,
-  signal?: AbortSignal,
+  signal: AbortSignal,
 ) {
   verify()
   check(typeof path === 'string' && path.startsWith('/'), '需要绝对路径', 'path_invalid')
@@ -86,14 +86,17 @@ export async function insert(
     '素材与轨道类型不匹配',
     'invalid_track_type',
   )
+  const checkTarget = () => {
+    verify()
+    const current = resolveLibraryEntry(path)
+    check(
+      track(store, trackId) === t && current.kind === 'asset' && current.asset.id === asset.id,
+      '轨道或素材已变化',
+      'match_failed',
+    )
+  }
   const mediaItem = await ensureMediaReadyForInsert(store, asset.id, signal).catch(() => undefined)
-  verify()
-  const current = resolveLibraryEntry(path)
-  check(
-    track(store, trackId) === t && current.kind === 'asset' && current.asset === asset,
-    '轨道或素材已变化',
-    'match_failed',
-  )
+  checkTarget()
   check(mediaItem?.mediaStatus === 'ready' && mediaItem.duration, '素材尚未就绪', 'asset_not_ready')
   const { sourceStart = 0, sourceStop = mediaItem.duration } = opts
   check(
@@ -112,22 +115,7 @@ export async function insert(
     clipStart: sourceStart,
     clipEnd: sourceStop,
   })
-  const source = mediaItem.source
-  const hash = mediaItem.content.contentSha256
-  await addTimelineItem(store, next, () => {
-    verify()
-    const file = resolveLibraryEntry(path)
-    const item = store.getMediaItem(asset.id)
-    check(
-      track(store, trackId) === t &&
-        file.kind === 'asset' &&
-        file.asset.id === asset.id &&
-        item?.source === source &&
-        item.content.contentSha256 === hash,
-      '插入前素材或轨道已变化',
-      'match_failed',
-    )
-  })
+  await addTimelineItem(store, next, checkTarget, signal)
   return next.id
 }
 
@@ -178,7 +166,12 @@ export async function resize(store: Store, base: ClipRef, opts: unknown) {
   }
   return true
 }
-export async function update(base: ClipRef, patch: unknown, beforeCommit: () => void) {
+export async function update(
+  base: ClipRef,
+  patch: unknown,
+  beforeCommit: () => void,
+  signal: AbortSignal,
+) {
   check(patch && typeof patch === 'object' && !Array.isArray(patch) && Object.keys(patch).length)
   const apply = patch as Record<string, unknown>
   const match: Record<string, unknown> = Object.create(null)
@@ -208,19 +201,13 @@ export async function update(base: ClipRef, patch: unknown, beforeCommit: () => 
     match,
     apply,
     beforeCommit,
+    signal,
   })
   return !isEqual(result.before, result.after)
 }
 
-export const queryClips: Handler = (
-  {
-    execution: {
-      store,
-      session: { snapshots },
-    },
-  },
-  { args },
-) => list(snapshots, store, clips(store, args[0]))
+export const queryClips: Handler = (ctx, { args }) => list(ctx, { filter: args[0] })
+
 export const insertClip: Handler = async ({ execution, assertActive }, { args }) => {
   const {
     store,
@@ -233,5 +220,5 @@ export const insertClip: Handler = async ({ execution, assertActive }, { args })
   check(item, '片段已被移除', 'clip_changed')
   const value = reference(item)
   Object.assign(value, overlap(store, value))
-  return { value, ref: link(snapshots, store, value) }
+  return { value, ref: link(snapshots, item, value) }
 }

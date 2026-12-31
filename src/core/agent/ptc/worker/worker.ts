@@ -9,11 +9,6 @@ let resume: ((response: Response) => void) | undefined
 
 const send = (message: FromWorker) => self.postMessage(message)
 self.onmessage = ({ data }: MessageEvent<ToWorker>) => {
-  if (data.type === 'close') {
-    if (!running) vm?.dispose()
-    self.close()
-    return
-  }
   if (data.type !== 'run' && data.type !== 'reply') throw Error('无效的 Worker 消息')
   if (!Number.isSafeInteger(data.generation) || data.generation < 1) throw Error('无效的执行代次')
   if (data.generation < generation) return
@@ -68,12 +63,9 @@ async function run(data: Extract<ToWorker, { type: 'run' }>) {
       (refs) => send({ type: 'release', generation, refs }),
     )
     const result = await vm.run(data.input)
-    try {
-      result.usage = vm.usage()
-    } catch (error) {
-      // 用量查询也会在 QuickJS 内分配对象。堆已耗尽时保留原始错误和关闭信号。
-      if (!result.closed || result.failure?.code !== 'memory_exceeded') throw error
-    }
+    if (resume) throw Error('脚本仍有挂起请求')
+    // 用量查询也会分配对象。已关闭的 VM 不再进入 QuickJS。
+    if (!result.closed) result.usage = vm.usage()
     send({ type: 'done', generation, result })
   } catch {
     send({
@@ -85,6 +77,7 @@ async function run(data: Extract<ToWorker, { type: 'run' }>) {
       },
     })
   } finally {
+    resume = undefined
     running = false
   }
 }

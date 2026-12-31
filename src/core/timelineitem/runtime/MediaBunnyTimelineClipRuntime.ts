@@ -204,7 +204,11 @@ export class MediaBunnyTimelineClipRuntime implements TimelineClipRuntime {
     let grayPlane
     if (this.bunnyMedia.gray8) {
       try {
-        grayPlane = await decodeMaskSample(videoSample, sourceFrameAt(this.range, timelineFrame))
+        grayPlane = await decodeMaskSample(
+          videoSample,
+          sourceFrameAt(this.range, timelineFrame),
+          options.signal,
+        )
         throwIfAborted(options.signal)
       } catch (error) {
         videoSample.close()
@@ -288,8 +292,11 @@ export class MediaBunnyTimelineClipRuntime implements TimelineClipRuntime {
           index++
         }
       } finally {
+        // 正常 return 等待关闭并传递失败。执行被中止时不等待仍在解码的样本。
         const closing = iterator.return?.()
-        if (closing) await abortable(closing, options.signal)
+        if (closing && options.signal?.aborted)
+          void closing.catch((error) => console.warn('关闭视频样本迭代器失败', error))
+        else if (closing) await abortable(closing, options.signal)
       }
       return
     }

@@ -1,3 +1,4 @@
+import { abortable } from '@/core/utils/abortable'
 import { unitQuad } from './geometry'
 import { assertAllowedAssetSource } from '../assetSourcePolicy'
 import { advancedFragment } from './advanced-shaders'
@@ -35,7 +36,7 @@ interface Geometry {
   buffer: WebGLBuffer
   length: number
 }
-export type ImageResolver = (source: string) => Promise<Blob>
+export type ImageResolver = (source: string, signal?: AbortSignal) => Promise<Blob>
 const mat3 = (m: Matrix) => new Float32Array([m[0], m[1], 0, m[2], m[3], 0, m[4], m[5], 1])
 /** Own WebGL2 vector backend. Surface work is driven exclusively by VectorPlan. */
 export class VectorRenderer {
@@ -77,10 +78,10 @@ export class VectorRenderer {
   }
   constructor(
     private readonly gl: WebGL2RenderingContext,
-    private readonly resolveImage: ImageResolver = async (source) => {
+    private readonly resolveImage: ImageResolver = async (source, signal) => {
       // 默认解析器只允许运行时自有的 blob:/data: 图片，避免 SVG 触发外部请求。
       assertAllowedAssetSource(source, 'SVG 图片', 'image')
-      const r = await fetch(source, { signal: this.abort.signal })
+      const r = await fetch(source, { signal })
       if (!r.ok) throw new Error(`SVG image ${source}: ${r.status}`)
       return r.blob()
     },
@@ -114,8 +115,11 @@ export class VectorRenderer {
     height: number,
     matrix: Matrix = identity(),
     opacity = 1,
+    signal?: AbortSignal,
   ): Promise<VectorPlan | undefined> {
-    const pending = this.queue.then(() => this.renderNow(nodes, width, height, matrix, opacity))
+    const pending = this.queue.then(() =>
+      this.renderNow(nodes, width, height, matrix, opacity, signal),
+    )
     this.queue = pending.then(
       () => undefined,
       () => undefined,
@@ -128,7 +132,9 @@ export class VectorRenderer {
     height: number,
     matrix: Matrix,
     opacity: number,
+    signal?: AbortSignal,
   ): Promise<VectorPlan | undefined> {
+    signal?.throwIfAborted()
     if (this.destroyed) throw new Error('Vector renderer has been destroyed')
     if (
       !(width > 0 && height > 0 && Number.isFinite(width) && Number.isFinite(height)) ||
@@ -164,14 +170,17 @@ export class VectorRenderer {
     )
     gl.activeTexture(gl.TEXTURE0)
     this.protectedImages = sources
-    const loaded = await Promise.allSettled([...sources].map((source) => this.loadImage(source)))
+    const imageSignal =
+      signal && sources.size ? AbortSignal.any([this.abort.signal, signal]) : this.abort.signal
+    const loaded = await Promise.allSettled(
+      [...sources].map((source) => this.loadImage(source, imageSignal)),
+    )
     if (this.destroyed) return
     const failure = loaded.find((result) => result.status === 'rejected')
-    if (failure?.status === 'rejected') {
+    if (signal?.aborted || failure) {
       state.restore()
-      throw failure.reason
+      throw signal?.aborted ? signal.reason : failure?.reason
     }
-    if (this.destroyed) return
     const depth = gl.isEnabled(gl.DEPTH_TEST),
       stencil = gl.isEnabled(gl.STENCIL_TEST),
       scissor = gl.isEnabled(gl.SCISSOR_TEST),
@@ -895,19 +904,25 @@ export class VectorRenderer {
     gl.uniform4fv(this.u(p, 'u_values[0]'), values)
     gl.drawArrays(gl.TRIANGLES, 0, 3)
   }
-  private async loadImage(source: string): Promise<void> {
+  private async loadImage(source: string, signal: AbortSignal): Promise<void> {
     if (this.images.has(source)) return
     let pending = this.imagePromises.get(source)
     if (!pending) {
       pending = (async () => {
-        const blob = await this.resolveImage(source)
+        const blob = await abortable(this.resolveImage(source, signal), signal)
+        signal.throwIfAborted()
         if (!/^image\/(png|jpeg|webp|gif|avif|bmp)/i.test(blob.type))
           throw new Error(`SVG image requires a raster MIME type: ${source}`)
-        const bitmap = await createImageBitmap(blob, {
-          premultiplyAlpha: 'premultiply',
-          imageOrientation: 'flipY',
-        })
+        const bitmap = await abortable(
+          createImageBitmap(blob, {
+            premultiplyAlpha: 'premultiply',
+            imageOrientation: 'flipY',
+          }),
+          signal,
+          (late) => late.close(),
+        )
         try {
+          signal.throwIfAborted()
           if (this.destroyed) return
           const gl = this.gl,
             bytes = bitmap.width * bitmap.height * 4

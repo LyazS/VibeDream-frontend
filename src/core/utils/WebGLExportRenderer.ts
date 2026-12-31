@@ -15,6 +15,7 @@ import {
 import { abortable } from './abortable'
 
 interface WebGLExportRendererOptions {
+  onCleanupError?: (error: unknown) => void
   width: number
   /** 工程坐标尺寸，默认与输出一致。 */
   projectSize?: { width: number; height: number }
@@ -42,14 +43,20 @@ export class WebGLExportRenderer {
     this.canvas.width = options.width
     this.canvas.height = options.height
 
-    this.renderer = new TimelineWebGLRenderer({
-      canvas: this.canvas,
-      failOnEffectError: true,
-      projectSize: options.projectSize,
-      getTrack: options.getTrack,
-      getMediaItem: options.getMediaItem,
-      trackIndexMap: options.trackIndexMap,
-    })
+    try {
+      this.renderer = new TimelineWebGLRenderer({
+        canvas: this.canvas,
+        onCleanupError: options.onCleanupError,
+        failOnEffectError: true,
+        projectSize: options.projectSize,
+        getTrack: options.getTrack,
+        getMediaItem: options.getMediaItem,
+        trackIndexMap: options.trackIndexMap,
+      })
+    } catch (error) {
+      this.releaseContext()
+      throw error
+    }
   }
 
   async render(
@@ -57,8 +64,9 @@ export class WebGLExportRenderer {
     currentFrame: number,
     visualFrames: ReadonlyMap<string, VisualFrame>,
     customEffectItems: CustomEffectTimelineItemData[] = [],
+    signal?: AbortSignal,
   ): Promise<void> {
-    await this.renderer.render(timelineItems, currentFrame, visualFrames, customEffectItems)
+    await this.renderer.render(timelineItems, currentFrame, visualFrames, customEffectItems, signal)
   }
 
   prepareRenderChains(
@@ -83,7 +91,10 @@ export class WebGLExportRenderer {
       signal.throwIfAborted()
       if (this.snapshots.has(directoryId)) continue
       if (!recompilePreviewPackage) throw new Error('未提供预览效果包编译接口')
-      const result = await abortable(recompilePreviewPackage(directoryId, 'offscreen'), signal)
+      const result = await abortable(
+        recompilePreviewPackage(directoryId, 'offscreen', signal),
+        signal,
+      )
       for (const failure of result.failures) failures.push({ ...failure, directoryId })
       if (result.failures.length === 0) {
         if (!result.snapshot) throw new Error(`未取得效果包快照: ${directoryId}`)
@@ -96,6 +107,15 @@ export class WebGLExportRenderer {
 
   dispose(): void {
     this.snapshots.clear()
-    this.renderer.dispose()
+    try {
+      this.renderer.dispose()
+    } finally {
+      this.releaseContext()
+    }
+  }
+
+  // 画布只归本次离屏任务所有，避免连续截帧耗尽浏览器的上下文配额。
+  private releaseContext(): void {
+    this.canvas.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext()
   }
 }

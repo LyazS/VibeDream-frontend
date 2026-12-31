@@ -132,7 +132,9 @@ async function readFile(
   asset: UnifiedLibraryAssetData,
   path: string,
   source: CustomEffectDirectorySource,
+  signal?: AbortSignal,
 ): Promise<string | Uint8Array> {
+  signal?.throwIfAborted()
   if (!assetRegistry.supports(asset, 'package.file')) {
     throw new Error(`效果包清单文件类型不支持: ${path}`)
   }
@@ -141,7 +143,7 @@ async function readFile(
     throw new Error(`JavaScript 模块必须是 text.js 文本资产: ${path}`)
   }
   try {
-    const content = await source.readPackageFile(asset.id)
+    const content = await source.readPackageFile(asset.id, signal)
     if ((script || path === 'config.json') && content.kind !== 'text') {
       throw new Error('必须是文本')
     }
@@ -157,7 +159,9 @@ async function readSnapshot(
   directoryId: string,
   source: CustomEffectDirectorySource,
   configOnly: boolean,
+  signal?: AbortSignal,
 ): Promise<CustomEffectPackage> {
+  signal?.throwIfAborted()
   assertCustomEffectRoot(directoryId, source)
   const directoryPath = packagePath(directoryId, source)
   try {
@@ -171,7 +175,8 @@ async function readSnapshot(
     const configAsset = assets.get('config.json')
     if (!configAsset) throw new Error('效果包缺少 config.json')
     if (!isTextAsset(configAsset)) throw new Error('效果包 config.json 必须是文本资产')
-    const configSource = await readFile(configAsset, 'config.json', source)
+    const configSource = await readFile(configAsset, 'config.json', source, signal)
+    signal?.throwIfAborted()
     if (typeof configSource !== 'string') throw new Error('config.json 必须是文本')
     const config = parseCustomEffectConfig(configSource)
     const files: CustomEffectPackage['files'] = Object.create(null)
@@ -180,9 +185,10 @@ async function readSnapshot(
       for (const path of config.files) {
         const asset = assets.get(path)
         if (!asset) throw new Error(`效果包清单文件不存在: ${path}`)
-        files[path] = await readFile(asset, path, source)
+        files[path] = await readFile(asset, path, source, signal)
       }
     }
+    signal?.throwIfAborted()
     const current = collectPackageAssets(directoryId, source)
     for (const path of Object.keys(files)) {
       const before = versions.get(path)
@@ -200,6 +206,7 @@ async function readSnapshot(
     }
     return { directoryId, directoryPath, config, files: Object.freeze(files) }
   } catch (error) {
+    signal?.throwIfAborted()
     throw new Error(`${directoryPath} · ${error instanceof Error ? error.message : String(error)}`)
   }
 }
@@ -208,13 +215,15 @@ async function readSnapshot(
 export async function readCustomEffectConfig(
   rootDirectoryId: string,
   source: CustomEffectDirectorySource,
+  signal?: AbortSignal,
 ): Promise<CustomEffectConfig> {
-  return (await readSnapshot(rootDirectoryId, source, true)).config
+  return (await readSnapshot(rootDirectoryId, source, true, signal)).config
 }
 
 export function assembleEffectPackage(
   rootDirectoryId: string,
   source: CustomEffectDirectorySource,
+  signal?: AbortSignal,
 ): Promise<CustomEffectPackage> {
-  return readSnapshot(rootDirectoryId, source, false)
+  return readSnapshot(rootDirectoryId, source, false, signal)
 }

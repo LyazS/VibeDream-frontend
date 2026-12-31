@@ -14,15 +14,13 @@ export { validate }
 /** 普通聊天只创建工具入口。执行权和超时由会话在加载编辑器前同步取得。 */
 export function createPtcEntry(allow: Authorize = () => enabledApiCapabilities.has('agent')) {
   const session = shallowRef<PtcSession>()
-  const controller = new AbortController()
+  let disposed = false
   async function execute(call: ToolCall, context: ToolExecutionContext): Promise<ToolResult> {
+    if (disposed) throw Error('脚本会话已释放')
     const args = validate(call)
     if (!args) throw Error('TOOL_NOT_FOUND: ' + call.name)
     session.value ??= new PtcSession(allow)
-    return session.value.execute(args, {
-      ...context,
-      signal: AbortSignal.any([context.signal, controller.signal]),
-    })
+    return session.value.execute(args, context)
   }
   return {
     get definitions() {
@@ -37,14 +35,8 @@ export function createPtcEntry(allow: Authorize = () => enabledApiCapabilities.h
       return session.value?.memory
     },
     captureInput: () => session.value?.captureInput(),
-    get stopped() {
-      return controller.signal.aborted
-    },
-    stop() {
-      controller.abort()
-    },
     dispose() {
-      controller.abort()
+      disposed = true
       session.value?.dispose()
     },
   }

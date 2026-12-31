@@ -1,3 +1,4 @@
+import { abortable, yieldToMain } from '@/core/utils/abortable'
 import { AssetFileError, checkBudget } from './errors'
 
 export const NPY_MAX_BYTES = 128 * 1024 * 1024
@@ -87,20 +88,39 @@ export function parseNpy(bytes: Uint8Array, length = bytes.length): ArrayLayout 
   return { dtype, shape }
 }
 
-export async function inspectNpy(file: Blob) {
+export async function inspectNpy(file: Blob, signal?: AbortSignal) {
+  const read = async (start: number, end: number) => {
+    signal?.throwIfAborted()
+    const bytes = await abortable(file.slice(start, end).arrayBuffer(), signal)
+    signal?.throwIfAborted()
+    return new Uint8Array(bytes)
+  }
   checkBudget(file.size, NPY_MAX_BYTES)
-  const size = headerSize(new Uint8Array(await file.slice(0, 10).arrayBuffer()))
-  const layout = parseNpy(new Uint8Array(await file.slice(0, size).arrayBuffer()), file.size)
+  const size = headerSize(await read(0, 10))
+  const layout = parseNpy(await read(0, size), file.size)
   if (layout.dtype === 'bool') {
     for (let start = size; start < file.size; start += 1024 ** 2) {
-      const chunk = new Uint8Array(await file.slice(start, start + 1024 ** 2).arrayBuffer())
+      const chunk = await read(start, start + 1024 ** 2)
       if (chunk.some((v) => v > 1)) invalid()
     }
   }
   return layout
 }
 
-export function decodeNpy(bytes: Uint8Array<ArrayBuffer>, meta: ArrayLayout): NumericArray {
+async function validateBools(values: NumericArray['data'], signal?: AbortSignal) {
+  const size = 1024 ** 2
+  for (let offset = 0; offset < values.length; offset += size) {
+    if (offset) await yieldToMain(signal)
+    if (values.subarray(offset, offset + size).some((x) => x > 1)) invalid()
+  }
+}
+
+export async function decodeNpy(
+  bytes: Uint8Array<ArrayBuffer>,
+  meta: ArrayLayout,
+  signal?: AbortSignal,
+): Promise<NumericArray> {
+  signal?.throwIfAborted()
   const { dtype, shape } = parseNpy(bytes)
   if (
     meta.dtype !== dtype ||
@@ -114,7 +134,7 @@ export function decodeNpy(bytes: Uint8Array<ArrayBuffer>, meta: ArrayLayout): Nu
     bytes.byteOffset + headerSize(bytes),
     arrayBytes({ dtype, shape }) / types[dtype][1].BYTES_PER_ELEMENT,
   )
-  if (dtype === 'bool' && data.some((x) => x > 1)) invalid()
+  if (dtype === 'bool') await validateBools(data, signal)
   return { dtype, shape, data }
 }
 
@@ -146,7 +166,8 @@ export function validateArray(input: NumericArray) {
   return { bytes, count }
 }
 
-export function encodeNpy(input: NumericArray, available = Infinity) {
+export async function encodeNpy(input: NumericArray, available = Infinity, signal?: AbortSignal) {
+  signal?.throwIfAborted()
   const { bytes, count } = validateArray(input)
   const { dtype, shape, data, offset = 0, strides } = input
   const [descriptor, ArrayType] = types[dtype]
@@ -167,6 +188,7 @@ export function encodeNpy(input: NumericArray, available = Infinity) {
   if (!strides) values.set(data.subarray(offset, offset + count))
   else
     for (let i = 0; i < count; i++) {
+      if (i && i % 131072 === 0) await yieldToMain(signal)
       let index = offset,
         remaining = i
       for (let axis = shape.length - 1; axis >= 0; axis--) {
@@ -175,6 +197,6 @@ export function encodeNpy(input: NumericArray, available = Infinity) {
       }
       values[i] = data[index]!
     }
-  if (dtype === 'bool' && values.some((x) => x > 1)) invalid()
+  if (dtype === 'bool') await validateBools(values, signal)
   return result
 }

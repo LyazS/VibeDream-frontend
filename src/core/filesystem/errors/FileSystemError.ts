@@ -54,3 +54,18 @@ export class FileSystemError extends Error {
     }
   }
 }
+
+/** 浏览器只有明确返回 NotFoundError 才代表路径缺失。权限与 I/O 错误不能被 exists 吞掉。 */
+export function fileSystemFailure(
+  error: unknown,
+  path: string,
+  missingCode?: ErrorCode,
+): FileSystemError {
+  if (error instanceof FileSystemError) return error
+  const cause = error instanceof Error ? error : new Error(String(error))
+  let code = ErrorCode.OPERATION_FAILED
+  if (cause.name === 'NotFoundError' && missingCode) code = missingCode
+  else if (cause.name === 'NotAllowedError' || cause.name === 'SecurityError')
+    code = ErrorCode.PERMISSION_DENIED
+  return new FileSystemError(`文件系统操作失败: ${cause.message}`, code, path, cause)
+}

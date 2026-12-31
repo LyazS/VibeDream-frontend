@@ -35,7 +35,8 @@ export interface AgentRun {
   tools: ReturnType<typeof createPtcEntry>
   queues: MessageQueues
   accepting: boolean
-  scriptRunning?: boolean
+  /** 只停止当前脚本。已交付的图文仍需使用本轮 controller 提交。 */
+  script?: AbortController
   session: AgentSession
   controller: AbortController
   saving: AgentInput | null
@@ -165,8 +166,8 @@ export function createAgentRunner({ client, sessions, ready }: RunnerOptions) {
     if (active.value !== run) return
     run.accepting = false
     // 用户停止正在执行的脚本时保留会话写入权，直到已提交的修改完成结算。
-    if (run.scriptRunning) {
-      run.tools.stop()
+    if (run.script) {
+      run.script.abort()
       return
     }
     run.controller.abort()
@@ -176,7 +177,7 @@ export function createAgentRunner({ client, sessions, ready }: RunnerOptions) {
 
   function finish(run: AgentRun, reason: 'completed' | 'cancelled' | 'failed', error?: unknown) {
     if (active.value !== run) return
-    if (run.tools.stopped || sessions.api.storageError.value) releaseEnvironment(run.session)
+    if (sessions.api.storageError.value) releaseEnvironment(run.session)
     if (reason !== 'completed') {
       // 批次中未提交的消息已放回原队首。将所有未提交的输入一次性交还原会话。
       if (sessions.owns(run.session)) drafts.restore(run.session, drainQueues(run.queues))

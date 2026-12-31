@@ -1,4 +1,3 @@
-import { abortable } from '@/core/utils/abortable'
 import type {
   AudioMediaConfig,
   ImageMediaConfig,
@@ -24,43 +23,30 @@ export function validateTrackCompatibility(
 export async function ensureMediaReadyForInsert(
   store: Store,
   mediaId: string,
-  signal?: AbortSignal,
+  signal: AbortSignal,
 ): Promise<UnifiedMediaItemData> {
-  signal?.throwIfAborted()
-  const mediaItem = store.getMediaItem(mediaId)
-
-  if (!mediaItem) {
-    throw new Error(`未找到素材 ${mediaId}`)
+  const current = () => {
+    signal.throwIfAborted()
+    const media = store.getMediaItem(mediaId)
+    if (!media) throw new Error(`未找到素材 ${mediaId}`)
+    return media
   }
 
-  if (mediaItem.mediaStatus === 'ready') {
-    return mediaItem
-  }
-
+  const mediaItem = current()
   if (mediaItem.mediaStatus === 'pending') {
-    await abortable(store.ensureMediaReady(mediaId), signal)
-  }
-
-  if (
-    mediaItem.mediaStatus === 'pending' ||
-    mediaItem.mediaStatus === 'asyncprocessing' ||
-    mediaItem.mediaStatus === 'decoding'
-  ) {
+    await store.ensureMediaReady(mediaId, signal)
+  } else if (mediaItem.mediaStatus === 'asyncprocessing' || mediaItem.mediaStatus === 'decoding') {
     await store.waitForMediaItemReady(mediaId, signal)
-  }
+  } else return mediaItem
 
-  const resolvedMediaItem = store.getMediaItem(mediaId)
-  if (resolvedMediaItem !== mediaItem) {
-    throw new Error(`素材 ${mediaId} 加载完成后未能重新读取`)
-  }
-
-  return resolvedMediaItem
+  return current()
 }
 
 export async function addTimelineItem(
   store: Store,
   item: UnifiedTimelineItemData,
   beforeFirstCommit: () => void,
+  signal: AbortSignal,
 ) {
   const command = new AddTimelineItemCommand(
     item,
@@ -74,6 +60,7 @@ export async function addTimelineItem(
     },
     store.ensureTimelineItemResolved,
     beforeFirstCommit,
+    signal,
   )
   const batch = store.startBatch(command.historyLabel)
   batch.addCommand(command)

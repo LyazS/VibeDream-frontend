@@ -184,6 +184,7 @@ it('counts repeated occurrences, preserves IDs and excludes the oldest images be
   })
   expect(session.messages[0]?.parts[0]).toEqual({ type: 'image', attachmentId: 'old' })
   expect(db.readImage).toHaveBeenCalledTimes(3)
+  expect(db.readImage).toHaveBeenCalledWith(session, 'latest', { signal })
   expect(result.protectedIds).toEqual(new Set(['latest']))
 })
 it('protects the current user and latest parallel tool batch when bytes exceed the cap', async () => {
@@ -264,6 +265,7 @@ it.each(['not_accepted', 'accepted', 'unknown'] as const)(
       expect(invalidateImageUploads).toHaveBeenCalledExactlyOnceWith(
         session,
         'lightcut',
+        run.controller.signal,
         expect.any(Function),
         new Set(['one']),
       )

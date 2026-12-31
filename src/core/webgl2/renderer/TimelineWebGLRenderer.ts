@@ -33,6 +33,7 @@ import { RENDERER_FPS } from '@/core/mediabunny/constant'
 
 interface TimelineWebGLRendererOptions {
   failOnEffectError?: boolean
+  onCleanupError?: (error: unknown) => void
   canvas: HTMLCanvasElement
   /** 工程坐标尺寸，默认与输出一致。 */
   projectSize?: { width: number; height: number }
@@ -59,6 +60,7 @@ export class TimelineWebGLRenderer {
   private readonly chainAdapter: TimelineRenderChainAdapter
   private readonly slotBinder: SlotTextureBinder
   private readonly effectRegistry: CustomEffectRegistry
+  private effectGeneration = 0
   private readonly effectPasses = new Map<string, CustomEffectPass>()
 
   constructor(private readonly options: TimelineWebGLRendererOptions) {
@@ -77,15 +79,20 @@ export class TimelineWebGLRenderer {
       runtime: this.runtime,
       getMediaItem: options.getMediaItem,
     })
-    this.effectRegistry = new CustomEffectRegistry(this.runtime.gl)
+    this.effectRegistry = new CustomEffectRegistry(this.runtime.gl, options.onCleanupError)
   }
 
+  /** 只有完整呈现的帧才能用于预览复制。 */
   async render(
     timelineItems: UnifiedTimelineItemData<MediaType>[],
     currentFrame: number,
     visualFrames: ReadonlyMap<string, VisualFrame>,
     customEffectItems: CustomEffectTimelineItemData[] = [],
-  ): Promise<void> {
+    signal?: AbortSignal,
+  ): Promise<boolean> {
+    signal?.throwIfAborted()
+    // 删除或重置可能发生在编译、绘制的等待中。旧帧不得重新创建已经移除的实例。
+    const generation = this.effectGeneration
     const mainTarget = this.runtime.targets.ensureMainTarget(
       this.options.canvas.width,
       this.options.canvas.height,
@@ -190,11 +197,14 @@ export class TimelineWebGLRenderer {
     if (pending.length > 0) {
       await Promise.all(
         pending.map((item) =>
-          this.effectRegistry.ensureInstance(item).catch((error) => {
+          this.effectRegistry.ensureInstance(item, undefined, signal).catch((error) => {
+            signal?.throwIfAborted()
             if (this.options.failOnEffectError) throw error
           }),
         ),
       )
+      signal?.throwIfAborted()
+      if (generation !== this.effectGeneration) return false
       slotPlan = planEffectSlots({
         ...slotPlanOptions,
         getSlotParamKeys: (item) => item.runtime.slotParamKeys ?? [],
@@ -231,7 +241,9 @@ export class TimelineWebGLRenderer {
       if (entry.kind === 'media') {
         this.chainAdapter.getChain(entry.item).render(ctx)
       } else {
-        await this.getEffectPass(entry.item).render(ctx, entry.slotBindings)
+        await this.getEffectPass(entry.item).render(ctx, entry.slotBindings, signal)
+        signal?.throwIfAborted()
+        if (generation !== this.effectGeneration) return false
       }
     }
 
@@ -242,6 +254,7 @@ export class TimelineWebGLRenderer {
     this.slotBinder.retainSources(
       collectRetainedSlotSources(customEffectItems, (itemId) => timelineItemsById.has(itemId)),
     )
+    return true
   }
 
   prepareRenderChains(
@@ -274,7 +287,11 @@ export class TimelineWebGLRenderer {
     for (const item of items) {
       signal.throwIfAborted()
       try {
-        await this.effectRegistry.ensureInstance(item, snapshots.get(item.effectDirectoryId))
+        await this.effectRegistry.ensureInstance(
+          item,
+          snapshots.get(item.effectDirectoryId),
+          signal,
+        )
       } catch (error) {
         failures.push({
           itemId: item.id,
@@ -306,22 +323,34 @@ export class TimelineWebGLRenderer {
   }
 
   disposeCustomEffectItem(itemId: string): void {
+    this.effectGeneration++
     this.effectPasses.delete(itemId)
     this.effectRegistry.disposeItem(itemId)
   }
 
   resetCustomEffects(): void {
+    this.effectGeneration++
     this.effectPasses.clear()
     this.effectRegistry.dispose()
   }
 
   dispose(): void {
-    this.chainAdapter.dispose()
+    this.effectGeneration++
     this.effectPasses.clear()
-    this.effectRegistry.dispose()
-    this.slotBinder.dispose()
-    this.sourceUploader.dispose()
-    this.runtime.dispose()
+    for (const resource of [
+      this.chainAdapter,
+      this.effectRegistry,
+      this.slotBinder,
+      this.sourceUploader,
+      this.runtime,
+    ]) {
+      try {
+        resource.dispose()
+      } catch (error) {
+        if (this.options.onCleanupError) this.options.onCleanupError(error)
+        else console.error('释放时间轴渲染资源失败', error)
+      }
+    }
   }
 
   private getEffectPass(item: CustomEffectTimelineItemData): CustomEffectPass {

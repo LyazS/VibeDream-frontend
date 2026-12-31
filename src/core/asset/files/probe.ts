@@ -122,7 +122,7 @@ async function inspectContainer(
     QTFF,
     ADTS,
     MP3,
-  } = await import('mediabunny')
+  } = await abortable(import('mediabunny'), signal)
   // EBML、ISO BMFF 等共享签名，交给对应的容器解析器进一步区分。
   const expected = new Map<string, InputFormat>([
     ['webm', WEBM],

@@ -10,14 +10,8 @@ import { assetStorageService, type AssetStorageService } from '@/core/asset/stor
 import { toPackageFileContent } from '@/core/asset/content'
 import { createAssetMetaFile } from '@/core/asset/meta'
 import { FONT_FORMATS } from '@/core/asset/definitions/fontFormats'
-import {
-  createFontLibraryAssetData,
-  type FontLibraryAssetData,
-} from '@/core/font-assets/factory'
-import type {
-  FontAssetExtension,
-  FontAssetMetadata,
-} from '@/core/font-assets/types'
+import { createFontLibraryAssetData, type FontLibraryAssetData } from '@/core/font-assets/factory'
+import type { FontAssetExtension, FontAssetMetadata } from '@/core/font-assets/types'
 
 function getStorageOptions(context: AssetContentContext) {
   return {
@@ -153,6 +147,7 @@ export function createFontFamilyDefinition(
         async read(asset, context) {
           return toPackageFileContent(
             await contentRepository.read(asset as FontLibraryAssetData, context),
+            context.signal,
           )
         },
       },

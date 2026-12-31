@@ -149,6 +149,46 @@ describe('project content load', () => {
     },
   )
 
+  it('retains the last committed timestamp when a config write is cancelled', async () => {
+    const { project, config } = createTestModule()
+    const controller = new AbortController()
+    config.projectId.value = 'p1'
+    const previous = config.projectUpdatedAt.value
+    const gate = Promise.withResolvers<void>()
+    storage.write.mockImplementationOnce(() => gate.promise)
+    const save = project.saveCurrentProject({ configChanged: true, signal: controller.signal })
+    expect(project.isSaving.value).toBe(true)
+    expect(config.projectUpdatedAt.value).toBe(previous)
+    controller.abort()
+    gate.reject(controller.signal.reason)
+    await expect(save).rejects.toBe(controller.signal.reason)
+    expect(project.isSaving.value).toBe(false)
+    expect(config.projectUpdatedAt.value).toBe(previous)
+  })
+
+  it('keeps the newer committed timestamp when saves complete out of order', async () => {
+    vi.useFakeTimers()
+    const { project, config } = createTestModule()
+    config.projectId.value = 'p1'
+    const gate = Promise.withResolvers<void>()
+    storage.write.mockImplementationOnce(() => gate.promise)
+    try {
+      const first = project.saveCurrentProject({ configChanged: true })
+      vi.advanceTimersByTime(5000)
+      const time = new Date().toISOString()
+      await project.saveCurrentProject({ configChanged: true })
+      expect(project.isSaving.value).toBe(true)
+      expect(config.projectUpdatedAt.value).toBe(time)
+      gate.resolve()
+      await first
+      expect(project.isSaving.value).toBe(false)
+      expect(config.projectUpdatedAt.value).toBe(time)
+    } finally {
+      gate.resolve()
+      vi.useRealTimers()
+    }
+  })
+
   it('keeps clip edits pending during an earlier save and after a failed timeline write', async () => {
     vi.useFakeTimers()
     const { registry, config, timelineItems, project } = createTestModule()

@@ -568,7 +568,10 @@ async function executeDelete(args: Record<string, unknown>, context: FileCommand
   const removed = await store.deleteDirectory(directory.id, entryGuard(entry, context))
   assertCurrent(context)
   if (!removed.success) {
-    throw new LibraryToolError('persistence_failed', removed.error || '删除目录失败。')
+    throw new LibraryToolError(
+      removed.code ?? 'persistence_failed',
+      removed.error || '删除目录失败。',
+    )
   }
   result.deletedAssets = removed.deletedMediaIds.length
   result.removedTimelineClips = removedMediaRefs

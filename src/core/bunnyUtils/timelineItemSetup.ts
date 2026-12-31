@@ -1,4 +1,5 @@
 import { markRaw } from 'vue'
+import { abortable } from '@/core/utils/abortable'
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
 import type { UnifiedMediaItemData } from '@/core/mediaitem/types'
 import { createTimelineClipRuntime } from '@/core/timelineitem/runtime/createTimelineClipRuntime'
@@ -10,9 +11,12 @@ import { createTimelineClipRuntime } from '@/core/timelineitem/runtime/createTim
 export async function setupTimelineItemBunny(
   timelineItem: UnifiedTimelineItemData,
   mediaItem?: UnifiedMediaItemData,
+  signal?: AbortSignal,
 ): Promise<void> {
+  signal?.throwIfAborted()
   try {
     await cleanupTimelineItemBunny(timelineItem)
+    signal?.throwIfAborted()
 
     switch (timelineItem.mediaType) {
       case 'video':
@@ -22,7 +26,8 @@ export async function setupTimelineItemBunny(
         }
 
         const bunnyMedia = mediaItem.runtime.bunny.bunnyMedia
-        await bunnyMedia.ready
+        await abortable(bunnyMedia.ready, signal)
+        signal?.throwIfAborted()
         const clipRuntime = createTimelineClipRuntime({
           mediaType: timelineItem.mediaType,
           bunnyMedia,
@@ -52,6 +57,7 @@ export async function setupTimelineItemBunny(
         throw new Error(`不支持的媒体类型: ${timelineItem.mediaType}`)
     }
   } catch (error) {
+    signal?.throwIfAborted()
     console.error('❌ [timelineItemSetup] 创建时间轴片段运行时失败:', error)
     throw error
   }

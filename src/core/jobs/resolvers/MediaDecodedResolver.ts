@@ -19,6 +19,7 @@ type MediaDecodedModule = Pick<
   UnifiedMediaModule,
   | 'getMediaItem'
   | 'hasPreparedMediaFile'
+  | 'forgetPreparedMediaFile'
   | 'decodePreparedMediaFileDirectly'
   | 'waitForMediaItemReady'
 >
@@ -71,15 +72,17 @@ export class MediaDecodedResolver
       message: `Decoding media: ${mediaItem.name}`,
     })
 
+    ctx.signal.throwIfAborted()
     if (
       mediaItem.mediaStatus === 'pending' ||
       this.mediaModule.hasPreparedMediaFile(ctx.input.mediaId)
     ) {
-      await this.mediaModule.decodePreparedMediaFileDirectly(mediaItem)
+      await this.mediaModule.decodePreparedMediaFileDirectly(mediaItem, ctx.signal)
     } else if (mediaItem.mediaStatus === 'asyncprocessing') {
-      await this.waitForReady(ctx, mediaItem)
+      await this.mediaModule.waitForMediaItemReady(mediaItem.id, ctx.signal)
     }
 
+    ctx.signal.throwIfAborted()
     const decodedMediaItem = this.getExistingMediaItem(ctx.input.mediaId)
     if (!isMediaDecoded(decodedMediaItem)) {
       throw new Error(`Media item did not become ready: ${decodedMediaItem.name}`)
@@ -94,28 +97,13 @@ export class MediaDecodedResolver
     return toResult(decodedMediaItem)
   }
 
-  private async waitForReady(
-    ctx: ResolveContext<MediaDecodedInput>,
-    mediaItem: UnifiedMediaItemData,
-  ): Promise<void> {
-    const waitPromise = this.mediaModule.waitForMediaItemReady(mediaItem.id)
-    const abortPromise = new Promise<never>((_, reject) => {
-      ctx.signal.addEventListener(
-        'abort',
-        () => reject(new DOMException('Media decode cancelled', 'AbortError')),
-        { once: true },
-      )
-    })
-
-    await Promise.race([waitPromise, abortPromise])
-  }
-
   async cancel(ctx: ResolveContext<MediaDecodedInput>): Promise<void> {
     const mediaItem = this.mediaModule.getMediaItem(ctx.input.mediaId)
     if (!mediaItem) {
       return
     }
 
+    this.mediaModule.forgetPreparedMediaFile(mediaItem.id)
     const nonTerminalStatuses = ['pending', 'decoding', 'asyncprocessing']
     if (nonTerminalStatuses.includes(mediaItem.mediaStatus)) {
       mediaItem.mediaStatus = 'cancelled'

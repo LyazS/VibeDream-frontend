@@ -44,6 +44,7 @@ export class AssetImportError extends Error {
 }
 
 import { splitLibraryName, isValidLibraryDirectoryName } from '@/core/directory/libraryName'
+import { abortable } from '@/core/utils/abortable'
 import { AssetFileError } from './files/errors'
 
 const PREFIX_LENGTH = 4096
@@ -338,7 +339,7 @@ export class AssetRegistry {
     )
       return { status: 'unsupported', reason: 'signature_mismatch' }
     if (value.format.sniff && value.format.family !== 'binary') {
-      const prefix = await input.readPrefix(PREFIX_LENGTH)
+      const prefix = await abortable(input.readPrefix(PREFIX_LENGTH), input.signal)
       input.signal?.throwIfAborted()
       if (!value.format.sniff(prefix))
         return { status: 'unsupported', reason: 'signature_mismatch' }
@@ -348,6 +349,7 @@ export class AssetRegistry {
 
   async resolveAndValidateFile(input: AssetFileInput): Promise<ResolvedAssetType> {
     const result = await this.resolveByFile(input)
+    input.signal?.throwIfAborted()
     if (result.status === 'ambiguous') {
       throw new AssetImportError(
         'ambiguous_format',

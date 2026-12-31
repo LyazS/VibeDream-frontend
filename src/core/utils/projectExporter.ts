@@ -354,6 +354,7 @@ export class ExportManager {
       frameIn30fps,
       visualFrames,
       this.customEffectItems,
+      this.exportAbort.signal,
     )
     return audioBuffersMap
   }

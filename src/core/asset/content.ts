@@ -1,3 +1,4 @@
+import { abortable } from '@/core/utils/abortable'
 import type { AssetContent, AssetPackageFileContent } from './types'
 
 /**
@@ -16,11 +17,15 @@ export function assetContentByteLength(content: AssetContent): number {
  */
 export async function toPackageFileContent(
   content: AssetContent,
+  signal?: AbortSignal,
 ): Promise<AssetPackageFileContent> {
+  signal?.throwIfAborted()
   if (content.kind === 'text') return content
   const value = content.value as Blob | Uint8Array
   if (ArrayBuffer.isView(value)) return { kind: 'binary', value }
-  return { kind: 'binary', value: new Uint8Array(await value.arrayBuffer()) }
+  const bytes = await abortable(value.arrayBuffer(), signal)
+  signal?.throwIfAborted()
+  return { kind: 'binary', value: new Uint8Array(bytes) }
 }
 
 /** 兼容旧调用方：File/Blob 原样返回，字节数组包装成 Blob。 */

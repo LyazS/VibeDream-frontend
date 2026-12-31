@@ -45,10 +45,15 @@ export class FileSystemService {
    * 检查并确保工作空间访问权限
    * @param forcePrompt 是否强制弹窗选择
    */
-  async checkPermission(forcePrompt?: boolean): Promise<PermissionCheckResult> {
+  async checkPermission(
+    forcePrompt?: boolean,
+    signal?: AbortSignal,
+  ): Promise<PermissionCheckResult> {
     try {
-      return await this.adapter.checkPermission(forcePrompt)
+      signal?.throwIfAborted()
+      return await this.adapter.checkPermission(forcePrompt, signal)
     } catch (error) {
+      signal?.throwIfAborted()
       throw this.wrapError(error, '检查工作空间权限失败')
     }
   }
@@ -113,10 +118,7 @@ export class FileSystemService {
           if (!(rootOperation === 'create' && parts.length === 0) && !deletesProject) {
             if (this.deletingProjects.has(lockKey)) throw new Error('工程正在删除')
             if (
-              !(await abortable(
-                this.adapter.directoryExists(this.paths.getProjectPath(projectId)),
-                options?.signal,
-              ))
+              !(await this.directoryExists(this.paths.getProjectPath(projectId), options?.signal))
             ) {
               throw new Error('工程目录不存在')
             }
@@ -133,24 +135,40 @@ export class FileSystemService {
 
   // ==================== 文件操作（委托给适配器） ====================
 
-  waitForProjectWrites(projectId: string, workspaceKey: string): Promise<void> {
-    return withStorageLock(projectFilesKey(workspaceKey, projectId), async () => {})
+  waitForProjectWrites(
+    projectId: string,
+    workspaceKey: string,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    return withStorageLock(projectFilesKey(workspaceKey, projectId), async () => {}, signal)
   }
 
-  async readFile(path: string): Promise<string> {
+  /** 只读操作可以立即解除等待；适配器用相同信号阻止排队或分步读取继续。 */
+  private async readOnly<T>(
+    path: string,
+    signal: AbortSignal | undefined,
+    message: string,
+    read: () => Promise<T>,
+  ): Promise<T> {
+    signal?.throwIfAborted()
     try {
-      return await this.adapter.readFile(path)
+      return await abortable(read(), signal)
     } catch (error) {
-      throw this.wrapError(error, `读取文件失败: ${path}`, path)
+      signal?.throwIfAborted()
+      throw this.wrapError(error, message, path)
     }
   }
 
-  async readFileAsBlob(path: string): Promise<Blob> {
-    try {
-      return await this.adapter.readFileAsBlob(path)
-    } catch (error) {
-      throw this.wrapError(error, `读取文件失败: ${path}`, path)
-    }
+  readFile(path: string, signal?: AbortSignal): Promise<string> {
+    return this.readOnly(path, signal, `读取文件失败: ${path}`, () =>
+      this.adapter.readFile(path, signal),
+    )
+  }
+
+  readFileAsBlob(path: string, signal?: AbortSignal): Promise<Blob> {
+    return this.readOnly(path, signal, `读取文件失败: ${path}`, () =>
+      this.adapter.readFileAsBlob(path, signal),
+    )
   }
 
   async writeFile(
@@ -206,7 +224,7 @@ export class FileSystemService {
         path,
         async (assertWritable) => {
           if (commit === 'create') {
-            if (await this.adapter.fileExists(path)) throw new Error('目标文件已存在')
+            if (await this.fileExists(path, options.signal)) throw new Error('目标文件已存在')
             assertWritable()
           }
 
@@ -238,12 +256,10 @@ export class FileSystemService {
     }
   }
 
-  async fileExists(path: string): Promise<boolean> {
-    try {
-      return await this.adapter.fileExists(path)
-    } catch (error) {
-      throw this.wrapError(error, `检查文件是否存在失败: ${path}`, path)
-    }
+  fileExists(path: string, signal?: AbortSignal): Promise<boolean> {
+    return this.readOnly(path, signal, `检查文件是否存在失败: ${path}`, () =>
+      this.adapter.fileExists(path, signal),
+    )
   }
 
   // ==================== 目录操作（委托给适配器） ====================
@@ -288,12 +304,10 @@ export class FileSystemService {
     }
   }
 
-  async directoryExists(path: string): Promise<boolean> {
-    try {
-      return await this.adapter.directoryExists(path)
-    } catch (error) {
-      throw this.wrapError(error, `检查目录是否存在失败: ${path}`, path)
-    }
+  directoryExists(path: string, signal?: AbortSignal): Promise<boolean> {
+    return this.readOnly(path, signal, `检查目录是否存在失败: ${path}`, () =>
+      this.adapter.directoryExists(path, signal),
+    )
   }
 
   // ==================== 批量操作（委托给适配器） ====================
@@ -346,9 +360,14 @@ export class FileSystemService {
     return path
   }
 
-  async readAgentAttachment(projectId: string, attachmentId: string, path: string): Promise<Blob> {
+  async readAgentAttachment(
+    projectId: string,
+    attachmentId: string,
+    path: string,
+    signal?: AbortSignal,
+  ): Promise<Blob> {
     this.paths.assertAgentAttachmentPath(projectId, attachmentId, path)
-    return this.readFileAsBlob(path)
+    return this.readFileAsBlob(path, signal)
   }
 
   async deleteAgentAttachment(

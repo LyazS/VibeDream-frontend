@@ -44,6 +44,7 @@ export class CustomEffectPass {
   async render(
     ctx: RenderPassContext,
     slotBindings: readonly EffectSlotBinding[] = [],
+    signal?: AbortSignal,
   ): Promise<void> {
     ctx.targets.swapMainTarget()
 
@@ -63,6 +64,7 @@ export class CustomEffectPass {
           : createEmptySlotBindings()
       const timing = computeCustomEffectTiming(this.item.timeRange, ctx.frame, ctx.fps)
       await this.registry.render(this.item, {
+        signal,
         inputTexture: input.texture,
         outputFramebuffer: output.framebuffer,
         width: ctx.canvasWidth,
@@ -73,6 +75,7 @@ export class CustomEffectPass {
       })
       this.lastFailureParams = undefined
     } catch (error) {
+      signal?.throwIfAborted()
       if (ctx.failOnEffectError) {
         const message = error instanceof Error ? error.message : String(error)
         throw new Error(`效果项 ${this.item.id} 渲染失败: ${message}`, { cause: error })

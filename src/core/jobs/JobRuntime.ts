@@ -1,4 +1,5 @@
 import { DagScheduler, type DagSchedulerOptions } from './DagScheduler'
+import { abortable } from '@/core/utils/abortable'
 import {
   createResourceNode,
   getResourceId,
@@ -75,9 +76,11 @@ export class JobRuntime {
    *
    * external=true 表示这是一个外部 root 请求。
    * resolver 内部调用 ctx.ensure() 时 external=false，只作为 DAG 内部依赖。
+   * signal 只撤销当前订阅，任务仍由资源所有者管理。
    */
-  async ensure<TResult>(request: ResourceRequest): Promise<TResult> {
-    return this.ensureNode<TResult>(this.normalizeRequest(request), undefined, true)
+  async ensure<TResult>(request: ResourceRequest, signal?: AbortSignal): Promise<TResult> {
+    signal?.throwIfAborted()
+    return this.ensureNode<TResult>(this.normalizeRequest(request), undefined, true, signal)
   }
 
   /**
@@ -88,96 +91,43 @@ export class JobRuntime {
    */
   async cancel(resourceId: string): Promise<boolean> {
     const node = this.nodes.get(resourceId)
-    if (!node || isTerminalResourceStatus(node.status)) {
-      return false
-    }
-
-    const cancelled = await this.cancelSingleNode(resourceId)
-    if (cancelled) {
-      await this.propagateCancelFromNode(node)
-    }
-    return cancelled
-  }
-
-  /**
-   * 取消单个节点：abort signal、调用 resolver.cancel()、推进状态。
-   * 不负责断边或传播。返回是否成功取消。
-   */
-  private async cancelSingleNode(resourceId: string): Promise<boolean> {
-    const node = this.nodes.get(resourceId)
     const entry = this.entries.get(resourceId)
-    if (!node || !entry || isTerminalResourceStatus(node.status)) {
+    if (!node || !entry || entry.controller.signal.aborted || isTerminalResourceStatus(node.status))
       return false
+
+    // 先同步撤销执行权，避免等待取消钩子期间旧任务再次挂接依赖或发布结果。
+    entry.controller.abort()
+    this.scheduler.cancelQueued(resourceId)
+
+    // 取消期间节点未进终态，等待者退出也不会提前清空 deps。
+    const children: Promise<boolean>[] = []
+    for (const id of [...node.deps]) {
+      const child = this.nodes.get(id)
+      this.disconnect(node.id, id)
+      if (
+        !child ||
+        this.nodes.get(id) !== child ||
+        child.dependents.length ||
+        child.externalWaiterCount
+      )
+        continue
+      if (isTerminalResourceStatus(child.status)) this.tryReleaseNode(child)
+      else if (!this.entries.get(id)?.controller.signal.aborted) children.push(this.cancel(id))
     }
 
-    const resolver = this.registry.get(node.type)
-    const context = this.createResolveContext(node, entry.controller)
-
+    let success = true
     try {
-      await resolver.cancel?.(context)
+      const resolver = this.registry.get(node.type)
+      await resolver.cancel?.(this.createResolveContext(node, entry.controller))
     } catch (error) {
       console.warn(`[JobRuntime] Resolver cancel failed: ${resourceId}`, error)
-      return false
+      success = false
     }
-
-    this.scheduler.cancelQueued(resourceId)
-    entry.controller.abort()
-
+    const results = await Promise.all(children)
     this.setStatus(node, 'cancelled')
     this.emitResourceEvent({ type: 'resource:cancelled', node })
-    this.tryReleaseNode(node.id)
-    return true
-  }
-
-  /**
-   * 对已取消节点的依赖执行独占传播取消。
-   *
-   * 流程：遍历 deps 快照 → 断边 → 分流处理：
-   * - succeeded: 尝试释放
-   * - 终态(failed/cancelled): 跳过
-   * - 非终态且无其他引用: 递归取消
-   */
-  private async propagateCancelFromNode(node: ResourceNode): Promise<void> {
-    const depIds = [...node.deps]
-
-    for (const depId of depIds) {
-      await this.handleDetachedDependency(node.id, depId)
-    }
-  }
-
-  /**
-   * 处理父节点取消后断开的单个依赖。
-   *
-   * 先断边，再根据依赖状态分流：
-   * - succeeded → tryReleaseNode
-   * - 终态(failed/cancelled) → 跳过
-   * - 非终态 + 无其他引用 → 取消 + 递归传播
-   */
-  private async handleDetachedDependency(parentId: string, depId: string): Promise<void> {
-    this.disconnect(parentId, depId)
-
-    const dependency = this.nodes.get(depId)
-    if (!dependency) {
-      return
-    }
-
-    if (dependency.status === 'succeeded') {
-      this.tryReleaseNode(dependency.id)
-      return
-    }
-
-    if (isTerminalResourceStatus(dependency.status)) {
-      return
-    }
-
-    if (dependency.dependents.length > 0 || dependency.externalWaiterCount > 0) {
-      return
-    }
-
-    const cancelled = await this.cancelSingleNode(dependency.id)
-    if (cancelled) {
-      await this.propagateCancelFromNode(dependency)
-    }
+    this.tryReleaseNode(node)
+    return success && results.every(Boolean)
   }
 
   /** 查询单个运行态节点，供调试面板或 TaskCenter 使用。 */
@@ -211,6 +161,7 @@ export class JobRuntime {
     request: ResourceRequest,
     parentResourceId: string | undefined,
     external: boolean,
+    signal?: AbortSignal,
   ): Promise<TResult> {
     const node = this.getOrCreateNode(request)
     console.log('[JobRuntime][ensureNode] enter', {
@@ -245,8 +196,17 @@ export class JobRuntime {
     // 多个 ensure 同一 resourceId 时会共享同一个 entry.promise，实现执行去重。
     const entry = this.getOrCreateEntry(node)
     node.waiterCount += 1
+    // owner 可能在同一调用栈内取消父节点，不能等到 finally 才撤回外部订阅。
+    let subscribed = external
+    const leave = () => {
+      if (!subscribed) return
+      subscribed = false
+      node.externalWaiterCount--
+    }
     if (external) {
-      node.externalWaiterCount += 1
+      node.externalWaiterCount++
+      if (signal?.aborted) leave()
+      else signal?.addEventListener('abort', leave, { once: true })
     }
     this.touch(node)
     console.log('[JobRuntime][ensureNode] waiter +1', {
@@ -257,11 +217,12 @@ export class JobRuntime {
     })
 
     try {
-      return (await entry.promise) as TResult
+      return (await abortable(entry.promise!, signal)) as TResult
     } finally {
       node.waiterCount = Math.max(0, node.waiterCount - 1)
       if (external) {
-        node.externalWaiterCount = Math.max(0, node.externalWaiterCount - 1)
+        signal?.removeEventListener('abort', leave)
+        leave()
       }
       this.touch(node)
       console.log('[JobRuntime][ensureNode] waiter -1', {
@@ -271,7 +232,7 @@ export class JobRuntime {
         status: node.status,
       })
 
-      this.tryReleaseNode(node.id)
+      this.tryReleaseNode(node)
     }
   }
 
@@ -315,7 +276,7 @@ export class JobRuntime {
       console.log('[JobRuntime][getOrCreateEntry] create promise', {
         resourceId: node.id,
       })
-      entry.promise = this.runNode(node, entry)
+      entry.promise = abortable(this.runNode(node, entry), entry.controller.signal)
       this.entries.set(node.id, entry)
     } else {
       console.log('[JobRuntime][getOrCreateEntry] reuse promise', {
@@ -330,6 +291,7 @@ export class JobRuntime {
   private async runNode<TResult>(node: ResourceNode, entry: RuntimeEntry): Promise<TResult> {
     const resolver = this.registry.get(node.type)
     const context = this.createResolveContext(node, entry.controller)
+    const check = () => this.assertRunning(node, context.signal)
     console.log('[JobRuntime][runNode] start', {
       resourceId: node.id,
       type: node.type,
@@ -339,6 +301,7 @@ export class JobRuntime {
     try {
       // 先让 resolver 判断资源是否已经 ready。满足时跳过依赖构建和调度。
       const satisfied = await resolver.isSatisfied?.({ node, input: node.input })
+      check()
       if (satisfied !== undefined && satisfied !== null) {
         console.log('[JobRuntime][runNode] satisfied before run', {
           resourceId: node.id,
@@ -350,31 +313,23 @@ export class JobRuntime {
 
       // 静态依赖先全部 ensure。任一依赖失败时 Promise.all 会进入 catch。
       const dependencies = (await resolver.getDependencies?.(context)) ?? []
+      check()
       console.log('[JobRuntime][runNode] dependencies resolved', {
         resourceId: node.id,
         dependencies: dependencies.map((dependency) => `${dependency.type}:${dependency.key}`),
       })
-      await Promise.all(
-        dependencies.map((dependency) =>
-          this.ensureNode(this.normalizeRequest(dependency), node.id, false),
-        ),
-      )
+      await Promise.all(dependencies.map((dependency) => context.ensure(dependency)))
+      check()
 
-      if (entry.controller.signal.aborted) {
-        throw new DOMException('Resource cancelled before execution', 'AbortError')
-      }
-
-      // 依赖成功后才进入队列。queued/running 由 Runtime 更新，Scheduler 不直接改节点。
       this.setStatus(node, 'queued')
+      check()
       const result = await this.scheduler.enqueue(node, async () => {
-        if (entry.controller.signal.aborted) {
-          throw new DOMException('Resource cancelled before execution', 'AbortError')
-        }
-
+        check()
         this.setStatus(node, 'running')
+        check()
         return resolver.resolve(context)
       })
-
+      check()
       console.log('[JobRuntime][runNode] resolve completed', {
         resourceId: node.id,
         result,
@@ -382,24 +337,31 @@ export class JobRuntime {
       this.markSucceeded(node, result)
       return result as TResult
     } catch (error) {
+      // 显式取消由 cancel 统一发布终态。迟到失败不能释放同 ID 的新节点。
+      check()
       console.log('[JobRuntime][runNode] failed', {
         resourceId: node.id,
         error: error instanceof Error ? error.message : String(error),
       })
       // 取消是独立终态。其他错误统一收敛到 failed。
       if (isAbortError(error)) {
-        if (node.status !== 'cancelled') {
-          this.setStatus(node, 'cancelled')
-          this.emitResourceEvent({ type: 'resource:cancelled', node })
-        }
-        this.tryReleaseNode(node.id)
-      } else {
-        this.markFailed(node, error)
-        this.tryReleaseNode(node.id)
-      }
+        this.setStatus(node, 'cancelled')
+        this.emitResourceEvent({ type: 'resource:cancelled', node })
+      } else this.markFailed(node, error)
+      this.tryReleaseNode(node)
 
       throw error
     }
+  }
+
+  private isRunning(node: ResourceNode, signal: AbortSignal) {
+    return (
+      !signal.aborted && this.nodes.get(node.id) === node && !isTerminalResourceStatus(node.status)
+    )
+  }
+
+  private assertRunning(node: ResourceNode, signal: AbortSignal) {
+    if (!this.isRunning(node, signal)) throw new DOMException('Resource cancelled', 'AbortError')
   }
 
   private createResolveContext<TInput>(
@@ -411,9 +373,17 @@ export class JobRuntime {
       node,
       input: node.input,
       signal: controller.signal,
-      ensure: <TResult>(request: ResourceRequest) =>
-        this.ensureNode<TResult>(this.normalizeRequest(request), node.id, false),
+      ensure: async <TResult>(request: ResourceRequest) => {
+        this.assertRunning(node, controller.signal)
+        return this.ensureNode<TResult>(
+          this.normalizeRequest(request),
+          node.id,
+          false,
+          controller.signal,
+        )
+      },
       update: (patch) => {
+        if (!this.isRunning(node, controller.signal)) return
         // Runtime 统一钳制进度范围，避免 resolver 写入非法展示值。
         if (typeof patch.progress === 'number') {
           node.progress = Math.max(0, Math.min(1, patch.progress))
@@ -423,7 +393,9 @@ export class JobRuntime {
         this.touch(node)
         this.emitResourceEvent({ type: 'resource:updated', node })
       },
-      emit: (event) => this.emitDomainEvent(event),
+      emit: (event) => {
+        if (this.isRunning(node, controller.signal)) this.emitDomainEvent(event)
+      },
     }
   }
 
@@ -484,11 +456,8 @@ export class JobRuntime {
     }
   }
 
-  private tryReleaseNode(resourceId: string): void {
-    const node = this.nodes.get(resourceId)
-    if (!node) {
-      return
-    }
+  private tryReleaseNode(node: ResourceNode): void {
+    if (this.nodes.get(node.id) !== node) return
 
     if (!isTerminalResourceStatus(node.status)) {
       console.log('[JobRuntime][release] keep node because status not releasable', {
@@ -508,23 +477,23 @@ export class JobRuntime {
       return
     }
 
-    const dependencyIds = [...node.deps]
+    const dependencies = node.deps.map((id) => this.nodes.get(id))
     console.log('[JobRuntime][release] releasing node', {
       resourceId: node.id,
-      dependencyIds,
+      dependencyIds: node.deps,
       result: node.result,
     })
 
-    for (const dependencyId of dependencyIds) {
-      this.disconnect(node.id, dependencyId)
+    for (const dependency of dependencies) {
+      if (dependency) this.disconnect(node.id, dependency.id)
     }
 
     this.entries.delete(node.id)
     this.nodes.delete(node.id)
     this.emitResourceEvent({ type: 'resource:released', node })
 
-    for (const dependencyId of dependencyIds) {
-      this.tryReleaseNode(dependencyId)
+    for (const dependency of dependencies) {
+      if (dependency) this.tryReleaseNode(dependency)
     }
   }
 
@@ -541,6 +510,8 @@ export class JobRuntime {
     node.status = 'succeeded'
     this.touch(node)
     this.emitResourceEvent({ type: 'resource:succeeded', node })
+    // 最后一个外部订阅可能已在任务完成前退出。
+    if (!node.waiterCount) this.tryReleaseNode(node)
   }
 
   private markFailed(node: ResourceNode, error: unknown): void {

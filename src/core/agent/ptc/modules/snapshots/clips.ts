@@ -1,8 +1,9 @@
+import { yieldToMain } from '@/core/utils/abortable'
 import type { SnapshotStore } from './snapshotStore'
 import type { CustomEffectTimelineItemData } from '@/core/custom-effects/types'
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
 import { areUnifiedTimeRangesEqual } from '@/core/types/timeRange'
-import type { HostStore as Store } from '../../runtime/execution'
+import type { CallContext, HostStore as Store } from '../../runtime/execution'
 import { frame } from '../../shared/frames'
 import { check, record } from '../../shared/protocol'
 import type { ClipRef } from '../../shared/sdk.generated'
@@ -38,10 +39,14 @@ export function clipRange(store: Store, { trackIds, start = 0, stop }: Record<st
       'track_not_found',
     )
   }
-  return { trackIds, start, stop, order }
+  return { trackIds: trackIds ? new Set(trackIds) : undefined, start, stop, order }
 }
 
-export function clips(store: Store, opts: unknown = {}) {
+export function clips(
+  store: Store,
+  opts: unknown = {},
+  items: Item[] = [...store.timelineItems, ...store.customEffectItems],
+) {
   record(opts, ['trackIds', 'kind', 'mediaType', 'start', 'stop'])
   const { kind, mediaType } = opts
   check(kind === undefined || kind === 'clip' || kind === 'custom-effect')
@@ -52,11 +57,11 @@ export function clips(store: Store, opts: unknown = {}) {
       mediaType === 'image',
   )
   const { trackIds, start, stop, order } = clipRange(store, opts)
-  return [...store.timelineItems, ...store.customEffectItems]
+  return items
     .map(reference)
     .filter(
       (c) =>
-        (!trackIds || trackIds.includes(c.trackId)) &&
+        (!trackIds || trackIds.has(c.trackId)) &&
         (!kind || kind === c.kind) &&
         (!mediaType || (c.kind === 'clip' && c.mediaType === mediaType)) &&
         c.stop > start &&
@@ -70,9 +75,8 @@ export function clips(store: Store, opts: unknown = {}) {
     )
 }
 
-export function capture(store: Store, item: UnifiedTimelineItemData) {
+export function capture(item: UnifiedTimelineItemData) {
   const { id, trackId, mediaItemId, mediaType } = item
-  const media = store.getMediaItem(mediaItemId)
   return {
     id,
     trackId,
@@ -80,25 +84,25 @@ export function capture(store: Store, item: UnifiedTimelineItemData) {
     mediaType,
     range: { ...item.timeRange },
     item: new WeakRef(item),
-    source: media && new WeakRef(media.source),
-    hash: media?.content.contentSha256,
   }
 }
 export type SourceSnapshot = ReturnType<typeof capture>
 
-export function current(store: Store, snapshot: SourceSnapshot) {
-  const item = store.getTimelineItem(snapshot.id)
-  const media = store.getMediaItem(snapshot.mediaItemId)
+export function current(
+  store: Store,
+  snapshot: SourceSnapshot,
+  item = store.getTimelineItem(snapshot.id),
+) {
+  // 片段可换绑素材。原素材的重授权、重新链接和解码不影响这份片段快照。
   check(
     item &&
       item === snapshot.item.deref() &&
       item.trackId === snapshot.trackId &&
       item.mediaType === snapshot.mediaType &&
       item.mediaItemId === snapshot.mediaItemId &&
-      media?.source === snapshot.source?.deref() &&
-      media?.content.contentSha256 === snapshot.hash &&
+      store.getMediaItem(snapshot.mediaItemId) &&
       areUnifiedTimeRangesEqual(item.timeRange, snapshot.range),
-    '片段或来源已变化，请重新读取',
+    '片段已变化或素材已移除，请重新读取',
     'clip_changed',
   )
   check(item.timelineStatus === 'ready', '片段尚未就绪', 'clip_not_ready')
@@ -108,33 +112,69 @@ export function current(store: Store, snapshot: SourceSnapshot) {
 export type ClipDetail = { value: ClipRef; identity: WeakRef<Item>; options?: unknown }
 export function link(
   snapshots: SnapshotStore,
-  store: Store,
+  item: Item | WeakRef<Item>,
   value: ClipRef,
   ref = snapshots.allocate(),
   options?: unknown,
 ) {
-  const item = store.getTimelineItem(value.id) ?? store.getCustomEffectItem(value.id)
-  check(item, '片段不存在', 'clip_not_found')
   snapshots.details.set(ref, {
-    identity: new WeakRef(item),
-    value: JSON.parse(JSON.stringify(value)),
+    identity: item instanceof WeakRef ? item : new WeakRef(item),
+    value: options ? JSON.parse(JSON.stringify(value)) : { ...value },
     options,
   })
   return ref
 }
-export function list(snapshots: SnapshotStore, store: Store, value: ClipRef[]) {
-  return { value, links: value.map((c, i) => ({ path: [i], ref: link(snapshots, store, c) })) }
+
+type Selection = { filter: unknown } | { ids: readonly string[] }
+
+export async function list({ execution, assertActive }: CallContext, selection: Selection) {
+  const {
+    store,
+    signal,
+    session: { snapshots },
+  } = execution
+  // 首次让出前同时保留观察值与对象身份。后续写入由 lookup 核验目标。
+  const items = [...store.timelineItems, ...store.customEffectItems]
+  const byId = new Map(items.map((item) => [item.id, item]))
+  const value =
+    'ids' in selection
+      ? selection.ids.map((id) => {
+          const item = byId.get(id)
+          check(item, '切分已提交，请重新读取时间轴', 'clip_changed')
+          return reference(item)
+        })
+      : clips(store, selection.filter, items)
+  const pending: ClipDetail[] = []
+  if (byId.size > 128 && value.length <= 128) await yieldToMain(signal)
+  for (const [i, clip] of value.entries()) {
+    if (i && i % 128 === 0) {
+      await yieldToMain(signal)
+      assertActive()
+    }
+    pending.push({ identity: new WeakRef(byId.get(clip.id)!), value: { ...clip } })
+  }
+  assertActive()
+  const links = pending.map((detail, i) => {
+    const ref = snapshots.allocate()
+    snapshots.details.set(ref, detail)
+    return { path: [i], ref }
+  })
+  return { value, links }
 }
+
 export function lookup(
   snapshots: SnapshotStore,
   store: Store,
   ref: number | null | undefined,
   full = true,
+  index?: ReadonlyMap<string, Item>,
 ) {
   const captured = snapshots.details.get(ref ?? 0)
   check(captured && (!full || captured.options), '需要当前环境的原始片段快照', 'invalid_snapshot')
   const { value, identity } = captured
-  const item = store.getTimelineItem(value.id) ?? store.getCustomEffectItem(value.id)
+  const item = index
+    ? index.get(value.id)
+    : (store.getTimelineItem(value.id) ?? store.getCustomEffectItem(value.id))
   check(item, '片段已删除', 'clip_not_found')
   const range = reference(item)
   check(
@@ -146,7 +186,10 @@ export function lookup(
     'clip_changed',
   )
   const source = snapshots.originals.get(ref!)
-  if (source && source !== 'effect') current(store, source)
+  if (source && source !== 'effect') {
+    check('mediaType' in item, '片段已变化', 'clip_changed')
+    current(store, source, item)
+  }
   return captured
 }
 export function sourceRef(snapshots: SnapshotStore, ref: number | null | undefined) {

@@ -18,11 +18,45 @@ it.each([
   ['float32', new Float32Array([0.25, -8.5])],
   ['float64', new Float64Array([Math.PI, Number.MIN_VALUE])],
   ['bool', new Uint8Array([1, 0])],
-] as const)('round trips %s and negative strides', (dtype, data) => {
+] as const)('round trips %s and negative strides', async (dtype, data) => {
   const value = { dtype, shape: [2], data }
-  const encoded = encodeNpy({ ...value, offset: 1, strides: [-1] })
-  expect(decodeNpy(encoded, value)).toEqual({ ...value, data: data.slice().reverse() })
+  const encoded = await encodeNpy({ ...value, offset: 1, strides: [-1] })
+  expect(await decodeNpy(encoded, value)).toEqual({ ...value, data: data.slice().reverse() })
 })
+it('stops checking boolean NPY chunks as soon as the import is cancelled', async () => {
+  const data = new Uint8Array(1024 ** 2 + 1)
+  const file = new File(
+    [await encodeNpy({ dtype: 'bool', shape: [data.length], data })],
+    'mask.npy',
+  )
+  const controller = new AbortController()
+  const input = { ...createAssetFileInput(file, 'binary'), signal: controller.signal }
+  const entered = Promise.withResolvers<void>()
+  const gate = Promise.withResolvers<ArrayBuffer>()
+  const slice = file.slice.bind(file)
+  const slices = vi.spyOn(file, 'slice').mockImplementation((start, end) => {
+    const chunk = slice(start, end)
+    if (chunk.size === 1024 ** 2) {
+      chunk.arrayBuffer = () => {
+        entered.resolve()
+        return gate.promise
+      }
+    }
+    return chunk
+  })
+  try {
+    const task = assetRegistry.resolveAndValidateFile(input)
+    await entered.promise
+    controller.abort()
+    await expect(task).rejects.toBe(controller.signal.reason)
+    await expect(assetRegistry.resolveAndValidateFile(input)).rejects.toBe(controller.signal.reason)
+  } finally {
+    gate.resolve(data.buffer)
+  }
+  await gate.promise
+  expect(slices).toHaveBeenCalledTimes(3)
+})
+
 it('reads independent little endian NPY, rejects inconsistent lengths, layouts and metadata', async () => {
   const sample = (type = '<i4', shape = '2,', order = 'False') => {
     const header =
@@ -58,8 +92,10 @@ it('reads independent little endian NPY, rejects inconsistent lengths, layouts a
     ])
   }
   const bytes = sample()
-  expect(Array.from(decodeNpy(bytes, { dtype: 'int32', shape: [2] }).data)).toEqual([-1, 42])
-  expect(() => decodeNpy(bytes, { dtype: 'float32', shape: [2] })).toThrow()
+  expect(Array.from((await decodeNpy(bytes, { dtype: 'int32', shape: [2] })).data)).toEqual([
+    -1, 42,
+  ])
+  await expect(decodeNpy(bytes, { dtype: 'float32', shape: [2] })).rejects.toThrow()
   for (const invalid of [
     bytes.slice(0, -1),
     new Uint8Array([...bytes, 1]),
@@ -76,10 +112,12 @@ it('reads independent little endian NPY, rejects inconsistent lengths, layouts a
     ).rejects.toThrow()
   }
   expect(() => arrayBytes({ dtype: 'uint8', shape: [128 * 1024 ** 2 + 1] })).toThrow()
-  expect(() => encodeNpy({ shape: [2], data: new Float64Array(2), dtype: 'float64' }, 32)).toThrow()
-  expect(() =>
+  await expect(
+    encodeNpy({ shape: [2], data: new Float64Array(2), dtype: 'float64' }, 32),
+  ).rejects.toThrow()
+  await expect(
     encodeNpy({ shape: [2], data: new Uint8Array(2), dtype: 'uint8', strides: [2] }),
-  ).toThrow()
+  ).rejects.toThrow()
 })
 it('rejects lossy objects, resource types and byte buffers without evaluating accessors', () => {
   expect(serializeJson({ data: [1, 2] })).toBe('{"data":[1,2]}')
@@ -162,4 +200,20 @@ it('rejects wrong layouts and unavailable video encoders', async () => {
     rgba({ width: 2, height: 2, data: new Uint8Array(4), layout: 'rgba8' }, 1000),
   ).toThrow()
   await expect(supportsVideo(64, 48)).resolves.toBe(false)
+})
+
+it('allows cancellation between validation chunks in either NPY direction', async () => {
+  const data = new Uint8Array(1024 ** 2 + 1)
+  const input = { dtype: 'bool' as const, shape: [data.length], data }
+  const bytes = await encodeNpy(input)
+  const controller = new AbortController()
+  const encoding = encodeNpy(input, Infinity, controller.signal)
+  const decoding = decodeNpy(bytes, input, controller.signal)
+  controller.abort()
+  const stopped = await Promise.allSettled([encoding, decoding])
+  expect(stopped).toEqual(
+    [0, 1].map(() => ({ status: 'rejected', reason: controller.signal.reason })),
+  )
+  bytes[bytes.length - 1] = 2
+  await expect(decodeNpy(bytes, input)).rejects.toThrow()
 })

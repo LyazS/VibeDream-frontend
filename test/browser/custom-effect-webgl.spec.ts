@@ -128,3 +128,20 @@ for (const withEffect of [false, true]) {
     expect(result.right).toEqual([0, 0, 255, 255])
   })
 }
+
+test('does not recreate a removed effect or publish its pending preview frame', async ({
+  page,
+}) => {
+  await page.route('**/preview-frame-lifetime', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: '<!doctype html><title>WebGL preview</title>',
+    }),
+  )
+  await page.goto('/preview-frame-lifetime')
+  const result = await page.evaluate(async () => {
+    const entry = '/test/browser/fixtures/preview-frame-lifetime.ts'
+    return (await import(entry)).removeDuringPreviewCompile()
+  })
+  expect(result).toEqual({ reads: 1, presented: false, error: undefined })
+})

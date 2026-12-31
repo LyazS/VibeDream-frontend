@@ -9,11 +9,11 @@ export function getPtcProgress(id: string) {
   return progress.get(id)?.at(-1)
 }
 
-export function startPtcProgress(id: string, source: ProgressSource, signal?: AbortSignal) {
-  signal?.throwIfAborted()
+export function startPtcProgress(id: string, source: ProgressSource, signal: AbortSignal) {
+  signal.throwIfAborted()
   progress.set(id, [...(progress.get(id) ?? []), source])
   function release() {
-    signal?.removeEventListener('abort', release)
+    signal.removeEventListener('abort', release)
     const active = progress.get(id)
     if (!active?.includes(source)) return
     if (active.length === 1) progress.delete(id)
@@ -23,6 +23,6 @@ export function startPtcProgress(id: string, source: ProgressSource, signal?: Ab
         active.filter((item) => item !== source),
       )
   }
-  signal?.addEventListener('abort', release, { once: true })
+  signal.addEventListener('abort', release, { once: true })
   return release
 }

@@ -77,7 +77,6 @@ export const importAttachment: Handler = async (ctx, { args: [first, second] }) 
       first.trim() &&
       (second === undefined || typeof second === 'string'),
   )
-  await fs.refreshStorage()
   const result = await assetFiles.importAttachment(fs, first, second ?? '/')
 
   return { value: { path: result.path } }
@@ -155,7 +154,12 @@ export const videoWriter: Handler = async (
     '视频使用 30 fps 和整数尺寸',
   )
   await fs.refreshStorage()
-  const video = await assetFiles.createVideo(fs, first, { width, height, fps, pixelFormat })
+  const video = await assetFiles.createVideo(
+    fs,
+    first,
+    { width, height, fps, pixelFormat },
+    (error) => resources.cleanupFailed(error),
+  )
   const id = await resources.register('writer', name, video, video.abort, ctx.assertActive)
   return { value: null, writerId: id }
 }
@@ -233,13 +237,13 @@ export const remove: Handler = async (ctx, { args: [first, opts = {}] }) => {
 }
 
 export const globFiles: Handler = async (ctx, { args: [path, opts] }) => ({
-  value: await glob(fileContext(ctx), path, ctx.execution.signal, opts),
+  value: await glob(fileContext(ctx), path, opts),
 })
 export const statFile: Handler = (ctx, { args: [path] }) => ({
   value: stat(fileContext(ctx), path),
 })
 export const grepFiles: Handler = async (ctx, { args: [pattern, opts] }) => ({
-  value: await grep(fileContext(ctx), pattern, ctx.execution.signal, opts),
+  value: await grep(fileContext(ctx), pattern, opts),
 })
 export const readLines: Handler = async (ctx, { args: [path, opts = {}] }) => {
   check(typeof path === 'string')

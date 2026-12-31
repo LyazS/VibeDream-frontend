@@ -1,4 +1,4 @@
-import { abortable } from '@/core/utils/abortable'
+import { abortable, yieldToMain } from '@/core/utils/abortable'
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
 
 /**
@@ -83,10 +83,15 @@ function rgbToHsv(r: number, g: number, b: number): [number, number, number] {
 /**
  * 计算帧的颜色直方图（HSV空间的H和S通道），同时进行缩放优化
  * @param frame 原始视频帧
- * @param maxSize 长边的最大尺寸（默认600）
+ * @param canvas 本次检测复用的缩放画布
+ * @param maxSize 长边的最大尺寸
  * @returns 归一化的直方图数组 [H: 180, S: 256]
  */
-function calculateColorHistogram(frame: VideoFrame, maxSize: number = 600): Float32Array {
+function calculateColorHistogram(
+  frame: VideoFrame,
+  canvas: OffscreenCanvas,
+  maxSize: number,
+): Float32Array {
   const width = frame.displayWidth
   const height = frame.displayHeight
 
@@ -101,15 +106,16 @@ function calculateColorHistogram(frame: VideoFrame, maxSize: number = 600): Floa
   const newWidth = Math.round(width * scale)
   const newHeight = Math.round(height * scale)
 
-  // 创建离屏Canvas（只创建一次）
-  const canvas = new OffscreenCanvas(newWidth, newHeight)
-  const ctx = canvas.getContext('2d')
+  if (canvas.width !== newWidth) canvas.width = newWidth
+  if (canvas.height !== newHeight) canvas.height = newHeight
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })
 
   if (!ctx) {
     throw new Error('无法获取Canvas上下文')
   }
 
   // 绘制并缩放帧（只绘制一次）
+  ctx.globalCompositeOperation = 'copy'
   ctx.drawImage(frame, 0, 0, newWidth, newHeight)
 
   // 直接获取像素数据
@@ -260,10 +266,8 @@ function findLocalMaxima(diffs: number[]): number[] {
         start--
       }
       if (diffs[start] > diffs[start - 1]) {
-        const mid = Math.floor((start + i) / 2)
-        if (!maxima.includes(mid)) {
-          maxima.push(mid)
-        }
+        // 仅在平顶峰末尾进入此分支，索引严格递增。
+        maxima.push(Math.floor((start + i) / 2))
       }
     }
   }
@@ -277,7 +281,13 @@ function findLocalMaxima(diffs: number[]): number[] {
  * @param config 配置参数
  * @returns 检测到的峰值信息数组
  */
-function detectPeaksWithProminence(diffs: number[], config: PeakDetectionConfig = {}): PeakInfo[] {
+async function detectPeaksWithProminence(
+  diffs: number[],
+  config: PeakDetectionConfig,
+  signal?: AbortSignal,
+): Promise<PeakInfo[]> {
+  signal?.throwIfAborted()
+  let resumeAt = performance.now()
   const minProminence = config.minProminence ?? 0.03
   const minHeight = config.minHeight ?? 0.02
   const minDistance = config.minDistance ?? 1
@@ -289,6 +299,10 @@ function detectPeaksWithProminence(diffs: number[], config: PeakDetectionConfig 
   const peaks: PeakInfo[] = []
 
   for (const idx of localMaxima) {
+    if (performance.now() - resumeAt >= 16) {
+      await yieldToMain(signal)
+      resumeAt = performance.now()
+    }
     const value = diffs[idx]
 
     // 过滤低于最小高度的点
@@ -317,6 +331,10 @@ function detectPeaksWithProminence(diffs: number[], config: PeakDetectionConfig 
   const usedIndices = new Set<number>()
 
   for (const peak of peaks) {
+    if (performance.now() - resumeAt >= 16) {
+      await yieldToMain(signal)
+      resumeAt = performance.now()
+    }
     // 检查是否与已选峰值距离过近
     let tooClose = false
     for (const used of usedIndices) {
@@ -368,8 +386,6 @@ export async function detectSceneAdv(
     throw new Error('视觉运行时不存在')
   }
 
-  const clonedClipRuntime = clipRuntime.clone()
-
   const peakDetection = config.peakDetection ?? {}
   const minProminence = peakDetection.minProminence ?? 0.03
   const minHeight = peakDetection.minHeight ?? 0.02
@@ -387,6 +403,7 @@ export async function detectSceneAdv(
   const reportProgress = (current: number, total: number, message: string) => {
     if (onProgress) {
       onProgress(current, total, message)
+      config.signal?.throwIfAborted()
     }
   }
 
@@ -403,11 +420,18 @@ export async function detectSceneAdv(
 
   // 只需要存储前一帧的直方图，不需要存储整个VideoFrame
   let prevHist: Float32Array | null = null
+  let canvas: OffscreenCanvas | undefined
+  const clonedClipRuntime = clipRuntime.clone()
 
   try {
+    let resumeAt = performance.now()
     // 遍历所有帧
     for (let frameOffset = 0n; frameOffset < totalFrames; frameOffset++) {
       config.signal?.throwIfAborted()
+      if (performance.now() - resumeAt >= 16) {
+        await yieldToMain(config.signal)
+        resumeAt = performance.now()
+      }
       const currentFrameN = startFrame + frameOffset
 
       // 获取当前帧
@@ -427,10 +451,11 @@ export async function detectSceneAdv(
 
       try {
         // 转换为VideoFrame
-        frame = await videoSample.toVideoFrame()
+        frame = videoSample.toVideoFrame()
 
         // 直接计算直方图（内部已包含缩放优化，只绘制一次Canvas）
-        const currHist = calculateColorHistogram(frame, maxSize)
+        canvas ??= new OffscreenCanvas(1, 1)
+        const currHist = calculateColorHistogram(frame, canvas, maxSize)
 
         // 如果有前一帧，计算差异
         if (prevHist) {
@@ -456,11 +481,15 @@ export async function detectSceneAdv(
     reportProgress(totalFrames, totalFrames, `差异计算完成，开始峰值检测`)
 
     // 使用 prominence 峰值检测
-    const peaks = detectPeaksWithProminence(diffs, {
-      minProminence,
-      minHeight,
-      minDistance,
-    })
+    const peaks = await detectPeaksWithProminence(
+      diffs,
+      {
+        minProminence,
+        minHeight,
+        minDistance,
+      },
+      config.signal,
+    )
 
     // 将峰值转换为帧号
     for (const peak of peaks) {
@@ -484,6 +513,7 @@ export async function detectSceneAdv(
     config.signal?.throwIfAborted()
     return boundaries
   } finally {
+    if (canvas) canvas.width = canvas.height = 0
     await clonedClipRuntime.dispose()
   }
 

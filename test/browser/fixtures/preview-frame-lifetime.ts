@@ -105,3 +105,38 @@ export async function renderBorrowedPreviewFrames(withEffect: boolean) {
     renderer.dispose()
   }
 }
+
+export async function removeDuringPreviewCompile() {
+  const canvas = document.createElement('canvas')
+  const renderer = new TimelineWebGLRenderer({
+    canvas,
+    getTrack: () => ({ isVisible: true }),
+    getMediaItem: () => undefined,
+    trackIndexMap: () => new Map([['effect', 0]]),
+  })
+  const item = createCustomEffectTimelineItem({
+    effectDirectoryId: 'pending',
+    trackId: 'effect',
+    startFrame: 0,
+    durationFrames: 2,
+  })
+  const readPackage = customEffectPackageRepository.readPackage
+  const gate = Promise.withResolvers<void>()
+  let reads = 0
+  customEffectPackageRepository.readPackage = async () => {
+    reads++
+    await gate.promise
+    throw Error('removed')
+  }
+  try {
+    const frame = renderer.render([], 0, new Map(), [item])
+    renderer.disposeCustomEffectItem(item.id)
+    gate.resolve()
+    const presented = await frame
+    return { reads, presented, error: item.runtime.error }
+  } finally {
+    gate.resolve()
+    customEffectPackageRepository.readPackage = readPackage
+    renderer.dispose()
+  }
+}

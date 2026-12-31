@@ -1,3 +1,4 @@
+import { abortable } from '@/core/utils/abortable'
 import { enqueueStorageOperation } from '@/core/storage/withStorageLock'
 import { writeFileInDirectory } from './writeFile'
 import type { MutationGuard } from '../interfaces/IFileSystemAdapter'
@@ -5,7 +6,7 @@ import type { StreamProducer } from '../interfaces/IFileSystemAdapter'
 import type { FileSystemEntry, IFileSystemAdapter, PermissionCheckResult } from '../interfaces'
 import type { WorkspaceInfo } from '../core/types'
 import { ErrorCode } from '../errors/ErrorCodes'
-import { FileSystemError } from '../errors/FileSystemError'
+import { FileSystemError, fileSystemFailure } from '../errors/FileSystemError'
 
 export interface OPFSAdapterOptions {
   workspaceId: string
@@ -37,17 +38,24 @@ export class OPFSAdapter implements IFileSystemAdapter {
     )
   }
 
-  async checkPermission(_forcePrompt = false): Promise<PermissionCheckResult> {
+  async checkPermission(
+    _forcePrompt = false,
+    signal?: AbortSignal,
+  ): Promise<PermissionCheckResult> {
     try {
       // 每次检查实际访问缓存句柄；目录被外部删除后不得静默重建旧工程。
       await this.read('', async () => {
+        signal?.throwIfAborted()
         const root = await this.getRoot()
+        signal?.throwIfAborted()
         await root.entries().next()
       })
+      signal?.throwIfAborted()
       const accessChanged = !this.hasAccess
       this.hasAccess = true
       return { hasAccess: true, accessChanged }
     } catch (error) {
+      signal?.throwIfAborted()
       this.hasAccess = false
       throw error
     }
@@ -62,12 +70,16 @@ export class OPFSAdapter implements IFileSystemAdapter {
     return { name: this.workspaceId, canChangeWorkspace: false }
   }
 
-  readFile(path: string): Promise<string> {
-    return this.read(path, async () => (await this.getFile(path)).text())
+  readFile(path: string, signal?: AbortSignal): Promise<string> {
+    return this.read(path, async () => {
+      const file = await this.getFile(path, signal)
+      signal?.throwIfAborted()
+      return file.text()
+    })
   }
 
-  readFileAsBlob(path: string): Promise<Blob> {
-    return this.read(path, () => this.getFile(path))
+  readFileAsBlob(path: string, signal?: AbortSignal): Promise<Blob> {
+    return this.read(path, () => this.getFile(path, signal))
   }
 
   writeFile(path: string, content: string | Blob, guard?: MutationGuard): Promise<void> {
@@ -85,10 +97,10 @@ export class OPFSAdapter implements IFileSystemAdapter {
     return this.mutate(path, () => this.removeFile(path, guard), guard)
   }
 
-  fileExists(path: string): Promise<boolean> {
+  fileExists(path: string, signal?: AbortSignal): Promise<boolean> {
     return this.read(path, async () => {
       try {
-        await this.getFileHandle(path)
+        await this.getFileHandle(path, signal)
         return true
       } catch (error) {
         if (error instanceof FileSystemError && error.code === ErrorCode.FILE_NOT_FOUND)
@@ -120,7 +132,7 @@ export class OPFSAdapter implements IFileSystemAdapter {
         if (error instanceof Error && error.name === 'InvalidModificationError') {
           throw new FileSystemError('目录不为空', ErrorCode.DIRECTORY_NOT_EMPTY, path, error)
         }
-        throw this.failure(error, path, ErrorCode.DIRECTORY_NOT_FOUND)
+        throw fileSystemFailure(error, path, ErrorCode.DIRECTORY_NOT_FOUND)
       }
     })
   }
@@ -138,10 +150,10 @@ export class OPFSAdapter implements IFileSystemAdapter {
     })
   }
 
-  directoryExists(path: string): Promise<boolean> {
+  directoryExists(path: string, signal?: AbortSignal): Promise<boolean> {
     return this.read(path, async () => {
       try {
-        await this.getDirectory(this.parts(path, true))
+        await this.getDirectory(this.parts(path, true), false, { signal })
         return true
       } catch (error) {
         if (error instanceof FileSystemError && error.code === ErrorCode.DIRECTORY_NOT_FOUND)
@@ -159,7 +171,7 @@ export class OPFSAdapter implements IFileSystemAdapter {
           try {
             results.set(path, await (await this.getFile(path)).text())
           } catch (error) {
-            console.error('[OPFS] 读取文件失败', path, this.failure(error, path))
+            console.error('[OPFS] 读取文件失败', path, fileSystemFailure(error, path))
           }
         }),
       )
@@ -174,7 +186,7 @@ export class OPFSAdapter implements IFileSystemAdapter {
         try {
           await this.write(path, content)
         } catch (error) {
-          firstError ??= this.failure(error, path)
+          firstError ??= fileSystemFailure(error, path)
         }
       }
       if (firstError) throw firstError
@@ -228,7 +240,7 @@ export class OPFSAdapter implements IFileSystemAdapter {
     try {
       return await operation()
     } catch (error) {
-      throw this.failure(error, path)
+      throw fileSystemFailure(error, path)
     }
   }
 
@@ -243,7 +255,7 @@ export class OPFSAdapter implements IFileSystemAdapter {
         return workspaces.getDirectoryHandle(this.workspaceId, { create: true })
       })().catch((error: unknown) => {
         this.rootPromise = undefined
-        throw this.failure(error, this.workspaceId)
+        throw fileSystemFailure(error, this.workspaceId)
       })
     }
     return this.rootPromise
@@ -272,6 +284,7 @@ export class OPFSAdapter implements IFileSystemAdapter {
     create = false,
     guard?: MutationGuard,
   ): Promise<FileSystemDirectoryHandle> {
+    guard?.signal?.throwIfAborted()
     let directory = await this.getRoot()
     for (const part of parts) {
       try {
@@ -279,28 +292,31 @@ export class OPFSAdapter implements IFileSystemAdapter {
         guard?.assertActive?.()
         directory = await directory.getDirectoryHandle(part, { create })
       } catch (error) {
-        throw this.failure(error, parts.join('/'), ErrorCode.DIRECTORY_NOT_FOUND)
+        throw fileSystemFailure(error, parts.join('/'), ErrorCode.DIRECTORY_NOT_FOUND)
       }
     }
     return directory
   }
 
-  private async getFileHandle(path: string, create = false): Promise<FileSystemFileHandle> {
+  private async getFileHandle(path: string, signal?: AbortSignal): Promise<FileSystemFileHandle> {
+    signal?.throwIfAborted()
     const parts = this.parts(path)
-    const parent = await this.getDirectory(parts.slice(0, -1), create)
+    const parent = await this.getDirectory(parts.slice(0, -1), false, { signal })
+    signal?.throwIfAborted()
     try {
-      return await parent.getFileHandle(parts[parts.length - 1]!, { create })
+      return await parent.getFileHandle(parts[parts.length - 1]!, { create: false })
     } catch (error) {
-      throw this.failure(error, path, ErrorCode.FILE_NOT_FOUND)
+      throw fileSystemFailure(error, path, ErrorCode.FILE_NOT_FOUND)
     }
   }
 
-  private async getFile(path: string): Promise<File> {
-    const handle = await this.getFileHandle(path)
+  private async getFile(path: string, signal?: AbortSignal): Promise<File> {
+    const handle = await this.getFileHandle(path, signal)
+    signal?.throwIfAborted()
     try {
       return await handle.getFile()
     } catch (error) {
-      throw this.failure(error, path, ErrorCode.FILE_NOT_FOUND)
+      throw fileSystemFailure(error, path, ErrorCode.FILE_NOT_FOUND)
     }
   }
 
@@ -316,24 +332,19 @@ export class OPFSAdapter implements IFileSystemAdapter {
 
   private async removeFile(path: string, guard?: MutationGuard): Promise<void> {
     const parts = this.parts(path)
-    await this.getFileHandle(path)
-    const parent = await this.getDirectory(parts.slice(0, -1))
+    const parent = await abortable(
+      this.getDirectory(parts.slice(0, -1), false, guard),
+      guard?.signal,
+    )
     try {
+      // removeEntry 也能删除空目录，先确认这是文件。删除发出后必须等待真实结果。
+      guard?.signal?.throwIfAborted()
+      await abortable(parent.getFileHandle(parts.at(-1)!), guard?.signal)
       guard?.signal?.throwIfAborted()
       guard?.assertActive?.()
       await parent.removeEntry(parts[parts.length - 1]!)
     } catch (error) {
-      throw this.failure(error, path, ErrorCode.FILE_NOT_FOUND)
+      throw fileSystemFailure(error, path, ErrorCode.FILE_NOT_FOUND)
     }
-  }
-
-  private failure(error: unknown, path: string, missingCode?: ErrorCode): FileSystemError {
-    if (error instanceof FileSystemError) return error
-    const cause = error instanceof Error ? error : new Error(String(error))
-    let code = ErrorCode.OPERATION_FAILED
-    if (cause.name === 'NotFoundError' && missingCode) code = missingCode
-    else if (cause.name === 'NotAllowedError' || cause.name === 'SecurityError')
-      code = ErrorCode.PERMISSION_DENIED
-    return new FileSystemError(`OPFS 操作失败: ${cause.message}`, code, path, cause)
   }
 }

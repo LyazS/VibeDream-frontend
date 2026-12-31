@@ -1,6 +1,7 @@
 import { abortable, yieldToMain } from '@/core/utils/abortable'
 import type { useUnifiedStore } from '@/core/unifiedStore'
 import { splitLibraryName } from '@/core/directory/libraryName'
+import { buildCanonicalDirectoryPath } from '@/core/directory/directoryPath'
 import { createMediaFileImportService } from '@/core/media-import/MediaFileImportService'
 import { assetPersistenceService, type AssetPersistenceContext } from '../persistence'
 import { assetRegistry } from '../registryInstance'
@@ -25,26 +26,21 @@ import {
   type NumericArray,
 } from './npy'
 import { encodeImage, supportsImage, readFrame, type Pixels } from './pixels'
-import { inspectMedia } from './probe'
+import { inspectMedia, takeInspectedBitmap } from './probe'
 import { openVideoWriter, supportsVideo, supportsVideoWriting, type VideoOptions } from './video'
 import { createEffectDirectory } from './createCustomEffect'
 import { runLibraryCommand } from './libraryStructure'
 import {
   formatDirectoryPath,
   getAssetPath,
+  getDirectoryOwner,
   parseLibraryPath,
   resolveLibraryEntry,
   resolveLibraryTarget,
+  type LibraryEntryOwner,
   type TextEditOperation,
 } from './libraryFileView'
-import {
-  mutateText,
-  serializeJson,
-  textFormats,
-  canReadText,
-  readTextSource,
-  maxTextBytes,
-} from './text'
+import { mutateText, serializeJson, textFormats, readTextSource, maxTextBytes } from './text'
 
 export { AssetFileError } from './errors'
 export type { NumericArray, Pixels }
@@ -55,6 +51,7 @@ export interface FileOperationContext {
   readonly store: ReturnType<typeof useUnifiedStore>
   readonly workspace: AssetPersistenceContext
   readonly signal?: AbortSignal
+  /** 执行器提供的完整检查，包含工程、会话、截止时间和当前方法权限。 */
   assertActive?(): void
   refreshStorage?(): Promise<void>
   allow(operation: Operation, path: string, format?: string, input?: WriteInput): boolean
@@ -88,14 +85,15 @@ function matches(path: string, root: string) {
 }
 
 function publicAsset(asset: UnifiedLibraryAssetData) {
+  const media = isMediaAsset(asset) ? asset : undefined
   const status = isInvalidAsset(asset)
     ? 'invalid'
     : isUnsupportedAsset(asset)
       ? 'unsupported'
-      : isMediaAsset(asset)
-        ? asset.mediaStatus
+      : media
+        ? media.mediaStatus
         : assetRuntimeStore.getState(asset.id).contentStatus
-  const info = isMediaAsset(asset) ? asset.metadata?.info : undefined
+  const info = media?.metadata?.info
   const array = isBinaryAsset(asset) && asset.format === 'binary.npy' ? asset.metadata : undefined
   return {
     path: getAssetPath(asset),
@@ -103,6 +101,8 @@ function publicAsset(asset: UnifiedLibraryAssetData) {
     family: asset.family,
     format: asset.format,
     byteLength: asset.content.byteLength,
+    updatedAt: asset.updatedAt,
+    ...(media ? { mediaType: media.mediaType, duration: media.duration } : {}),
     status,
     capabilities: assetRegistry.capabilitiesFor(asset),
     ...(info
@@ -120,13 +120,14 @@ function publicAsset(asset: UnifiedLibraryAssetData) {
 }
 
 function check(host: FileOperationContext) {
+  // grep 的局部截止信号独立于执行器。没有执行器的编辑器操作直接核验工程。
   if (host.signal?.aborted) fail('cancelled', '文件操作已取消')
+  if (host.assertActive) return host.assertActive()
   try {
     host.workspace.assertActive()
   } catch {
     fail('workspace_changed', '存储上下文已失效')
   }
-  host.assertActive?.()
 }
 function contentContext(host: FileOperationContext): AssetContentContext {
   return { ...host.workspace, signal: host.signal, assertActive: () => check(host) }
@@ -190,54 +191,44 @@ function list(
       host.allow('list', item.path, item.format),
   )
 }
-/** 搜索按批枚举。返回前核对原对象和路径版本，不把跨两次编辑的结果交给调用方。 */
+/** 每个条目按观察时的路径和归属返回。后续读正文时按路径重新授权。 */
 async function scan(host: FileOperationContext, path: string) {
   check(host)
   const root = directory(path).path
   requireAccess(host, 'list', root)
-  const dirs = [...host.store.directories.values()]
-  const assets = host.store.getAllAssets()
-  const versions = [...dirs, ...assets].map((item) => ({
-    item,
-    name: item.name,
-    parent: 'parentId' in item ? item.parentId : item.parentDirectoryId,
-    version: 'updatedAt' in item ? item.updatedAt : undefined,
-  }))
-  const verify = () => {
-    check(host)
-    const current = [...host.store.directories.values(), ...host.store.getAllAssets()]
-    if (
-      current.length !== versions.length ||
-      versions.some(
-        ({ item, name, parent, version }, i) =>
-          current[i] !== item ||
-          item.name !== name ||
-          ('parentId' in item ? item.parentId : item.parentDirectoryId) !== parent ||
-          ('updatedAt' in item && item.updatedAt !== version),
-      )
+  const items = [...host.store.directories.values(), ...host.store.getAllAssets()]
+  const result: Array<
+    { path: string; format: string; owner: LibraryEntryOwner } & (
+      | { kind: 'file'; family: string }
+      | { kind: 'directory' }
     )
-      fail('state_mismatch', '扫描期间素材库已变化')
-  }
-  const result: ReturnType<typeof entries> = []
-  for (const [i, { item }] of versions.entries()) {
+  > = []
+  for (const [i, item] of items.entries()) {
     if (i && i % 128 === 0) {
       await yieldToMain(host.signal)
-      check(host)
+      requireAccess(host, 'list', root)
     }
-    const info =
-      'parentId' in item
-        ? { path: formatDirectoryPath(item.id), kind: 'directory' as const, format: item.type }
-        : publicAsset(item)
+    const dir = 'parentId' in item
+    const directoryId = dir ? item.id : item.parentDirectoryId
+    const folder = buildCanonicalDirectoryPath(directoryId, host.store.directories)
+    if (!folder || (dir && folder === '/')) continue
+    const path = dir ? folder.slice(0, -1) : folder + item.name
+    const format = dir ? item.type : item.format
     if (
-      info.path !== root &&
-      matches(info.path, root) &&
-      !internal(info.path) &&
-      host.allow('list', info.path, info.format)
+      path === root ||
+      !matches(path, root) ||
+      internal(path) ||
+      !host.allow('list', path, format)
     )
-      result.push(info)
+      continue
+    const owner = getDirectoryOwner(directoryId)
+    result.push(
+      dir
+        ? { path, format, owner, kind: 'directory' }
+        : { path, format, owner, kind: 'file', family: item.family },
+    )
   }
-  verify()
-  return { items: result, verify }
+  return result
 }
 
 function stat(host: FileOperationContext, path: string) {
@@ -257,10 +248,21 @@ function file(host: FileOperationContext, path: string) {
   requireAccess(host, 'read', entry.path, entry.asset.format)
   return entry
 }
-function checkRead(host: FileOperationContext, asset: UnifiedLibraryAssetData, path: string) {
+function checkRead(
+  host: FileOperationContext,
+  asset: UnifiedLibraryAssetData,
+  path: string,
+  fixedPath = true,
+) {
   requireAccess(host, 'read', path, asset.format)
-  if (host.store.getAsset(asset.id) !== asset || getAssetPath(asset) !== path)
-    fail('state_mismatch', '文件位置已变化')
+  if (host.store.getAsset(asset.id) !== asset) fail('state_mismatch', '原文件已变化')
+  const folder = buildCanonicalDirectoryPath(asset.parentDirectoryId, host.store.directories)
+  if (!folder) fail('state_mismatch', '文件目录已变化')
+  const current = folder + asset.name
+  if (current === path) return
+  // 正文和数组已经独立，可接受同一资产改名，但不能带出移入未授权目录的内容。
+  if (fixedPath) fail('state_mismatch', '文件位置已变化')
+  requireAccess(host, 'read', current, asset.format)
 }
 async function readSource(host: FileOperationContext, path: string, execute = false) {
   check(host)
@@ -278,15 +280,15 @@ async function readSource(host: FileOperationContext, path: string, execute = fa
     const entry = file(host, path),
       asset = entry.asset
     path = entry.path
-    if (!canReadText(asset)) return fail('unsupported_format', '仅可读取文本正文')
-    if (execute) {
+    const checkScript = (owner: typeof entry.owner) => {
       requireAccess(host, 'execute', path, asset.format)
-      if (asset.format !== 'text.js' || entry.owner !== 'library')
+      if (asset.format !== 'text.js' || owner !== 'library')
         fail('permission_denied', '只允许执行工程内的独立脚本')
     }
+    if (execute) checkScript(entry.owner)
     const result = await readTextSource(asset, host.signal)
-    checkRead(host, asset, path)
-    if (execute) requireAccess(host, 'execute', path, asset.format)
+    checkRead(host, asset, path, execute)
+    if (execute) checkScript(getDirectoryOwner(asset.parentDirectoryId))
     if (!result.success) return fail(result.code, result.error)
     content = result.content
     revision = result.revision
@@ -404,25 +406,30 @@ async function publish(
   beforeCommit()
   checkBudget(blob.size, Math.min(host.storage(), format.maxBytes ?? Infinity))
   const file = new File([blob], entry.name, { type: format.mimeTypes?.[0] ?? blob.type })
-  if (dimensions) {
-    const info = await abortable(
-      inspectMedia(
-        { ...createAssetFileInput(file, 'media'), signal: host.signal },
-        format.id.slice(6),
-        dimensions.frames ? 'video' : 'image',
-      ),
-      host.signal,
-    )
-    if (info.width !== dimensions.width || info.height !== dimensions.height)
-      fail('invalid_data', '编码尺寸与原图不符')
-    if (dimensions.frames) Object.assign(info, { frames: dimensions.frames, fps: 30 })
-  }
   const guard = () => {
     beforeCommit()
     checkBudget(file.size, host.storage())
   }
-  await host.refreshStorage?.()
-  guard()
+  try {
+    if (dimensions) {
+      const info = await abortable(
+        inspectMedia(
+          { ...createAssetFileInput(file, 'media'), signal: host.signal },
+          format.id.slice(6),
+          dimensions.frames ? 'video' : 'image',
+        ),
+        host.signal,
+      )
+      if (info.width !== dimensions.width || info.height !== dimensions.height)
+        fail('invalid_data', '编码尺寸与原图不符')
+      if (dimensions.frames) Object.assign(info, { frames: dimensions.frames, fps: 30 })
+    }
+    await host.refreshStorage?.()
+    guard()
+  } catch (error) {
+    takeInspectedBitmap(file)?.close()
+    throw error
+  }
   const options = {
     projectId: host.workspace.projectId,
     signal: host.signal,
@@ -453,21 +460,24 @@ async function publish(
 async function writeArray(host: FileOperationContext, path: string, value: NumericArray) {
   const target = output(host, path, ['binary.npy'], 'array')
   checkBudget(arrayBytes(value), host.storage())
-  const data = encodeNpy(value, host.memory())
+  const data = await encodeNpy(value, host.memory(), host.signal)
   return publish(host, target, new Blob([data]))
 }
 async function readArray(host: FileOperationContext, path: string) {
   const { asset, path: actual } = file(host, path)
   if (!isBinaryAsset(asset) || asset.format !== 'binary.npy' || !asset.metadata)
     return fail('unsupported_format', '需要 NPY 文件')
-  checkBudget(asset.content.byteLength, Math.min(host.memory(), NPY_MAX_BYTES))
+  const { byteLength } = asset.content
+  const layout = asset.metadata as unknown as ArrayLayout
+  checkBudget(byteLength, Math.min(host.memory(), NPY_MAX_BYTES))
   const { content } = await assetPersistenceService.readContent(asset, { signal: host.signal })
-  if (content.kind !== 'binary' || content.value.size !== asset.content.byteLength)
+  if (content.kind !== 'binary' || content.value.size !== byteLength)
     return fail('invalid_data', '数组长度与登记信息不符')
-  checkRead(host, asset, actual)
+  check(host)
   const data = new Uint8Array(await abortable(content.value.arrayBuffer(), host.signal))
-  checkRead(host, asset, actual)
-  return decodeNpy(data, asset.metadata as unknown as ArrayLayout)
+  const array = await decodeNpy(data, layout, host.signal)
+  checkRead(host, asset, actual, false)
+  return array
 }
 async function writeImage(host: FileOperationContext, path: string, pixels: Pixels) {
   const target = output(host, path, images, 'image')
@@ -494,21 +504,37 @@ function visualFile(host: FileOperationContext, path: string) {
     return fail('unsupported_format', '需要可读图片或视频')
   return { asset, path: actual }
 }
-async function frame(host: FileOperationContext, path: string, index = 0, pixelFormat?: 'gray8') {
+async function frame(
+  host: FileOperationContext,
+  path: string,
+  index?: number,
+  pixelFormat?: 'gray8',
+) {
   const { asset, path: actual } = visualFile(host, path)
-  await abortable(host.store.ensureMediaReady(asset.id), host.signal)
+  if ((asset.mediaType === 'video') !== (index !== undefined))
+    fail('invalid_arguments', '仅视频需要源帧序号')
+  if (asset.mediaStatus !== 'ready') {
+    await host.store.ensureMediaReady(asset.id, host.signal)
+    checkRead(host, asset, actual)
+  }
+  const pixels = await readFrame(asset, index ?? 0, host.memory(), pixelFormat, host.signal)
   checkRead(host, asset, actual)
-  const pixels = await readFrame(asset, index, host.memory(), pixelFormat, host.signal)
-  checkRead(host, asset, actual)
+  if (asset.mediaStatus === 'missing') fail('not_ready', '请先恢复原始媒体文件。')
   return pixels
 }
-async function createVideo(host: FileOperationContext, path: string, options: VideoOptions) {
+async function createVideo(
+  host: FileOperationContext,
+  path: string,
+  options: VideoOptions,
+  onCleanupError?: (error: unknown) => void,
+) {
   const target = output(host, path, [writableVideo], 'video')
   const { width, height } = options
   const writer = await openVideoWriter(options, {
     ...contentContext(host),
     memory: () => host.memory(),
     storage: () => host.storage(),
+    onCleanupError,
     publish: (blob, frames) => publish(host, target, blob, { width, height, frames }),
   })
   return writer
@@ -671,7 +697,7 @@ async function available(
     allowed('video')(writableVideo) &&
     (width === undefined && height === undefined
       ? await supportsVideoWriting(host.signal)
-      : await abortable(supportsVideo(width ?? 640, height ?? 360), host.signal))
+      : await supportsVideo(width ?? 640, height ?? 360, undefined, host.signal))
       ? [writableVideo]
       : []
   const image = []

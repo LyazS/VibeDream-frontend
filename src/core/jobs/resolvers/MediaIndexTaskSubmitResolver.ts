@@ -216,21 +216,16 @@ export class MediaIndexTaskSubmitResolver
   ): Promise<MediaIndexTaskSubmitResult> {
     const mediaItem = getIndexableMediaItem(this.module, ctx.input.mediaId)
     ctx.signal.throwIfAborted()
-    const source = mediaItem.source
-    const linked = source.type === 'linked-file'
-    const sourceFile = await (
-      linked
-        ? assetPersistenceService.loadMediaFile(mediaItem, {
-            verifyContent: true,
-            signal: ctx.signal,
-          })
-        : assetPersistenceService.loadMediaFile(mediaItem)
-    ).catch((error) => {
-      if (linked && source === mediaItem.source && !ctx.signal.aborted)
-        setLinkedMediaIssue(mediaItem, error)
-      throw error
-    })
-    const verifiedDigest = linked ? source.record?.contentSha256 : undefined
+    const linked = mediaItem.source.type === 'linked-file' ? mediaItem.source : undefined
+    const { handleId, contentSha256: verifiedDigest } = linked?.record ?? {}
+    const sourceFile = await assetPersistenceService
+      .loadMediaFile(mediaItem, { verifyContent: !!linked, signal: ctx.signal })
+      .catch((error) => {
+        ctx.signal.throwIfAborted()
+        if (linked) setLinkedMediaIssue(mediaItem, error, handleId)
+        throw error
+      })
+    ctx.signal.throwIfAborted()
     const contentSha256 = verifiedDigest ?? (await hashFile(sourceFile, ctx.signal))
     let snapshot: VideoMediaItem | ImageMediaItem | undefined
     let releaseSnapshot: (() => void) | undefined

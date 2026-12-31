@@ -92,7 +92,14 @@ export class ExecutionContext {
         (name) => (name !== 'outputImage' || !!tool.stageImage) && allow(name),
       ),
     )
-    this.assertActive = lease.check
+    this.assertActive = () => {
+      lease.check()
+      try {
+        workspace.assertActive()
+      } catch {
+        throw new PtcError('workspace_changed', '执行所属的工作区已失效')
+      }
+    }
   }
   readonly assertActive: () => void
   readonly authorized: Authorize = (name) => this.methods.has(name) && this.allow(name)

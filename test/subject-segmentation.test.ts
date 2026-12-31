@@ -1,3 +1,4 @@
+import { readFrames } from '@/core/tracking/reader'
 import { describe, expect, it, vi } from 'vitest'
 import { readLumaPlane, readMaskPlane } from '@/core/segmentation/frames'
 import { anchorLogits, foregroundPoint } from '@/core/segmentation/correction'
@@ -75,7 +76,7 @@ function createGrayRuntime(timestamp: number, frame = fakeFrame('I420')) {
     clipStartTime: 0,
     clipEndTime: 3,
   })
-  return { runtime, sample, read }
+  return { runtime, sample, read, media }
 }
 
 it('samples a stretched Gray8 clip at the source frame midpoint', async () => {
@@ -117,4 +118,78 @@ it('drops an aborted frame while copying Y without populating the exact cache', 
   expect((await runtime.waitVisualFrame(2))?.grayPlane?.width).toBe(3)
   expect(read).toHaveBeenCalledTimes(2)
   await runtime.dispose()
+})
+
+it('closes the exact Gray8 sample and frame without waiting for a stalled copy', async () => {
+  const controller = new AbortController()
+  const frame = fakeFrame('NV12')
+  const entered = Promise.withResolvers<void>(),
+    gate = Promise.withResolvers<never>()
+  frame.copyTo.mockImplementationOnce(() => {
+    entered.resolve()
+    return gate.promise
+  })
+  const { runtime, sample } = createGrayRuntime(0.067, frame)
+  try {
+    const result = runtime.waitVisualFrame(2, { signal: controller.signal })
+    await entered.promise
+    controller.abort()
+    await expect(result).rejects.toBe(controller.signal.reason)
+    expect(frame.close).toHaveBeenCalledOnce()
+    expect(sample.close).toHaveBeenCalledOnce()
+  } finally {
+    gate.reject(Error('late copy failure'))
+    await runtime.dispose()
+  }
+  expect(frame.close).toHaveBeenCalledOnce()
+  expect(sample.close).toHaveBeenCalledOnce()
+})
+
+it('closes a borrowed frame on early return without reporting cancellation as a cleanup error', async () => {
+  const controller = new AbortController()
+  const frame = fakeFrame('I420')
+  const { runtime, sample } = createGrayRuntime(0.067, frame)
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  try {
+    const rows = readFrames(runtime, { width: 3, height: 2, rotation: 0 }, 2, 2, controller.signal)
+    expect((await rows.next()).done).toBe(false)
+    controller.abort()
+    await rows.return()
+    await new Promise<void>((resolve) => setTimeout(resolve, 0))
+    expect(sample.close).toHaveBeenCalledOnce()
+    expect(frame.close).toHaveBeenCalledOnce()
+    expect(warn).not.toHaveBeenCalled()
+  } finally {
+    warn.mockRestore()
+    await runtime.dispose()
+  }
+})
+
+it('releases the current frame even while the native video iterator is still closing', async () => {
+  const controller = new AbortController()
+  const frame = fakeFrame('I420')
+  const { runtime, sample, media } = createGrayRuntime(0.067, frame)
+  const closed = vi.fn(),
+    gate = Promise.withResolvers<void>()
+  media.videoSamplesAtTimestamps = () =>
+    async function* () {
+      try {
+        yield sample
+      } finally {
+        closed()
+        await gate.promise
+      }
+    }
+  const frames = runtime.iterateVisualFrames([2], { signal: controller.signal })
+  try {
+    expect((await frames.next()).done).toBe(false)
+    controller.abort()
+    await frames.return()
+    expect(closed).toHaveBeenCalledOnce()
+    expect(frame.close).toHaveBeenCalledOnce()
+    expect(sample.close).toHaveBeenCalledOnce()
+  } finally {
+    gate.resolve()
+    await runtime.dispose()
+  }
 })

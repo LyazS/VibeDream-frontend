@@ -7,6 +7,7 @@
 import type { UnifiedMediaItemData, MediaStatus, MediaType } from '@/core/mediaitem/types'
 import { MediaStatusManager } from '@/core/datasource/services/MediaStatusService'
 import { BunnyProcessor } from '@/core/bunnyUtils/BunnyProcessor'
+import { takeInspectedBitmap } from '@/core/asset/files/probe'
 
 export interface PreparedMediaFile {
   file: File
@@ -25,36 +26,35 @@ export abstract class DataSourceProcessor {
 
   // ==================== 公共接口 ====================
 
-  /**
-   * 由 Resource DAG 调用的直接执行入口。
-   */
-  abstract processTaskDirectly(mediaItem: UnifiedMediaItemData): Promise<void>
-
-  /**
-   * Resource DAG 拆分阶段使用：准备当前媒体对应的 File。
-   *
-   * 默认抛错；只有支持 `media-file-available` 节点的数据源处理器需要实现。
-   */
-  async prepareMediaFileForDag(_mediaItem: UnifiedMediaItemData): Promise<PreparedMediaFile> {
-    throw new Error(`${this.getProcessorType()} does not support media-file-available`)
+  async processTaskDirectly(media: UnifiedMediaItemData, signal?: AbortSignal): Promise<void> {
+    const prepared = await this.prepareMediaFileForDag(media, signal)
+    try {
+      await this.decodePreparedMediaFileForDag(media, prepared, signal)
+    } finally {
+      takeInspectedBitmap(prepared.file)?.close()
+    }
   }
 
-  /**
-   * Resource DAG 拆分阶段使用：用已准备好的 File 完成解码、元数据和 ready 状态。
-   */
-  async decodePreparedMediaFileForDag(
-    _mediaItem: UnifiedMediaItemData,
-    _preparedFile: PreparedMediaFile,
-  ): Promise<void> {
-    throw new Error(`${this.getProcessorType()} does not support media-decoded`)
-  }
+  abstract prepareMediaFileForDag(
+    media: UnifiedMediaItemData,
+    signal?: AbortSignal,
+  ): Promise<PreparedMediaFile>
 
-  // ==================== 抽象方法 ====================
+  abstract decodePreparedMediaFileForDag(
+    media: UnifiedMediaItemData,
+    prepared: PreparedMediaFile,
+    signal?: AbortSignal,
+  ): Promise<void>
 
-  /**
-   * 获取执行器类型。
-   */
   abstract getProcessorType(): string
+
+  protected canPublishDecode(media: UnifiedMediaItemData, draft: UnifiedMediaItemData) {
+    // 只有可编辑的 SVG 会在提交正文时更新 content。重新授权或重建解码器不改变正文。
+    return (
+      media.mediaStatus === 'decoding' &&
+      (media.format !== 'media.svg' || media.content === draft.content)
+    )
+  }
 
   // ==================== 新增统一状态机方法 ====================
 

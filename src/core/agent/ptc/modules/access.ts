@@ -14,13 +14,14 @@ export async function original(context: ToolExecutionContext, id: string, verify
   const image = await abortable(
     new AgentSessionStore().readImage({ id: sessionId, userId, projectId }, id, {
       requireUserReference: true,
+      signal: context.signal,
     }),
     context.signal,
   )
   verify()
   check(image?.recordKind === 'user_attachment', '当前会话未引用此图片', 'attachment_not_found')
   try {
-    const bytes = await abortable(readAgentImageSource(image), context.signal)
+    const bytes = await readAgentImageSource(image, context.signal)
     verify()
     return new File([bytes], image.original.fileName, { type: image.original.mimeType })
   } catch {

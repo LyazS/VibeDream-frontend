@@ -77,6 +77,7 @@ export async function callModel(run: AgentRun, services: LoopServices, queuedInp
       const cleared = await services.sessions.invalidateImageUploads(
         session,
         run.provider.image_upload.id,
+        run.controller.signal,
         () => services.isCurrent(run),
         new Set(error.invalidReferences),
       )
@@ -94,8 +95,11 @@ export async function callModel(run: AgentRun, services: LoopServices, queuedInp
       error.code === 'AGENT_IMAGE_URL_EXPIRED'
     ) {
       // 清除本会话在该供应商下的图片上传缓存。下次请求重新准备图片，本次请求不自动重试。
-      await services.sessions.invalidateImageUploads(session, imageUploaderId(run.provider), () =>
-        services.isCurrent(run),
+      await services.sessions.invalidateImageUploads(
+        session,
+        imageUploaderId(run.provider),
+        run.controller.signal,
+        () => services.isCurrent(run),
       )
     }
     throw error

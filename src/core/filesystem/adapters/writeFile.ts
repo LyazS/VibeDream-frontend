@@ -1,3 +1,4 @@
+import { abortable } from '@/core/utils/abortable'
 import type { MutationGuard, StreamProducer } from '../interfaces/IFileSystemAdapter'
 
 /** 两种文件系统都在 close 时发布。只回收这次新建、仍指向同一条目的空文件。 */
@@ -15,8 +16,9 @@ export async function writeFileInDirectory(
   let handle: FileSystemFileHandle
   let created = false
   try {
-    handle = await parent.getFileHandle(name)
+    handle = await abortable(parent.getFileHandle(name), guard?.signal)
   } catch (error) {
+    guard?.signal?.throwIfAborted()
     if (!(error instanceof Error && error.name === 'NotFoundError')) throw error
     check()
     handle = await parent.getFileHandle(name, { create: true })

@@ -35,11 +35,12 @@ export const BINARY_FORMATS: readonly AssetFormatDefinition[] = [
     capabilities: [],
     extensions: ['.npy'],
     maxBytes: NPY_MAX_BYTES,
-    async validateImport({ file }) {
-      arrays.set(file, await inspectNpy(file))
+    async validateImport({ file, signal }) {
+      arrays.set(file, await inspectNpy(file, signal))
     },
-    async readMetadata({ file }) {
-      return { ...(arrays.get(file) ?? (await inspectNpy(file))) }
+    async readMetadata({ file, signal }) {
+      signal?.throwIfAborted()
+      return { ...(arrays.get(file) ?? (await inspectNpy(file, signal))) }
     },
   },
 ]

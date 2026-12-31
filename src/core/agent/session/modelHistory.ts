@@ -56,10 +56,10 @@ function imageContent(id: string, images: Images, source: 'user' | 'run_js'): Co
   ]
 }
 
-// 只缓存已提交的本地结果。图片可用性、预算和内存提醒在每次请求中重新判定。
+// 只缓存本地结果的解析值。图片可用性、预算和内存提醒在每次请求中重新判定。
 const scriptResults = new WeakMap<TextPart, RunOutput>()
 
-function scriptResult(message: AgentMessage) {
+export function scriptResult(message: AgentMessage) {
   const part = message.parts.at(-1)
   if (part?.type !== MessagePartType.TEXT || !part.text.startsWith('{')) return
   const cached = scriptResults.get(part)

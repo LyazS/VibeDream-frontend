@@ -26,14 +26,15 @@ let staged: { width: number; height: number; description: string }[] = []
 export function previews() {
   return staged
 }
-export function run(args: Omit<RunJsArgs, 'description'>) {
-  return runInSession(entry, 'session', args)
+export function run(args: Omit<RunJsArgs, 'description'>, signal?: AbortSignal) {
+  return runInSession(entry, 'session', args, signal)
 }
 
 async function runInSession(
   target: typeof entry,
   sessionId: string,
   args: Omit<RunJsArgs, 'description'>,
+  signal?: AbortSignal,
 ) {
   const id = crypto.randomUUID()
   const projectId = useUnifiedStore().projectId!
@@ -50,7 +51,14 @@ async function runInSession(
   try {
     const result = await target.execute(
       { id, name: 'run_js', args: { description: '测试', ...args } },
-      { ...context, stageImage: staging.stageImage },
+      {
+        ...context,
+        signal: signal ?? context.signal,
+        stageImage(input) {
+          signal?.throwIfAborted()
+          return staging.stageImage(input)
+        },
+      },
     )
     staged = staging
       .take(result)
@@ -143,12 +151,106 @@ export async function history() {
   return { after, undo, redo: spans() }
 }
 export async function cancel() {
-  const result = run({ script: 'fs.write("/keep.txt","kept");while(true){}' })
+  const controller = new AbortController()
+  const Native = window.Worker
+  let immediate = false
+  let terminated = 0
+  window.Worker = class extends Native {
+    constructor(url: string | URL, opts?: WorkerOptions) {
+      super(url, opts)
+      if (!String(url).includes('/ptc/worker/worker')) return
+      this.addEventListener('message', ({ data }) => {
+        if (data.type === 'text') {
+          controller.abort()
+          immediate = terminated === 1
+        }
+      })
+      this.terminate = () => {
+        terminated++
+        super.terminate()
+      }
+    }
+  }
+  try {
+    const result = await run(
+      {
+        script: 'fs.write("/keep.txt","kept");state.old=true;outputText("loop");while(true){}',
+      },
+      controller.signal,
+    )
+    return { result, terminated, immediate }
+  } finally {
+    window.Worker = Native
+  }
+}
+
+/** 在真实读取结束后扣住回复，等下一次调用读同一文件时再放行。 */
+export async function interruptRead(reason: 'cancelled' | 'timeout') {
+  const controller = new AbortController()
   const store = useUnifiedStore()
-  while (!store.getAllAssets().some((a) => a.name === 'keep.txt'))
-    await new Promise((resolve) => setTimeout(resolve, 10))
-  entry.stop()
-  return result
+  const read = store.ensureTextContent
+  const Native = window.Worker
+  const gate = Promise.withResolvers<void>()
+  let first = true,
+    terminated = 0,
+    workers = 0
+  window.Worker = class extends Native {
+    constructor(url: string | URL, opts?: WorkerOptions) {
+      super(url, opts)
+      if (!String(url).includes('/ptc/worker/worker')) return
+      workers++
+      this.terminate = () => {
+        terminated++
+        super.terminate()
+      }
+    }
+  }
+  try {
+    const seed = await run({
+      script: `
+      state.track=timeline.tracks()[0]
+      state.fn=n=>n+20
+      state.report="untouched"
+      fs.write("/read.txt","fresh")
+    `,
+    })
+    if (seed.failure) throw Error(seed.failure.message)
+    store.ensureTextContent = async (id, signal) => {
+      if (!first) {
+        gate.resolve()
+        return read(id, signal)
+      }
+      first = false
+      const value = await read(id, signal)
+      if (reason === 'cancelled') controller.abort()
+      await gate.promise
+      return value
+    }
+    const result = await run(
+      {
+        timeoutMs: reason === 'timeout' ? 500 : 5000,
+        script: `
+      state.n=4
+      outputText("before")
+      try { state.report=fs.readText("/read.txt").content }
+      catch(e) { state.n=8;fs.write("/bad.txt","bad") }
+      finally { state.n=9;outputText("late");fs.write("/bad.txt","late") }
+    `,
+      },
+      controller.signal,
+    )
+    const resumed = await run({
+      script: `
+      outputText(Object.keys(state).length,fs.readText("/read.txt").content,
+        fs.glob("**/bad.txt").entries.length)
+    `,
+    })
+    return { result, resumed, workers, terminated }
+  } finally {
+    gate.resolve()
+    store.ensureTextContent = read
+    window.Worker = Native
+  }
 }
 
 export function moveClip() {
@@ -161,6 +263,7 @@ export function moveClip() {
 
 // 在命令异步重建片段期间中断，确认首次提交前会再检查运行归属及快照。
 export async function interruptSplit(reason: 'cancelled' | 'clip_changed' | 'unavailable') {
+  const controller = new AbortController()
   const { TimelineItemFactory } = await import('@/core/timelineitem/runtime/factory')
   const store = useUnifiedStore()
   const build = TimelineItemFactory.buildForDag
@@ -169,18 +272,23 @@ export async function interruptSplit(reason: 'cancelled' | 'clip_changed' | 'una
     const result = await build(options)
     if (!prepared) {
       prepared = true
-      if (reason === 'cancelled') entry.stop()
-      else if (reason === 'unavailable') revoke('clip.split')
+      if (reason === 'cancelled') {
+        controller.abort()
+        if (!options.signal?.aborted) throw Error('missing fragment signal')
+      } else if (reason === 'unavailable') revoke('clip.split')
       else moveClip()
     }
     return result
   }
   try {
-    const result = await run({
-      options: { reason },
-      script:
-        'fs.write("/before.json",options);clip.split(clip.get(timeline.clips()[0].id),{timeBase:"source",frames:[30]})',
-    })
+    const result = await run(
+      {
+        options: { reason },
+        script:
+          'fs.write("/before.json",options);clip.split(clip.get(timeline.clips()[0].id),{timeBase:"source",frames:[30]})',
+      },
+      controller.signal,
+    )
     return { prepared, result, ids: store.timelineItems.map((item) => item.id) }
   } finally {
     TimelineItemFactory.buildForDag = build
@@ -246,8 +354,11 @@ export async function seedImages() {
 }
 
 export async function interruptWriter(reason: 'cancelled' | 'worker_lost' | 'timeout' | 'dispose') {
+  const controller = new AbortController()
   const { watch } = await import('vue')
   const Native = window.Worker
+  const store = useUnifiedStore()
+  const read = store.ensureTextContent
   let simulateLoss: (() => void) | undefined
   window.Worker = class extends Native {
     constructor(url: string | URL, opts?: WorkerOptions) {
@@ -257,17 +368,26 @@ export async function interruptWriter(reason: 'cancelled' | 'worker_lost' | 'tim
     }
   }
   try {
-    const result = run({
-      options: { reason },
-      script: `
-    const w=fs.createVideo("/pending.webm",{width:96,height:64,fps:30})
+    if (reason === 'cancelled')
+      store.ensureTextContent = async (...args) => {
+        controller.abort()
+        return read(...args)
+      }
+    const result = run(
+      {
+        options: { reason },
+        script: `
+    const w=state.w=fs.createVideo("/pending.webm",{width:96,height:64,fps:30})
     const frame=cv.asMat(np.ones([64,96,4],"uint8"))
     w.write(frame);outputImage("首帧",frame)
-    fs.write("/"+options.reason+".json",options);while(true){}
+    fs.write("/"+options.reason+".json",options)
+    if(options.reason==="cancelled")fs.readText("/cancelled.json")
+    while(true){}
    `,
-      timeoutMs: reason === 'timeout' ? 4000 : 20000,
-    })
-    const store = useUnifiedStore()
+        timeoutMs: reason === 'timeout' ? 4000 : 20000,
+      },
+      controller.signal,
+    )
     const registered = Promise.withResolvers<void>()
     const stopWatching = watch(
       () => store.getAllAssets().some((a) => a.name === reason + '.json'),
@@ -278,15 +398,151 @@ export async function interruptWriter(reason: 'cancelled' | 'worker_lost' | 'tim
     )
     try {
       await Promise.race([registered.promise, result])
-      if (reason === 'cancelled') entry.stop()
-      else if (reason === 'worker_lost') simulateLoss?.()
+      if (reason === 'worker_lost') simulateLoss?.()
       else if (reason === 'dispose') entry.dispose()
     } finally {
       stopWatching()
     }
     return await result
   } finally {
+    store.ensureTextContent = read
     window.Worker = Native
+  }
+}
+
+/** 在真正的首帧编码器能力查询与配置之间停止，单独记录底层资源的生命周期。 */
+export async function watchEncoderCleanup(
+  phase: 'probe' | 'gray-probe' | 'abort' | 'return' | 'stop' | 'flush',
+) {
+  const { VideoSampleSource, Output } = await import('mediabunny')
+  const controller = new AbortController()
+  const entered = Promise.withResolvers<void>()
+  const gate = Promise.withResolvers<void>()
+  const settled = Promise.withResolvers<void>()
+  const stopped = Promise.withResolvers<void>()
+  const probing = phase === 'probe' || phase === 'gray-probe'
+  const add = VideoSampleSource.prototype.add
+  const probe = VideoEncoder.isConfigSupported
+  const configure = VideoEncoder.prototype.configure
+  const encode = VideoEncoder.prototype.encode
+  const flush = VideoEncoder.prototype.flush
+  const finalize = Output.prototype.finalize
+  const finalized = Promise.withResolvers<void>()
+  const cancel = Output.prototype.cancel
+  const live: VideoEncoder[] = []
+  let writing = false,
+    encoded = 0,
+    cancellations = 0
+  try {
+    VideoSampleSource.prototype.add = function (...args) {
+      writing = true
+      return add.apply(this, args).finally(() => settled.resolve())
+    }
+    VideoEncoder.isConfigSupported = async function (config) {
+      const support = await probe.call(VideoEncoder, config)
+      if (writing && probing) {
+        entered.resolve()
+        await gate.promise
+      }
+      return support
+    }
+    VideoEncoder.prototype.configure = function (config) {
+      if (writing) live.push(this)
+      configure.call(this, config)
+    }
+    VideoEncoder.prototype.encode = function (...args) {
+      if (live.includes(this)) {
+        encoded++
+        if (phase === 'stop') entered.resolve()
+      }
+      encode.apply(this, args)
+    }
+    Output.prototype.cancel = function () {
+      cancellations++
+      return cancel.call(this).finally(() => stopped.resolve())
+    }
+    if (phase === 'flush') {
+      VideoEncoder.prototype.flush = async function () {
+        if (live.includes(this)) {
+          entered.resolve()
+          await gate.promise
+        }
+        return flush.call(this)
+      }
+      Output.prototype.finalize = function () {
+        return finalize.call(this).finally(() => finalized.resolve())
+      }
+    }
+    const script =
+      phase === 'gray-probe'
+        ? 'fs.createVideo("/gray.webm",{width:64,height:64,fps:30,pixelFormat:"gray8"}).abort()'
+        : `
+      const w=fs.createVideo("/discard.webm",{width:96,height:64,fps:30})
+      w.write(cv.asMat(np.ones([64,96,4],"uint8")))
+      ${phase === 'abort' ? 'w.abort()' : phase === 'flush' ? 'w.close()' : phase === 'return' ? '' : 'while(true){}'}
+    `
+    const task = run({ script, timeoutMs: 10000 }, controller.signal)
+    if (probing || phase === 'stop' || phase === 'flush') {
+      await Promise.race([
+        entered.promise,
+        task.then(() => {
+          throw Error('missed encoder phase')
+        }),
+      ])
+      controller.abort()
+    }
+    const result = await task
+    const onReturn = live.map((encoder) => encoder.state)
+    const staging = (await stagingFiles()).length
+    gate.resolve()
+    await Promise.all([settled.promise, stopped.promise])
+    if (phase === 'flush') await finalized.promise
+    return {
+      result,
+      staging,
+      onReturn,
+      late: live.map((encoder) => encoder.state),
+      encoded,
+      cancellations,
+    }
+  } finally {
+    gate.resolve()
+    controller.abort()
+    VideoSampleSource.prototype.add = add
+    VideoEncoder.isConfigSupported = probe
+    VideoEncoder.prototype.configure = configure
+    VideoEncoder.prototype.encode = encode
+    VideoEncoder.prototype.flush = flush
+    Output.prototype.finalize = finalize
+    Output.prototype.cancel = cancel
+    for (const encoder of live) if (encoder.state !== 'closed') encoder.close()
+  }
+}
+
+export async function failStagingCleanup(failures: number) {
+  const { fileSystemService } = await import('@/core/managers/filesystem/fileSystemService')
+  const remove = fileSystemService.deleteFile
+  const attempts: string[] = []
+  try {
+    fileSystemService.deleteFile = async function (path, options) {
+      if (path.startsWith('.lightcut-staging/')) {
+        attempts.push(path)
+        if (attempts.length <= failures) throw Error('injected staging cleanup failure')
+      }
+      return remove.call(this, path, options)
+    }
+    const result = await run({
+      script: `
+        const w=fs.createVideo("/published.webm",{width:96,height:64,fps:30})
+        w.write(cv.asMat(np.ones([64,96,4],"uint8")))
+        outputText(w.close().path)
+      `,
+    })
+    return { result, attempts, files: (await stagingFiles()).length }
+  } finally {
+    fileSystemService.deleteFile = remove
+    for (const path of new Set(attempts))
+      if (await fileSystemService.fileExists(path)) await fileSystemService.deleteFile(path)
   }
 }
 
@@ -296,6 +552,7 @@ export async function stagingFiles() {
 }
 
 export async function cancelProjectSave(phase: 'queued' | 'saved' | 'failed' | 'edited') {
+  const controller = new AbortController()
   const { fileSystemService } = await import('@/core/managers/filesystem/fileSystemService')
   const store = useUnifiedStore()
   const projectId = store.projectId
@@ -324,16 +581,19 @@ export async function cancelProjectSave(phase: 'queued' | 'saved' | 'failed' | '
       if (phase === 'queued' || phase === 'saved') {
         const writing = original.apply(this, args)
         if (phase === 'saved') await writing
-        entry.stop()
+        controller.abort()
         return writing
       }
       if (phase === 'edited') store.projectName = 'user edit'
-      entry.stop()
+      controller.abort()
       throw Error('injected config failure')
     }
-    const result = await run({
-      script: 'project.update(project.get(),{name:"change",description:"script"})',
-    })
+    const result = await run(
+      {
+        script: 'project.update(project.get(),{name:"change",description:"script"})',
+      },
+      controller.signal,
+    )
     gate.resolve()
     await holder
     const disk = JSON.parse(await fileSystemService.readFile(path))
@@ -353,6 +613,7 @@ export async function cancelProjectSave(phase: 'queued' | 'saved' | 'failed' | '
 }
 
 export async function stopTimelineEdit(operation: 'split' | 'track' | 'remove') {
+  const controller = new AbortController()
   const { watch } = await import('vue')
   const id = await prepareClip(true)
   const store = useUnifiedStore()
@@ -370,7 +631,7 @@ export async function stopTimelineEdit(operation: 'split' | 'track' | 'remove') 
     count = store.getHistorySummary().commands.length
   const stop = watch(
     () => store.timelineItems.length,
-    () => entry.stop(),
+    () => controller.abort(),
     { flush: 'sync', once: true },
   )
   try {
@@ -380,13 +641,22 @@ export async function stopTimelineEdit(operation: 'split' | 'track' | 'remove') 
         : operation === 'track'
           ? 'timeline.removeTrack(timeline.tracks({trackIds:[options.trackId]})[0])'
           : 'clip.remove(timeline.clips())'
-    const result = await run({ script, options: { trackId } })
+    const result = await run({ script, options: { trackId } }, controller.signal)
     const after = snapshot(),
       delta = store.getHistorySummary().commands.length - count
     await store.undo()
     const undo = snapshot()
     await store.redo()
-    return { id, code: result.failure?.code, before, after, delta, undo, redo: snapshot() }
+    return {
+      id,
+      code: result.failure?.code,
+      state: result.runtime.state,
+      before,
+      after,
+      delta,
+      undo,
+      redo: snapshot(),
+    }
   } finally {
     stop()
     end()
@@ -395,6 +665,7 @@ export async function stopTimelineEdit(operation: 'split' | 'track' | 'remove') 
 
 /** 等真实模型报告已就绪再停止，第二次调用必须由新 Worker 完成推理。 */
 export async function interruptSceneDetection() {
+  const controller = new AbortController()
   const id = await prepareClip(true)
   const Native = window.Worker
   let loads = 0,
@@ -406,7 +677,7 @@ export async function interruptSceneDetection() {
       if (!String(url).includes('transnetv2.worker')) return
       this.addEventListener('message', ({ data }) => {
         if (data.type === 'progress' && data.event.stage === 'model-ready' && ++loads === 1)
-          entry.stop()
+          controller.abort()
         if (data.type === 'done') completed++
       })
       this.terminate = () => {
@@ -416,15 +687,64 @@ export async function interruptSceneDetection() {
     }
   }
   try {
-    const detect = () =>
-      run({ script: 'outputText(ai.detectScenes(clip.get(options.id)))', options: { id } })
-    const first = await detect()
-    const afterStop = { code: first.failure?.code, completed, terminated }
-    end()
+    const detect = (signal?: AbortSignal) =>
+      run({ script: 'outputText(ai.detectScenes(clip.get(options.id)))', options: { id } }, signal)
+    const first = await detect(controller.signal)
+    const afterStop = {
+      code: first.failure?.code,
+      state: first.runtime.state,
+      completed,
+      terminated,
+    }
     const second = await detect()
-    return { afterStop, completed, terminated, loads, retried: !second.failure }
+    return {
+      afterStop,
+      completed,
+      terminated,
+      loads,
+      retried: !second.failure,
+      count: second.runtime.executionCount,
+    }
   } finally {
     window.Worker = Native
     end()
+  }
+}
+
+/** 只阻塞第一次灰度自检。第二个脚本必须能在旧调用返回前完成独立的自检。 */
+export async function interruptGrayProbe() {
+  const script =
+    'fs.createVideo("/probe.webm",{width:64,height:64,fps:30,pixelFormat:"gray8"}).abort()'
+  const entered = Promise.withResolvers<VideoFrame>()
+  const gate = Promise.withResolvers<void>()
+  const controller = new AbortController()
+  const original = VideoFrame.prototype.copyTo
+  let copies = 0
+  try {
+    VideoFrame.prototype.copyTo = async function (...args) {
+      if (++copies === 1) {
+        entered.resolve(this)
+        await gate.promise
+      }
+      return original.apply(this, args)
+    }
+    const pending = run({ script }, controller.signal)
+    const frame = await Promise.race([
+      entered.promise,
+      pending.then((result) => {
+        throw Error('未进入自检 ' + JSON.stringify(result.failure))
+      }),
+    ])
+    controller.abort()
+    const first = await pending
+    const released = frame.displayWidth === 0
+    const retry = await run({ script, timeoutMs: 5000 })
+    gate.resolve()
+    const cached = await run({ script })
+    return { first, released, retry, cached, copies, staging: (await stagingFiles()).length }
+  } finally {
+    controller.abort()
+    gate.resolve()
+    VideoFrame.prototype.copyTo = original
   }
 }

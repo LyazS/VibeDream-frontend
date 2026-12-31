@@ -9,7 +9,10 @@ import { disposeBunnyObjects } from '@/core/bunnyUtils/BunnyProcessor'
 import { RelocateLibraryItemCommand } from './modules/commands/LibraryCommands'
 import { assetPersistenceService } from '@/core/asset/persistence'
 import { assetRegistry } from '@/core/asset/registryInstance'
-import { markLinkedMediaReadable } from '@/core/datasource/providers/linked-file/LinkedMediaReader'
+import {
+  linkedBinding,
+  markLinkedMediaReadable,
+} from '@/core/datasource/providers/linked-file/LinkedMediaReader'
 import type { DisplayItem } from './directory/types'
 import type { BunnyObjects, UnifiedMediaItemData } from '@/core/mediaitem/types'
 import { defineStore } from 'pinia'
@@ -300,8 +303,8 @@ export const useUnifiedStore = defineStore('unified', () => {
   )
   const jobTaskCenter = useJobTaskCenter(jobRuntime)
 
-  function ensureMediaReady(mediaId: string) {
-    return jobRuntime.ensure(createMediaReadyRequest(mediaId))
+  function ensureMediaReady(mediaId: string, signal?: AbortSignal) {
+    return jobRuntime.ensure(createMediaReadyRequest(mediaId), signal)
   }
 
   async function ensureMediaIndexing(mediaId: string) {
@@ -362,39 +365,43 @@ export const useUnifiedStore = defineStore('unified', () => {
   }
 
   async function reloadLinkedMedia(media: UnifiedMediaItemData, file: File): Promise<void> {
+    assetPersistenceService.assertAssetActive(media)
+    if (media.source.type !== 'linked-file') return
+    const handleId = media.source.record?.handleId
+    const ownsReload = () => {
+      assetPersistenceService.assertAssetActive(media)
+      return linkedBinding(media, handleId)
+    }
     const clips = unifiedTimelineModule.timelineItems.value.filter(
       (item) => item.mediaItemId === media.id,
     )
-    const source = media.source
-    const assertActive = () => {
-      assetPersistenceService.assertAssetActive(media)
-      if (media.source !== source) throw new Error('链接来源已变化')
+    if (clips.length) {
+      await unifiedPlaybackModule.pause()
+      if (!ownsReload()) return
     }
-    assertActive()
-    if (clips.length) await unifiedPlaybackModule.pause()
-    assertActive()
     const jobs = [
       createMediaReadyRequest(media.id),
       ...clips.map((clip) => createTimelineItemReadyRequest(clip.id)),
     ]
     await Promise.all(jobs.map((job) => jobRuntime.cancel(getResourceId(job.type, job.key))))
-    assertActive()
+    if (!ownsReload()) return
+
+    // 同步交接文件并摘下旧资源。之后只释放已摘下的对象，按当前绑定重建，不能中途留下 loading 片段。
     unifiedMediaModule.forgetPreparedMediaFile(media.id)
-    for (const clip of clips) {
+    const closing = clips.map((clip) => {
       const idle = cleanupTimelineItemBunny(clip)
       clip.timelineStatus = 'loading'
-      // Keep the original placement and in/out points when rebuilding the clip.
       clip.runtime.isInitialized = true
-      await idle
-      assertActive()
-    }
+      return idle.catch((error) => console.warn('释放片段解码资源失败', error))
+    })
     const runtime = media.runtime.bunny
     delete media.runtime.bunny
-    await disposeBunnyObjects(runtime)
-    assertActive()
     markLinkedMediaReadable(media, file)
+    await Promise.all(closing)
+    await disposeBunnyObjects(runtime).catch((error) => console.warn('释放素材解码资源失败', error))
+    assetPersistenceService.assertAssetActive(media)
     await ensureMediaReady(media.id)
-    assertActive()
+    assetPersistenceService.assertAssetActive(media)
     await Promise.all(clips.map((clip) => ensureTimelineItemResolved(clip.id)))
   }
   function ensureTimelineItemReady(timelineItemId: string) {

@@ -160,6 +160,7 @@ export function validateTimelineItem<T extends MediaType>(
 }
 
 export interface BuildTimelineItemForReadyDagOptions {
+  signal?: AbortSignal
   /** 原始时间轴项目数据 */
   originalTimelineItemData: UnifiedTimelineItemData<MediaType>
   /** 获取媒体项目的函数 */
@@ -186,7 +187,8 @@ export interface BuildTimelineItemForReadyDagResult {
 export async function buildTimelineItemForDag(
   options: BuildTimelineItemForReadyDagOptions,
 ): Promise<BuildTimelineItemForReadyDagResult> {
-  const { originalTimelineItemData, getMediaItem, logIdentifier } = options
+  const { originalTimelineItemData, getMediaItem, logIdentifier, signal } = options
+  signal?.throwIfAborted()
 
   try {
     if (!originalTimelineItemData) {
@@ -217,7 +219,7 @@ export async function buildTimelineItemForDag(
         timelineStatus: 'ready',
       }) as UnifiedTimelineItemData<MediaType>
 
-      await setupTimelineItemBunny(newTimelineItem, mediaItem)
+      await setupTimelineItemBunny(newTimelineItem, mediaItem, signal)
       newTimelineItem.runtime.isInitialized = true
 
       return {
@@ -243,6 +245,7 @@ export async function buildTimelineItemForDag(
       success: true,
     }
   } catch (error) {
+    signal?.throwIfAborted()
     const errorMessage = error instanceof Error ? error.message : String(error)
     console.error(`❌ [${logIdentifier}] 构建时间轴项目失败:`, errorMessage)
 

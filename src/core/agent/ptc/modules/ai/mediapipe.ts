@@ -122,12 +122,12 @@ async function* samples(
   context: Context,
   cache: VisionCache,
 ) {
-  const { current, source, media, version } = video
+  const { current, source, media, assetId } = video
   const { start, stop, step } = range
   const key = (delegate: Delegate) =>
     JSON.stringify([
       context.projectId,
-      version,
+      assetId,
       source,
       config,
       range,
@@ -262,22 +262,17 @@ export async function invokeVision(
     'invalid_range',
   )
   const range = { start, stop, step }
-  const controller = new AbortController()
-  const signal = AbortSignal.any([context.signal, controller.signal])
   const stream = {
     next: start,
     range,
     current: source.current,
-    iterator: samples(source, config, range, { ...context, signal }, cache),
+    iterator: samples(source, config, range, context, cache),
   }
   const id = await resources.register(
     'vision',
     name,
     stream,
-    async () => {
-      controller.abort()
-      await stream.iterator.return(undefined)
-    },
+    () => stream.iterator.return(undefined),
     verify,
   )
   return { streamId: id, value: { ...range, width, height } }

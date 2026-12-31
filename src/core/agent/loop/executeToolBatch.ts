@@ -1,3 +1,4 @@
+import { abortable } from '@/core/utils/abortable'
 import { createToolImageStaging } from '../runtime/ToolImageStaging'
 import type { AgentToolBatch } from '../session/agentSessions'
 import { copyToolCall } from '../session/messages'
@@ -26,10 +27,19 @@ export async function executeToolBatch(
 
   async function executeOne(part: ToolCallPart) {
     const { tool_call_id: id, tool_name: name } = part
-    run.scriptRunning = name === 'run_js'
-    pending.set(id, 'running')
+    if (services.pendingScript) {
+      await abortable(services.pendingScript, signal)
+      if (!isCurrent()) return false
+    }
+    const script = (run.script = new AbortController())
+    const scriptSignal = AbortSignal.any([signal, script.signal])
     const staging = createToolImageStaging(context)
+    let release!: () => void
+    services.pendingScript = new Promise<void>((resolve) => {
+      release = resolve
+    })
     try {
+      pending.set(id, 'running')
       let result: ToolResult
       let images: AgentToolImage[] = []
       try {
@@ -37,10 +47,14 @@ export async function executeToolBatch(
         const tool = { id, name, args: part.args }
         result = await tools.execute(tool, {
           ...context,
+          signal: scriptSignal,
           toolCallId: id,
           sessionId: session.id,
           modelCallId,
-          stageImage: staging.stageImage,
+          stageImage(input) {
+            scriptSignal.throwIfAborted()
+            return staging.stageImage(input)
+          },
         })
         images = staging.take(result)
       } catch (error) {
@@ -49,8 +63,10 @@ export async function executeToolBatch(
       if (!isCurrent()) return false
       return await commitResult(part, result, images)
     } finally {
-      run.scriptRunning = false
-      if (tools.stopped) controller.abort()
+      services.pendingScript = undefined
+      release()
+      run.script = undefined
+      if (script.signal.aborted) controller.abort()
       staging.dispose()
     }
   }

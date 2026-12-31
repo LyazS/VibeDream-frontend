@@ -16,9 +16,11 @@ const loadHost = () => import('./host')
 export class PtcSession {
   private readonly usage = shallowRef<PtcMemory>()
   private readonly bridge = new WorkerBridge(() => {
-    this.dropEnvironment()
     if (this.active) this.active.stop(new PtcError('worker_lost', '脚本环境已丢失'))
-    else this.lostWhileIdle = true
+    else {
+      this.dropEnvironment()
+      this.lostWhileIdle = true
+    }
   })
   private count = 0
   private lostWhileIdle = false
@@ -44,8 +46,14 @@ export class PtcSession {
     this.usage.value = undefined
     const old = this.services
     this.services = undefined
+    if (!old) return
+    // 未完成的隔离读取可能暂时持有旧上下文，主动解除对快照和推理缓存的引用。
+    old.snapshots.clear()
+    old.analysis.vision = undefined
+    const engine = old.analysis.engine
+    old.analysis.engine = undefined
     try {
-      old?.analysis.engine?.dispose()
+      engine?.dispose()
     } catch (error) {
       console.warn('释放脚本分析引擎失败', error)
     }
@@ -56,7 +64,7 @@ export class PtcSession {
     this.disposed = true
     this.lostWhileIdle = false
     this.active?.stop(new PtcError('cancelled', '脚本会话已释放'))
-    this.bridge.close(!!this.active)
+    this.bridge.close()
     if (!this.active) this.dropEnvironment()
   }
 
@@ -118,22 +126,38 @@ export class PtcSession {
       runtime.state = 'ready'
       runtime.executionCount = this.count = executionCount
       const completion = await done
-      failure = completion.failure
-      if (completion.usage) {
+      failure = signal.aborted ? asFailure(signal.reason) : completion.failure
+      // 致命错误始终使环境失效，即使收到的 closed 标志与错误码矛盾。
+      if (
+        completion.closed ||
+        failure?.code === 'cancelled' ||
+        failure?.code === 'timeout' ||
+        failure?.code === 'worker_lost' ||
+        failure?.code === 'workspace_changed'
+      )
+        this.bridge.close()
+      if (completion.usage && this.bridge.ready) {
         const { jsBytes, mediaBytes, modules } = completion.usage
         runtime.jsBytes = jsBytes
         runtime.mediaBytes = mediaBytes
         runtime.modules = modules
-        if (this.bridge.ready) this.usage.value = { jsBytes, mediaBytes }
+        this.usage.value = { jsBytes, mediaBytes }
       }
-      if (completion.closed) this.bridge.close(true)
     } catch (error) {
       failure = asFailure(signal.aborted ? signal.reason : error)
-      if (signal.aborted || failure.code === 'workspace_changed') this.bridge.close(true)
+      if (failure.code === 'workspace_changed' || failure.code === 'worker_lost')
+        this.bridge.close()
     } finally {
       lease.finish()
-      await this.bridge.drain()
-      if (execution && !(await execution.resources.dispose())) this.bridge.close(true)
+      if (execution && !(await execution.resources.dispose())) this.bridge.close()
+      if (this.bridge.ready) {
+        try {
+          check(!this.disposed && tool.isCurrent(), '会话已失效', 'workspace_changed')
+          execution?.workspace.assertActive()
+        } catch {
+          this.bridge.close()
+        }
+      }
       if (!this.bridge.ready) {
         if (runtime.state === 'ready') runtime.state = 'closed'
         this.dropEnvironment()

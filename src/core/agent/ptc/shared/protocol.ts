@@ -64,7 +64,6 @@ export type Completion = {
 export type ToWorker =
   | { type: 'run'; generation: number; input: Execution }
   | { type: 'reply'; generation: number; id: number; response: Response }
-  | { type: 'close' }
 export type TextValue = Exclude<Shown, { type: 'image' }>
 export type FromWorker = { generation: number } & (
   | { type: 'release'; refs: number[] }

@@ -27,7 +27,10 @@ export class CustomEffectInstance {
   }
 
   async render(request: CustomEffectRenderRequest): Promise<void> {
-    await this.ensureCompiled()
+    const { signal } = request
+    signal?.throwIfAborted()
+    await this.ensureCompiled(signal)
+    signal?.throwIfAborted()
     this.assertActive()
     const graph = await this.runtime.buildGraph({
       timing: request.timing,
@@ -50,8 +53,10 @@ export class CustomEffectInstance {
       ...request.slots.hostTextures,
     ])
 
+    signal?.throwIfAborted()
     this.assertActive()
     await this.executor.execute(graph, {
+      signal,
       width: request.width,
       height: request.height,
       outputFramebuffer: request.outputFramebuffer,
@@ -60,7 +65,8 @@ export class CustomEffectInstance {
     })
   }
 
-  async ensureCompiled(): Promise<void> {
+  async ensureCompiled(signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted()
     this.assertActive()
     if (this.status === 'ready') return
     if (this.compilePromise) return this.compilePromise
@@ -74,10 +80,12 @@ export class CustomEffectInstance {
           throw new Error(`JavaScript 入口不是文本文件: ${this.effectPackage.config.entry}`)
         }
         await this.runtime.compile(entry, this.effectPackage.files, {
+          signal,
           declaredFiles: this.effectPackage.config.files,
           entryPath: this.effectPackage.config.entry,
           externalTextures: getCustomEffectSlotParamKeys(this.effectPackage.config.params),
         })
+        signal?.throwIfAborted()
         this.assertActive()
         this.executor.preparePrograms(this.runtime.materialDefinitions)
         this.status = 'ready'
@@ -102,9 +110,12 @@ export class CustomEffectInstance {
   async dispose(): Promise<void> {
     if (this.disposed) return
     this.disposed = true
-    this.runtime.close()
-    this.executor.destroy()
     this.status = 'idle'
     this.error = undefined
+    try {
+      this.runtime.close()
+    } finally {
+      this.executor.destroy()
+    }
   }
 }

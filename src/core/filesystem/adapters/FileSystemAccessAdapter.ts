@@ -1,10 +1,11 @@
+import { abortable } from '@/core/utils/abortable'
 import { writeFileInDirectory } from './writeFile'
 import type { MutationGuard } from '../interfaces/IFileSystemAdapter'
 import type { StreamProducer } from '../interfaces/IFileSystemAdapter'
 import { withStorageLock } from '@/core/storage/withStorageLock'
 import type { IFileSystemAdapter, PermissionCheckResult, FileSystemEntry } from '../interfaces'
 import type { WorkspaceInfo } from '../core/types'
-import { FileSystemError } from '../errors/FileSystemError'
+import { FileSystemError, fileSystemFailure } from '../errors/FileSystemError'
 import { ErrorCode } from '../errors/ErrorCodes'
 import { indexedDBService } from '@/core/storage/IndexedDBService'
 
@@ -33,7 +34,8 @@ export class FileSystemAccessAdapter implements IFileSystemAdapter {
    * 强制选择目录，或依次检查内存句柄、IndexedDB 句柄及其权限。
    * 没有可用句柄时返回无访问权限，不自动弹出目录选择器。
    */
-  async checkPermission(forcePrompt: boolean = false): Promise<PermissionCheckResult> {
+  async checkPermission(forcePrompt = false, signal?: AbortSignal): Promise<PermissionCheckResult> {
+    signal?.throwIfAborted()
     const hadAccessBefore = this.workspaceHandle !== null
     console.log(`${this.debugPrefix} checkPermission start`, {
       forcePrompt,
@@ -63,7 +65,8 @@ export class FileSystemAccessAdapter implements IFileSystemAdapter {
       console.log(`${this.debugPrefix} checkPermission verifying in-memory handle`, {
         handleName: this.workspaceHandle.name,
       })
-      const hasPermission = await this.verifyPermission(this.workspaceHandle)
+      const hasPermission = await this.verifyPermission(this.workspaceHandle, signal)
+      signal?.throwIfAborted()
       if (hasPermission) {
         console.log(`${this.debugPrefix} checkPermission in-memory handle granted`)
         return {
@@ -79,13 +82,15 @@ export class FileSystemAccessAdapter implements IFileSystemAdapter {
 
     // 3. 尝试从 IndexedDB 恢复句柄
     const restoredHandle = await this.restoreHandleFromDB()
+    signal?.throwIfAborted()
     if (restoredHandle) {
       console.log(`${this.debugPrefix} checkPermission restored handle from IndexedDB`, {
         handleName: restoredHandle.name,
       })
-      const hasPermission = await this.verifyPermission(restoredHandle)
+      const hasPermission = await this.verifyPermission(restoredHandle, signal)
+      signal?.throwIfAborted()
       if (hasPermission) {
-        await this.activateWorkspace(restoredHandle)
+        await this.activateWorkspace(restoredHandle, signal)
         console.log(`${this.debugPrefix} checkPermission restored handle granted`, {
           accessChanged: !hadAccessBefore,
         })
@@ -127,21 +132,31 @@ export class FileSystemAccessAdapter implements IFileSystemAdapter {
     }
   }
 
-  private async activateWorkspace(handle: FileSystemDirectoryHandle): Promise<void> {
-    const key = await withStorageLock('disk-workspace-identities', async () => {
-      const records: { key: string; handle: FileSystemDirectoryHandle }[] =
-        await indexedDBService.transaction('workspaceIdentities', 'readonly', (store) =>
-          store.getAll(),
+  private async activateWorkspace(
+    handle: FileSystemDirectoryHandle,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const key = await withStorageLock(
+      'disk-workspace-identities',
+      async () => {
+        const records: { key: string; handle: FileSystemDirectoryHandle }[] =
+          await indexedDBService.transaction('workspaceIdentities', 'readonly', (store) =>
+            store.getAll(),
+          )
+        for (const record of records) {
+          signal?.throwIfAborted()
+          if (await handle.isSameEntry(record.handle)) return record.key
+        }
+        signal?.throwIfAborted()
+        const key = `disk:${crypto.randomUUID()}`
+        await indexedDBService.transaction('workspaceIdentities', 'readwrite', (store) =>
+          store.put({ key, handle }, key),
         )
-      for (const record of records) {
-        if (await handle.isSameEntry(record.handle)) return record.key
-      }
-      const key = `disk:${crypto.randomUUID()}`
-      await indexedDBService.transaction('workspaceIdentities', 'readwrite', (store) =>
-        store.put({ key, handle }, key),
-      )
-      return key
-    })
+        return key
+      },
+      signal,
+    )
+    signal?.throwIfAborted()
     this.workspaceHandle = handle
     this.workspaceKey = key
   }
@@ -164,14 +179,15 @@ export class FileSystemAccessAdapter implements IFileSystemAdapter {
 
   // ==================== 文件操作实现 ====================
 
-  async readFile(path: string): Promise<string> {
-    const fileHandle = await this.getFileHandle(path)
-    const file = await fileHandle.getFile()
-    return await file.text()
+  async readFile(path: string, signal?: AbortSignal): Promise<string> {
+    const file = await this.readFileAsBlob(path, signal)
+    signal?.throwIfAborted()
+    return file.text()
   }
 
-  async readFileAsBlob(path: string): Promise<Blob> {
-    const fileHandle = await this.getFileHandle(path)
+  async readFileAsBlob(path: string, signal?: AbortSignal): Promise<Blob> {
+    const fileHandle = await this.getFileHandle(path, signal)
+    signal?.throwIfAborted()
     return await fileHandle.getFile()
   }
 
@@ -196,31 +212,13 @@ export class FileSystemAccessAdapter implements IFileSystemAdapter {
   }
 
   async deleteFile(path: string, guard?: MutationGuard): Promise<void> {
-    const workspace = this.workspaceHandle ?? (await this.requireWorkspaceHandle())
-    const pathParts = path.split('/').filter((p) => p)
-
-    if (pathParts.length === 0) {
-      throw new FileSystemError('无效的文件路径', ErrorCode.INVALID_PATH, path)
-    }
-
-    let currentHandle = workspace
-
-    // 遍历到父目录
-    for (let i = 0; i < pathParts.length - 1; i++) {
-      try {
-        currentHandle = await currentHandle.getDirectoryHandle(pathParts[i])
-      } catch (error) {
-        throw new FileSystemError(
-          `目录不存在: ${pathParts.slice(0, i + 1).join('/')}`,
-          ErrorCode.DIRECTORY_NOT_FOUND,
-          path,
-          error instanceof Error ? error : undefined,
-        )
-      }
-    }
-
-    // 删除文件
-    const fileName = pathParts[pathParts.length - 1]
+    const parts = path.split('/').filter(Boolean)
+    const fileName = parts.pop()
+    if (!fileName) throw new FileSystemError('无效的文件路径', ErrorCode.INVALID_PATH, path)
+    const currentHandle = await abortable(
+      this.getDirectoryHandle(parts.join('/'), undefined, guard),
+      guard?.signal,
+    )
     try {
       guard?.signal?.throwIfAborted()
       guard?.assertActive?.()
@@ -235,9 +233,9 @@ export class FileSystemAccessAdapter implements IFileSystemAdapter {
     }
   }
 
-  async fileExists(path: string): Promise<boolean> {
+  async fileExists(path: string, signal?: AbortSignal): Promise<boolean> {
     try {
-      await this.getFileHandle(path)
+      await this.getFileHandle(path, signal)
       return true
     } catch (error) {
       if (error instanceof FileSystemError && error.code === ErrorCode.FILE_NOT_FOUND) {
@@ -250,7 +248,7 @@ export class FileSystemAccessAdapter implements IFileSystemAdapter {
   // ==================== 目录操作实现 ====================
 
   async createDirectory(path: string, guard?: MutationGuard): Promise<void> {
-    const workspace = this.workspaceHandle ?? (await this.requireWorkspaceHandle())
+    const workspace = this.workspaceHandle ?? (await this.requireWorkspaceHandle(guard?.signal))
     const pathParts = path.split('/').filter((p) => p)
 
     let currentHandle = workspace
@@ -288,28 +286,9 @@ export class FileSystemAccessAdapter implements IFileSystemAdapter {
   }
 
   async deleteDirectory(path: string, recursive: boolean = false): Promise<void> {
-    const workspace = this.workspaceHandle ?? (await this.requireWorkspaceHandle())
-    const pathParts = path.split('/').filter((p) => p)
-
-    if (pathParts.length === 0) {
-      throw new FileSystemError('无效的目录路径', ErrorCode.INVALID_PATH, path)
-    }
-
-    let currentHandle = workspace
-
-    // 遍历到父目录
-    for (let i = 0; i < pathParts.length - 1; i++) {
-      try {
-        currentHandle = await currentHandle.getDirectoryHandle(pathParts[i])
-      } catch (error) {
-        throw new FileSystemError(
-          `目录不存在: ${pathParts.slice(0, i + 1).join('/')}`,
-          ErrorCode.DIRECTORY_NOT_FOUND,
-          path,
-          error instanceof Error ? error : undefined,
-        )
-      }
-    }
+    const pathParts = path.split('/').filter(Boolean)
+    if (!pathParts.length) throw new FileSystemError('无效的目录路径', ErrorCode.INVALID_PATH, path)
+    const currentHandle = await this.getDirectoryHandle(pathParts.slice(0, -1).join('/'))
 
     // 删除目录
     const dirName = pathParts[pathParts.length - 1]
@@ -340,9 +319,9 @@ export class FileSystemAccessAdapter implements IFileSystemAdapter {
     return entries
   }
 
-  async directoryExists(path: string): Promise<boolean> {
+  async directoryExists(path: string, signal?: AbortSignal): Promise<boolean> {
     try {
-      await this.getDirectoryHandle(path)
+      await this.getDirectoryHandle(path, undefined, { signal })
       return true
     } catch (error) {
       if (error instanceof FileSystemError && error.code === ErrorCode.DIRECTORY_NOT_FOUND) {
@@ -397,7 +376,10 @@ export class FileSystemAccessAdapter implements IFileSystemAdapter {
   /**
    * 验证句柄权限
    */
-  private async verifyPermission(handle: FileSystemDirectoryHandle): Promise<boolean> {
+  private async verifyPermission(
+    handle: FileSystemDirectoryHandle,
+    signal?: AbortSignal,
+  ): Promise<boolean> {
     try {
       console.log(`${this.debugPrefix} verifyPermission start`, {
         handleName: handle.name,
@@ -410,6 +392,7 @@ export class FileSystemAccessAdapter implements IFileSystemAdapter {
       // 尝试查询权限
       if (typeof handle.queryPermission === 'function') {
         const permission = await handle.queryPermission({ mode: 'readwrite' })
+        signal?.throwIfAborted()
         console.log(`${this.debugPrefix} verifyPermission queryPermission result`, {
           handleName: handle.name,
           permission,
@@ -450,6 +433,7 @@ export class FileSystemAccessAdapter implements IFileSystemAdapter {
       })
       return true
     } catch (error) {
+      signal?.throwIfAborted()
       console.error(`${this.debugPrefix} verifyPermission failed`, {
         handleName: handle.name,
         error,
@@ -569,9 +553,9 @@ export class FileSystemAccessAdapter implements IFileSystemAdapter {
 
   // ==================== 文件系统辅助方法 ====================
 
-  private async requireWorkspaceHandle(): Promise<FileSystemDirectoryHandle> {
+  private async requireWorkspaceHandle(signal?: AbortSignal): Promise<FileSystemDirectoryHandle> {
     if (!this.workspaceHandle) {
-      const result = await this.checkPermission()
+      const result = await this.checkPermission(false, signal)
       if (!result.hasAccess) {
         throw new FileSystemError('未设置工作目录', ErrorCode.PERMISSION_DENIED)
       }
@@ -579,44 +563,18 @@ export class FileSystemAccessAdapter implements IFileSystemAdapter {
     return this.workspaceHandle!
   }
 
-  private async getFileHandle(
-    path: string,
-    options?: { create?: boolean },
-  ): Promise<FileSystemFileHandle> {
-    const workspace = this.workspaceHandle ?? (await this.requireWorkspaceHandle())
-    const pathParts = path.split('/').filter((p) => p)
-
-    if (pathParts.length === 0) {
-      throw new FileSystemError('无效的文件路径', ErrorCode.INVALID_PATH, path)
-    }
-
-    let currentHandle = workspace
-
-    // 遍历路径，获取目录句柄
-    for (let i = 0; i < pathParts.length - 1; i++) {
-      try {
-        currentHandle = await currentHandle.getDirectoryHandle(pathParts[i], options)
-      } catch (error) {
-        throw new FileSystemError(
-          `目录不存在: ${pathParts.slice(0, i + 1).join('/')}`,
-          ErrorCode.DIRECTORY_NOT_FOUND,
-          path,
-          error instanceof Error ? error : undefined,
-        )
-      }
-    }
-
-    // 获取文件句柄
-    const fileName = pathParts[pathParts.length - 1]
+  private async getFileHandle(path: string, signal?: AbortSignal): Promise<FileSystemFileHandle> {
+    signal?.throwIfAborted()
+    const parts = path.split('/').filter(Boolean)
+    const fileName = parts.pop()
+    if (!fileName) throw new FileSystemError('无效的文件路径', ErrorCode.INVALID_PATH, path)
+    const currentHandle = await this.getDirectoryHandle(parts.join('/'), undefined, { signal })
+    signal?.throwIfAborted()
     try {
-      return await currentHandle.getFileHandle(fileName, options)
+      return await currentHandle.getFileHandle(fileName)
     } catch (error) {
-      throw new FileSystemError(
-        `文件不存在: ${fileName}`,
-        ErrorCode.FILE_NOT_FOUND,
-        path,
-        error instanceof Error ? error : undefined,
-      )
+      signal?.throwIfAborted()
+      throw fileSystemFailure(error, path, ErrorCode.FILE_NOT_FOUND)
     }
   }
 
@@ -625,7 +583,8 @@ export class FileSystemAccessAdapter implements IFileSystemAdapter {
     options?: { create?: boolean },
     guard?: MutationGuard,
   ): Promise<FileSystemDirectoryHandle> {
-    const workspace = this.workspaceHandle ?? (await this.requireWorkspaceHandle())
+    guard?.signal?.throwIfAborted()
+    const workspace = this.workspaceHandle ?? (await this.requireWorkspaceHandle(guard?.signal))
 
     // 空路径返回根目录
     if (!path || path === '.' || path === '/') {
@@ -636,18 +595,14 @@ export class FileSystemAccessAdapter implements IFileSystemAdapter {
     let currentHandle = workspace
 
     // 遍历路径
-    for (let i = 0; i < pathParts.length; i++) {
+    for (const part of pathParts) {
+      guard?.signal?.throwIfAborted()
+      guard?.assertActive?.()
       try {
-        guard?.signal?.throwIfAborted()
-        guard?.assertActive?.()
-        currentHandle = await currentHandle.getDirectoryHandle(pathParts[i], options)
+        currentHandle = await currentHandle.getDirectoryHandle(part, options)
       } catch (error) {
-        throw new FileSystemError(
-          `目录不存在: ${pathParts.slice(0, i + 1).join('/')}`,
-          ErrorCode.DIRECTORY_NOT_FOUND,
-          path,
-          error instanceof Error ? error : undefined,
-        )
+        guard?.signal?.throwIfAborted()
+        throw fileSystemFailure(error, path, ErrorCode.DIRECTORY_NOT_FOUND)
       }
     }
 

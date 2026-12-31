@@ -61,10 +61,12 @@ export class MediaFileAvailableResolver
       message: `Preparing media file: ${mediaItem.name}`,
     })
 
+    ctx.signal.throwIfAborted()
     if (mediaItem.mediaStatus !== 'ready' && mediaItem.mediaStatus !== 'decoding') {
-      await this.mediaModule.prepareMediaFileDirectly(mediaItem)
+      await this.mediaModule.prepareMediaFileDirectly(mediaItem, ctx.signal)
     }
 
+    ctx.signal.throwIfAborted()
     const preparedMediaItem = this.getExistingMediaItem(ctx.input.mediaId)
 
     ctx.update({
@@ -82,7 +84,7 @@ export class MediaFileAvailableResolver
       return
     }
 
-    const nonTerminalStatuses = ['pending']
+    const nonTerminalStatuses = ['pending', 'asyncprocessing']
     if (nonTerminalStatuses.includes(mediaItem.mediaStatus)) {
       mediaItem.mediaStatus = 'cancelled'
     }

@@ -9,12 +9,12 @@ import {
   StreamTarget,
   Output,
   QUALITY_HIGH,
-  VideoSampleSource,
   VideoSample,
 } from 'mediabunny'
 import { fileSystemService } from '@/core/managers/filesystem/fileSystemService'
 import { GRAY_TRACK_30, VIDEO_TRACK_30 } from '@/core/mediabunny/constant'
 import { createMaskSampler, maskEncoding, probeMaskCodec } from '@/core/segmentation/codec'
+import { createVideoTrack } from '@/core/mediabunny/videoTrack'
 import { EncoderProbes } from './encoderProbes'
 import { AssetFileError, checkBudget } from './errors'
 import { pixelCount, rgba, type Pixels } from './pixels'
@@ -30,6 +30,7 @@ interface VideoHost<T> extends AssetContentContext {
   memory(): number
   storage(): number
   publish(file: Blob, count: number): Promise<T>
+  onCleanupError?(error: unknown): void
 }
 
 const standardEncoding = {
@@ -61,15 +62,20 @@ export async function supportsVideo(
   width: number,
   height: number,
   config: typeof standardEncoding | ReturnType<typeof maskEncoding> = standardEncoding,
+  signal?: AbortSignal,
 ) {
+  signal?.throwIfAborted()
   if (typeof VideoEncoder === 'undefined') return false
-  return canEncodeVideo('vp9', {
-    width,
-    height,
-    quality: config.quality,
-    latencyMode: config.latencyMode,
-    hardwareAcceleration: config.hardwareAcceleration,
-  })
+  return abortable(
+    canEncodeVideo('vp9', {
+      width,
+      height,
+      quality: config.quality,
+      latencyMode: config.latencyMode,
+      hardwareAcceleration: config.hardwareAcceleration,
+    }),
+    signal,
+  )
 }
 
 async function verify(
@@ -140,14 +146,13 @@ export async function openVideoWriter<T>(options: VideoOptions, host: VideoHost<
   checkBudget(size * 6, host.memory())
   checkBudget(1, host.storage())
   const trackName = gray ? GRAY_TRACK_30 : VIDEO_TRACK_30
+  const reportCleanupError =
+    host.onCleanupError ?? ((error: unknown) => console.warn('清理视频写入器失败', error))
   const config = gray
-    ? await abortable(
-        probeMaskCodec().then(maskEncoding, () => null),
-        signal,
-      )
+    ? await probeMaskCodec(signal, reportCleanupError).then(maskEncoding, () => null)
     : standardEncoding
   signal.throwIfAborted()
-  if (!config || !(await abortable(supportsVideo(width, height, config), signal)))
+  if (!config || !(await supportsVideo(width, height, config, signal)))
     throw new AssetFileError('encoder_unavailable', gray ? '无损 VP9 编码不可用' : 'VP9 编码不可用')
   signal.throwIfAborted()
   let sampleAt: ReturnType<typeof createMaskSampler> | undefined
@@ -167,7 +172,7 @@ export async function openVideoWriter<T>(options: VideoOptions, host: VideoHost<
   check()
   await fileSystemService.createDirectory(dir, host)
   check()
-  const source = new VideoSampleSource(config)
+  const track = createVideoTrack(config, signal, reportCleanupError)
   let failure: unknown
   let publication: Promise<T> | undefined
   // 暂存流保持打开，编码器逐块定位写，直到 finish 或 abort。每次只编码一帧。
@@ -178,6 +183,7 @@ export async function openVideoWriter<T>(options: VideoOptions, host: VideoHost<
         const target = new StreamTarget(
           new WritableStream({
             async write(chunk) {
+              if (signal.aborted) return
               check()
               bytes = Math.max(bytes, chunk.position + chunk.data.byteLength)
               checkBudget(bytes, 1024 ** 3)
@@ -190,31 +196,14 @@ export async function openVideoWriter<T>(options: VideoOptions, host: VideoHost<
           target,
           format: new WebMOutputFormat(),
         })
-        output.addVideoTrack(source, { frameRate: 30, name: trackName })
-        try {
-          check()
-          await abortable(output.start(), signal)
+        output.addVideoTrack(track.source, { frameRate: 30, name: trackName })
+        await track.encode(output, async () => {
           check()
           ready.release()
           await stop.promise
           check()
           if (!count) throw new AssetFileError('invalid_data', '不能保存空视频')
-          await abortable(output.finalize(), signal)
-          check()
-        } catch (error) {
-          failure = error
-          // cancel 可能排在挂起的原生 start 后。关闭源并使旧回调失去暂存流写入权。
-          try {
-            source.close()
-          } catch (cleanupError) {
-            console.warn('关闭视频源失败', cleanupError)
-          }
-          const stopping = output
-            .cancel()
-            .catch((error) => console.warn('关闭视频编码器失败', error))
-          if (!signal.aborted) await stopping
-          throw error
-        }
+        })
       },
       { ...host, signal },
     )
@@ -225,19 +214,22 @@ export async function openVideoWriter<T>(options: VideoOptions, host: VideoHost<
 
   let pending = Promise.resolve()
   let cleanup: Promise<void> | undefined
+  async function removeStagingFile() {
+    // 只能删除创建写入器时的工作区中属于它的临时文件。
+    if (fileSystemService.workspaceKey !== host.workspaceKey) return
+    if (await fileSystemService.fileExists(path))
+      await fileSystemService.deleteFile(path, { workspaceKey: host.workspaceKey })
+  }
   function remove() {
     sampleAt = undefined
     host.signal?.removeEventListener('abort', cancel)
     return (cleanup ??= stream
       .then(async () => {
         await publication?.catch(() => {})
-        if (
-          fileSystemService.workspaceKey === host.workspaceKey &&
-          (await fileSystemService.fileExists(path))
-        )
-          await fileSystemService.deleteFile(path, { workspaceKey: host.workspaceKey })
+        // 暂存流刚关闭时删除可能短暂失败。重试仍失败时交给宿主处理，保留原始发布结果。
+        await removeStagingFile().catch(removeStagingFile)
       })
-      .catch((error) => console.warn('清理暂存视频失败', error)))
+      .catch(reportCleanupError))
   }
   async function abort() {
     if (state === 'closed') return
@@ -291,13 +283,9 @@ export async function openVideoWriter<T>(options: VideoOptions, host: VideoHost<
             timestamp: count / 30,
             duration: 1 / 30,
           })
-      try {
-        await abortable(source.add(sample), signal)
-        check()
-        count++
-      } finally {
-        sample.close()
-      }
+      await track.add(sample)
+      check()
+      count++
     })
     pending = task
     try {
@@ -318,7 +306,7 @@ export async function openVideoWriter<T>(options: VideoOptions, host: VideoHost<
       await stream
       if (failure) throw failure
       check()
-      const file = await abortable(fileSystemService.readFileAsBlob(path), signal)
+      const file = await fileSystemService.readFileAsBlob(path, signal)
       check()
       if (file.size !== bytes) throw new AssetFileError('invalid_data', '暂存视频长度不符')
       await verify(file, trackName, { width, height, fps }, count, check, signal)

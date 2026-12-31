@@ -13,6 +13,13 @@ export class SnapshotStore {
   allocate() {
     return ++this.serial
   }
+  clear() {
+    this.projects.clear()
+    this.tracks.clear()
+    this.details.clear()
+    this.originals.clear()
+    this.scenes.clear()
+  }
   release(ids: number[]) {
     for (const id of ids) {
       this.projects.delete(id)

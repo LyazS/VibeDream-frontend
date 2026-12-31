@@ -49,7 +49,7 @@ export interface IFileSystemAdapter {
    * @param forcePrompt 对支持目录选择的适配器，强制重新选择；其他适配器仅重新检查访问。
    * @returns 权限检查结果
    */
-  checkPermission(forcePrompt?: boolean): Promise<PermissionCheckResult>
+  checkPermission(forcePrompt?: boolean, signal?: AbortSignal): Promise<PermissionCheckResult>
 
   /**
    * 获取工作空间信息
@@ -68,12 +68,12 @@ export interface IFileSystemAdapter {
   /**
    * 读取文本文件
    */
-  readFile(path: string): Promise<string>
+  readFile(path: string, signal?: AbortSignal): Promise<string>
 
   /**
    * 读取二进制文件
    */
-  readFileAsBlob(path: string): Promise<Blob>
+  readFileAsBlob(path: string, signal?: AbortSignal): Promise<Blob>
 
   /**
    * 写入文件
@@ -91,7 +91,7 @@ export interface IFileSystemAdapter {
   /**
    * 检查文件是否存在
    */
-  fileExists(path: string): Promise<boolean>
+  fileExists(path: string, signal?: AbortSignal): Promise<boolean>
 
   // ==================== 目录操作 ====================
 
@@ -113,7 +113,7 @@ export interface IFileSystemAdapter {
   /**
    * 检查目录是否存在
    */
-  directoryExists(path: string): Promise<boolean>
+  directoryExists(path: string, signal?: AbortSignal): Promise<boolean>
 
   // ==================== 批量操作 ====================
 

@@ -1,6 +1,5 @@
 import type { Handler } from '../../sdk/handler'
 import { visualSource } from '../access'
-import { abortable } from '@/core/utils/abortable'
 import { reactive } from 'vue'
 import type { assetFiles } from '@/core/asset/files'
 import { useUnifiedStore } from '@/core/unifiedStore'
@@ -9,7 +8,6 @@ import { isTrackingTier } from '@/core/tracking/tiers'
 import type { Box } from '@/core/tracking/track'
 import type { TrackingJob } from '@/core/tracking/workerProtocol'
 import type { ToolExecutionContext } from '../../../runtime/toolTypes'
-import { mediaVersion } from '../mediaVersion'
 import { frame } from '../../shared/frames'
 import { startPtcProgress } from '../../runtime/progress'
 import { check, record, PtcError, type Request } from '../../shared/protocol'
@@ -34,42 +32,40 @@ export async function videoSource(
   path: unknown,
   visualFile: VisualFile,
   verify: () => void,
-  signal?: AbortSignal,
+  signal: AbortSignal,
 ) {
   verify()
   check(typeof path === 'string' && path.startsWith('/'), '需要工程绝对路径', 'path_invalid')
   const { asset } = visualFile(path)
   check(asset.mediaType === 'video', '仅支持视频', 'unsupported_asset_type')
-  await abortable(useUnifiedStore().ensureMediaReady(asset.id), signal)
-  verify()
-  const media = asset.runtime.bunny?.bunnyMedia
-  check(
-    asset.mediaStatus === 'ready' && media?.width && media.height,
-    '素材不可用',
-    'asset_not_ready',
-  )
-  const duration = asset.duration ?? 0
-  const version = mediaVersion(asset)
+  const assetId = asset.id
+  // 文件路径可被其他素材占用。原片重新授权或重建解码资源不改变素材 ID。
   const current = () => {
     verify()
-    check(
-      visualFile(path).asset === asset &&
-        asset.mediaStatus === 'ready' &&
-        mediaVersion(asset) === version,
-      '分析期间视频已变化',
-      'clip_changed',
-    )
+    const { asset: live } = visualFile(path)
+    check(live.id === assetId, '视频路径已被其他素材占用', 'clip_changed')
+    check(live.mediaStatus === 'ready', '素材不可用', 'asset_not_ready')
+    return live
   }
-  current()
+  await useUnifiedStore().ensureMediaReady(assetId, signal)
+  const live = current()
+  const media = live.runtime.bunny?.bunnyMedia
+  check(media?.width && media.height, '素材不可用', 'asset_not_ready')
   const { width, height, clockwiseRotation: rotation } = media
-  return { media, source: { width, height, rotation }, duration, version, current }
+  return {
+    media,
+    source: { width, height, rotation },
+    duration: live.duration ?? 0,
+    assetId,
+    current,
+  }
 }
 
 async function video(
   req: Request,
   visualFile: VisualFile,
   verify: () => void,
-  signal?: AbortSignal,
+  signal: AbortSignal,
 ) {
   verify()
   const [path, input] = req.args

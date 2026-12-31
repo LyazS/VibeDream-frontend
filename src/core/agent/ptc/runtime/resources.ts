@@ -13,7 +13,7 @@ type Entry = {
   method: HostMethod
   kind: Kind
   value: Resources[Kind]
-  release: () => Promise<void>
+  release: () => Promise<unknown>
 }
 
 /** 每次执行独占一张资源表，句柄只能由创建它的方法和资源类型使用。 */
@@ -29,7 +29,7 @@ export class ExecutionResources {
     kind: K,
     method: HostMethod,
     value: Resources[K],
-    release: () => Promise<void>,
+    release: () => Promise<unknown>,
     verify: () => void,
   ) {
     try {
@@ -66,13 +66,17 @@ export class ExecutionResources {
     this.take(kind, method, id)
     await this.cleanup(item.release)
   }
-  private async cleanup(release: Entry['release']) {
+  /** 资源自身的清理失败不覆盖调用的停止原因，统一交给会话决定是否销毁环境。 */
+  async cleanup(release: () => void | Promise<unknown>) {
     try {
       await release()
     } catch (error) {
-      this.failed = true
-      console.warn('释放脚本资源失败', error)
+      this.cleanupFailed(error)
     }
+  }
+  cleanupFailed(error: unknown) {
+    this.failed = true
+    console.warn('释放脚本资源失败', error)
   }
   async dispose() {
     this.closed = true

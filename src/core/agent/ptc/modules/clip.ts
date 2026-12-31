@@ -1,6 +1,5 @@
 import { isEqual } from 'lodash'
-import { abortable } from '@/core/utils/abortable'
-import type { SnapshotStore } from './snapshots/snapshotStore'
+import { abortable, yieldToMain } from '@/core/utils/abortable'
 import {
   capture,
   reference,
@@ -13,7 +12,7 @@ import {
 } from './snapshots/clips'
 import { move, resize, update } from './timeline'
 import type { Handler } from '../sdk/handler'
-import type { CallContext, HostStore as Store } from '../runtime/execution'
+import type { CallContext } from '../runtime/execution'
 import { frame } from '../shared/frames'
 import { formatDirectoryPath, getAssetPath } from '@/core/asset/files/libraryFileView'
 import { getSupportedClipPropertyGroups } from '@/core/property-system/catalog'
@@ -21,15 +20,14 @@ import { readClipGroup, resolveEffectParams } from '@/core/property-system/clipS
 import { resolveSplitCuts } from '@/core/utils/clipCut'
 import { check, record, type Request, type Response } from '../shared/protocol'
 import type { ClipGroup } from '../shared/sdk.generated'
-export async function getClip(
-  snapshots: SnapshotStore,
-  store: Store,
-  id: unknown,
-  opts: unknown = {},
-  verify?: () => void,
-  signal?: AbortSignal,
-) {
-  verify?.()
+
+async function getClip(ctx: CallContext, id: unknown, opts: unknown = {}) {
+  const {
+    store,
+    signal,
+    session: { snapshots },
+  } = ctx.execution
+  ctx.assertActive()
   check(typeof id === 'string' && id.trim())
   record(opts, ['groups'])
   const item = store.getTimelineItem(id) ?? store.getCustomEffectItem(id)
@@ -50,15 +48,13 @@ export async function getClip(
     const value = { ...base, duration, path }
     if (groups.includes('effect')) {
       const directory = store.getDirectory(dir)
-      const version = item.runtime.recompileId
       const definitions = await abortable(
         store.getCustomEffectParamDefinitions(dir, signal),
         signal,
       )
-      verify?.()
+      ctx.assertActive()
       check(
         item.effectDirectoryId === dir &&
-          item.runtime.recompileId === version &&
           store.getDirectory(dir) === directory &&
           isEqual(reference(item), base),
         '效果已变化',
@@ -70,11 +66,11 @@ export async function getClip(
     }
     check(item === store.getCustomEffectItem(id), '效果已删除', 'clip_changed')
     const ref = snapshots.allocate()
-    link(snapshots, store, value, ref, opts)
+    link(snapshots, item, value, ref, opts)
     snapshots.originals.set(ref, 'effect')
     return { ref, value }
   }
-  const snapshot = capture(store, item)
+  const snapshot = capture(item)
   const media = store.getMediaItem(item.mediaItemId)
   const value = {
     ...base,
@@ -90,18 +86,19 @@ export async function getClip(
     Object.assign(value, { [group]: props })
   }
   const ref = snapshots.allocate()
-  link(snapshots, store, value, ref, opts)
+  link(snapshots, snapshot.item, value, ref, opts)
   snapshots.originals.set(ref, snapshot)
   return { ref, value }
 }
 
-async function split(
-  snapshots: SnapshotStore,
-  store: Store,
-  refs: (number | null)[],
-  cuts: unknown,
-  assertActive: () => void,
-) {
+export const splitClip: Handler = async (ctx, { refs, args }) => {
+  const { execution, assertActive } = ctx
+  const {
+    store,
+    signal,
+    session: { snapshots },
+  } = execution
+  const cuts = args[1]
   const snapshot = sourceRef(snapshots, refs[0])
   current(store, snapshot)
   if (refs[1])
@@ -122,23 +119,22 @@ async function split(
   )
   const result = resolveSplitCuts(snapshot.range, frames, timeBase, timed)
   check(result.cuts, '切点越界或变速换算后重合', 'invalid_split_time')
-  const ids = await store.splitTimelineItemAtTimeWithHistory(snapshot.id, result.cuts, () => {
-    assertActive()
-    current(store, snapshot)
-  })
+  const ids = await store.splitTimelineItemAtTimeWithHistory(
+    snapshot.id,
+    result.cuts,
+    () => {
+      assertActive()
+      current(store, snapshot)
+    },
+    signal,
+  )
   check(ids, '无法切分当前片段', 'clip_changed')
   assertActive()
-  return ids.map((id) => {
-    const item = store.getTimelineItem(id)
-    check(item, '切分已提交，请重新读取时间轴', 'clip_changed')
-    return reference(item)
-  })
+  return list(ctx, { ids })
 }
 
-export async function edit(
-  { execution, assertActive: verify }: CallContext,
-  req: Request,
-): Promise<Response> {
+export async function edit(ctx: CallContext, req: Request): Promise<Response> {
+  const { execution, assertActive: verify } = ctx
   const {
     store,
     signal,
@@ -153,12 +149,24 @@ export async function edit(
   if (name === 'clip.remove') {
     check(Array.isArray(first) && first.length && req.listRefs?.length === first.length)
     const items = new Map<string, number>()
-    for (const r of req.listRefs) {
-      const { value } = lookup(snapshots, store, r, false)
+    // 索引只用于预检。逐项提交仍查实时身份，分批让出主线程接收用户停止事件。
+    const index =
+      first.length > 64
+        ? new Map(
+            [...store.timelineItems, ...store.customEffectItems].map((item) => [item.id, item]),
+          )
+        : undefined
+    for (const [i, r] of req.listRefs.entries()) {
+      if (i && i % 64 === 0) {
+        await yieldToMain(signal)
+        verify()
+      }
+      const { value } = lookup(snapshots, store, r, false, index)
       if (!items.has(value.id)) items.set(value.id, r!)
     }
     const removedIds: string[] = []
     for (const [id, r] of items) {
+      if (removedIds.length && removedIds.length % 64 === 0) await yieldToMain(signal)
       verify()
       const { value } = lookup(snapshots, store, r, false)
       if (value.kind === 'clip') await store.removeTimelineItemWithHistory(id)
@@ -177,12 +185,16 @@ export async function edit(
   if (name === 'clip.move') await move(store, value, second)
   else if (name === 'clip.resize') await resize(store, value, second)
   else
-    await update(value, second, () => {
-      verify()
-      lookup(snapshots, store, ref)
-    })
-  verify()
-  const result = await getClip(snapshots, store, value.id, options, verify, signal)
+    await update(
+      value,
+      second,
+      () => {
+        verify()
+        lookup(snapshots, store, ref)
+      },
+      signal,
+    )
+  const result = await getClip(ctx, value.id, options)
   if (name !== 'clip.update') {
     const info = overlap(store, result.value)
     Object.assign(result.value, info)
@@ -190,21 +202,4 @@ export async function edit(
   return result
 }
 
-export const readClip: Handler = ({ execution, assertActive }, { args }) =>
-  getClip(
-    execution.session.snapshots,
-    execution.store,
-    args[0],
-    args[1],
-    assertActive,
-    execution.signal,
-  )
-export const splitClip: Handler = async ({ execution, assertActive }, { refs, args }) => {
-  const {
-    store,
-    session: { snapshots },
-  } = execution
-  const parts = await split(snapshots, store, refs, args[1], assertActive)
-  assertActive()
-  return list(snapshots, store, parts)
-}
+export const readClip: Handler = (ctx, { args }) => getClip(ctx, args[0], args[1])

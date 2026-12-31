@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { asFailure } from '@/core/agent/ptc/runtime/failure'
 import { fileSystemService } from '@/core/managers/filesystem/fileSystemService'
 import { AssetOperationError, assetPersistenceService } from '@/core/asset/persistence'
 import { computeTextRevision } from '@/core/asset/contentRevision'
@@ -6,6 +7,7 @@ import type { AssetContentReadResult } from '@/core/asset/types'
 import { assetRuntimeStore } from '@/core/asset/runtimeStore'
 import { MediaItemLoader } from '@/core/managers/media/MediaItemLoader'
 import { createAssetModule } from '@/core/modules/AssetModule'
+import { createUnifiedDirectoryModule } from '@/core/modules/UnifiedDirectoryModule'
 import { createUnifiedTextAssetModule } from '@/core/modules/UnifiedTextAssetModule'
 import { withProjectLibraryLock } from '@/core/directory/libraryLock'
 import {
@@ -110,7 +112,7 @@ function createHarness() {
 
   assetModule.configurePersistenceLibrary({
     getAsset: assetModule.getAsset,
-    hasDirectory: (id) => id === rootDirectory.id,
+    getDirectory: directoryModule.getDirectory,
     getSiblingItemNames: directoryModule.getSiblingItemNames,
     validateLibraryItemName: directoryModule.validateLibraryItemName,
     addAsset: assetModule.addAsset,
@@ -482,6 +484,89 @@ describe('text content read contract', () => {
     expect(after.revision).not.toBe(first.revision)
   })
 
+  it('uses the same body for the revision check and rollback after a failed save', async () => {
+    const { module } = createHarness()
+    const result = await module.createTextAsset({
+      name: 'single-read',
+      ext: '.txt',
+      parentDirectoryId: 'dir_root',
+      content: 'version A',
+    })
+    if (!result.success) throw Error(result.error)
+    const before = new Map(memory.files)
+    const reads = vi.mocked(fileSystemService.readFileAsBlob).mockClear()
+    const write = vi.mocked(fileSystemService.writeFile)
+    let readsBeforeWriting = 0
+    write
+      .mockImplementationOnce(async (path, content) => {
+        readsBeforeWriting = reads.mock.calls.length
+        memory.files.set(path, content)
+      })
+      .mockRejectedValueOnce(new Error('Meta failed'))
+    await expect(
+      assetPersistenceService.saveContent(
+        result.asset,
+        { kind: 'text', value: 'version B' },
+        { expectedRevision: await computeTextRevision('version A') },
+      ),
+    ).rejects.toThrow('保存资产 Meta 失败')
+    expect(readsBeforeWriting).toBe(1)
+    expect(memory.files).toEqual(before)
+  })
+
+  it('does not recreate missing content when a save requires a previous revision', async () => {
+    const { module } = createHarness()
+    const result = await module.createTextAsset({
+      name: 'missing',
+      ext: '.txt',
+      parentDirectoryId: 'dir_root',
+      content: 'first',
+    })
+    if (!result.success) throw Error(result.error)
+    memory.files.delete(`projects/project/assets/${result.asset.id}.txt`)
+    const writes = vi.mocked(fileSystemService.writeFile).mockClear()
+    await expectContentError(
+      assetPersistenceService.saveContent(
+        result.asset,
+        { kind: 'text', value: 'second' },
+        { expectedRevision: await computeTextRevision('first') },
+      ),
+      'content_missing',
+    )
+    expect(writes).not.toHaveBeenCalled()
+  })
+
+  it('rechecks permission after reading the rollback snapshot and before writing', async () => {
+    const { module } = createHarness()
+    const result = await module.createTextAsset({
+      name: 'permission',
+      ext: '.txt',
+      parentDirectoryId: 'dir_root',
+      content: 'first',
+    })
+    if (!result.success) throw Error(result.error)
+    const writes = vi.mocked(fileSystemService.writeFile).mockClear()
+    let allowed = true
+    const read = vi.mocked(fileSystemService.readFile)
+    const original = read.getMockImplementation()!
+    read.mockImplementationOnce(async (...args) => {
+      const meta = await original(...args)
+      allowed = false
+      return meta
+    })
+    const beforeCommit = () => {
+      if (!allowed) throw Error('permission revoked')
+    }
+    await expect(
+      assetPersistenceService.saveContent(
+        result.asset,
+        { kind: 'text', value: 'second' },
+        { beforeCommit },
+      ),
+    ).rejects.toThrow('permission revoked')
+    expect(writes).not.toHaveBeenCalled()
+  })
+
   it('reports content_missing without dropping the asset meta', async () => {
     const { module, assetModule } = createHarness()
     const created = await module.createTextAsset({
@@ -802,3 +887,211 @@ it.each(['meta failure', 'delete failure'] as const)(
     await expect(module.ensureTextContent(asset.id)).resolves.toMatchObject({ content: 'saved' })
   },
 )
+
+it('aborts a new content size check before publishing Meta and releases the library lock', async () => {
+  const { module, assets } = createHarness()
+  const gate = Promise.withResolvers<Blob>()
+  const entered = Promise.withResolvers<AbortSignal | undefined>()
+  const controller = new AbortController()
+  vi.mocked(fileSystemService.readFileAsBlob).mockImplementationOnce((_path, signal) => {
+    entered.resolve(signal)
+    return gate.promise
+  })
+  const request = { name: 'draft', ext: '.txt', parentDirectoryId: 'dir_root', content: 'first' }
+  const pending = module.createTextAsset({ ...request, signal: controller.signal })
+  try {
+    expect(await entered.promise).toBe(controller.signal)
+    expect(memory.files.size).toBe(1)
+    controller.abort()
+    await expect(pending).rejects.toBe(controller.signal.reason)
+    expect(assets).toHaveLength(0)
+    expect(memory.files.size).toBe(0)
+    expect((await module.createTextAsset(request)).success).toBe(true)
+  } finally {
+    gate.resolve(new Blob(['first']))
+  }
+  expect(assets).toHaveLength(1)
+})
+
+it('cancels the new text revision before the first write', async () => {
+  const { module } = createHarness()
+  const result = await module.createTextAsset({
+    name: 'old',
+    ext: '.txt',
+    parentDirectoryId: 'dir_root',
+    content: 'first',
+  })
+  if (!result.success) throw Error(result.error)
+  const before = new Map(memory.files)
+  const controller = new AbortController()
+  const entered = Promise.withResolvers<void>()
+  const cancelled = vi.fn()
+  const stream = vi.spyOn(Blob.prototype, 'stream').mockImplementationOnce(() => {
+    entered.resolve()
+    return new ReadableStream({ cancel: cancelled })
+  })
+  try {
+    const pending = module.saveTextContent(result.asset.id, 'changed', {
+      signal: controller.signal,
+    })
+    await entered.promise
+    controller.abort()
+    await expect(pending).rejects.toBe(controller.signal.reason)
+    expect(cancelled).toHaveBeenCalledOnce()
+    expect(memory.files).toEqual(before)
+  } finally {
+    stream.mockRestore()
+  }
+})
+
+it('keeps a committed autosave if deletion is cancelled during preflight', async () => {
+  const { module, assetModule } = createHarness()
+  const result = await module.createTextAsset({
+    name: 'keep',
+    ext: '.txt',
+    parentDirectoryId: 'dir_root',
+    content: 'body',
+  })
+  if (!result.success) throw Error(result.error)
+  const { asset } = result
+  const saved = Promise.withResolvers<void>()
+  const releaseSave = Promise.withResolvers<void>()
+  const preflight = Promise.withResolvers<void>()
+  const releaseCheck = Promise.withResolvers<boolean>()
+  const controller = new AbortController()
+  vi.mocked(fileSystemService.writeFile).mockImplementationOnce(async (path, content) => {
+    memory.files.set(path, content)
+    saved.resolve()
+    await releaseSave.promise
+  })
+  try {
+    const saving = assetPersistenceService.saveMeta(asset)
+    await saved.promise
+    vi.mocked(fileSystemService.fileExists).mockImplementationOnce(() => {
+      preflight.resolve()
+      return releaseCheck.promise
+    })
+    const deleting = assetModule.removeAsset(asset.id, { signal: controller.signal })
+    await preflight.promise
+    releaseSave.resolve()
+    await expect(saving).resolves.toBe(true)
+    controller.abort()
+    releaseCheck.resolve(true)
+    await expect(deleting).rejects.toBe(controller.signal.reason)
+    expect(assetModule.getAsset(asset.id)).toBeDefined()
+    expect(fileSystemService.deleteFile).not.toHaveBeenCalled()
+    expect(memory.files.has(`projects/project/assets/${asset.id}.meta`)).toBe(true)
+    expect(memory.files.get(`projects/project/assets/${asset.id}.txt`)).toBe('body')
+    expect(await assetPersistenceService.saveMeta(asset)).toBe(true)
+  } finally {
+    releaseSave.resolve()
+    releaseCheck.resolve(true)
+  }
+})
+
+function directoryHarness() {
+  const registry = new ModuleRegistry()
+  const assets = createAssetModule(registry)
+  registry.register(MODULE_NAMES.ASSET, assets)
+  const dirs = createUnifiedDirectoryModule(registry)
+  const root = dirs.initializeRootDirectory().id
+  function folder(name: string, parent = root) {
+    const result = dirs.createDirectory(name, parent)
+    if (!result.success) throw new Error(result.error)
+    return result.directory.id
+  }
+  function write(parentDirectoryId: string, signal?: AbortSignal) {
+    return assetPersistenceService.createTextAsset({
+      name: 'item.txt',
+      ext: '.txt',
+      content: 'body',
+      parentDirectoryId,
+      signal,
+    })
+  }
+  return { assets, dirs, folder, write }
+}
+
+it.each(['asset', 'empty'] as const)(
+  'does not follow a moved subtree when deleting its former parent (%s)',
+  async (mode) => {
+    const { assets, dirs, folder, write } = directoryHarness()
+    const source = folder('src')
+    const nested = folder('nested', source)
+    const leaf = folder('leaf', nested)
+    const destination = folder('dst')
+    const first = await write(source)
+    const second = mode === 'asset' ? await write(leaf) : undefined
+    const remove = vi.mocked(fileSystemService.deleteFile)
+    remove.mockImplementationOnce(async (path) => {
+      expect(dirs.moveDirectoryToParent(nested, destination).success).toBe(true)
+      memory.files.delete(path)
+    })
+    await expect(dirs.deleteDirectory(source)).resolves.toMatchObject({
+      success: false,
+      code: 'state_mismatch',
+      deletedMediaIds: [first.id],
+    })
+    expect(dirs.getDirectory(destination)?.childDirIds).toEqual([nested])
+    expect(dirs.getDirectory(nested)?.parentId).toBe(destination)
+    expect(dirs.getDirectory(leaf)?.parentId).toBe(nested)
+    expect(dirs.getDirectory(source)).toBeDefined()
+    if (second) {
+      expect(assets.getAsset(second.id)?.parentDirectoryId).toBe(leaf)
+      expect(memory.files.get(`projects/project/assets/${second.id}.txt`)).toBe('body')
+    }
+  },
+)
+
+it.each(['delete', 'move', 'conflict', 'cancel'] as const)(
+  'revalidates the target independently of cancellation after creating Meta (%s)',
+  async (phase) => {
+    const { assets, dirs, folder, write } = directoryHarness()
+    const parent = folder('target')
+    const controller = new AbortController()
+    const persist = vi.mocked(fileSystemService.writeFile)
+    const original = persist.getMockImplementation()!
+    persist.mockImplementationOnce(original).mockImplementationOnce(async (...args) => {
+      await original(...args)
+      if (phase === 'delete') expect(dirs.removeEmptyDirectory(parent).success).toBe(true)
+      if (phase === 'move')
+        expect(dirs.moveDirectoryToParent(parent, folder('dst')).success).toBe(true)
+      if (phase === 'conflict') folder('item.txt', parent)
+      if (phase === 'cancel') controller.abort()
+    })
+    const writing = write(parent, controller.signal)
+    if (phase === 'cancel') {
+      const asset = await writing
+      expect(assets.getAsset(asset.id)).toBeDefined()
+      expect(memory.files.size).toBe(2)
+    } else {
+      await expect(writing.catch(asFailure)).resolves.toMatchObject({
+        code: phase === 'conflict' ? 'path_exists' : 'directory_not_found',
+      })
+      expect(assets.getAllAssets()).toHaveLength(0)
+      expect(memory.files.size).toBe(0)
+    }
+  },
+)
+
+it('checks the allocated copy name again after writing the body and rolls it back on failure', async () => {
+  const { assets, folder, write } = directoryHarness()
+  const parent = folder('target')
+  await write(parent)
+  const before = new Map(memory.files)
+  const checkName = vi.fn((name: string) => {
+    if (memory.files.size > before.size) throw new Error('changed target')
+    expect(name).toBe('item (2).txt')
+  })
+  await expect(
+    assetPersistenceService.importFile({
+      file: new File(['new'], 'item.txt', { type: 'text/plain' }),
+      targetDirectoryId: parent,
+      nameConflict: 'copy',
+      beforeCommit: checkName,
+    }),
+  ).rejects.toThrow('changed target')
+  expect(checkName).toHaveBeenLastCalledWith('item (2).txt')
+  expect(assets.getAllAssets()).toHaveLength(1)
+  expect(memory.files).toEqual(before)
+})

@@ -4,7 +4,9 @@
  * 遵循"从源头重建"原则：保存完整的重建元数据，撤销时从原始素材重新创建
  */
 
+import { isEqual } from 'lodash'
 import { cleanupTimelineItemBunny } from '@/core/bunnyUtils/timelineItemSetup'
+import { yieldToMain } from '@/core/utils/abortable'
 import { generateCommandId, generateTimelineItemId } from '@/core/utils/idGenerator'
 import { resolveClipCut, type ClipCut } from '@/core/utils/clipCut'
 import { framesToTimecode } from '@/core/utils/timeUtils'
@@ -56,6 +58,7 @@ export class SplitTimelineItemCommand implements SimpleCommand {
     },
     private ensureTimelineItemResolved: (timelineItemId: string) => Promise<unknown>,
     private beforeFirstCommit?: () => void,
+    private signal?: AbortSignal,
   ) {
     this.id = generateCommandId()
 
@@ -119,6 +122,7 @@ export class SplitTimelineItemCommand implements SimpleCommand {
     try {
       // 为每个片段创建时间轴项目
       for (let i = 0; i < allSplitPoints.length - 1; i++) {
+        if (this.signal && i && i % 128 === 0) await yieldToMain(this.signal)
         this.beforeFirstCommit?.()
         const fragmentStartTime = allSplitPoints[i]
         const fragmentEndTime = allSplitPoints[i + 1]
@@ -145,6 +149,7 @@ export class SplitTimelineItemCommand implements SimpleCommand {
             aiMarks: cloneAIMarks(this.originalTimelineItemData.aiMarks),
           },
           getMediaItem: this.mediaModule.getMediaItem,
+          signal: this.signal,
           logIdentifier: `SplitTimelineItemCommand rebuildSplitItems fragment ${i + 1}`,
         })
 
@@ -223,9 +228,16 @@ export class SplitTimelineItemCommand implements SimpleCommand {
       const guard = this.beforeFirstCommit
       this.beforeFirstCommit = undefined
       try {
+        this.signal?.throwIfAborted()
         guard?.()
-        if (this.timelineModule.getTimelineItem(this.originalTimelineItemId) !== originalItem)
-          throw new Error('原片段已变化')
+        this.signal = undefined
+        // 重建期间用户可能原地修改属性或标记。首次提交前核对重建输入，忽略预览叠加值和解码器。
+        if (
+          this.timelineModule.getTimelineItem(this.originalTimelineItemId) !== originalItem ||
+          (guard &&
+            !isEqual(TimelineItemFactory.clone(originalItem), this.originalTimelineItemData))
+        )
+          throw Object.assign(new Error('原片段已变化'), { toolCode: 'clip_changed' })
       } catch (error) {
         await Promise.allSettled(splitItems.map((item) => cleanupTimelineItemBunny(item)))
         throw error
@@ -233,8 +245,7 @@ export class SplitTimelineItemCommand implements SimpleCommand {
 
       await this.timelineModule.replaceTimelineItem(originalItem, splitItems)
       for (const item of splitItems) {
-        if (!this.timelineModule.getTimelineItem(item.id)) continue
-        if (TimelineItemQueries.isLoading(item)) {
+        if (TimelineItemQueries.isLoading(item) && this.timelineModule.getTimelineItem(item.id)) {
           console.log('🔗 [SplitTimelineItemCommand] trigger timeline item resolve', {
             timelineItemId: item.id,
             mediaItemId: item.mediaItemId,
@@ -253,11 +264,13 @@ export class SplitTimelineItemCommand implements SimpleCommand {
         `🔪 已分割时间轴项目: ${mediaItem?.name || '未知素材'} 在 ${splitPointsDesc}，产生 ${splitItems.length} 个片段`,
       )
     } catch (error) {
+      this.signal?.throwIfAborted()
       const mediaItem = this.mediaModule.getMediaItem(this.originalTimelineItemData.mediaItemId)
       console.error(`❌ 分割时间轴项目失败: ${mediaItem?.name || '未知素材'}`, error)
       throw error
     } finally {
       this.beforeFirstCommit = undefined
+      this.signal = undefined
     }
   }
 

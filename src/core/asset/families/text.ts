@@ -150,6 +150,7 @@ export function createTextFamilyDefinition(
         async read(asset, context) {
           return toPackageFileContent(
             await contentRepository.read(asset as TextLibraryAssetData, context),
+            context.signal,
           )
         },
       },

@@ -44,7 +44,7 @@ import {
   toolCalls,
 } from './messages'
 import { selectImages, type ModelEntry } from '../providers/opencode/budget'
-import { buildModelHistory, inputRuntime } from './modelHistory'
+import { buildModelHistory, inputRuntime, scriptResult } from './modelHistory'
 
 export type AgentSessions = ReturnType<typeof createAgentSessions>
 
@@ -162,8 +162,17 @@ export function createAgentSessions(
       if (tool && !tool.context.isCurrent()) return false
       const conflict = error instanceof Error && error.message === 'AGENT_SESSION_CONFLICT'
       if (tool?.images.length && !conflict) {
-        // 观察图写入失败时，改为提交一条纯文本失败结果。过期分支不能重试。
-        const output = 'tool_image_save_failed：工具图片与消息保存失败，本次观察未提交。'
+        // 只重试一次。脚本已有失败结果时保留原始原因、环境状态和已交付的文本。
+        const diagnostic = 'tool_image_save_failed：工具图片保存失败，本次观察未提交。'
+        const script = message.toolName === 'run_js' ? scriptResult(message) : undefined
+        const output = script?.failure
+          ? JSON.stringify({
+              ...script,
+              shown: script.shown.map((item) =>
+                item.type === 'image' ? { type: 'text', text: diagnostic + '\n' } : item,
+              ),
+            })
+          : diagnostic
         return commitMessage(session, { ...tool, result: { success: false, output }, images: [] })
       }
       if (message.role === AgentMessageRole.USER && session.messages.at(-1)?.id === message.id) {
@@ -298,14 +307,22 @@ export function createAgentSessions(
   function invalidateImageUploads(
     session: AgentSession,
     providerId: string,
+    signal: AbortSignal,
     isCurrent: () => boolean,
     references?: ReadonlySet<string>,
   ) {
-    if (references)
-      return invalidateAgentImageUploads(session, sessionStore, providerId, isCurrent, references)
-    return invalidateAgentImageUploads(session, sessionStore, providerId, isCurrent).catch(
-      (error) => onStorageError(session, error),
+    const pending = invalidateAgentImageUploads(
+      session,
+      sessionStore,
+      providerId,
+      signal,
+      isCurrent,
+      references,
     )
+    if (references) return pending
+    return pending.catch((error) => {
+      if (!signal.aborted) onStorageError(session, error)
+    })
   }
 
   function getImage(id: string, savingImages?: readonly AgentImage[]) {

@@ -1,4 +1,5 @@
 import pLimit from 'p-limit'
+import { abortable } from '@/core/utils/abortable'
 import type { UnifiedMediaItemData, BunnyObjects } from '@/core/mediaitem/types'
 import { generateThumbnailForUnifiedMediaItemBunny } from '@/core/bunnyUtils/thumbGenerator'
 import { ThumbnailMode, THUMBNAIL_CONSTANTS } from '@/constants/ThumbnailConstants'
@@ -36,9 +37,12 @@ export class BunnyProcessor {
   async processMedia(
     mediaItem: UnifiedMediaItemData,
     file: File,
-    options: { thumbnail?: boolean } = {},
+    options: { thumbnail?: boolean; signal?: AbortSignal } = {},
   ): Promise<BunnyProcessingResult> {
-    return this.limit(() => this.processMediaInternal(mediaItem, file, options.thumbnail !== false))
+    options.signal?.throwIfAborted()
+    return this.limit(() =>
+      this.processMediaInternal(mediaItem, file, options.thumbnail !== false, options.signal),
+    )
   }
 
   /**
@@ -51,7 +55,9 @@ export class BunnyProcessor {
     mediaItem: UnifiedMediaItemData,
     file: File,
     thumbnail: boolean,
+    signal?: AbortSignal,
   ): Promise<BunnyProcessingResult> {
+    signal?.throwIfAborted()
     console.log(`🚀 [BunnyProcessor] 开始处理媒体: ${mediaItem.name} (${mediaItem.mediaType})`)
 
     if (!file) {
@@ -67,7 +73,7 @@ export class BunnyProcessor {
       case 'video':
       case 'audio': {
         const bmedia = new BunnyMedia(targetFile)
-        await bmedia.ready.catch(async (error) => {
+        await abortable(bmedia.ready, signal).catch(async (error) => {
           await bmedia.dispose().catch(() => {})
           throw error
         })
@@ -84,9 +90,13 @@ export class BunnyProcessor {
         // 与聊天附件的原图像素上限一致，首次导入和刷新后加载都解码完整原图。
         const bmedia =
           takeInspectedBitmap(targetFile) ??
-          (mediaItem.format === 'media.svg'
-            ? await openImage(targetFile, true)
-            : await fileToImageBitmap(targetFile, { maxPixels: 40_000_000 }))
+          (await abortable(
+            mediaItem.format === 'media.svg'
+              ? openImage(targetFile, true, undefined, signal)
+              : fileToImageBitmap(targetFile, { maxPixels: 40_000_000 }),
+            signal,
+            (late) => late.close(),
+          ))
         bunnyObjects = {
           imageClip: bmedia,
           originalWidth: bmedia.width,
@@ -101,6 +111,7 @@ export class BunnyProcessor {
     }
     // 预先设置给 generateThumbnailForUnifiedMediaItemBunny 使用
     mediaItem.runtime.bunny = bunnyObjects
+    signal?.throwIfAborted()
     if (!thumbnail) return { bunnyObjects, duration, durationN }
 
     // 生成缩略图
@@ -128,6 +139,7 @@ export class BunnyProcessor {
         thumbnailWidth,
         thumbnailHeight,
         ThumbnailMode.FIT,
+        signal,
       )
 
       // 7. 将 thumbnailUrl 添加到 bunnyObjects
@@ -140,10 +152,12 @@ export class BunnyProcessor {
         maxEdge,
         maxEdge,
         ThumbnailMode.FIT,
+        signal,
       )
       bunnyObjects.thumbnailUrl = thumbnailUrl
     }
 
+    signal?.throwIfAborted()
     const result: BunnyProcessingResult = {
       bunnyObjects,
       duration: duration,

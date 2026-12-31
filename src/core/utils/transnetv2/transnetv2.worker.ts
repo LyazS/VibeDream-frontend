@@ -33,18 +33,6 @@ interface DetectMessage {
   }
 }
 
-type InboundMessage =
-  | (DetectMessage & { type: 'detect' })
-  | { type: 'abort' }
-
-let aborted = false
-
-function throwIfAborted(): void {
-  if (aborted) {
-    throw new DOMException('场景检测已取消', 'AbortError')
-  }
-}
-
 function postProgress(event: TransNetV2ProgressEvent): void {
   self.postMessage({ type: 'progress', event })
 }
@@ -96,7 +84,6 @@ function reportModelLoadProgress(progress: OnnxModelLoadProgress): void {
 
 async function detect(message: DetectMessage): Promise<void> {
   const { file, timeRange, config } = message
-  aborted = false
 
   const startFrame = BigInt(timeRange.timelineStartTime)
   const endFrame = BigInt(timeRange.timelineEndTime)
@@ -131,8 +118,6 @@ async function detect(message: DetectMessage): Promise<void> {
   let lastFramePixels: Float32Array | null = null
 
   const runPendingWindow = async (validFrameCount: number): Promise<void> => {
-    throwIfAborted()
-
     if (!runner) {
       throw new Error('TransNetV2 模型尚未初始化')
     }
@@ -146,7 +131,6 @@ async function detect(message: DetectMessage): Promise<void> {
   let runner: Awaited<ReturnType<typeof loadTransNetV2Runner>> | null = null
 
   try {
-    throwIfAborted()
     postProgress({
       current: 0,
       total: 100,
@@ -157,8 +141,6 @@ async function detect(message: DetectMessage): Promise<void> {
     })
 
     for (let frameOffset = 0; frameOffset < totalFrames; frameOffset++) {
-      throwIfAborted()
-
       const currentFrameN = startFrame + BigInt(frameOffset)
       const result = await clonedBunnyClip.tickN(currentFrameN, false, true)
       const videoSample = result.video
@@ -207,7 +189,6 @@ async function detect(message: DetectMessage): Promise<void> {
       await runPendingWindow(pendingFrames.length)
     }
 
-    throwIfAborted()
     postProgress({
       current: POSTPROCESS_PROGRESS,
       total: 100,
@@ -231,26 +212,15 @@ async function detect(message: DetectMessage): Promise<void> {
   }
 }
 
-self.onmessage = async (e: MessageEvent<InboundMessage>) => {
-  const { type } = e.data
-
-  if (type === 'abort') {
-    aborted = true
-    return
-  }
-
-  if (type === 'detect') {
-    try {
-      await detect(e.data)
-    } catch (error) {
-      if (error instanceof DOMException && error.name === 'AbortError') {
-        self.postMessage({ type: 'error', message: '场景检测已取消' })
-        return
-      }
-      self.postMessage({
-        type: 'error',
-        message: error instanceof Error ? error.message : String(error),
-      })
-    }
+// 每次检测独占一个 Worker，停止时宿主直接终止它。
+self.onmessage = async ({ data }: MessageEvent<DetectMessage>) => {
+  if (data.type !== 'detect') return
+  try {
+    await detect(data)
+  } catch (error) {
+    self.postMessage({
+      type: 'error',
+      message: error instanceof Error ? error.message : String(error),
+    })
   }
 }

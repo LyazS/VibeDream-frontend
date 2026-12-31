@@ -147,14 +147,17 @@ export async function createVm(
   })
 
   async function run(execution: Execution): Promise<Completion> {
+    if (Date.now() >= execution.deadline)
+      return { closed: true, failure: { code: 'timeout', message: '执行超时' } }
     const help = helpCache.resolve(execution.capabilities)
     const script = trace.prepare(execution.source, execution.filename, execution.executionCount)
     if (script.failure) return { closed: false, failure: script.failure }
     activeHelp = help
     input = JSON.stringify(execution.options)
     deadline = execution.deadline
-    const result = await ctx.evalCodeAsync(script.program, script.filename, { type: 'global' })
+    let result
     try {
+      result = await ctx.evalCodeAsync(script.program, script.filename, { type: 'global' })
       if (Date.now() >= deadline)
         return { closed: true, failure: { code: 'timeout', message: '执行超时' } }
       if (runtime.hasPendingJob())
@@ -183,11 +186,11 @@ export async function createVm(
         return { closed: true, failure: { ...failure, code: 'memory_exceeded' } }
       return { closed, failure }
     } finally {
-      flush()
-      result.dispose()
+      result?.dispose()
       input = ''
       activeHelp = undefined
       deadline = Infinity
+      flush()
     }
   }
   return {

@@ -97,6 +97,10 @@ async function run(tool = owner): Promise<RunOutput> {
   return JSON.parse(result.output)
 }
 function next() {
+  if (controller.signal.aborted) {
+    controller = new AbortController()
+    owner = { ...owner, signal: controller.signal }
+  }
   started = Promise.withResolvers()
   return run()
 }
@@ -148,7 +152,7 @@ it('excludes reentry before loading and ignores obsolete workers, generations an
   }
   session.dispose()
   session.dispose()
-  expect(fresh.sent.filter((m) => m.type === 'close')).toHaveLength(1)
+  expect(fresh.terminate).toHaveBeenCalledOnce()
   expect(await run()).toMatchObject({ failure: { code: 'workspace_changed' } })
 })
 
@@ -288,6 +292,8 @@ it.each(['fs.write', 'fs.readText'] as const)(
     controller.abort()
     try {
       expect(worker.terminate).toHaveBeenCalledOnce()
+      expect((await run()).failure?.code).toBe('runtime_busy')
+      worker.finish()
       if (name === 'fs.write') {
         await new Promise((resolve) => setTimeout(resolve, 0))
         expect(finished).toBe(false)
@@ -298,6 +304,7 @@ it.each(['fs.write', 'fs.readText'] as const)(
     }
     expect((await pending).failure?.code).toBe('cancelled')
     expect(worker.sent).toHaveLength(1)
+    expect((await pending).runtime.state).toBe('closed')
   },
 )
 it.each(['overlap', 'serial', 'future'] as const)(
@@ -315,6 +322,36 @@ it.each(['overlap', 'serial', 'future'] as const)(
     expect(worker.terminate).toHaveBeenCalledOnce()
   },
 )
+it('keeps a completed script when stop arrives during resource release', async () => {
+  const pending = run()
+  const worker = await started.promise
+  const releasing = Promise.withResolvers<void>()
+  const gate = Promise.withResolvers<void>()
+  await execution.resources.register(
+    'writer',
+    'fs.createVideo',
+    {} as never,
+    () => {
+      releasing.resolve()
+      return gate.promise
+    },
+    execution.assertActive,
+  )
+  worker.finish()
+  await releasing.promise
+  controller.abort()
+  expect(worker.terminate).not.toHaveBeenCalled()
+  expect((await run()).failure?.code).toBe('runtime_busy')
+  gate.resolve()
+  const completed = await pending
+  expect(completed.failure).toBeUndefined()
+  expect(completed.runtime.state).toBe('ready')
+  const following = next()
+  expect(await started.promise).toBe(worker)
+  worker.finish()
+  expect((await following).runtime.executionCount).toBe(2)
+})
+
 it('retains the first result if cancellation and worker loss follow done during cleanup', async () => {
   const pending = run()
   const worker = await started.promise
@@ -465,4 +502,295 @@ it('closes a broken environment on malformed completion without replay', async (
   expect((await pending).failure?.code).toBe('worker_lost')
   expect(worker.terminate).toHaveBeenCalledOnce()
   expect(workers).toHaveLength(1)
+})
+
+it.each(['load', 'file', 'probe'])(
+  'preserves a healthy environment when stopping during %s',
+  async (phase) => {
+    const first = run()
+    const worker = await started.promise
+    worker.finish({ closed: false, usage: { jsBytes: 120, mediaBytes: 5, modules: [] } })
+    await first
+    const previous = execution
+    const gate = Promise.withResolvers<never>()
+    const entered = Promise.withResolvers<void>()
+    const wait = () => {
+      entered.resolve()
+      return gate.promise
+    }
+    if (phase === 'load') load.mockImplementationOnce(wait)
+    else vi.mocked(host.prepare).mockImplementationOnce(wait)
+    const pending = session.execute(
+      phase === 'file' ? { ...script, script: '/a.js', mode: 'file' } : script,
+      owner,
+    )
+    await entered.promise
+    controller.abort()
+    controller.abort()
+    expect(JSON.parse((await pending).output)).toMatchObject({
+      failure: { code: 'cancelled' },
+      runtime: { state: 'ready', executionCount: 1 },
+    })
+    expect(session.captureInput()).toEqual({ jsBytes: 120, mediaBytes: 5 })
+    expect(worker.sent).toHaveLength(1)
+    gate.reject(Error('late'))
+    const resumed = next()
+    expect(await started.promise).toBe(worker)
+    expect(execution.signal).not.toBe(previous.signal)
+    expect(execution.signal.aborted).toBe(false)
+    worker.finish()
+    expect((await resumed).runtime.executionCount).toBe(2)
+  },
+)
+
+it('retains healthy state when the preparation deadline expires before run', async () => {
+  vi.useFakeTimers()
+  const warm = run()
+  const worker = await started.promise
+  worker.finish({ closed: false, usage: { jsBytes: 456, mediaBytes: 1, modules: [] } })
+  await warm
+  const gate = Promise.withResolvers<never>()
+  const entered = Promise.withResolvers<void>()
+  vi.mocked(host.prepare).mockImplementationOnce(() => {
+    entered.resolve()
+    return gate.promise
+  })
+  const pending = session.execute({ ...script, timeoutMs: 50 }, owner)
+  await entered.promise
+  vi.advanceTimersByTime(50)
+  gate.reject(Error('late preparation failure'))
+  expect(JSON.parse((await pending).output)).toMatchObject({
+    failure: { code: 'timeout' },
+    runtime: { state: 'ready', executionCount: 1 },
+  })
+  expect(session.memory).toEqual({ jsBytes: 456, mediaBytes: 1 })
+  expect(worker.terminate).not.toHaveBeenCalled()
+  expect(worker.sent).toHaveLength(1)
+  const resumed = next()
+  expect(await started.promise).toBe(worker)
+  worker.finish()
+  expect((await resumed).runtime.executionCount).toBe(2)
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('does not count a script when sending run fails and resets the next environment', async () => {
+  vi.spyOn(FakeWorker.prototype, 'postMessage').mockImplementationOnce(() => {
+    throw Error('failed to post')
+  })
+  expect(await run()).toMatchObject({
+    failure: { code: 'worker_lost' },
+    runtime: { state: 'uninitialized', executionCount: 0 },
+  })
+  expect(workers[0]!.terminate).toHaveBeenCalledOnce()
+  const pending = next()
+  const fresh = await started.promise
+  fresh.finish()
+  expect((await pending).runtime.executionCount).toBe(1)
+})
+
+it('terminates synchronously, releases the old environment and rejects late reads and messages', async () => {
+  vi.useFakeTimers()
+  const gate = Promise.withResolvers<void>()
+  const entered = Promise.withResolvers<void>()
+  vi.mocked(host.dispatch).mockImplementationOnce(async (ctx) => {
+    const table = ctx.session.snapshots
+    const ref = table.allocate()
+    table.scenes.set(ref, 1)
+    entered.resolve()
+    await gate.promise
+    return { value: {}, ref }
+  })
+  const first = run()
+  const worker = await started.promise
+  worker.finish({ closed: false, usage: { jsBytes: 123, mediaBytes: 456, modules: [] } })
+  await first
+  const pending = next()
+  expect(await started.promise).toBe(worker)
+  const old = worker.onmessage!
+  const oldError = worker.onerror!
+  const table = execution.session.snapshots
+  const dispose = vi.fn()
+  execution.session.analysis.engine = { dispose } as never
+  table.scenes.set(table.allocate(), 1)
+  worker.send({ type: 'text', generation: 2, shown: [{ type: 'text', text: 'before' }] })
+  worker.call()
+  await entered.promise
+  controller.abort()
+  controller.abort()
+  expect(worker.terminate).toHaveBeenCalledOnce()
+  expect(worker.onmessage).toBeNull()
+  expect(vi.getTimerCount()).toBe(0)
+  execution.result.text([{ type: 'text', text: 'late host callback' }])
+  execution.result.image({ type: 'image', image: { id: 'late' } })
+  expect(await pending).toMatchObject({
+    failure: { code: 'cancelled' },
+    runtime: { state: 'closed', executionCount: 2 },
+    shown: [{ text: 'before\n' }],
+  })
+  expect(session.captureInput()).toBeUndefined()
+  expect(dispose).toHaveBeenCalledOnce()
+  expect(table.scenes.size).toBe(0)
+  const fresh = next()
+  const other = await started.promise
+  expect(other).not.toBe(worker)
+  expect(execution.session.snapshots).not.toBe(table)
+  const current = execution.session.snapshots
+  current.scenes.set(1, 3)
+  old({ data: { type: 'release', generation: 3, refs: [1] } })
+  old({ data: { type: 'done', generation: 3, result: { closed: false } } })
+  oldError()
+  expect(current.scenes.get(1)).toBe(3)
+  other.call()
+  gate.resolve()
+  await replied.promise
+  other.finish()
+  const output = await fresh
+  expect(output.runtime).toMatchObject({ state: 'ready', executionCount: 1 })
+  expect(output.failure).toBeUndefined()
+  expect(host.dispatch).toHaveBeenCalledTimes(2)
+  expect(worker.sent.map((m) => m.type)).toEqual(['run', 'run'])
+  expect(other.sent.at(-1)).toEqual({ type: 'reply', generation: 3, id: 1, response: { value: 1 } })
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it.each(['cancelled', 'timeout', 'worker_lost'] as const)(
+  'kills the Worker on %s but waits for a write and resource cleanup before releasing the session',
+  async (reason) => {
+    vi.useFakeTimers()
+    const gate = Promise.withResolvers<void>()
+    const entered = Promise.withResolvers<void>()
+    const releasing = Promise.withResolvers<void>()
+    const cleaned = Promise.withResolvers<void>()
+    const release = vi.fn(() => {
+      releasing.resolve()
+      return cleaned.promise
+    })
+    vi.mocked(host.dispatch).mockImplementationOnce(async (ctx) => {
+      await ctx.resources.register(
+        'writer',
+        'fs.createVideo',
+        {} as never,
+        release,
+        ctx.assertActive,
+      )
+      entered.resolve()
+      if (reason === 'cancelled') controller.abort()
+      await gate.promise
+      throw Error('late write failure')
+    })
+    const pending = run()
+    const worker = await started.promise
+    const error = worker.onerror!
+    worker.call('fs.write')
+    await entered.promise
+    if (reason === 'timeout') vi.advanceTimersByTime(120000)
+    if (reason === 'worker_lost') error()
+    expect(worker.terminate).toHaveBeenCalledOnce()
+    expect(vi.getTimerCount()).toBe(0)
+    controller.abort()
+    error()
+    expect((await run()).failure?.code).toBe('runtime_busy')
+    expect(release).not.toHaveBeenCalled()
+    gate.resolve()
+    await releasing.promise
+    expect((await run()).failure?.code).toBe('runtime_busy')
+    cleaned.resolve()
+    expect(await pending).toMatchObject({
+      failure: { code: reason },
+      runtime: { state: 'closed' },
+    })
+    expect(release).toHaveBeenCalledOnce()
+    expect(worker.terminate).toHaveBeenCalledOnce()
+    const fresh = next()
+    const other = await started.promise
+    expect(other).not.toBe(worker)
+    other.finish()
+    expect((await fresh).runtime.executionCount).toBe(1)
+    expect(vi.getTimerCount()).toBe(0)
+  },
+)
+
+it('keeps timeout when disposal and cleanup failure race the deadline', async () => {
+  vi.useFakeTimers()
+  const remove = vi.spyOn(owner.signal, 'removeEventListener')
+  const add = vi.spyOn(owner.signal, 'addEventListener')
+  const pending = run()
+  const worker = await started.promise
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  await execution.resources.register(
+    'writer',
+    'fs.createVideo',
+    {} as never,
+    async () => {
+      throw Error('broken')
+    },
+    () => {},
+  )
+  vi.advanceTimersByTime(120000)
+  expect(worker.terminate).toHaveBeenCalledOnce()
+  session.dispose()
+  controller.abort()
+  expect(await pending).toMatchObject({
+    failure: { code: 'timeout' },
+    runtime: { state: 'closed' },
+  })
+  expect(worker.terminate).toHaveBeenCalledOnce()
+  expect(vi.getTimerCount()).toBe(0)
+  expect(remove.mock.calls[0]?.[1]).toBe(add.mock.calls[0]?.[1])
+  expect(warn).toHaveBeenCalledOnce()
+})
+
+it.each(['timeout', 'cancelled', 'worker_lost', 'workspace_changed'] as const)(
+  'never reuses a Worker that incorrectly marks %s as recoverable',
+  async (code) => {
+    const pending = run()
+    const worker = await started.promise
+    worker.finish({ closed: false, failure: { code, message: 'inconsistent' } })
+    expect(await pending).toMatchObject({ failure: { code }, runtime: { state: 'closed' } })
+    expect(worker.terminate).toHaveBeenCalledOnce()
+  },
+)
+
+it('treats done at the deadline as a timeout even when the timer has not fired', async () => {
+  vi.useFakeTimers()
+  const pending = run()
+  const worker = await started.promise
+  vi.setSystemTime(execution.deadline)
+  worker.finish()
+  expect(await pending).toMatchObject({
+    failure: { code: 'timeout' },
+    runtime: { state: 'closed' },
+  })
+  expect(worker.terminate).toHaveBeenCalledOnce()
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('refuses a request cancelled before dispatch and preserves the first stop reason', async () => {
+  vi.useFakeTimers()
+  const pending = run()
+  const worker = await started.promise
+  worker.call('fs.write')
+  controller.abort()
+  worker.finish({ closed: false, failure: { code: 'timeout', message: 'late' } })
+  expect(await pending).toMatchObject({
+    failure: { code: 'cancelled' },
+    runtime: { state: 'closed' },
+  })
+  expect(host.dispatch).not.toHaveBeenCalled()
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('rechecks the workspace before a queued timeline operation starts', async () => {
+  const pending = run()
+  const worker = await started.promise
+  worker.call('timeline.addTrack')
+  execution.workspace.assertActive = () => {
+    throw Error('stale')
+  }
+  expect(await pending).toMatchObject({
+    failure: { code: 'workspace_changed' },
+    runtime: { state: 'closed' },
+  })
+  expect(host.dispatch).not.toHaveBeenCalled()
+  expect(worker.terminate).toHaveBeenCalledOnce()
 })
