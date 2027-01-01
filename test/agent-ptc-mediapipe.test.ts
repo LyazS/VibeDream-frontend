@@ -1,41 +1,43 @@
+import type { CallContext } from '@/core/agent/ptc/runtime/execution'
 import { ExecutionResources } from '@/core/agent/ptc/runtime/resources'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { invokeVision } from '@/core/agent/ptc/modules/ai/mediapipe'
+import { vision } from '@/core/agent/ptc/modules/ai/mediapipe'
 import { getPtcProgress } from '@/core/agent/ptc/runtime/progress'
 import { PtcError } from '@/core/agent/ptc/shared/protocol'
-import { VisionCache } from '@/core/mediapipe/cache'
-import { analyze } from '@/core/mediapipe/client'
-import type { Command, Reply, Config, Input } from '@/core/mediapipe/protocol'
-import type { VisionMethod } from '@/core/mediapipe/catalog'
+import { analyze } from '@/core/agent/ptc/ai/mediapipe/client'
+import type { Config, Input, VisionJob } from '@/core/agent/ptc/ai/mediapipe/protocol'
+import type { StreamCommand } from '@/core/agent/ptc/ai/runtime/stream'
+import type { VisionMethod } from '@/core/agent/ptc/ai/mediapipe/catalog'
+
+type Command = StreamCommand<VisionJob>
 
 const { loadResources } = vi.hoisted(() => ({ loadResources: vi.fn() }))
-// 分析用例直接注入 visualFile，不加载浏览器的文件和附件服务。
-vi.mock('@/core/agent/ptc/modules/access', () => ({
-  visualSource: () => {
-    throw Error('unexpected editor access')
-  },
+const { visualFile, ensureMediaReady } = vi.hoisted(() => ({
+  visualFile: vi.fn(),
+  ensureMediaReady: vi.fn(),
 }))
-vi.mock('@/core/mediapipe/resources', () => ({ loadResources, versionOf: () => ['v1'] }))
-vi.mock('@/core/unifiedStore', () => ({
-  useUnifiedStore: () => ({ ensureMediaReady: async () => {} }),
-}))
+vi.mock('@/core/asset/files', () => ({ assetFiles: { visualFile } }))
+vi.mock('@/core/agent/ptc/modules/access', () => ({ fileContext: () => ({}) }))
+vi.mock('@/core/agent/ptc/ai/mediapipe/resources', () => ({ loadResources }))
 
 const terminate = vi.fn()
 const close = vi.fn()
-const post = vi.fn<(command: Command, send: (reply: Reply) => void) => void>()
+const post = vi.fn<(command: Command, send: (reply: object) => void) => void>()
 class WorkerStub {
-  onmessage!: (event: { data: Reply }) => void
+  onmessage!: (event: { data: unknown }) => void
   terminate = terminate
-  postMessage(command: Command) {
+  postMessage({ id, input: command }: { id: number; input: Command }) {
+    const deliver = this.onmessage
+    const send = (reply: object) => deliver({ data: { id, ...reply } })
     if (command.type === 'close') {
       close()
-      this.onmessage({ data: { type: 'closed' } })
-    } else post(command, (data) => this.onmessage({ data }))
+      send({ type: 'done', result: null })
+    } else post(command, send)
   }
 }
 const file = new File([], 'v.mp4')
 const path = '/v.mp4'
-const media = { width: 640, height: 480, clockwiseRotation: 90, getOriFile: () => file }
+const media = { width: 640, height: 480, clockwiseRotation: 90, getOriFile: vi.fn(() => file) }
 const asset = {
   id: 'v',
   mediaType: 'video',
@@ -43,17 +45,20 @@ const asset = {
   runtime: { bunny: { bunnyMedia: media } },
   duration: 70,
 }
-const visualFile = vi.fn()
 let controller: AbortController
-let cache: VisionCache
-function invoke(req: Parameters<typeof invokeVision>[0]) {
-  return invokeVision(
+function invoke(req: Parameters<typeof vision>[1]) {
+  return vision(
+    {
+      method: req.name,
+      assertActive: current,
+      execution: {
+        resources,
+        signal: controller.signal,
+        toolCallId: 'vision',
+        store: { ensureMediaReady },
+      },
+    } as unknown as CallContext,
     req,
-    resources,
-    visualFile,
-    { signal: controller.signal, projectId: 'p', toolCallId: 'vision' },
-    current,
-    cache,
   )
 }
 let resources: ExecutionResources
@@ -64,7 +69,7 @@ const current = () => {
 }
 const name = 'ai.detectFaces'
 const options = { start: 60, stop: 70, step: 4 }
-const sample = (frame: number) => ({ type: 'sample' as const, frame, items: [] })
+const sample = (frame: number) => ({ type: 'done', result: { frame, items: [] } })
 beforeEach(() => {
   vi.resetAllMocks()
   vi.stubGlobal('Worker', WorkerStub)
@@ -72,14 +77,13 @@ beforeEach(() => {
   let index = 0
   post.mockImplementation((command, send) => {
     if (command.type === 'start') index = 60
-    send({ type: 'sample', frame: index, items: [] })
+    send(sample(index))
     index += 4
   })
   loadResources.mockResolvedValue({})
   visualFile.mockReturnValue({ asset })
   controller = new AbortController()
   resources = new ExecutionResources()
-  cache = new VisionCache()
 })
 afterEach(async () => {
   await resources.dispose()
@@ -95,7 +99,7 @@ async function open(params: unknown = options, method: VisionMethod = name) {
   return { step, range: result.value }
 }
 
-it('opens lazily, counts samples and replays only complete identical ranges', async () => {
+it('opens lazily, counts samples and recomputes even complete identical ranges', async () => {
   const first = await open()
   expect(first.range).toEqual({ ...options, width: 640, height: 480 })
   expect(loadResources).not.toHaveBeenCalled()
@@ -111,14 +115,17 @@ it('opens lazily, counts samples and replays only complete identical ranges', as
   for (let i = 0; i < 2; i++) {
     const { step } = await open()
     for (const frame of [60, 64, 68])
-      await expect(step()).resolves.toEqual({ value: { frame, items: [] } })
+      await expect(step()).resolves.toEqual({
+        value: { frame, items: [] },
+        ...(frame === 68 && { closed: true }),
+      })
     await expect(step()).rejects.toMatchObject({ code: 'invalid_handle' })
   }
-  expect(post).toHaveBeenCalledTimes(4)
-  expect(terminate).toHaveBeenCalledTimes(2)
+  expect(post).toHaveBeenCalledTimes(7)
+  expect(terminate).toHaveBeenCalledTimes(3)
   await (await open({ ...options, minScore: 0.7 })).step()
   await (await open({ ...options, stop: 66 })).step()
-  expect(post).toHaveBeenCalledTimes(6)
+  expect(post).toHaveBeenCalledTimes(9)
 })
 
 it.each([
@@ -159,18 +166,17 @@ it('normalizes allowlists and keeps the actual file and rotation', async () => {
   })
 })
 
-it.each(['clip_changed', 'unavailable', 'cancelled', 'timeout'])(
+it.each(['unavailable', 'cancelled', 'timeout'])(
   'discards in-flight results on %s',
   async (code) => {
     const stream = await open()
     post.mockImplementationOnce((_, send) => {
-      if (code === 'clip_changed') visualFile.mockReturnValue({ asset: { ...asset, id: 'other' } })
-      else if (code === 'unavailable') allowed = false
+      if (code === 'unavailable') allowed = false
       else controller.abort(new PtcError(code as 'cancelled' | 'timeout', code))
       send(sample(60))
     })
     await expect(stream.step()).rejects.toMatchObject({ code })
-    expect(close).toHaveBeenCalledTimes(controller.signal.aborted ? 0 : 1)
+    expect(close).not.toHaveBeenCalled()
     expect(terminate).toHaveBeenCalledOnce()
     expect(getPtcProgress('vision')).toBeUndefined()
   },
@@ -181,33 +187,63 @@ it('does not substitute an empty detection for a missing video frame', async () 
   await expect(stream.step()).rejects.toMatchObject({ code: 'decode_failed' })
   expect(terminate).toHaveBeenCalledOnce()
 })
-it('reuses cached rows across decoder rebuilds but rejects a different asset at the path', async () => {
-  const { step } = await open()
-  for (let i = 0; i < 3; i++) await step()
-  visualFile.mockReturnValue({
-    asset: { ...asset, source: {}, runtime: { bunny: { bunnyMedia: { ...media } } } },
-  })
-  const cached = await open()
-  await cached.step()
-  visualFile.mockReturnValue({ asset: { ...asset, id: 'other' } })
-  await expect(cached.step()).rejects.toMatchObject({ code: 'clip_changed' })
-  expect(post).toHaveBeenCalledTimes(3)
-})
+it.each([
+  'ai.detectFaces',
+  'ai.detectObjects',
+  'ai.faceLandmarks',
+  'ai.poseLandmarks',
+  'ai.handLandmarks',
+  'ai.holisticLandmarks',
+] as const)(
+  'captures one file at %s open, even before the first pull, and resolves anew on the next call',
+  async (method) => {
+    const { step } = await open(options, method)
+    expect(visualFile).toHaveBeenCalledOnce()
+    expect(media.getOriFile).toHaveBeenCalledOnce()
+    const replacement = new File(['other'], 'v.mp4')
+    const getOriFile = vi.fn(() => replacement)
+    visualFile.mockReturnValue({
+      asset: {
+        ...asset,
+        id: 'other',
+        runtime: { bunny: { bunnyMedia: { ...media, getOriFile } } },
+      },
+    })
+    for (const frame of [60, 64, 68])
+      await expect(step()).resolves.toMatchObject({ value: { frame } })
+    expect(visualFile).toHaveBeenCalledOnce()
+    expect(ensureMediaReady).not.toHaveBeenCalled()
+    expect(media.getOriFile).toHaveBeenCalledOnce()
+    expect(getOriFile).not.toHaveBeenCalled()
+    const next = await open(options, method)
+    await next.step()
+    await next.step('return')
+    expect(visualFile).toHaveBeenCalledTimes(2)
+    expect(getOriFile).toHaveBeenCalledOnce()
+    const files = post.mock.calls.flatMap(([m]) =>
+      m.type === 'start' && 'file' in m.job.input ? [m.job.input.file] : [],
+    )
+    expect(files[0]).toBe(file)
+    expect(files[1]).toBe(replacement)
+    expect(resources.size).toBe(0)
+  },
+)
 
 it.each(['deleted', 'missing'] as const)(
-  'never replays cached detections after the original becomes %s',
+  'keeps an open stream when the original becomes %s and checks a new call',
   async (state) => {
     const { step } = await open()
-    for (let i = 0; i < 3; i++) await step()
-    const cached = await open()
-    if (state === 'deleted') {
-      visualFile.mockImplementationOnce(() => {
+    await step()
+    if (state === 'deleted')
+      visualFile.mockImplementation(() => {
         throw new PtcError('path_not_found', '素材已删除')
       })
-    } else {
-      visualFile.mockReturnValue({ asset: { ...asset, mediaStatus: 'missing' } })
-    }
-    await expect(cached.step()).rejects.toMatchObject({
+    else visualFile.mockReturnValue({ asset: { ...asset, mediaStatus: 'missing' } })
+    await step()
+    await step()
+    expect(visualFile).toHaveBeenCalledOnce()
+    expect(media.getOriFile).toHaveBeenCalledOnce()
+    await expect(open()).rejects.toMatchObject({
       code: state === 'deleted' ? 'path_not_found' : 'asset_not_ready',
     })
     expect(resources.size).toBe(0)
@@ -215,17 +251,45 @@ it.each(['deleted', 'missing'] as const)(
   },
 )
 
+it('rejects a different asset when waiting for readiness before capture', async () => {
+  visualFile
+    .mockReturnValueOnce({ asset: { ...asset, mediaStatus: 'pending' } })
+    .mockReturnValue({ asset: { ...asset, id: 'other' } })
+  await expect(open()).rejects.toMatchObject({ code: 'clip_changed' })
+  expect(ensureMediaReady).toHaveBeenCalledOnce()
+  expect(media.getOriFile).not.toHaveBeenCalled()
+  expect(post).not.toHaveBeenCalled()
+})
+
+it('single-image classification accepts pixels without a library lookup', async () => {
+  vi.stubGlobal('ImageData', class {})
+  post.mockImplementationOnce((_, send) => send(sample(0)))
+  await expect(
+    invoke({
+      name,
+      refs: [],
+      args: [null],
+      pixels: { width: 1, height: 1, data: new Uint8Array(4), layout: 'rgba8' },
+    }),
+  ).resolves.toEqual({ value: [] })
+  expect(visualFile).not.toHaveBeenCalled()
+  expect(terminate).toHaveBeenCalledOnce()
+})
+
 const config: Config = { name, minScore: 0.5 }
 const input: Input = { file, range: options, source: { width: 640, height: 480, rotation: 90 } }
 const gpu = () => analyze(config, input, controller.signal, () => {}, current, 'GPU')
 it.each(['初始化', '推理'] as const)(
   'restarts GPU on CPU once before delivery on %s',
   async (stage) => {
-    post.mockImplementationOnce((_, send) => send({ type: 'error', stage }))
+    post.mockImplementationOnce((_, send) => send({ type: 'error', message: stage }))
     const iterator = gpu()
     expect((await iterator.next()).value).toMatchObject({ frame: 60, delegate: 'CPU' })
     await iterator.return(undefined)
     expect(loadResources).toHaveBeenCalledOnce()
+    for (const [command] of post.mock.calls) {
+      expect(command.type === 'start' && command.job.input).toBe(input)
+    }
     expect(terminate).toHaveBeenCalledTimes(2)
     expect(post.mock.calls.map(([m]) => m.type === 'start' && m.job.delegate)).toEqual([
       'GPU',
@@ -236,30 +300,14 @@ it.each(['初始化', '推理'] as const)(
 it('never restarts after the first sample or on resource or decoding failure', async () => {
   const iterator = gpu()
   expect((await iterator.next()).value).toMatchObject({ delegate: 'GPU' })
-  post.mockImplementationOnce((_, send) => send({ type: 'error', stage: '推理' }))
+  post.mockImplementationOnce((_, send) => send({ type: 'error', message: '推理' }))
   await expect(iterator.next()).rejects.toMatchObject({ stage: '推理' })
-  post.mockImplementationOnce((_, send) => send({ type: 'error', stage: '解码' }))
+  post.mockImplementationOnce((_, send) => send({ type: 'error', message: '解码' }))
   await expect(gpu().next()).rejects.toMatchObject({ stage: '解码' })
   loadResources.mockRejectedValueOnce(Error('hash'))
   await expect(gpu().next()).rejects.toMatchObject({ stage: '资源加载' })
   expect(post).toHaveBeenCalledTimes(3)
   expect(terminate).toHaveBeenCalledTimes(2)
-})
-
-it('evicts least recently used serialized rows and discards oversized candidates', () => {
-  const cache = new VisionCache(4)
-  for (const key of ['a', 'b', 'c']) {
-    if (key === 'c') expect(cache.get('a')).toEqual(['[]'])
-    const entry = cache.begin()
-    entry.add([])
-    entry.commit(key)
-  }
-  expect(cache.get('b')).toBeUndefined()
-  expect(cache.get('a')).toEqual(['[]'])
-  const entry = cache.begin()
-  for (let i = 0; i < 3; i++) entry.add([])
-  entry.commit('large')
-  expect(cache.get('large')).toBeUndefined()
 })
 
 it.each(['resources', 'worker'])(

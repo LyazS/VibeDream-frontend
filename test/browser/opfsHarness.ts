@@ -122,20 +122,18 @@ export async function selectTrackingClip(
 ) {
   const store = useUnifiedStore()
   if (mediaId) {
-    const { createTemporaryVideoTimelineItem } = await import(
-      '@/core/jobs/resolvers/mediaIndexingShared'
-    )
+    const { videoClip } = await import('./videoClip')
     const { setupTimelineItemBunny } = await import('@/core/bunnyUtils/timelineItemSetup')
     const media = store.getMediaItem(mediaId)
     if (!media || media.mediaType !== 'video') throw Error('Expected a video')
-    const clip = createTemporaryVideoTimelineItem(
+    const clip = videoClip(
       { ...media, mediaType: 'video' },
       startFrame,
       endFrame,
       'tracking',
+      store.tracks.find((track) => track.type === 'video')!.id,
     )
     clip.timeRange.timelineEndTime = timelineFrames
-    clip.trackId = store.tracks.find((track) => track.type === 'video')!.id
     // The picker must still use 64×48 source pixels after the clip is scaled and rotated.
     Object.assign(clip.baseRenderConfig.visual, { width: 960, height: 720, rotation: 30 })
     await setupTimelineItemBunny(clip, media)

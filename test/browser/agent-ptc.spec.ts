@@ -28,23 +28,23 @@ test.beforeEach(async ({ page }) => {
   await expect.poll(() => invoke(page, 'projectReady')).toBe(true)
 })
 
-test('real Worker shares raw and file state, keeps writes silent and reopens the report', async ({
+test('real Worker isolates raw and file scripts, keeps writes silent and reopens the report', async ({
   page,
 }) => {
   const first = await run(
     page,
-    `state.n=2; const local=1; fs.write('/script.js','outputText(typeof local,state.n,options.n); fs.write("/report.json",{n:state.n})')`,
+    `const state={n:2}; const local=1; fs.write('/script.js','outputText(typeof local,typeof state,options.n); fs.write("/report.json",{n:options.n})')`,
     { options: { n: 7 } },
   )
   expect(first).toMatchObject({
-    runtime: { executionCount: 1, state: 'ready' },
     shown: [],
   })
   expect(first).not.toHaveProperty('changes')
   const file = await run(page, '/script.js', { mode: 'file', options: { n: 9 } })
   expect(file).toMatchObject({
-    runtime: { executionCount: 2, scriptPath: '/script.js', revision: expect.any(String) },
-    shown: [{ text: 'undefined 2 9\n' }],
+    scriptPath: '/script.js',
+    revision: expect.any(String),
+    shown: [{ text: 'undefined undefined 9\n' }],
   })
   const third = await run(
     page,
@@ -55,42 +55,51 @@ test('real Worker shares raw and file state, keeps writes silent and reopens the
   })
   const revised = await run(page, '/script.js', { mode: 'file' })
   expect(revised.shown).toEqual([{ type: 'text', text: 'new\n' }])
-  expect(revised.runtime.revision).not.toEqual(file.runtime.revision)
+  expect(revised.revision).not.toEqual(file.revision)
+  const blank = await run(page, `outputText(fs.writeText('/script.js','  ').revision)`)
+  expect(await run(page, '/script.js', { mode: 'file' })).toMatchObject({
+    scriptPath: '/script.js',
+    revision: printed(blank),
+    failure: { code: 'invalid_arguments' },
+  })
+  const missing = await run(page, '/missing.js', { mode: 'file' })
+  expect(missing.failure).toBeDefined()
+  expect(missing).not.toHaveProperty('revision')
+  expect(missing).not.toHaveProperty('scriptPath')
   await invoke(page, 'end')
   // 新建工程首次自动保存前也不能丢失根目录的资产归属。
   await page.reload()
   await expect.poll(() => invoke(page, 'projectReady')).toBe(true)
   const fresh = await run(
     page,
-    `outputText(typeof state.n, JSON.parse(fs.readText('/report.json').content))`,
+    `outputText(typeof state, JSON.parse(fs.readText('/report.json').content))`,
   )
   expect(fresh).toMatchObject({
-    runtime: { executionCount: 1 },
     shown: [{ text: 'undefined {"n":2}\n' }],
   })
 })
 
-test('isolates A and B while retaining the original A function, array and track across raw and file runs', async ({
+test('isolates functions, arrays, tracks and prototype mutations in both the same and other chats', async ({
   page,
 }) => {
   const { first, other, resumed, fresh } = await invoke(page, 'switchSessions')
   for (const output of [first, other, resumed, fresh]) expect(output.failure).toBeUndefined()
   expect(first.shown).toEqual([])
-  expect(printed(other)).toBe('undefined undefined undefined')
+  expect(printed(other)).toBe('undefined undefined undefined undefined undefined')
   expect(printed(resumed)).toBe('undefined [4,4] resumed')
-  expect(resumed.runtime).toMatchObject({ executionCount: 2, scriptPath: '/reuse.js' })
-  expect(printed(fresh)).toBe('undefined undefined undefined')
-  expect(fresh.runtime.executionCount).toBe(1)
+  expect(resumed.scriptPath).toBe('/reuse.js')
+  expect(printed(fresh)).toBe('undefined undefined undefined undefined undefined')
+  expect(fresh).not.toHaveProperty('runtime')
 })
 
 test('raw and file scripts reject shadowing before edits and keep the session usable', async ({
   page,
 }) => {
-  const source = `state.n = 0
+  const source = `let state = 0
     fs.write('/bad.txt', 'should not run')
     outputText('should not run')
     const { clip } = options`
-  const setup = await run(page, "state.n=42; fs.write('/check.js',options.source)", {
+  const setup = await run(page, "fs.write('/check.js',options.source)", {
     options: { source },
   })
   expect(setup.failure).toBeUndefined()
@@ -103,7 +112,6 @@ test('raw and file scripts reject shadowing before edits and keep the session us
         message: expect.stringContaining('clip'),
         frames: [{ file, line: 4, column: 13 }],
       },
-      runtime: { state: 'ready' },
       shown: [],
       subcalls: { succeeded: 0, failed: 0 },
     })
@@ -111,7 +119,7 @@ test('raw and file scripts reject shadowing before edits and keep the session us
   const next = await run(
     page,
     `
-    const text = state.n, image = fs.glob('bad.txt').entries
+    const state = {n:42}, text = state.n, image = fs.glob('bad.txt').entries
     outputText(text, image)
   `,
   )
@@ -123,6 +131,7 @@ test('maps source cuts to frames 15, 45 and 75 and finds no cut in the first sho
 }) => {
   await page.route(/transnetv2\.worker\.ts\?worker_file/i, (route) => route.abort())
   const id = await invoke(page, 'prepareClip', true)
+  expect(await invoke(page, 'writerFrames', '/cuts.webm')).toEqual({ gray: false, frames: 90 })
   const result = await run(
     page,
     `const c=clip.get(options.id), cuts=ai.detectScenes(c)
@@ -167,7 +176,6 @@ test('cuts a trimmed retimed local video using scene detection and undoes just t
     }`,
   )
   expect(result).toMatchObject({
-    runtime: { state: 'ready' },
     subcalls: { succeeded: 5, failed: 0 },
     shown: [{ text: id + ' 9 81 {"timeBase":"source","frames":[30,60]}\n' }],
   })
@@ -198,17 +206,15 @@ for (const reason of ['cancelled', 'timeout']) {
     async ({ page }) => {
       const sample = await invoke(page, 'interruptRead', reason)
       expect(sample).toMatchObject({
-        workers: 2,
-        terminated: 1,
+        workers: 3,
+        terminated: 3,
         result: {
           failure: { code: reason },
-          runtime: { state: 'closed', executionCount: 2 },
           shown: [{ text: 'before\n' }],
           subcalls: { succeeded: 0, failed: 1 },
         },
         resumed: {
-          runtime: { state: 'ready', executionCount: 1 },
-          shown: [{ text: '0 fresh 0\n' }],
+          shown: [{ text: 'undefined fresh 0\n' }],
         },
       })
       expect(sample.resumed.failure).toBeUndefined()
@@ -223,39 +229,31 @@ test('forces a synchronous loop to stop and keeps the committed file in the new 
   expect(cancelled.terminated).toBe(1)
   expect(cancelled.immediate).toBe(true)
   expect(cancelled.result).toMatchObject({
-    runtime: { state: 'closed' },
     failure: { code: 'cancelled' },
   })
   expect(
-    await run(page, `outputText(typeof state.old,fs.readText('/keep.txt').content)`),
+    await run(page, `outputText(typeof state,fs.readText('/keep.txt').content)`),
   ).toMatchObject({
-    runtime: { state: 'ready', executionCount: 1 },
     shown: [{ text: 'undefined kept\n' }],
   })
 })
 
 test('closes the environment on a JS deadline or pending jobs', async ({ page }) => {
-  // 先确认旧状态已存在，避免把首次准备阶段超时误判为已创建的环境被关闭。
-  expect(await run(page, 'state.old=true')).toMatchObject({
-    runtime: { state: 'ready', executionCount: 1 },
-  })
+  expect((await run(page, 'outputText(state)')).failure?.code).toBe('js_error')
   expect(await run(page, 'while(true){}', { timeoutMs: 500 })).toMatchObject({
     failure: { code: 'timeout' },
-    runtime: { state: 'closed', executionCount: 2 },
   })
-  expect(await run(page, 'outputText(typeof state.old)')).toMatchObject({
+  expect(await run(page, 'outputText(typeof state)')).toMatchObject({
     shown: [{ text: 'undefined\n' }],
-    runtime: { state: 'ready', executionCount: 1 },
   })
   expect(await run(page, `Promise.resolve().then(()=>fs.write('/keep.txt','late'))`)).toMatchObject(
     {
       failure: { code: 'js_error' },
-      runtime: { state: 'closed' },
     },
   )
   expect(
-    await run(page, 'outputText(typeof state.old, fs.glob("**/keep.txt").entries.length)'),
-  ).toMatchObject({ shown: [{ text: 'undefined 0\n' }], runtime: { executionCount: 1 } })
+    await run(page, 'outputText(typeof state, fs.glob("**/keep.txt").entries.length)'),
+  ).toMatchObject({ shown: [{ text: 'undefined 0\n' }] })
 })
 
 test('loads the packaged Asyncify binary and creates a fresh VM after uncaught OOM', async ({
@@ -270,14 +268,26 @@ test('loads the packaged Asyncify binary and creates a fresh VM after uncaught O
       matched = (await response.body()).equals(readFileSync(installed))
     await route.fulfill({ response })
   })
-  const result = await run(page, 'state.old=true; state.huge=new ArrayBuffer(70 * 1024 ** 2)')
+  for (const source of [
+    'throw Error("out of memory")',
+    'throw Object.create(null)',
+    'try { new ArrayBuffer(80*1024**2) } catch { throw Error("out of memory") }',
+  ]) {
+    expect(await run(page, source)).toMatchObject({ failure: { code: 'js_error' } })
+  }
+  expect(
+    await run(page, 'try { new ArrayBuffer(80*1024**2) } catch {} outputText("ok")'),
+  ).toMatchObject({
+    shown: [{ text: 'ok\n' }],
+  })
+  const stack = await run(page, 'function recurse(){recurse()} recurse()')
+  expect(['js_error', 'worker_lost']).toContain(stack.failure?.code)
+  const result = await run(page, 'const huge=new ArrayBuffer(70 * 1024 ** 2)')
   expect(matched).toBe(true)
   expect(result).toMatchObject({
     failure: { code: 'memory_exceeded' },
-    runtime: { state: 'closed', executionCount: 1 },
   })
-  expect(await run(page, 'outputText(typeof state.old)')).toMatchObject({
-    runtime: { state: 'ready', executionCount: 1 },
+  expect(await run(page, 'outputText(typeof state)')).toMatchObject({
     shown: [{ text: 'undefined\n' }],
   })
 })
@@ -403,19 +413,16 @@ test('navigates help one level at a time without a virtual SDK directory', async
   expect(output.subcalls).toEqual({ succeeded: 0, failed: 3 })
 })
 
-test('refreshes help and refuses a saved SDK function after permission changes', async ({
-  page,
-}) => {
-  await run(page, 'state.write = fs.writeText; state.write("/old.txt","ok")')
+test('refreshes help and revokes SDK access after permission changes', async ({ page }) => {
+  await run(page, 'fs.writeText("/old.txt","ok")')
   await invoke(page, 'revoke', 'fs.writeText')
   const refused = await run(
     page,
     `
     outputText(help('fs'),help().includes('fs.writeText'))
-    state.write('/old.txt','changed')`,
+    fs.writeText('/old.txt','changed')`,
   )
   expect(refused).toMatchObject({
-    runtime: { executionCount: 2 },
     shown: [{ text: expect.stringMatching(/^(?!.*fs.writeText).* false\n$/s) }],
     failure: { code: 'unavailable', tool: 'fs.writeText' },
   })
@@ -428,23 +435,30 @@ test('uses original snapshot identity, rejects stale and copied snapshots before
   page,
 }) => {
   const id = await invoke(page, 'prepareClip')
+  const options = { id }
+  const setup = 'const c=clip.get(options.id,{groups:[]});'
+  const saved = await run(page, setup + 'fs.write("/copy.json",c)', { options })
+  expect(saved.failure).toBeUndefined()
   expect(
     await run(
       page,
-      `state.c=clip.get(options.id,{groups:[]}); state.c.id='other'; state.c.start=0`,
-      { options: { id } },
+      `clip.split(JSON.parse(fs.readText('/copy.json').content),{timeBase:'timeline',frames:[120]})`,
     ),
-  ).toMatchObject({ runtime: { state: 'ready' } })
-  expect(
-    await run(page, `clip.split({...state.c},{timeBase:'timeline',frames:[120]})`),
   ).toMatchObject({ failure: { code: 'invalid_snapshot' } })
   expect(
-    await run(page, `clip.split(state.c,{timeBase:'timeline',frames:[119,120]})`),
+    await run(
+      page,
+      setup + `c.id='other';c.start=0;clip.split(c,{timeBase:'timeline',frames:[119,120]})`,
+      { options },
+    ),
   ).toMatchObject({ failure: { code: 'invalid_split_time' } })
-  await invoke(page, 'moveClip')
-  expect(await run(page, `clip.split(state.c,{timeBase:'timeline',frames:[120]})`)).toMatchObject({
-    failure: { code: 'clip_changed' },
-  })
+  expect(
+    await run(
+      page,
+      setup + `clip.move(c,{start:101});clip.split(c,{timeBase:'timeline',frames:[120]})`,
+      { options },
+    ),
+  ).toMatchObject({ failure: { code: 'clip_changed' } })
   expect(JSON.parse(printed(await run(page, 'outputText(timeline.clips())')))).toMatchObject([
     { id, start: 101 },
   ])
@@ -502,13 +516,13 @@ test('retains full resolution across Canny calls, stages ten ordered previews an
     page,
     `
  const f=cv.asMat(np.full([40,2400,4],255,"uint8"))
- state.gray=cv.cvtColor(f,cv.COLOR_RGBA2GRAY)
+ const gray=cv.cvtColor(f,cv.COLOR_RGBA2GRAY)
  outputImage("原图",f)
- outputImage("边缘",cv.Canny(state.gray,50,150))
+ outputImage("边缘",cv.Canny(gray,50,150))
  for(let n=1;n<=8;n++)outputImage("缩略图"+n,cv.resize(f,20*n,20))
  fs.write('/wide.png',f)
  fs.write('/data.npy',np.array([[1,2,3],[4,5,6]],"float32"))
- fs.write('/edges.js','outputImage("边缘",cv.Canny(state.gray,100,200));cv.release(state.gray)')
+ fs.write('/edges.js','const f=media.readVisual("/wide.png"),g=cv.cvtColor(f,cv.COLOR_RGBA2GRAY),e=cv.Canny(g,100,200);outputImage("边缘",e);cv.release(e);cv.release(g);cv.release(f);debug.assert(debug.memory().mediaBytes===0)')
  `,
   )
   expect(one.failure).toBeUndefined()
@@ -518,10 +532,8 @@ test('retains full resolution across Canny calls, stages ten ordered previews an
   expect(await invoke(page, 'previews')).toMatchObject(
     [2048, 2048, 20, 40, 60, 80, 100, 120, 140, 160].map((width) => ({ width })),
   )
-  expect(one.runtime.mediaBytes).toBe(96000)
   expect(await run(page, '/edges.js', { mode: 'file' })).toMatchObject({
     shown: [{ type: 'image' }],
-    runtime: { mediaBytes: 0 },
   })
   await invoke(page, 'end')
   await page.reload()
@@ -530,7 +542,7 @@ test('retains full resolution across Canny calls, stages ten ordered previews an
     page,
     `
  const f=media.readVisual('/wide.png'), a=fs.readArray('/data.npy')
- outputText(typeof state.gray,f.width,np.mean(a),fs.stat('/data.npy').array)
+ outputText(typeof gray,f.width,np.mean(a),fs.stat('/data.npy').array)
  for(const fn of [()=>fs.write('/wide.png',f),()=>fs.write('/data.npy',a),()=>media.readVisual('/wide.png',0)])try{fn()}catch(e){outputText(e.code)}
  `,
   )
@@ -572,8 +584,8 @@ test('only commits closed video writers, aborts open writers and reopens decoded
  const f=cv.asMat(np.full([64,96,4],255,"uint8"))
  const w=fs.createVideo('/out.webm',opts)
  for(let i=0;i<4;i++)w.write(f)
- state.w=fs.createVideo('/aborted.webm',opts)
- state.w.write(f)
+ const pending=fs.createVideo('/aborted.webm',opts)
+ pending.write(f)
  outputText(w.close().path)
  throw Error('after commit')
  `,
@@ -582,7 +594,7 @@ test('only commits closed video writers, aborts open writers and reopens decoded
     failure: { code: 'js_error', message: 'after commit' },
     shown: [{ text: '/out.webm\n' }],
   })
-  expect(await run(page, 'state.w.close()')).toMatchObject({ failure: { code: 'invalid_handle' } })
+  expect(printed(await run(page, 'outputText(typeof pending)'))).toBe('undefined')
   await invoke(page, 'end')
   await page.reload()
   await expect.poll(() => invoke(page, 'projectReady')).toBe(true)
@@ -654,6 +666,9 @@ test('queries and edits tracks, project and clips with snapshot identity, absolu
  const r=timeline.insert("/green-tone.webm",{trackId:t.id,start:5,sourceStart:10,sourceStop:40})
  let c=clip.get(r.id)
  outputText(time.resolveCut(c,"source",15))
+ c=clip.move(c,{trackId:t.id,start:c.start})
+ c=clip.resize(c,{stop:c.stop})
+ debug.assert(c.id===r.id && c.start===5 && c.stop===35)
  c=clip.move(c,{start:15})
  c=clip.resize(c,{stop:40})
  c=clip.update(c,{"visual.rotation":22})
@@ -679,6 +694,63 @@ test('queries and edits tracks, project and clips with snapshot identity, absolu
       (text) => ({ text: text + '\n' }),
     ),
   )
+})
+
+test('preserves the original write error and only aborts an open video writer', async ({
+  page,
+}) => {
+  await invoke(page, 'importVideo')
+  const setup = `
+    const img = media.readVisual('/red.webm', 0)
+    const w = fs.createVideo('/bad-size.webm', {width:128,height:128,fps:30})
+  `
+  const failed = await run(page, setup + 'try { w.write(img) } finally { w.abort() }')
+  expect(failed.failure).toMatchObject({
+    code: 'invalid_content_type',
+    message: '帧尺寸与视频不符',
+  })
+  expect(failed.subcalls).toEqual({ succeeded: 2, failed: 1 })
+  const rejected = await run(page, setup + 'try { w.write(null) } finally { w.abort() }')
+  expect(rejected.failure?.code).toBe('invalid_arguments')
+  expect(rejected.subcalls).toEqual({ succeeded: 3, failed: 1 })
+  expect(await invoke(page, 'stagingFiles')).toEqual([])
+})
+
+test('counts a failed stream next only once even when the script closes it again', async ({
+  page,
+}) => {
+  await invoke(page, 'importVideo')
+  await page.route(/mediapipe\.worker\.ts/i, (route) => route.abort())
+  const result = await run(
+    page,
+    `
+    const s=ai.detectFaces('/red.webm')
+    try { s.next() } finally { s.return() }
+  `,
+  )
+  expect(result.failure?.code).toBe('analysis_failed')
+  expect(result.subcalls).toEqual({ succeeded: 1, failed: 1 })
+})
+
+test('previews deletion across the 100 hour boundary in exact timeline frames', async ({
+  page,
+}) => {
+  await invoke(page, 'importVideo')
+  const result = await run(
+    page,
+    `
+    const t=timeline.tracks({type:'video'})[0]
+    timeline.insert('/red.webm',{trackId:t.id,start:10799999,sourceStop:2})
+    outputText(fs.delete('/red.webm',{dryRun:true}).preview.timelineRefs)
+    outputText(fs.delete('/red.webm').removedTimelineClips)
+  `,
+  )
+  expect(result.failure).toBeUndefined()
+  expect(JSON.parse(printed(result))).toMatchObject({
+    count: 1,
+    items: [{ start: 10799999, stop: 10800001 }],
+  })
+  expect(printed(result, 1)).toBe('1')
 })
 
 test('searches text, performs ordered moves and previews recursive deletion, builds and edits an effect package', async ({
@@ -736,7 +808,6 @@ test('closes first-frame encoders even when the capability probe outlives the sc
     const probing = phase === 'probe' || phase === 'gray-probe'
     const stopped = phase !== 'abort' && phase !== 'return'
     expect(result.failure?.code, phase).toBe(stopped ? 'cancelled' : undefined)
-    expect(result.runtime.state, phase).toBe(stopped ? 'closed' : 'ready')
     expect(staging, phase).toBe(0)
     if (phase !== 'flush') expect(onReturn, phase).toEqual(probing ? [] : ['closed'])
     expect(late, phase).toEqual(['closed'])
@@ -756,7 +827,6 @@ for (const failures of [1, 2]) {
       expect(attempts[0]).toBe(attempts[1])
       expect(printed(result)).toBe('/published.webm')
       expect(result.failure).toBeUndefined()
-      expect(result.runtime.state).toBe(failures === 1 ? 'ready' : 'closed')
       expect(files).toBe(failures === 1 ? 0 : 1)
       expect(printed(await run(page, 'outputText(fs.stat("/published.webm").path)'))).toBe(
         '/published.webm',
@@ -765,19 +835,18 @@ for (const failures of [1, 2]) {
   )
 }
 
-test('aborts a live video writer on cancellation, timeout, Worker loss and session disposal, preserving committed files', async ({
+test('aborts a live video writer on cancellation, timeout, Worker loss and page exit, preserving committed files', async ({
   page,
 }) => {
-  for (const reason of ['cancelled', 'worker_lost', 'timeout', 'dispose']) {
+  for (const reason of ['cancelled', 'worker_lost', 'timeout', 'page_exit']) {
     const result = await invoke(page, 'interruptWriter', reason)
     expect(result).toMatchObject({
-      failure: { code: reason === 'dispose' ? 'cancelled' : reason },
-      runtime: { state: 'closed' },
+      failure: { code: reason === 'page_exit' ? 'cancelled' : reason },
       shown: [{ type: 'image', attachmentIndex: 0 }],
     })
     expect(result).not.toHaveProperty('changes')
     expect(await invoke(page, 'stagingFiles')).toEqual([])
-    if (reason === 'dispose') {
+    if (reason === 'page_exit') {
       await page.reload()
       await expect.poll(() => invoke(page, 'projectReady')).toBe(true)
     }
@@ -790,7 +859,7 @@ test('aborts a live video writer on cancellation, timeout, Worker loss and sessi
       { options: { reason } },
     )
     expect(fresh.failure).toBeUndefined()
-    expect(fresh.runtime.executionCount).toBe(1)
+    expect(fresh).not.toHaveProperty('runtime')
     expect(printed(fresh)).toBe('[] ' + JSON.stringify({ reason }))
     await invoke(page, 'end')
   }
@@ -846,46 +915,40 @@ test('writes a numbered silent WebM, reloads all image formats, stitches sampled
   expect(await invoke(page, 'previews')).toEqual([{ width: 192, height: 48, description: '采样' }])
 })
 
-test('recovers a failed file-defined function using the same Worker and cached data', async ({
+test('reports a nested file stack and re-reads the repaired file with explicit inputs', async ({
   page,
 }) => {
-  const script = `state.rows=[{area:4},{area:10}]
-state.fn={}
-state.fn.score=(row,cfg)=>{
+  const script = `const fn={}
+fn.score=(row,cfg)=>{
   const score=row.a*cfg.weight
   debug.assert(Number.isFinite(score),"missing score")
   return score
-}`
-  await run(page, 'fs.writeText("/analysis.js",options.script)', { options: { script } })
-  await run(page, '/analysis.js', { mode: 'file' })
-  const result = await run(
-    page,
-    `state.config={weight:2}
-state.fn.run=(row,cfg)=>state.fn.score(row,cfg)
-state.original=state.fn.run
-state.fn.run(state.rows[0],state.config)`,
-  )
+}
+fn.run=(row,cfg)=>fn.score(row,cfg)
+const scores=options.rows.map(row=>fn.run(row,options))
+outputText(debug.inspect(scores));outputText(debug.memory())`
+  const save = (script: string) =>
+    run(page, 'fs.writeText("/analysis.js",options.script)', { options: { script } })
+  const evaluate = () =>
+    run(page, '/analysis.js', {
+      mode: 'file',
+      options: { weight: 2, rows: [{ area: 4 }, { area: 10 }] },
+    })
+  await save(script)
+  const result = await evaluate()
   expect(result).toMatchObject({
-    runtime: { state: 'ready', executionCount: 3, jsBytes: expect.any(Number) },
-    failure: {
-      tool: 'debug.assert',
-      line: 5,
-      frames: [
-        { file: '/analysis.js', run: 2, line: 5, functionName: 'state.fn.score' },
-        { file: '@raw', run: 3, line: 2, functionName: 'state.fn.run' },
-        { file: '@raw', run: 3, line: 4 },
-      ],
-    },
+    scriptPath: '/analysis.js',
+    failure: { tool: 'debug.assert', line: 4 },
     subcalls: { succeeded: 0, failed: 0 },
   })
-  const fixed = await run(
-    page,
-    `state.fn.score=(row,cfg)=>row.area*cfg.weight
-  debug.assert(state.original===state.fn.run)
-  const scores=state.rows.map(c=>state.fn.run(c,state.config))
-  debug.assert(scores.every(Number.isFinite))
-  outputText(debug.inspect(scores));outputText(debug.memory())`,
-  )
+  expect(result.failure?.frames?.slice(0, 2)).toMatchObject([
+    { file: '/analysis.js', line: 4, functionName: 'fn.score' },
+    { file: '/analysis.js', line: 7, functionName: 'fn.run' },
+  ])
+  expect(result.failure?.frames?.at(-1)).toMatchObject({ file: '/analysis.js', line: 8 })
+  await save(script.replace('row.a*', 'row.area*'))
+  const fixed = await evaluate()
+  expect(fixed.revision).not.toBe(result.revision)
   expect(JSON.parse(printed(fixed))).toMatchObject({ type: 'Array', length: 2, sample: [8, 20] })
   expect(JSON.parse(printed(fixed, 1))).toMatchObject({
     arrays: 0,
@@ -894,7 +957,6 @@ state.fn.run(state.rows[0],state.config)`,
     jsBytes: expect.any(Number),
   })
   expect(fixed).toMatchObject({
-    runtime: { state: 'ready', executionCount: 4 },
     subcalls: { succeeded: 0, failed: 0 },
   })
 })
@@ -1045,6 +1107,7 @@ test('reopens lossless Gray8 as exact Mat bytes and samples Y in an effect textu
     try{media.readVisual('/gray.webm',3,{pixelFormat:'gray8'})}catch(e){outputText(e.code)}
   `,
   )
+  expect(await invoke(page, 'writerFrames', '/gray.webm')).toEqual({ gray: true, frames: 3 })
   expect(read.failure).toBeUndefined()
   expect(read).not.toHaveProperty('changes')
   expect(read.shown.map((_, i) => printed(read, i))).toEqual([
@@ -1096,7 +1159,7 @@ void main(){
     expect(JSON.parse(printed(effect, i))).toEqual([0, 16, 235, 255].map((v) => (v + i * 37) % 256))
 })
 
-test('retries a transient VP9 capability failure in the same Worker without reloading the page', async ({
+test('retries a transient VP9 capability failure in a fresh Worker without reloading the page', async ({
   page,
 }) => {
   await page.evaluate(() => {
@@ -1121,7 +1184,7 @@ test('retries a transient VP9 capability failure in the same Worker without relo
   expect(printed(first)).toBe('false')
   await page.evaluate(() => window.dispatchEvent(new Event('encoder-ready')))
   const retry = await run(page, check)
-  expect(retry.runtime.executionCount).toBe(2)
+  expect(retry.failure).toBeUndefined()
   expect(printed(retry)).toBe('true')
   const create = await run(
     page,
@@ -1197,46 +1260,56 @@ test('hides video writing without VP9, rejects unsupported sizes and never falls
 
 // Keep real decoding, QuickJS, Mat accounting and writer paths. Only replace model outputs.
 async function controlledMasks(page: Page) {
-  return page.evaluateHandle(() => {
+  const control = await page.evaluateHandle(() => {
     const calls: string[] = []
-    const states = new Map<Worker, number>()
-    const control = { calls, states, fail: false, stall: false }
-    Worker.prototype.terminate = new Proxy(Worker.prototype.terminate, {
-      apply(target, self, args) {
-        states.delete(self)
-        return Reflect.apply(target, self, args)
-      },
-    })
-    Worker.prototype.postMessage = new Proxy(Worker.prototype.postMessage, {
-      apply(target, self, args) {
-        const job = args[0]
-        if (!job?.image || !job.model) return Reflect.apply(target, self, args)
-        if (job.size !== 1024) throw Error('wrong grid')
-        const n = job.reset ? 0 : job.restart ? 1 : (states.get(self) ?? 0) + 1
-        states.set(self, n)
-        calls.push(
-          [
-            job.model,
-            n,
-            job.prior?.kind ?? job.points.map((p: { label: number }) => p.label).join(''),
-          ].join('/'),
-        )
-        if (control.stall) return
-        const alpha = new Uint8Array(job.width * job.height)
-        if (job.model.startsWith('rvm-')) alpha.fill(75 + n)
-        else if (job.prior) alpha.set(job.prior.alpha)
-        else alpha[n] = 255
-        queueMicrotask(() =>
-          self.dispatchEvent(
-            new MessageEvent('message', {
-              data: control.fail ? { error: 'failed' } : { alpha, score: 0.8 },
-            }),
-          ),
-        )
-      },
-    })
-    return control
+    const states = new Set<Worker>()
+    const Native = window.Worker
+    window.Worker = class extends Native {
+      constructor(url: string | URL, options?: WorkerOptions) {
+        super(url, options)
+        if (!/segmentation\/(inference|stream)\.worker/.test(String(url))) return
+        states.add(this)
+        this.addEventListener('message', ({ data }) => {
+          if (data.event?.call) calls.push(data.event.call)
+        })
+      }
+      terminate() {
+        states.delete(this)
+        super.terminate()
+      }
+    }
+    return { calls, states, fail: false, stall: false }
   })
+  await page.route(/\/segmentation\/model\.ts(?:\?.*)?$/, async (route) => {
+    const { fail, stall } = await control.evaluate(({ fail, stall }) => ({ fail, stall }))
+    await route.fulfill({
+      contentType: 'text/javascript',
+      body: `
+        import {reportProgress} from '/src/core/agent/ptc/ai/runtime/serve.ts'
+        let next=0
+        export async function inferMask(job){
+          const { task }=job
+          if ((task==='anchor'||task==='propagate') &&
+            (job.image.width!==1024 || job.image.height!==1024)) throw Error('wrong grid')
+          const n=task==='select'||task==='anchor'?0:next
+          next=job.last?1:n+1
+          const detail=task==='select'?job.points.map(p=>p.label).join(''):
+            task==='anchor'?'anchor':job.last?'last':''
+          const call=[job.model,n,detail].join('/')
+          reportProgress({stage:'ready',part:'test',call})
+          job.image.close?.()
+          if(${stall})return new Promise(()=>{})
+          if(${fail})throw Error('failed')
+          const alpha=new Uint8Array(job.width*job.height)
+          if(job.task==='portrait')alpha.fill(75+n)
+          else if(job.prior)alpha.set(job.prior)
+          else alpha[n]=255
+          return {alpha,score:0.8}
+        }
+      `,
+    })
+  })
+  return control
 }
 
 test('runs the segmentation skill preview example and releases every mask', async ({ page }) => {
@@ -1248,12 +1321,12 @@ test('runs the segmentation skill preview example and releases every mask', asyn
   )
   const sample = printed(doc).match(/```js\n([\s\S]+?)\n```/)
   expect(sample).not.toBeNull()
-  const result = await run(page, sample![1]!, {
+  const result = await run(page, sample![1]! + '\noutputText(debug.memory().mediaBytes)', {
     options: { path: '/cuts.webm', start: 60, stop: 65, frame: 62, box: [1, 1, 10, 10] },
   })
   expect(result.failure).toBeUndefined()
   expect(result).not.toHaveProperty('changes')
-  expect(result.runtime.mediaBytes).toBe(0)
+  expect(printed(result, result.shown.length - 1)).toBe('0')
   expect(await invoke(page, 'previews')).toMatchObject(
     [60, 62, 64].map((i) => ({ description: '源帧 ' + i })),
   )
@@ -1330,22 +1403,20 @@ test('streams ordered Gray8 masks without an encoder, resets recurrent state and
     'sam2.1-bplus/0/1',
     'sam2.1-bplus/0/anchor',
     'sam2.1-bplus/1/',
-    'sam2.1-bplus/2/',
+    'sam2.1-bplus/2/last',
     'sam2.1-bplus/1/',
-    'sam2.1-bplus/2/',
+    'sam2.1-bplus/2/last',
     'edgetam/0/anchor',
     'edgetam/0/anchor',
     'edgetam/1/',
     'edgetam/2/',
     'edgetam/3/',
-    'edgetam/4/',
+    'edgetam/4/last',
     'rvm-mobilenetv3/0/',
     'rvm-mobilenetv3/1/',
     'rvm-mobilenetv3/2/',
     'rvm-mobilenetv3/0/',
   ])
-  expect(await control.evaluate((c) => c.states.size)).toBe(1)
-  await invoke(page, 'end')
   expect(await control.evaluate((c) => c.states.size)).toBe(0)
 })
 
@@ -1473,12 +1544,11 @@ test('writes both mask streams losslessly and rejects invalid prompts, masks and
     c.stall = true
   })
   expect(
-    await run(page, 'state.stream=ai.segmentPortrait("/red.webm");state.stream.next()', {
+    await run(page, 'const stream=ai.segmentPortrait("/red.webm");stream.next()', {
       timeoutMs: 1500,
     }),
-  ).toMatchObject({ failure: { code: 'timeout' }, runtime: { state: 'closed' } })
-  expect(await run(page, 'outputText(typeof state.stream)')).toMatchObject({
-    runtime: { state: 'ready', executionCount: 1 },
+  ).toMatchObject({ failure: { code: 'timeout' } })
+  expect(await run(page, 'outputText(typeof stream)')).toMatchObject({
     shown: [{ text: 'undefined\n' }],
   })
   expect(await control.evaluate((c) => c.states.size)).toBe(0)
@@ -1491,10 +1561,13 @@ test('MediaPipe runs all six tasks on local frames and sampled video inside PTC'
   test.setTimeout(180000)
   const external: string[] = []
   const headers: string[] = []
-  await page.context().route(/^https?:\/\/(?!127\.0\.0\.1:5183\/)/, async (route) => {
-    external.push(route.request().url())
-    await route.abort()
-  })
+  await page.context().route(
+    (url) => url.origin !== new URL(page.url()).origin && /^https?:/.test(url.protocol),
+    async (route) => {
+      external.push(route.request().url())
+      await route.abort()
+    },
+  )
   page.on('response', (response) => {
     if (response.url().includes('mediapipe.worker.ts?worker_file'))
       headers.push(response.headers()['content-security-policy'] ?? '')
@@ -1538,12 +1611,18 @@ test('MediaPipe runs all six tasks on local frames and sampled video inside PTC'
   const repeated = await run(
     page,
     `
-    const rows = ai.detectFaces('/track-30.mp4',{start:2,stop:12,step:4})
+    const path = '/track-30.mp4'
+    const rows = ai.detectFaces(path,{start:2,stop:12,step:4})
+    fs.mkdir('/moved')
+    fs.move(path, '/moved/renamed.mp4')
     outputText([...rows].map(row=>row.frame))
+    try { ai.detectFaces(path) } catch(e) { outputText(e.code) }
   `,
   )
+  expect(repeated.failure).toBeUndefined()
   expect(printed(repeated)).toBe('[2,6,10]')
-  expect(headers).toHaveLength(started)
+  expect(printed(repeated, 1)).toBe('path_not_found')
+  expect(headers).toHaveLength(started + 1)
 })
 
 test('rolls back only untouched project fields and preserves a completed save', async ({
@@ -1568,7 +1647,6 @@ for (const operation of ['split', 'track', 'remove']) {
   test('keeps one undoable edit when stopped during ' + operation, async ({ page }) => {
     const result = await invoke(page, 'stopTimelineEdit', operation)
     expect(result.code).toBe('cancelled')
-    expect(result.state).toBe('closed')
     expect(result.delta).toBe(1)
     expect(result.after.ids).toHaveLength(operation === 'split' ? 2 : operation === 'track' ? 0 : 1)
     expect(result.after.track).toBe(operation !== 'track')
@@ -1577,7 +1655,7 @@ for (const operation of ['split', 'track', 'remove']) {
   })
 }
 
-test('stops local TransNetV2 at model readiness and completes a fresh detection', async ({
+test('stops local TransNetV2 after model readiness and completes a fresh detection', async ({
   page,
 }) => {
   test.skip(!existsSync('.model-assets/models/transnetv2'), 'local TransNetV2 model required')
@@ -1594,11 +1672,11 @@ test('stops local TransNetV2 at model readiness and completes a fresh detection'
       })
     })
   expect(await invoke(page, 'interruptSceneDetection')).toEqual({
-    afterStop: { code: 'cancelled', state: 'closed', completed: 0, terminated: 1 },
-    count: 1,
+    afterStop: { code: 'cancelled', completed: 0, terminated: 1 },
     completed: 1,
     terminated: 2,
     loads: 2,
+    extraProgressFields: 0,
     retried: true,
   })
 })
@@ -1607,7 +1685,7 @@ test('measures cold and warm PTC runs, actual VM initialization and permission c
   page,
   browser,
 }) => {
-  test.setTimeout(120000)
+  test.setTimeout(300000)
   const init = { vm: 0, bindings: 0, help: 0 }
   page.on('console', (message) => {
     const key = message.text().replace(/^ptc-test:/, '')
@@ -1629,37 +1707,42 @@ test('measures cold and warm PTC runs, actual VM initialization and permission c
   })
   console.log('PTC benchmark', JSON.stringify({ browser: browser.version(), init, ...data }))
   expect(data.initialized).toMatchObject({
-    worker: 1,
-    snapshots: 1,
-    contexts: 106,
-    results: 106,
-    workspaces: 106,
-    resources: 106,
+    worker: 23,
+    terminated: 23,
+    snapshots: 23,
+    contexts: 23,
+    results: 23,
+    workspaces: 23,
+    resources: 23,
     residual: 0,
     subcalls: 0,
     images: { 'image/png': 1, 'image/jpeg': 1, 'image/webp': 1 },
   })
   expect(data.initialized.vp9).toBe(1)
   expect(data.pure.delta).toEqual({
-    contexts: 100,
-    workspaces: 100,
-    results: 100,
-    resources: 100,
+    contexts: 20,
+    workspaces: 20,
+    results: 20,
+    resources: 20,
     subcalls: 0,
   })
   expect(data.pure.media).toEqual([0, 0, 0, 0])
-  expect(data.tracks.delta.subcalls).toBe(100)
-  expect(data.files.delta.subcalls).toBe(200)
+  expect(data.tracks.delta.subcalls).toBe(20)
+  expect(data.files.delta.subcalls).toBe(40)
   expect(data.image.delta.subcalls).toBe(0)
-  expect(data.permissions.delta.subcalls).toBe(50)
+  expect(data.permissions.delta.subcalls).toBe(10)
+  // 冷启动、七组各两次预热与二十次采样、写入文件、最后一次隔离检查。
+  const executions = 1 + 7 * (2 + 20) + 1 + 1
   expect(data.counts).toMatchObject({
-    worker: 2,
-    snapshots: 2,
+    worker: executions,
+    terminated: executions,
+    snapshots: executions,
     residual: 0,
     images: data.initialized.images,
     vp9: data.initialized.vp9,
   })
-  expect(init).toEqual({ vm: 2, bindings: 2, help: 102 })
+  // 仅帮助和变更权限两组，以及最后一次隔离检查会请求帮助。
+  expect(init).toEqual({ vm: executions, bindings: executions, help: 2 * (2 + 20) + 1 })
 })
 
 test('releases each offscreen WebGL context without evicting the preview', async ({ page }) => {
@@ -1750,8 +1833,7 @@ test('interrupts a pending offscreen font download and immediately accepts anoth
     const gate = Promise.withResolvers<void>(),
       entered = Promise.withResolvers<AbortSignal | undefined>()
     const original = window.fetch
-    const rendererPath = '/src/core/webgl2/renderer/TimelineWebGLRenderer.ts'
-    const renderer = (await import(/* @vite-ignore */ rendererPath)).TimelineWebGLRenderer.prototype
+    const renderer = harness.TimelineWebGLRenderer.prototype
     const compile = renderer.compileCustomEffects
     const controller = new AbortController()
     let offscreen = false
@@ -1783,7 +1865,6 @@ test('interrupts a pending offscreen font download and immediately accepts anoth
       return {
         aborted: signal?.aborted,
         failure: output.failure?.code,
-        state: output.runtime.state,
       }
     } finally {
       gate.resolve()
@@ -1791,7 +1872,7 @@ test('interrupts a pending offscreen font download and immediately accepts anoth
       renderer.compileCustomEffects = compile
     }
   })
-  expect(result).toEqual({ aborted: true, failure: 'cancelled', state: 'closed' })
+  expect(result).toEqual({ aborted: true, failure: 'cancelled' })
   expect(printed(await run(page, 'outputText("ok")'))).toBe('ok')
 })
 
@@ -1803,11 +1884,117 @@ test('cancels a stalled Gray8 probe and only caches the completed retry', async 
     'interruptGrayProbe',
   )
   expect(first.failure?.code).toBe('cancelled')
-  expect(first.runtime.state).toBe('closed')
   expect(released).toBe(true)
   expect(retry.failure).toBeUndefined()
   expect(cached.failure).toBeUndefined()
   expect(copies).toBe(4)
   expect(staging).toBe(0)
   expect(errors).toEqual([])
+})
+
+test('returns to baseline after alternating success, exceptions and stopped loops', async ({
+  page,
+}) => {
+  test.setTimeout(120000)
+  const cdp = await page.context().newCDPSession(page)
+  async function mainHeap() {
+    await cdp.send('HeapProfiler.collectGarbage')
+    return (await cdp.send('Runtime.getHeapUsage')).usedSize
+  }
+  async function exercise(cycles: number) {
+    return page.evaluate(async (cycles) => {
+      const path = '/test/browser/ptcHarness.ts'
+      const harness = await import(/* @vite-ignore */ path)
+      const Native = window.Worker
+      let starts = 0,
+        stops = 0,
+        live = 0,
+        peak = 0,
+        abortAt = 0
+      const heaps: number[] = [],
+        cancelMs: number[] = []
+      let cancel: AbortController | undefined
+      window.Worker = class extends Native {
+        constructor(url: string | URL, opts?: WorkerOptions) {
+          super(url, opts)
+          if (!String(url).includes('/ptc/worker/worker')) return
+          starts++
+          peak = Math.max(peak, ++live)
+          this.terminate = () => {
+            stops++
+            live--
+            super.terminate()
+          }
+          this.addEventListener('message', ({ data }) => {
+            const current = cancel
+            if (current && data.type === 'text') {
+              // 让宿主先接收中止前的显式输出。
+              setTimeout(() => {
+                abortAt = performance.now()
+                current.abort()
+              }, 0)
+            }
+          })
+        }
+      }
+      try {
+        for (let i = 0; i < cycles; i++) {
+          for (const [failure, tail] of [
+            [undefined, 'np.release(values)'],
+            ['js_error', 'throw Error("test")'],
+            ['cancelled', 'while(true){}'],
+          ] as const) {
+            cancel = failure === 'cancelled' ? new AbortController() : undefined
+            const output: RunOutput = await harness.run(
+              {
+                timeoutMs: 10000,
+                script:
+                  `debug.assert(typeof state==="undefined" && typeof ({}).leak==="undefined")
+                Object.prototype.leak=1
+                const first=timeline.tracks()[0]
+                const before=debug.memory()
+                const values=np.ones([1024,1024],"uint8");outputText(before)
+                ` + tail,
+              },
+              cancel?.signal,
+            )
+            if (cancel) cancelMs.push(performance.now() - abortAt)
+            const initial = output.shown[0]
+            if (
+              live ||
+              output.failure?.code !== failure ||
+              initial?.type !== 'text' ||
+              output.shown.length !== 1
+            )
+              throw Error(JSON.stringify({ live, failure, output }))
+            const memory = JSON.parse(initial.text)
+            if (memory.mediaBytes !== 0) throw Error('residual media memory')
+            heaps.push(memory.jsBytes)
+          }
+        }
+      } finally {
+        window.Worker = Native
+      }
+      return { starts, stops, live, peak, heaps, cancelMs }
+    }, cycles)
+  }
+  try {
+    await exercise(2)
+    const heap = [await mainHeap()]
+    const heaps: number[] = [],
+      delays: number[] = []
+    for (let i = 0; i < 4; i++) {
+      const result = await exercise(5)
+      expect(result).toMatchObject({ starts: 15, stops: 15, peak: 1, live: 0 })
+      heaps.push(...result.heaps)
+      delays.push(...result.cancelMs)
+      heap.push(await mainHeap())
+    }
+    console.log(
+      'PTC mixed stress',
+      JSON.stringify({ heap, min: Math.min(...heaps), max: Math.max(...heaps), cancelMs: delays }),
+    )
+  } finally {
+    await cdp.detach()
+  }
 })

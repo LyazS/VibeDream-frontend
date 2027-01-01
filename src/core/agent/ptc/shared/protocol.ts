@@ -6,14 +6,17 @@ import {
   type Sdk,
   type JsonObject,
   type ArgumentIssue,
-  type Shown,
 } from './sdk.generated'
 
 // 与 guest.js 注册的顶层名称一致。权限只影响本轮可调用的方法，不改变全局绑定。
-export const sdkSignatures = { ...signatures, ...localSignatures }
+export const sdkSignatures = {
+  ...Object.fromEntries(
+    Object.entries(signatures).map(([name, { min, max }]) => [name, { min, max }]),
+  ),
+  ...localSignatures,
+}
 export const sdkGlobalNames: ReadonlySet<string> = new Set([
   ...Object.keys(sdkSignatures).map((key) => key.split('.')[0]!),
-  'state',
   'options',
 ])
 
@@ -22,16 +25,16 @@ export type Authorize = (name: HostMethod | LocalMethod) => boolean
 export type Request = {
   name: HostMethod
   args: unknown[]
+  /** clip.remove 按列表顺序传编号，其余调用按参数位置传递快照身份。 */
   refs: (number | null)[]
-  listRefs?: (number | null)[]
   timeline?: boolean
-  pixels?: Pixels[]
+  pixels?: Pixels
   array?: NumericArray
-  imageId?: number
   stream?: { id: string; action: 'next' | 'return' }
   writer?: { id: string; action: 'write' | 'close' | 'abort' }
 }
-export type Response =
+/** 最后一帧或失败收尾后同步关闭状态。仅用于内部句柄，不写入脚本结果。 */
+export type Response = { closed?: true } & (
   | {
       value: unknown
       ref?: number
@@ -42,6 +45,7 @@ export type Response =
       writerId?: string
     }
   | { error: RunFailure }
+)
 export interface CapabilitySnapshot {
   readonly version: string
   readonly methods: readonly (HostMethod | LocalMethod)[]
@@ -51,24 +55,19 @@ export interface CapabilitySnapshot {
 export type Execution = {
   source: string
   filename: string
-  executionCount: number
   options: JsonObject
   deadline: number
   capabilities: CapabilitySnapshot
 }
 export type Completion = {
-  closed: boolean
-  usage?: { modules: string[]; mediaBytes: number; jsBytes?: number }
   failure?: RunFailure
 }
 export type ToWorker =
   | { type: 'run'; generation: number; input: Execution }
   | { type: 'reply'; generation: number; id: number; response: Response }
-export type TextValue = Exclude<Shown, { type: 'image' }>
 export type FromWorker = { generation: number } & (
-  | { type: 'release'; refs: number[] }
   | { type: 'call'; id: number; request: Request }
-  | { type: 'text'; shown: TextValue[] }
+  | { type: 'text'; text: string }
   | { type: 'done'; result: Completion }
 )
 

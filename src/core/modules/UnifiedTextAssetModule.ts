@@ -40,7 +40,7 @@ export type TextContentResult =
   | { success: false; error: string; code: string }
 
 export type SaveTextContentResult =
-  | { success: true; revision: string; historyDescription?: string | null }
+  | { success: true; revision: string }
   | { success: false; error: string; code: string }
 
 function failure(

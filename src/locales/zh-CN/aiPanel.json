@@ -88,31 +88,6 @@
     "history": {
       "daysAgo": "{count} 天前"
     },
-    "devtools": {
-      "resultLimit": "返回条数",
-      "mediaSearch": {
-        "title": "素材搜索测试",
-        "placeholder": "描述想找的镜头、画面或剪辑用途",
-        "openProject": "请先打开一个项目后再测试搜索。",
-        "indexProgress": "索引 {resolved}/{total}",
-        "cancelled": "搜索已取消。",
-        "noResults": "没有找到可用结果。",
-        "resultCount": "已返回 {count} 条可用结果",
-        "review": "待人工确认",
-        "score": "评分 {score}",
-        "reveal": "在素材库中定位",
-        "revealFailed": "无法定位该素材。",
-        "searchFailed": "素材搜索失败，请重试。",
-        "stages": {
-          "preparing": "正在准备搜索",
-          "indexing": "正在补齐素材索引",
-          "retrieval": "正在召回候选素材",
-          "rerank": "正在重排候选素材",
-          "validate": "正在校验候选素材"
-        },
-        "removed": "已过滤 {count} 条素材已删除或索引已变化的结果。"
-      }
-    },
     "queue": {
       "label": "运行时发送",
       "toggle": "当前为{mode}，点击切换发送方式",
@@ -134,9 +109,6 @@
       "cancelled": "{count} 次取消",
       "context": "上下文占用",
       "contextTokens": "上下文用量",
-      "jsMemory": "JS 运行内存",
-      "jsHeap": "JS 堆",
-      "imagesAndArrays": "图像与数组",
       "unknown": "待统计",
       "input": "输入 Token",
       "output": "输出 Token",
@@ -171,15 +143,6 @@
       "running": "运行中",
       "waiting": "等待回答",
       "completed": "已完成"
-    },
-    "indexAllMediaSuccess": "已提交 {count} 个素材的索引任务",
-    "indexAllMediaNoItems": "没有可索引的素材",
-    "search": {
-      "video": "视频",
-      "image": "图片",
-      "rerankFailed": "候选素材重排失败。",
-      "validationFailed": "搜索结果校验失败。",
-      "validationPrepareFailed": "未能准备待校验的素材。"
     }
   }
 }

@@ -107,7 +107,6 @@
       "currentTasks": "Current Tasks",
       "titles": {
         "mediaReady": "Preparing Media",
-        "mediaIndexing": "Indexing Media",
         "timelineItemReady": "Preparing Timeline Media"
       },
       "statuses": {

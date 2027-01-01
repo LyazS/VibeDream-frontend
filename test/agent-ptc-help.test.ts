@@ -3,11 +3,13 @@ import { capabilities } from './fixtures/ptc'
 import { expect, it, vi } from 'vitest'
 import { localSignatures, cvConstants } from '@/core/agent/ptc/shared/computeManifest'
 import { effectPages } from '@/core/agent/ptc/sdk/effectHelp.generated'
-import { signatures, type Shown } from '@/core/agent/ptc/shared/sdk.generated'
-import { createVm } from '@/core/agent/ptc/worker/vm'
+import { typeUsers } from '@/core/agent/ptc/sdk/typeUsers.generated'
+import { signatures } from '@/core/agent/ptc/shared/sdk.generated'
+import { createScriptHarness } from './fixtures/scriptHarness'
 
 it('indexes every public method, constant, writer member and referenced type', () => {
-  const { index, pages } = sdkHelp(capabilities())
+  const { page } = sdkHelp(capabilities())
+  const index = page('')!
   expect(index.split('\n').map((line) => line.split(' ')[0])).toEqual([
     'global',
     'project',
@@ -25,72 +27,89 @@ it('indexes every public method, constant, writer member and referenced type', (
     'effect-js',
   ])
   expect(index).not.toMatch(/clip.get|np.mean|state|Frame/)
-  expect(pages.global).toContain('outputImage(caption, frame)')
-  expect(pages.global).toContain('outputText(...values)')
-  expect(pages.text).toBeUndefined()
-  expect(pages.image).toBeUndefined()
-  expect(pages.global).toContain('state ·')
-  expect(pages.fs).toContain('fs.readText(path, opts?)')
-  expect(pages.fs).toContain('VideoWriter')
-  expect(pages.media).toContain('media.TIMELINE')
-  expect(pages.cv).toContain('cv.constants')
-  expect(pages.cv).not.toContain('cv.Canny')
-  expect(pages.np).not.toContain('np.mean')
-  expect(pages['np.arrays']).toContain('np.array(')
-  expect(pages['np.fourier']).toContain('np.fft(')
-  expect(pages['np.array']).toContain('示例 ')
-  expect(pages['np.fft']).toContain('示例 ')
-  const types = pages.types!.split('\n').flatMap((line) => pages[line.split(' ')[0]!]!.split('、'))
-  expect(types.sort()).toEqual(
-    Object.keys(pages)
-      .filter((name) => /^[A-Z]/.test(name) && !name.includes('.'))
-      .sort(),
-  )
-  expect(pages['types.cv']).toContain('Component')
+  expect(page('global')).toContain('outputImage(caption, frame)')
+  expect(page('global')).toContain('outputText(...values)')
+  expect(page('text')).toBeUndefined()
+  expect(page('image')).toBeUndefined()
+  expect(page('global')).not.toContain('state ·')
+  expect(page('fs')).toContain('fs.readText(path, opts?)')
+  expect(page('fs')).toContain('VideoWriter')
+  expect(page('media')).toContain('media.TIMELINE')
+  expect(page('cv')).toContain('cv.constants')
+  expect(page('cv')).not.toContain('cv.Canny')
+  expect(page('np')).not.toContain('np.mean')
+  expect(page('np.arrays')).toContain('np.array(')
+  expect(page('np.fourier')).toContain('np.fft(')
+  expect(page('np.array')).toContain('示例 ')
+  expect(page('np.fft')).toContain('示例 ')
+  const types = page('types')!
+    .split('\n')
+    .flatMap((line) => page(line.split(' ')[0]!)!.split('、'))
+  expect(types.sort()).toEqual(Object.keys(typeUsers).sort())
+  expect(page('types.cv')).toContain('Component')
   for (const key of Object.keys(cvConstants)) {
-    expect(pages['cv.constants']).toContain('cv.' + key)
-    expect(pages['cv.' + key]).toContain(' = ')
+    expect(page('cv.constants')).toContain('cv.' + key)
+    expect(page('cv.' + key)).toContain(' = ')
   }
   for (const [name, item] of Object.entries(signatures)) {
     const group = name.includes('.') ? name.split('.')[0]! : 'global'
-    expect(pages[group]).toContain(name + '(')
-    for (const form of item.signatures) expect(pages[name], name).toContain(name + form)
-    for (const type of item.types) expect(pages[type], type).toBeTruthy()
-    expect(pages[name], name).toMatch(/[\u4e00-\u9fa5]/)
-    const sample = pages[name]!.split('\n示例 ')[1]?.split('\n')[0]
+    expect(page(group)).toContain(name + '(')
+    for (const form of item.signatures) expect(page(name), name).toContain(name + form)
+    for (const type of item.types) expect(page(type), type).toBeTruthy()
+    expect(page(name), name).toMatch(/[\u4e00-\u9fa5]/)
+    const sample = page(name)!.split('\n示例 ')[1]?.split('\n')[0]
     expect(sample, name).toContain(name + '(')
   }
   const local = ['cv', 'np'].flatMap((module) =>
-    pages[module]!.split('\n').map((line) => line.split(' ')[0]!),
+    page(module)!
+      .split('\n')
+      .map((line) => line.split(' ')[0]!),
   )
   const listed = [...local, 'debug'].flatMap((key) =>
-    pages[key]!.split('\n')
+    page(key)!
+      .split('\n')
       .filter((line) => line.includes('('))
       .map((line) => line.split('(')[0]),
   )
   expect(listed.sort()).toEqual(Object.keys(localSignatures).sort())
-  for (const name of Object.keys(localSignatures)) expect(pages[name], name).toContain('示例 ')
-  expect(pages.cv).not.toContain('type Component')
-  expect(pages['cv.connectedComponents']).toContain('1–128')
-  expect(pages['cv.connectedComponents']).toContain('默认 32')
-  expect(pages['cv.connectedComponents']).toContain(pages.Component)
-  expect(pages['cv.matchTemplate']).toContain('左上角')
-  expect(pages['np.linalg.lstsq']).toContain('rank: number')
-  expect(pages['np.random.choice']).toContain('replace')
-  expect(pages['VideoWriter.close']).toContain(pages.EncodedWriteResult)
+  for (const name of Object.keys(localSignatures)) expect(page(name), name).toContain('示例 ')
+  expect(page('cv')).not.toContain('type Component')
+  expect(page('cv.connectedComponents')).toContain('1–128')
+  expect(page('cv.connectedComponents')).toContain('默认 32')
+  expect(page('cv.connectedComponents')).toContain(page('Component'))
+  expect(page('cv.matchTemplate')).toContain('左上角')
+  expect(page('np.linalg.lstsq')).toContain('rank: number')
+  expect(page('np.random.choice')).toContain('replace')
+  expect(page('VideoWriter.close')).toContain(page('EncodedWriteResult'))
   expect(localSignatures['np.slice']).toMatchObject({ min: 2, max: 9 })
   expect(localSignatures['cv.connectedComponents']).toMatchObject({ min: 1, max: 3 })
   expect(localSignatures['np.random.random']).toMatchObject({ min: 0, max: 1 })
 })
 
+it('keeps type visibility tied to allowed signatures and enabled image encoders', () => {
+  const writeOnly = (image: string[]) =>
+    sdkHelp(capabilities((name) => name === 'fs.write', { image, video: [] })).page
+  const text = writeOnly([])
+  const png = writeOnly(['media.png'])
+  for (const type of ['DisplayImage', 'Frame', 'ImageMat']) {
+    expect(text(type)).toBeUndefined()
+    expect(text('types.media') ?? '').not.toContain(type)
+    expect(png(type)).toBeDefined()
+    expect(png('types.media')).toContain(type)
+  }
+  expect(text('NDArrayRef')).toBeDefined()
+  expect(text('Component')).toBeUndefined()
+  expect(text('VideoWriter.write')).toBeUndefined()
+  expect(text('media.TIMELINE')).toBeUndefined()
+  expect(text('types.constructor')).toBeUndefined()
+})
+
 it('retrieves the actual permitted pages in QuickJS without calling the editor or carrying old permissions', async () => {
-  const shown: Shown[] = []
+  const shown: string[] = []
   const host = vi.fn()
-  let serial = 0
-  const vm = await createVm(host, (items) => shown.push(...items))
+  const vm = createScriptHarness(host, (text) => shown.push(text))
   const run = (source: string, snapshot: ReturnType<typeof capabilities>) =>
     vm.run({
-      executionCount: ++serial,
       source,
       capabilities: structuredClone(snapshot),
       options: {},
@@ -112,7 +131,6 @@ it('retrieves the actual permitted pages in QuickJS without calling the editor o
       'np.linalg',
       'np.random',
       'np.random.randint',
-      'state',
       'options',
       'fs.createVideo',
       'VideoWriter',
@@ -120,25 +138,20 @@ it('retrieves the actual permitted pages in QuickJS without calling the editor o
     ]
     expect(
       await run(
-        'state.help=help; for(const k of ' +
-          JSON.stringify(keys) +
-          ')outputText(help(k)); outputText(help())',
+        'for(const k of ' + JSON.stringify(keys) + ')outputText(help(k)); outputText(help())',
         all,
       ),
-    ).toEqual({ closed: false })
+    ).toEqual({})
     expect(shown.splice(0)).toEqual(
-      [...keys.map((k) => full.pages[k]), full.index].map((text) => ({
-        type: 'text',
-        text,
-      })),
+      [...keys.map((k) => full.page(k)), full.page('')].map((text) => text + '\n'),
     )
     for (const key of ['fs.createVideo', 'VideoWriter.close']) {
-      expect(full.pages[key]).toContain('media.webm')
-      expect(full.pages[key]).not.toContain('mp4')
+      expect(full.page(key)).toContain('media.webm')
+      expect(full.page(key)).not.toContain('mp4')
     }
-    expect(full.pages['fs.createVideo']).toContain("pixelFormat?: 'rgba' | 'gray8'")
-    expect(full.pages['fs.createVideo']).not.toContain('lossless')
-    expect(full.pages['media.readVisual']).toContain("pixelFormat: 'gray8'")
+    expect(full.page('fs.createVideo')).toContain("pixelFormat?: 'rgba' | 'gray8'")
+    expect(full.page('fs.createVideo')).not.toContain('lossless')
+    expect(full.page('media.readVisual')).toContain("pixelFormat: 'gray8'")
     const subset = capabilities(
       (n) => n === 'np.mean' || n === 'fs.write' || n === 'fs.createVideo',
       {
@@ -147,20 +160,15 @@ it('retrieves the actual permitted pages in QuickJS without calling the editor o
       },
     )
     const limited = sdkHelp(subset)
-    expect(await run('outputText(state.help(), state.help("np.statistics"))', subset)).toEqual({
-      closed: false,
-    })
-    expect(shown.splice(0)).toEqual([
-      { type: 'text', text: limited.index },
-      { type: 'text', text: limited.pages['np.statistics'] },
-    ])
-    expect(limited.index).not.toMatch(/cv ·|effect-js|debug ·|ai ·/)
-    expect(limited.pages.outputText).toBeDefined()
-    expect(limited.pages.outputImage).toBeUndefined()
-    expect(limited.pages.np).toBe('np.statistics · 统计')
-    expect(limited.pages['np.statistics']).toMatch(/^np.mean\([^\n]+$/)
-    expect(limited.pages.fs).not.toMatch(/VideoWriter|fs.createVideo/)
-    expect(limited.pages['fs.write']).not.toContain('value: DisplayImage')
+    expect(await run('outputText(help(), help("np.statistics"))', subset)).toEqual({})
+    expect(shown.splice(0)).toEqual([limited.page('') + ' ' + limited.page('np.statistics') + '\n'])
+    expect(limited.page('')).not.toMatch(/cv ·|effect-js|debug ·|ai ·/)
+    expect(limited.page('outputText')).toBeDefined()
+    expect(limited.page('outputImage')).toBeUndefined()
+    expect(limited.page('np')).toBe('np.statistics · 统计')
+    expect(limited.page('np.statistics')).toMatch(/^np.mean\([^\n]+$/)
+    expect(limited.page('fs')).not.toMatch(/VideoWriter|fs.createVideo/)
+    expect(limited.page('fs.write')).not.toContain('value: DisplayImage')
     for (const name of [
       'list',
       'all',
@@ -178,7 +186,7 @@ it('retrieves the actual permitted pages in QuickJS without calling the editor o
       '__proto__',
       'constructor',
     ]) {
-      expect(await run('state.help("' + name + '")', subset), name).toMatchObject({
+      expect(await run('help("' + name + '")', subset), name).toMatchObject({
         failure: { code: 'unavailable' },
       })
     }
@@ -189,13 +197,11 @@ it('retrieves the actual permitted pages in QuickJS without calling the editor o
 })
 
 it('keeps effect documentation separate from callable PTC members and refreshes access each run', async () => {
-  const shown: Shown[] = []
+  const shown: string[] = []
   const host = vi.fn()
-  let serial = 0
-  const vm = await createVm(host, (items) => shown.push(...items))
+  const vm = createScriptHarness(host, (text) => shown.push(text))
   const run = (source: string, enabled = true) =>
     vm.run({
-      executionCount: ++serial,
       source,
       capabilities: capabilities((name) => enabled || name !== 'effects.compile'),
       options: {},
@@ -205,7 +211,6 @@ it('keeps effect documentation separate from callable PTC members and refreshes 
   try {
     expect(
       await run(`
-      state.lookup = help
       outputText([help().includes("effect-js"), typeof rg, typeof ctx].join(" "))
       for (const line of help("effect-js/types").split("\\n").slice(1)) {
         const category=line.split(" ")[0]
@@ -217,15 +222,14 @@ it('keeps effect documentation separate from callable PTC members and refreshes 
         "effect-js/DrawCell", "effect-js/Context", "effect-js/ctx.progress",
         "effect-js/DrawCell.setUniform", "effect-js/example"]) outputText(help(k))
     `),
-    ).toEqual({ closed: false })
-    const texts = shown.map((item) => (item.type === 'text' ? item.text : ''))
-    expect(texts[0]).toBe('true undefined undefined')
-    for (const page of texts.slice(1)) {
+    ).toEqual({})
+    expect(shown[0]).toBe('true undefined undefined\n')
+    for (const page of shown.slice(1)) {
       expect(page.split('[效果包 JavaScript · Effect Runtime]')).toHaveLength(2)
     }
-    expect(texts[1]).toContain('effect-js/overview')
-    expect(texts[1]).not.toContain('rg.renderTarget')
-    expect(texts[2]).toContain('effect-js/rg.renderTarget')
+    expect(shown[1]).toContain('effect-js/overview')
+    expect(shown[1]).not.toContain('rg.renderTarget')
+    expect(shown[2]).toContain('effect-js/rg.renderTarget')
     const effectTypes = Object.entries(effectPages)
       .filter(([key]) => key.startsWith('types/'))
       .flatMap(([, body]) => body.split('、'))
@@ -235,14 +239,14 @@ it('keeps effect documentation separate from callable PTC members and refreshes 
         .map((key) => 'effect-js/' + key)
         .sort(),
     )
-    expect(texts[2]).toContain('outputTarget()')
-    expect(texts[3]).toContain('sampled?: boolean')
-    expect(texts[3]).toContain('width?:')
-    expect(texts[4]).toContain('setUniform(')
-    expect(texts[5]).toContain('timelineFrame')
-    expect(texts[6]).toContain('durationFrames - 1')
-    expect(texts[7]).toContain("type: 'sampler2D'")
-    expect(texts[8]).toContain('export function render')
+    expect(shown[2]).toContain('outputTarget()')
+    expect(shown[3]).toContain('sampled?: boolean')
+    expect(shown[3]).toContain('width?:')
+    expect(shown[4]).toContain('setUniform(')
+    expect(shown[5]).toContain('timelineFrame')
+    expect(shown[6]).toContain('durationFrames - 1')
+    expect(shown[7]).toContain("type: 'sampler2D'")
+    expect(shown[8]).toContain('export function render')
     for (const name of [
       'effect-js/list',
       'effect-js/all',
@@ -254,7 +258,7 @@ it('keeps effect documentation separate from callable PTC members and refreshes 
     ]) {
       expect(await run('help("' + name + '")')).toMatchObject({ failure: { code: 'unavailable' } })
     }
-    expect(await run('state.lookup("effect-js/rg")', false)).toMatchObject({
+    expect(await run('help("effect-js/rg")', false)).toMatchObject({
       failure: { code: 'unavailable' },
     })
     expect(host).not.toHaveBeenCalled()

@@ -90,15 +90,11 @@ describe('static properties on custom effect clips', () => {
   it('writes the matched effect param through the custom effect write path', async () => {
     const { effectItem, setCustomEffectParams } = setupStore({ strength: 0.25, mode: 'add' })
 
-    const data = await service.updateClipProperties({
-      clipId: effectItem.id,
+    await service.updateClipProperties({
+      item: effectItem,
       match: { 'effect.strength': 0.25 },
       apply: { 'effect.strength': 0.9 },
     })
-    expect(data.itemType).toBe('custom-effect')
-    expect(data.changed).toBe(true)
-    expect(data.before).toEqual({ 'effect.strength': 0.25 })
-    expect(data.after).toEqual({ 'effect.strength': 0.9 })
     expect(setCustomEffectParams).toHaveBeenCalledTimes(1)
     expect(setCustomEffectParams).toHaveBeenCalledWith(
       'effect_1',
@@ -112,7 +108,7 @@ describe('static properties on custom effect clips', () => {
 
     await expect(
       service.updateClipProperties({
-        clipId: effectItem.id,
+        item: effectItem,
         match: { 'effect.strength': 0.4 },
         apply: { 'effect.strength': 0.6 },
       }),
@@ -120,7 +116,7 @@ describe('static properties on custom effect clips', () => {
 
     await expect(
       service.updateClipProperties({
-        clipId: effectItem.id,
+        item: effectItem,
         match: { 'effect.glow': 0 },
         apply: { 'effect.glow': 1 },
       }),
@@ -128,7 +124,7 @@ describe('static properties on custom effect clips', () => {
 
     await expect(
       service.updateClipProperties({
-        clipId: effectItem.id,
+        item: effectItem,
         match: { 'visual.rotation': 0 },
         apply: { 'visual.rotation': 15 },
       }),
@@ -144,7 +140,7 @@ describe('static properties on custom effect clips', () => {
 
     await expect(
       service.updateClipProperties({
-        clipId: effectItem.id,
+        item: effectItem,
         match: { 'effect.strength': 0.25 },
         apply: { 'effect.strength': 1.5 },
       }),
@@ -152,34 +148,37 @@ describe('static properties on custom effect clips', () => {
 
     await expect(
       service.updateClipProperties({
-        clipId: effectItem.id,
+        item: effectItem,
         match: { 'effect.mode': 'add' },
         apply: { 'effect.mode': 'multiply' },
       }),
     ).rejects.toMatchObject({ toolCode: 'invalid_enum_value' })
 
-    const noop = await service.updateClipProperties({
-      clipId: effectItem.id,
+    await service.updateClipProperties({
+      item: effectItem,
       match: { 'effect.strength': 0.25 },
       apply: { 'effect.strength': 0.25 },
     })
-    expect(noop.changed).toBe(false)
     expect(setCustomEffectParams).not.toHaveBeenCalled()
   })
 
   it('validates texture slot bindings against visual clips', async () => {
     const { effectItem, setCustomEffectParams } = setupStore({ source: '' })
 
-    const bound = await service.updateClipProperties({
-      clipId: effectItem.id,
+    await service.updateClipProperties({
+      item: effectItem,
       match: { 'effect.source': '' },
       apply: { 'effect.source': 'clip_video' },
     })
-    expect(bound.after).toEqual({ 'effect.source': 'clip_video' })
+    expect(setCustomEffectParams).toHaveBeenCalledWith(
+      effectItem.id,
+      expect.objectContaining({ source: 'clip_video' }),
+      { source: '' },
+    )
 
     await expect(
       service.updateClipProperties({
-        clipId: effectItem.id,
+        item: effectItem,
         match: { 'effect.source': '' },
         apply: { 'effect.source': 'clip_missing' },
       }),
@@ -187,7 +186,7 @@ describe('static properties on custom effect clips', () => {
 
     await expect(
       service.updateClipProperties({
-        clipId: effectItem.id,
+        item: effectItem,
         match: { 'effect.source': '' },
         apply: { 'effect.source': 'clip_audio' },
       }),
@@ -195,23 +194,11 @@ describe('static properties on custom effect clips', () => {
 
     await expect(
       service.updateClipProperties({
-        clipId: effectItem.id,
+        item: effectItem,
         match: { 'effect.source': '' },
         apply: { 'effect.source': effectItem.id },
       }),
     ).rejects.toMatchObject({ toolCode: 'effect_slot_source_invalid' })
     expect(setCustomEffectParams).toHaveBeenCalledTimes(1)
-  })
-
-  it('still reports unknown ids as clip_not_found', async () => {
-    setupStore()
-
-    await expect(
-      service.updateClipProperties({
-        clipId: 'missing',
-        match: { 'effect.strength': 0 },
-        apply: { 'effect.strength': 1 },
-      }),
-    ).rejects.toMatchObject({ toolCode: 'clip_not_found' })
   })
 })

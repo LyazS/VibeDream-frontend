@@ -8,16 +8,6 @@
       "marker": "Manual Marker",
       "unmarkTooltip": "Remove the manual marker at the current playhead position",
       "markerOutOfRangeTooltip": "The playhead is outside the selected clip",
-      "aiMarkerTooltip": "Set the AI beat marker display",
-      "aiMarkerDetectTooltip": "Choose a beat mode to detect AI beat markers",
-      "aiMarkerUnsupportedTooltip": "AI beat markers are available for audio and video clips only",
-      "aiMarkerUnavailableTooltip": "The clip is not ready for AI beat detection yet",
-      "musicStructureAnalysis": "Music Structure Analysis (Experimental)",
-      "aiMarkerModes": {
-        "none": "None",
-        "beat1": "Relaxed Beat",
-        "beat1234": "Fast Beat"
-      },
       "splitTooltip": "Split selected clip at current time position",
       "deleteTooltip": "Delete selected clip",
       "overlapping": "{count} overlaps"

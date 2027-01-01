@@ -560,7 +560,6 @@ export class AssetPersistenceService {
       rollback.content.value = new Blob([await rollback.content.value.arrayBuffer()])
     }
     const next = { ...asset, metadata: { ...asset.metadata, info } }
-    delete next.metadata.indexing
     return {
       next,
       sourceChange,

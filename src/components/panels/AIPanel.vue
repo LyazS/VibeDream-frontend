@@ -1,24 +1,13 @@
 <template>
   <div class="panel">
-    <n-tabs
-      v-model:value="unifiedStore.aiPanelActiveTab"
-      type="line"
-      animated
-      style="padding: 0 var(--spacing-md)"
-    >
+    <n-tabs value="agent" type="line" animated style="padding: 0 var(--spacing-md)">
       <template #prefix>
         <component :is="IconComponents.SPARKLING" size="16px" style="padding: 0" />
       </template>
       <n-tab v-if="showAgent" name="agent" :tab="t('aiPanel.agent')"> </n-tab>
-      <n-tab
-        v-if="showMediaSearchTest"
-        name="media-search-test"
-        :tab="t('aiPanel.devtools.mediaSearch.title')"
-      >
-      </n-tab>
       <template #suffix>
         <div class="header-buttons">
-          <template v-if="showAgent && unifiedStore.aiPanelActiveTab === 'agent'">
+          <template v-if="showAgent">
             <HoverButton @click="handleNewChat" :title="t('common.chat.new')">
               <template #icon>
                 <component :is="IconComponents.ADD" size="18px" />
@@ -38,19 +27,8 @@
         </div>
       </template>
     </n-tabs>
-    <div
-      v-if="showAgent"
-      v-show="unifiedStore.aiPanelActiveTab === 'agent'"
-      style="flex: 1; display: flex; flex-direction: column; overflow: hidden"
-    >
+    <div v-if="showAgent" style="flex: 1; display: flex; flex-direction: column; overflow: hidden">
       <AgentPanel v-model:showHistory="showHistory" />
-    </div>
-    <div
-      v-if="showMediaSearchTest"
-      v-show="unifiedStore.aiPanelActiveTab === 'media-search-test'"
-      style="flex: 1; display: flex; flex-direction: column; overflow: hidden"
-    >
-      <MediaSearchTestPanel />
     </div>
   </div>
 </template>
@@ -61,22 +39,13 @@ import { NTab, NTabs } from 'naive-ui'
 import { IconComponents } from '@/constants/iconComponents'
 import HoverButton from '@/components/base/HoverButton.vue'
 import AgentPanel from '../agent/AgentPanel.vue'
-import MediaSearchTestPanel from '../devtools/MediaSearchTestPanel.vue'
 import { useAppI18n } from '@/core/composables/useI18n'
 import { useUnifiedStore } from '@/core/unifiedStore'
 import { enabledApiCapabilities } from '@/config/apiCapabilities'
-import { SHOW_MEDIA_SEARCH_TEST } from '@/config/runtimeConfig'
 
 const { t } = useAppI18n()
 const unifiedStore = useUnifiedStore()
 const showAgent = enabledApiCapabilities.has('agent')
-const showMediaSearchTest =
-  SHOW_MEDIA_SEARCH_TEST &&
-  enabledApiCapabilities.has('ai-tasks') &&
-  enabledApiCapabilities.has('media.indexing') &&
-  enabledApiCapabilities.has('media.retrieval') &&
-  enabledApiCapabilities.has('media.rerank') &&
-  enabledApiCapabilities.has('media.validate')
 
 // 定义事件
 defineEmits<{
@@ -89,7 +58,6 @@ const showHistory = ref(false)
 defineExpose({
   showAgent() {
     showHistory.value = false
-    unifiedStore.aiPanelActiveTab = 'agent'
     unifiedStore.setChatPanelVisible(true)
   },
 })

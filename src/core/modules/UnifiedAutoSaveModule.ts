@@ -10,7 +10,6 @@ import type { UnifiedConfigModule } from './UnifiedConfigModule'
 import type { UnifiedDirectoryModule } from './UnifiedDirectoryModule'
 import { assetPersistenceService } from '@/core/asset/persistence'
 import type { UnifiedLibraryAssetData } from '@/core/asset/types'
-import { isMediaAsset } from '@/core/asset/types'
 
 /**
  * 自动保存配置
@@ -148,23 +147,14 @@ export function createUnifiedAutoSaveModule(
       () => ({
         name: asset.name,
         parentDirectoryId: asset.parentDirectoryId,
-        // Track commits already await their own .meta write.
-        metadata: isMediaAsset(asset)
-          ? JSON.stringify({
-              indexing: asset.metadata?.indexing,
-              musicAnalysis: asset.metadata?.musicAnalysis,
-            })
-          : undefined,
       }),
       (newValues, oldValues) => {
         const nameChanged = newValues.name !== oldValues.name
         const parentDirectoryChanged = newValues.parentDirectoryId !== oldValues.parentDirectoryId
-        const metadataChanged = newValues.metadata !== oldValues.metadata
-        if (nameChanged || parentDirectoryChanged || metadataChanged) {
+        if (nameChanged || parentDirectoryChanged) {
           console.log(`📝 [AutoSave] 检测到资产变化: ${asset.id}`, {
             nameChanged,
             parentDirectoryChanged,
-            metadataChanged,
             oldName: oldValues.name,
             newName: newValues.name,
           })
@@ -418,9 +408,6 @@ export function createUnifiedAutoSaveModule(
           mediaType: item.mediaType,
           timeRange: item.timeRange,
           markers: item.markers,
-          aiMarks: item.aiMarks,
-          anchorSource: item.anchorSource,
-          musicStructureOverlay: item.musicStructureOverlay,
           baseRenderConfig: item.baseRenderConfig, // ✅ 监听
         })),
       () => {

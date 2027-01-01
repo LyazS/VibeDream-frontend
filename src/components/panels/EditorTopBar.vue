@@ -43,6 +43,7 @@
             <LanguageSelector />
 
             <HoverButton
+              v-if="enabledApiCapabilities.has('agent')"
               @click="toggleChatPanel"
               :title="t('editor.toggleChatPanel')"
               :active="unifiedStore.isChatPanelVisible"
@@ -143,6 +144,7 @@ import LoginModal from '@/components/modals/LoginModal.vue'
 import UserInfoModal from '@/components/modals/UserInfoModal.vue'
 import ExportSettingsModal from '@/components/modals/ExportSettingsModal.vue'
 import ActiveTaskIndicator from '@/components/task-center/ActiveTaskIndicator.vue'
+import { enabledApiCapabilities } from '@/config/apiCapabilities'
 import { useAppI18n } from '@/core/composables/useI18n'
 import type { Quality } from 'mediabunny'
 

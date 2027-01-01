@@ -1,7 +1,7 @@
 import { abortable } from '@/core/utils/abortable'
-import { assetFiles, type Pixels, type FileOperationContext } from '@/core/asset/files'
+import { assetFiles, type Pixels } from '@/core/asset/files'
 import { pixelCount, rgba } from '@/core/asset/files/pixels'
-import { original, fileContext } from './access'
+import { fileContext } from './access'
 import { encodeAgentCanvas } from '../../services/agentImageService'
 import { AGENT_MAX_IMAGE_EDGE } from '../../constants/visual'
 import type { ToolExecutionContext } from '../../runtime/toolTypes'
@@ -24,15 +24,12 @@ function copyImage(src: ImageBitmap | HTMLCanvasElement): Pixels {
 
 export async function readVisual(
   req: Request,
-  fs: FileOperationContext,
-  context: ToolExecutionContext,
-  verify: () => void,
+  fs: ReturnType<typeof fileContext>,
   onCleanupError?: (error: unknown) => void,
 ) {
+  const { signal, assertActive: verify, store } = fs
   verify()
-  const store = fs.store
   const [src, at, options] = req.args
-  const { signal } = context
   const timed = typeof at === 'number' && Number.isSafeInteger(at) && at >= 0
   try {
     if (options !== undefined) {
@@ -68,7 +65,7 @@ export async function readVisual(
     record(src, ['attachmentId'])
     check(typeof src.attachmentId === 'string' && src.attachmentId.trim())
     check(at === undefined, '静态附件不接受帧号')
-    const file = await original(context, src.attachmentId, verify)
+    const file = await fs.original(src.attachmentId)
     verify()
     const bitmap = await abortable(
       createImageBitmap(file, { imageOrientation: 'from-image' }),
@@ -91,7 +88,7 @@ export async function readVisual(
 export async function outputImage(
   caption: string,
   frame: Pixels,
-  context: ToolExecutionContext,
+  context: Pick<ToolExecutionContext, 'signal' | 'stageImage'>,
   verify: () => void,
   result: ResultCollector,
 ) {
@@ -124,19 +121,13 @@ export async function outputImage(
 
 export const readFrame: Handler = async (ctx, req) => ({
   value: null,
-  pixels: await readVisual(req, fileContext(ctx), ctx.execution.tool, ctx.assertActive, (error) =>
+  pixels: await readVisual(req, fileContext(ctx), (error) =>
     ctx.execution.resources.cleanupFailed(error),
   ),
 })
 export const stageImage: Handler = async (ctx, req) => {
   const [caption] = req.args
   check(typeof caption === 'string' && caption.trim(), 'outputImage 需要非空字符串 caption')
-  await outputImage(
-    caption,
-    req.pixels![0]!,
-    ctx.execution.tool,
-    ctx.assertActive,
-    ctx.execution.result,
-  )
+  await outputImage(caption, req.pixels!, ctx.execution, ctx.assertActive, ctx.execution.result)
   return { value: undefined }
 }

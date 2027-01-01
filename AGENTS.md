@@ -4,10 +4,16 @@
 
 [VideoEditor.vue](src/components/views/VideoEditor.vue) 在页面加载时读取一次路由中的工程 ID。打开另一个工程会整页跳转，新页面重新创建 Store、Agent 和 Worker。工程 ID 从空值变为有效值属于首次加载。不要为同一页面内切换工程增加监听器、工程代次或运行环境迁移逻辑。
 
-- **页面与账号**　[UnifiedAgentModule](src/core/modules/UnifiedAgentModule.ts) 在工程设置和时间轴就绪后加载当前账号的历史。页面离开（`pagehide`）、编辑器卸载或账号失效时，统一取消运行、释放会话环境并断开连接。
-- **聊天会话**　同一工程可以有多个聊天会话。[Agent 运行循环](src/core/agent/loop/agentRun.ts) 按内存会话对象隔离脚本环境。切换聊天视图保留原会话的状态，删除会话时只释放该会话的环境。
+- **页面与账号**　[UnifiedAgentModule](src/core/modules/UnifiedAgentModule.ts) 在工程设置和时间轴就绪后加载当前账号的历史。页面离开（`pagehide`）、编辑器卸载或账号失效时，统一取消运行、等待进行中的脚本收尾并断开连接。
+- **聊天会话**　同一工程可以有多个聊天会话。[Agent 运行循环](src/core/agent/loop/agentRun.ts) 按内存会话对象隔离消息、队列和草稿。切换聊天视图不会转移正在运行的操作。每次 `run_js` 单独创建并终止 QuickJS Worker，下一次调用等待上一次提交和清理完成。跨次只通过显式参数和工程读写传递数据。
 - **异步操作**　保留停止、超时、会话有效性和 Worker 消息代次检查，丢弃失效调用的迟到结果。工程 ID 仍用于历史、附件和资源的归属校验。文件写入及失败恢复由存储层核对工作区和目标版本。
-- **回归测试**　验证打开另一个工程时，先让旧页面离开，再创建独立的编辑器实例。验证同页隔离时，切换聊天会话，覆盖取消、释放和迟到结果。参考 [Agent 模块测试](test/agent-module.test.ts) 和 [PTC 会话测试](test/agent-ptc-session.test.ts)。
+- **回归测试**　验证打开另一个工程时，先让旧页面离开，再创建独立的编辑器实例。验证同页隔离时，切换聊天会话，覆盖取消、释放和迟到结果。参考 [Agent 模块测试](test/agent-module.test.ts) 和 [PTC 执行测试](test/agent-ptc-execute.test.ts)。
+
+## 本地分析
+
+`src/core/agent/ptc/modules/ai/` 负责授权、输入解析、进度和 SDK 适配。每次素材分析在[入口](src/core/agent/ptc/modules/ai/source.ts)确认就绪并取得一次 `File` 和所需元数据。取到文件后，逐帧读取、进度、降级重试和收尾均不再查询素材库。后续调用重新解析，编辑操作仍须校验目标。单图识别和点选直接使用像素。
+
+算法在 `src/core/agent/ptc/ai/` 下独立运行，共用 [AI Worker 执行层](src/core/agent/ptc/ai/runtime/) 管理请求、取消、超时与清理。只允许缓存版本化的模型文件和 Wasm。每次点选重新编码，每条视频流单独维护时序记忆，不自动保存分析结果。普通编辑和工程重开不发起分析任务。
 
 ## 同一素材的来源不会被替换
 

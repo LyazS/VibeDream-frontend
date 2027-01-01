@@ -80,22 +80,6 @@
           <div v-if="incomplete" class="usage-note usage-incomplete">
             {{ t('aiPanel.usage.incomplete') }}
           </div>
-          <div v-if="memory.length" class="usage-memory">
-            <div class="usage-heading">{{ t('aiPanel.usage.jsMemory') }}</div>
-            <dl>
-              <div v-for="item in memory" :key="item.key" :class="{ 'memory-high': item.high }">
-                <dt>{{ t(`aiPanel.usage.${item.key}`) }}</dt>
-                <dd>
-                  {{ item.usedMiB === 0 && item.ratio > 0 ? '<0.1' : formatCount(item.usedMiB) }}
-                  <span class="usage-muted">/ {{ item.limitMiB }} MiB</span>
-                </dd>
-                <dd class="memory-percent">{{ formatPercent(item.ratio) }}</dd>
-                <dd class="memory-track" aria-hidden="true">
-                  <div :style="{ width: `${Math.min(item.ratio, 1) * 100}%` }" />
-                </dd>
-              </div>
-            </dl>
-          </div>
           <div class="usage-mode">
             <span>{{ t('aiPanel.queue.label') }}</span>
             <button
@@ -131,7 +115,6 @@ import {
 import { useUnifiedStore } from '@/core/unifiedStore'
 import { useAppI18n } from '@/core/composables/useI18n'
 import type { UsageTotal } from '@/core/agent/runtime/AgentUsage'
-import { memoryMetrics } from '@/core/agent/ptc/shared/memory'
 
 const store = useUnifiedStore()
 const { t, locale } = useAppI18n()
@@ -143,9 +126,6 @@ const modeButton = ref<HTMLButtonElement>()
 const position = ref<CSSProperties>({ visibility: 'hidden' })
 let closeTimer: ReturnType<typeof setTimeout> | undefined
 const context = computed(() => store.agentContextUsage)
-const memory = computed(() =>
-  show.value && store.agentJsMemory ? memoryMetrics(store.agentJsMemory) : [],
-)
 const calls = computed(() => {
   if (!show.value) return []
   const { model, script, subcall } = store.agentCallStats
@@ -163,9 +143,6 @@ const percentage = computed(() =>
     ? t('aiPanel.usage.unknown')
     : percentFormat.value.format(context.value.ratio),
 )
-function formatPercent(ratio: number) {
-  return ratio > 0 && ratio < 0.001 ? '<0.1%' : percentFormat.value.format(ratio)
-}
 const incomplete = computed(() => Object.values(store.agentUsage).some((total) => !total.complete))
 const cost = computed(() => {
   const total = store.agentUsage.chargedAmount
@@ -244,7 +221,7 @@ function handleKeydown(event: KeyboardEvent) {
   if (tooltip.value?.contains(document.activeElement)) trigger.value?.focus()
   close()
 }
-watch([show, () => store.agentUsage, context, calls, memory], updatePosition, {
+watch([show, () => store.agentUsage, context, calls], updatePosition, {
   deep: true,
   flush: 'post',
 })
@@ -383,8 +360,7 @@ dd {
 .usage-incomplete {
   margin-top: 8px;
 }
-.usage-mode,
-.usage-memory {
+.usage-mode {
   margin-top: 10px;
   padding-top: 10px;
   border-top: 1px solid rgba(255, 255, 255, 0.08);
@@ -417,37 +393,6 @@ dd {
 }
 .usage-mode button:focus-visible {
   outline: 2px solid var(--color-accent-secondary);
-}
-.usage-memory dl {
-  grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
-}
-.usage-memory dl > div {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto 3.5em;
-  gap: 4px 8px;
-  --memory-color: var(--color-accent-secondary);
-}
-.usage-memory .memory-high {
-  --memory-color: var(--color-warning);
-}
-.memory-percent {
-  font-weight: 600;
-}
-.memory-track {
-  grid-column: 1 / -1;
-  height: 3px;
-  background: rgba(255, 255, 255, 0.1);
-  border-radius: 2px;
-  overflow: hidden;
-}
-.memory-track > div {
-  height: 100%;
-  background: var(--memory-color);
-  border-radius: inherit;
-}
-.memory-high .memory-percent {
-  color: var(--memory-color);
 }
 .usage-tooltip-enter-active,
 .usage-tooltip-leave-active {

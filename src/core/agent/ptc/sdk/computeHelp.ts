@@ -33,7 +33,7 @@ export const localTypes: Record<string, string> = {
   ImageMat: definitions.ImageMat! + ' // OpenCV 返回的图像句柄，不能手工构造',
   NDArrayRef:
     definitions.NDArrayRef! +
-    ' // 数组句柄。outputText(a) 查看 shape、size 和 dtype。释放或环境重置后失效。',
+    ' // 数组句柄。outputText(a) 查看 shape、size 和 dtype。释放或本次脚本结束后失效。',
   PositiveInt: definitions.PositiveInt!,
   Int: definitions.Int!,
   Point: definitions.Point!,
@@ -42,7 +42,6 @@ export const localTypes: Record<string, string> = {
   JsonObject: definitions.JsonObject!,
 }
 
-const types = localTypes
 const constants: Record<keyof typeof cvConstants, string> = {
   COLOR_RGBA2GRAY: 'RGBA 转灰度',
   COLOR_GRAY2RGBA: '灰度转 RGBA',
@@ -66,13 +65,13 @@ const constants: Record<keyof typeof cvConstants, string> = {
 }
 
 // 只展开当前签名实际引用的结构，保持模块索引简短。
-function referencedTypes(signature: string) {
+export function referencedTypes(signature: string) {
   const found = new Set<string>()
   function collect(text: string) {
     for (const name of text.match(/\b\w+\b/g) ?? []) {
-      if (!found.has(name) && Object.hasOwn(types, name)) {
+      if (!found.has(name) && Object.hasOwn(localTypes, name)) {
         found.add(name)
-        collect(types[name]!)
+        collect(localTypes[name]!)
       }
     }
   }
@@ -81,26 +80,23 @@ function referencedTypes(signature: string) {
 }
 
 const methods = Object.keys(localMethods) as LocalMethod[]
-const details = methods.map((name) => {
+function methodPage(name: LocalMethod) {
+  const forms = localForms(name)
+  const names = referencedTypes(forms.join(' '))
   const spec = localMethods[name]!
-  const signature = localForms(name)
-    .map((form) => name + form)
-    .join('\n')
-  const names = referencedTypes(signature)
   const resource =
     name.startsWith('cv.') && (spec.result === 'ImageMat' || spec.result === 'Gray8')
-      ? '图像结果为新句柄，原图不变。'
+      ? '图像结果为新句柄，原图不变。用完调用 cv.release。'
       : spec.result.includes('NDArrayRef')
-        ? '数组句柄仅在当前环境有效，outputText 只显示句柄的元数据。'
+        ? '数组句柄仅在本次脚本有效，用完调用 np.release。outputText 只显示句柄的元数据。'
         : ''
-  const page = [
-    signature,
+  return [
+    ...forms.map((form) => name + form),
     spec.note + resource,
-    ...names.map((t) => types[t]),
+    ...names.map((t) => localTypes[t]),
     '示例 ' + spec.example,
   ].join('\n')
-  return { name, page, names }
-})
+}
 
 // 分类名只用于帮助导航。np.array 和 np.fft 已是可直接查询的函数。
 const sections = [
@@ -150,31 +146,32 @@ const directories = sections.map(([key, label, members]) => {
   return { module, key, label, names }
 })
 
-export function addComputeHelp(
-  pages: Record<string, string>,
-  allow: (name: LocalMethod) => boolean,
-) {
-  const forms = new Map<string, string>()
-  for (const { name, page, names } of details) {
-    if (!allow(name)) continue
-    forms.set(name, name + '(' + localSignatures[name]!.form + ')')
-    pages[name] = page
-    for (const key of names) pages[key] = types[key]!
+const debug = methods.filter((name) => name.startsWith('debug.'))
+const constantNames = Object.keys(cvConstants) as (keyof typeof cvConstants)[]
+
+export function computePage(name: string, allow: (name: string) => boolean) {
+  if (Object.hasOwn(localMethods, name))
+    return allow(name) ? methodPage(name as LocalMethod) : undefined
+  if (name === 'cv' || name === 'np') {
+    const lines = directories
+      .filter(({ module, names }) => module === name && names.some(allow))
+      .map(({ key, label }) => key + ' · ' + label)
+    if (!lines.length) return
+    if (name === 'cv') lines.push('cv.constants · 常量')
+    return lines.join('\n')
   }
-  for (const { module, key, label, names } of directories) {
-    const lines = names.map((name) => forms.get(name)).filter(Boolean)
-    if (!lines.length) continue
-    pages[key] = lines.join('\n')
-    pages[module] = [pages[module], key + ' · ' + label].filter(Boolean).join('\n')
+  const group = name === 'debug' ? debug : directories.find(({ key }) => key === name)?.names
+  if (group) {
+    const visible = group.filter(allow)
+    if (visible.length)
+      return visible.map((key) => key + '(' + localSignatures[key]!.form + ')').join('\n')
+    return
   }
-  if (pages.cv) {
-    const names = Object.keys(cvConstants) as (keyof typeof cvConstants)[]
-    pages.cv += '\ncv.constants · 常量'
-    pages['cv.constants'] = names.map((name) => 'cv.' + name + ' · ' + constants[name]).join('\n')
-    for (const name of names) {
-      pages['cv.' + name] = 'cv.' + name + ' = ' + cvConstants[name] + ' · ' + constants[name]
-    }
-  }
-  const debug = [...forms.values()].filter((form) => form.startsWith('debug.'))
-  if (debug.length) pages.debug = debug.join('\n')
+  if (!name.startsWith('cv.')) return
+  const key = name.slice(3) as keyof typeof cvConstants
+  if (name !== 'cv.constants' && !Object.hasOwn(cvConstants, key)) return
+  if (!directories.some(({ module, names }) => module === 'cv' && names.some(allow))) return
+  if (name === 'cv.constants')
+    return constantNames.map((k) => 'cv.' + k + ' · ' + constants[k]).join('\n')
+  return name + ' = ' + cvConstants[key] + ' · ' + constants[key]
 }

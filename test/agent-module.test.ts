@@ -39,23 +39,7 @@ const transport = vi.hoisted(() => ({
   settlement: undefined as ((id: string, record: AgentUsageRecord) => void) | undefined,
 }))
 const toolExecution = vi.hoisted(() => vi.fn())
-const lifecycle = vi.hoisted(() => ({ created: vi.fn(), disposed: vi.fn() }))
-vi.mock('@/core/agent/ptc/runtime/session', () => ({
-  PtcSession: class {
-    usage = ref<{ jsBytes: number; mediaBytes: number }>()
-    get memory() {
-      return this.usage.value
-    }
-    captureInput() {
-      return this.memory
-    }
-    constructor() {
-      lifecycle.created()
-    }
-    dispose = lifecycle.disposed
-    execute = toolExecution
-  },
-}))
+vi.mock('@/core/agent/ptc/runtime/execute', () => ({ executeScript: toolExecution }))
 const { prompt: systemPrompt, definitions: agentTools } = createPtcEntry()
 const projectArgs = { description: '读取工程', script: 'outputText(project.get())' }
 vi.mock('../src/core/agent/transport/AgentClient', () => ({
@@ -3391,9 +3375,13 @@ describe('text Agent orchestration', () => {
       expect(context.signal.aborted).toBe(true)
       expect(context.isCurrent()).toBe(false)
       await vi.waitFor(() => expect(agent.ready.value).toBe(true))
-      await agent.send('新任务')
+      expect(agent.busy.value).toBe(true)
+      expect(await agent.send('提交前的新任务')).toBe(false)
       finish({ success: true, output: '旧结果' })
       await old
+      expect(agent.busy.value).toBe(false)
+      expect(agent.currentMessages.value).toEqual([])
+      expect(await agent.send('新任务')).toBe(true)
       expect(agent.currentMessages.value).toHaveLength(2)
       expect(agent.currentMessages.value[0].parts).toEqual([
         { type: 'text', text: '新任务' },
@@ -4119,7 +4107,6 @@ it.each(['timeout', 'cancelled'])(
     const entered = deferred()
     const release = deferred()
     const result = {
-      runtime: { state: 'closed', executionCount: 1 },
       shown: [
         { type: 'text', text: '/saved.json\n' },
         { type: 'image', attachmentIndex: 0 },
@@ -4157,7 +4144,8 @@ it.each(['timeout', 'cancelled'])(
     const history = JSON.stringify(tool)
     expect(history).toContain('/saved.json')
     expect(history).toContain('tool_image_save_failed')
-    expect(history).toContain('运行环境已重置')
+    expect(history).toContain(reason)
+    expect(history).not.toContain('运行环境已重置')
     expect(agent.callStats.value.script).toEqual({
       total: 1,
       failed: stopped ? 0 : 1,
@@ -4315,7 +4303,7 @@ it('records provider preparation failures and releases the run before sending a 
   expect(transport.calls).toHaveBeenCalledOnce()
 })
 
-describe('PTC tool selection and session lifetime', () => {
+describe('PTC tool selection and invocation ownership', () => {
   const script = (id: string) => ({
     id,
     name: 'run_js',
@@ -4326,25 +4314,14 @@ describe('PTC tool selection and session lifetime', () => {
     name: 'ask_user',
     args: { question: '下一步？', suggested_options: [] },
   }
-  const { created, disposed } = lifecycle
   const execute = toolExecution
-  const MiB = 1024 ** 2
-  function reportMemory(jsBytes: number, mediaBytes: number) {
-    execute.mockImplementationOnce(async function (this: { usage: { value: unknown } }) {
-      this.usage.value = { jsBytes, mediaBytes }
-      return {
-        success: true,
-        output: JSON.stringify({
-          runtime: { state: 'ready', executionCount: 1, jsBytes, mediaBytes },
-          shown: [],
-        }),
-      }
-    })
-  }
   const lastMessages = () => (transport.calls.mock.lastCall![0] as StreamParams).messages
 
   beforeEach(() => {
-    execute.mockResolvedValue({ success: true, output: '{"shown":[]}' })
+    execute.mockResolvedValue({
+      success: true,
+      output: '{"shown":[],"subcalls":{"succeeded":0,"failed":0}}',
+    })
   })
 
   describe('PTC message queue', () => {
@@ -4399,7 +4376,6 @@ describe('PTC tool selection and session lifetime', () => {
     it('finishes the whole tool batch, sends all steering together and takes follow-ups one by one', async () => {
       const first = deferred<{ success: boolean; output: string }>()
       execute.mockReturnValueOnce(first.promise)
-      reportMemory(MiB, 2 * MiB)
       mockDraftImages()
       const upload = vi.spyOn(agentProvider, 'uploadAgentImage').mockResolvedValue({
         providerId: 'dashscope',
@@ -4427,8 +4403,7 @@ describe('PTC tool selection and session lifetime', () => {
       first.resolve({ success: true, output: 'first' })
       await task
       expect(execute.mock.calls.map(([, ctx]) => ctx.toolCallId)).toEqual(['a', 'b', 'c'])
-      expect(created).toHaveBeenCalledOnce()
-      expect(disposed).not.toHaveBeenCalled()
+      expect(new Set(execute.mock.calls.map(([, ctx]) => ctx.signal)).size).toBe(3)
       expect(requests()[1]?.slice(-5)).toMatchObject([
         { role: 'assistant' },
         { role: 'tool', tool_call_id: 'a' },
@@ -4447,7 +4422,7 @@ describe('PTC tool selection and session lifetime', () => {
       const saved = agent.currentMessages.value.filter((m) => m.id === a.id)
       expect(saved).toHaveLength(1)
       expect(saved[0]?.created_at).toBe(a.createdAt)
-      expect(saved[0]?.jsRuntime).toEqual({ jsBytes: MiB, mediaBytes: 2 * MiB })
+      expect(saved[0]).not.toHaveProperty('jsRuntime')
       expect(saved[0]?.parts[1]).toMatchObject({
         text: expect.stringContaining('(`snapshot`)'),
       })
@@ -5026,32 +5001,29 @@ describe('PTC tool selection and session lifetime', () => {
     )
   })
 
-  it('lazily shares the environment across questions, final replies and new inputs', async () => {
+  it('executes only requested scripts with a fresh signal for every call', async () => {
     await agent.send('聊天')
     const first = transport.calls.mock.calls[0][0] as StreamParams
     expect(first.tools?.map((t) => t.name)).toEqual(['ask_user', 'run_js'])
     expect(first.messages[0].content).toContain('run_js')
     expect(first.messages[0].content).not.toContain('read_tracks')
-    expect(created).not.toHaveBeenCalled()
+    expect(execute).not.toHaveBeenCalled()
     batchReply([script('a'), script('b')])
     batchReply([ask])
     await agent.send('提问前读取')
-    expect(created).toHaveBeenCalledOnce()
-    expect(disposed).not.toHaveBeenCalled()
     expect(agent.busy.value).toBe(false)
     expect(execute).toHaveBeenCalledTimes(2)
     expect(Object.keys(agent.toolResults.value)).toEqual(['a', 'b'])
     batchReply([script('c')])
     await agent.answerQuestion('继续')
-    expect(created).toHaveBeenCalledOnce()
-    expect(disposed).not.toHaveBeenCalled()
     expect(execute).toHaveBeenCalledTimes(3)
-    expect(execute.mock.contexts[2]).toBe(execute.mock.contexts[0])
     expect(execute.mock.calls[2][1].signal).not.toBe(execute.mock.calls[0][1].signal)
     batchReply([script('d')])
     await agent.send('下一轮')
-    expect(execute.mock.contexts[3]).toBe(execute.mock.contexts[0])
-    expect(disposed).not.toHaveBeenCalled()
+    expect(new Set(execute.mock.calls.map(([, ctx]) => ctx.signal)).size).toBe(4)
+    expect(
+      execute.mock.calls.every(([, ctx]) => ctx.sessionId === agent.currentSessionId.value),
+    ).toBe(true)
   })
 
   it('isolates paused turns by session even with identical question ids and repeated questions', async () => {
@@ -5064,66 +5036,40 @@ describe('PTC tool selection and session lifetime', () => {
     batchReply([script('b')])
     batchReply([ask])
     await agent.send('B')
-    const [turnA, turnB] = execute.mock.contexts
-    expect(turnA).not.toBe(turnB)
     await agent.selectSession(a)
     batchReply([{ ...ask, id: 'follow-up' }])
     await agent.answerQuestion('继续')
-    expect(disposed).not.toHaveBeenCalled()
     batchReply([script('a2')])
     await agent.answerQuestion('确认')
-    expect(execute.mock.contexts[2]).toBe(turnA)
     await agent.selectSession(b)
     batchReply([script('b2')])
     await agent.answerQuestion('继续')
-    expect(execute.mock.contexts[3]).toBe(turnB)
-    expect(disposed).not.toHaveBeenCalled()
-    expect(created).toHaveBeenCalledTimes(2)
+    expect(execute.mock.calls.map(([, ctx]) => ctx.sessionId)).toEqual([a, b, a, b])
   })
 
-  it('releases completed and waiting environments on session deletion and pagehide', async () => {
-    const a = agent.currentSessionId.value
-    batchReply([script('a')])
-    await agent.send('A')
+  it('keeps a batch in its originating chat after switching to a new chat', async () => {
+    const id = agent.currentSessionId.value
+    const first = deferred<{ success: boolean; output: string }>()
+    execute.mockReturnValueOnce(first.promise)
+    batchReply([script('one'), script('two')])
+    const pending = agent.send('A')
+    await vi.waitFor(() => expect(execute).toHaveBeenCalledOnce())
     agent.newChat()
-    batchReply([script('b')])
-    batchReply([ask])
-    await agent.send('B')
-    await agent.deleteSession(a)
-    expect(disposed).toHaveBeenCalledOnce()
-    expect(disposed.mock.contexts[0]).toBe(execute.mock.contexts[0])
-    windowTarget.dispatchEvent(new Event('pagehide'))
-    expect(disposed).toHaveBeenCalledTimes(2)
-    expect(disposed.mock.contexts[1]).toBe(execute.mock.contexts[1])
+    expect(await agent.deleteSession(id)).toBe(false)
+    expect(execute.mock.calls[0][1].isCurrent()).toBe(true)
+    first.resolve({ success: true, output: 'first' })
+    await pending
+    expect(execute.mock.calls.map(([, ctx]) => ctx.sessionId)).toEqual([id, id])
+    expect(agent.toolResults.value).toEqual({})
+    expect(agent.callStats.value.script.total).toBe(0)
+    expect(await agent.selectSession(id)).toBe(true)
+    expect(Object.keys(agent.toolResults.value)).toEqual(['one', 'two'])
+    expect(agent.callStats.value.script.total).toBe(2)
+    expect(await agent.deleteSession(id)).toBe(true)
+    expect(agent.toolResults.value).toEqual({})
   })
 
-  it('shows only the selected session’s live memory as scripts allocate and release resources', async () => {
-    const a = agent.currentSessionId.value
-    expect(agent.jsMemory.value).toBeUndefined()
-    reportMemory(MiB, 104 * MiB)
-    batchReply([script('allocate')])
-    await agent.send('A')
-    expect(agent.jsMemory.value).toEqual({ jsBytes: MiB, mediaBytes: 104 * MiB })
-
-    agent.newChat()
-    expect(agent.jsMemory.value).toBeUndefined()
-    reportMemory(2 * MiB, 12 * MiB)
-    batchReply([script('other')])
-    await agent.send('B')
-    expect(agent.jsMemory.value).toEqual({ jsBytes: 2 * MiB, mediaBytes: 12 * MiB })
-    await agent.selectSession(a)
-    expect(agent.jsMemory.value).toEqual({ jsBytes: MiB, mediaBytes: 104 * MiB })
-
-    reportMemory(MiB, 0)
-    batchReply([script('release')])
-    await agent.send('释放数组')
-    expect(agent.jsMemory.value).toEqual({ jsBytes: MiB, mediaBytes: 0 })
-    agent.leaveProject()
-    expect(agent.jsMemory.value).toBeUndefined()
-  })
-
-  it('omits normal memory from user context and never overwrites earlier snapshots', async () => {
-    reportMemory(2 * MiB, 12 * MiB)
+  it('includes project context without VM state and preserves earlier snapshots', async () => {
     batchReply([script('a')])
     batchReply([ask])
     await agent.send('分析')
@@ -5135,7 +5081,6 @@ describe('PTC tool selection and session lifetime', () => {
     await agent.send('新会话')
     expect(JSON.stringify(lastMessages().at(-1))).not.toMatch(/JS 堆|环境已重置/)
     await agent.selectSession(a)
-    reportMemory(3 * MiB, 0)
     batchReply([script('b')])
     agent.setDraftText('清理')
     await agent.sendDraft()
@@ -5158,43 +5103,7 @@ describe('PTC tool selection and session lifetime', () => {
     expect(JSON.stringify(lastMessages())).not.toMatch(/JS 堆|图像与数组|MiB/)
   })
 
-  it('checks both raw byte thresholds only at batch end and drops stale pressure warnings', async () => {
-    const heap = Math.ceil(64 * MiB * 0.8)
-    const media = Math.ceil(256 * MiB * 0.8)
-    reportMemory(heap, media)
-    reportMemory(heap - 1, media - 1)
-    batchReply([script('peak'), script('release')])
-    await agent.send('临时峰值')
-    expect(JSON.stringify(lastMessages())).not.toContain('内存占用较高')
-    reportMemory(heap, media - 1)
-    reportMemory(heap - 1, media)
-    batchReply([script('heap'), script('media')])
-    await agent.send('图像')
-    expect(lastMessages().at(-2)?.content).toEqual([
-      { type: 'text', text: '（脚本执行成功，无输出）' },
-    ])
-    expect(lastMessages().at(-1)?.content).toEqual([
-      {
-        type: 'text',
-        text: '## 执行总结\n\n### 运行环境\n- 内存占用较高（图像与数组 204.8/256 MiB），请及时释放不再需要的资源。',
-      },
-    ])
-    expect(agent.toolResults.value.media.parts).toHaveLength(1)
-    reportMemory(heap, 0)
-    batchReply([script('heap2')])
-    await agent.send('数组已释放')
-    const userContext = JSON.stringify(lastMessages().at(-3))
-    expect(userContext).toContain('图像与数组 204.8/256 MiB')
-    expect(userContext).not.toContain('JS 堆')
-    expect(JSON.stringify(lastMessages()).match(/内存占用较高/g)).toHaveLength(1)
-    expect(JSON.stringify(lastMessages().at(-1))).toContain('内存占用较高（JS 堆 51.2/64 MiB）')
-    await agent.send('只读')
-    expect(JSON.stringify(lastMessages().at(-1))).toContain('JS 堆 51.2/64 MiB')
-    expect(JSON.stringify(lastMessages().at(-1))).not.toContain('图像与数组')
-    expect(JSON.stringify(lastMessages())).not.toContain('内存占用较高')
-  })
-
-  it('reports a lost environment once across reloads, including a failed first input save', async () => {
+  it('restores saved results without replay or reset hints even after a failed first input save', async () => {
     const id = agent.currentSessionId.value
     async function reload() {
       await Promise.allSettled(backgroundWrites)
@@ -5205,27 +5114,24 @@ describe('PTC tool selection and session lifetime', () => {
     }
     await agent.send('没有执行脚本')
     await reload()
-    reportMemory(2 * MiB, 16 * MiB)
     batchReply([script('a')])
     await agent.send('初次运行')
     expect(JSON.stringify(lastMessages())).not.toContain('环境已重置')
-    expect(agent.jsMemory.value?.mediaBytes).toBe(16 * MiB)
     await reload()
-    expect(agent.jsMemory.value).toBeUndefined()
+    expect(agent).not.toHaveProperty('jsMemory')
     vi.mocked(AgentSessionStore.prototype.append).mockRejectedValueOnce(new Error('SAVE_FAILED'))
     expect(await agent.send('保存失败')).toBe(false)
     await agent.send('恢复')
-    expect(JSON.stringify(lastMessages().at(-1))).toContain('JS 运行环境已重置')
+    expect(JSON.stringify(lastMessages())).toContain('（脚本执行成功，无输出）')
     expect(JSON.stringify(lastMessages().at(-1))).not.toContain('JS 堆')
     await agent.send('再次发送')
     await reload()
     await agent.send('再刷新')
-    expect(JSON.stringify(lastMessages()).match(/环境已重置/g)).toHaveLength(1)
-    expect(created).toHaveBeenCalledOnce()
+    expect(JSON.stringify(lastMessages())).not.toMatch(/环境已重置|JS 堆|图像与数组/)
+    expect(execute).toHaveBeenCalledOnce()
   })
 
-  it('preserves state when stopping model generation or recovering from a transport error', async () => {
-    reportMemory(2 * MiB, 0)
+  it('runs fresh scripts after stopping model generation or recovering from a transport error', async () => {
     batchReply([script('init')])
     await agent.send('分析')
     const idle = deferred()
@@ -5239,29 +5145,35 @@ describe('PTC tool selection and session lifetime', () => {
     await agent.send('连接失败')
     batchReply([script('reuse')])
     await agent.send('继续')
-    expect(execute.mock.contexts[1]).toBe(execute.mock.contexts[0])
-    expect(disposed).not.toHaveBeenCalled()
+    expect(execute).toHaveBeenCalledTimes(2)
+    expect(execute.mock.calls[1][1].signal).not.toBe(execute.mock.calls[0][1].signal)
   })
 
-  it('disposes the resumed environment if the answer cannot be saved', async () => {
+  it('does not replay scripts if the answer cannot be saved', async () => {
     batchReply([script('a')])
     batchReply([ask])
     await agent.send('提问')
     vi.mocked(AgentSessionStore.prototype.append).mockRejectedValueOnce(new Error('SAVE_FAILED'))
     expect(await agent.answerQuestion('继续')).toBe(false)
-    expect(disposed).toHaveBeenCalledOnce()
+    expect(execute).toHaveBeenCalledOnce()
     expect(agent.busy.value).toBe(false)
     expect(transport.calls).toHaveBeenCalledTimes(2)
   })
 
   it('counts saved calls across turns and restores them on the selected session only', async () => {
     const sessionId = agent.currentSessionId.value
-    const result = (executionCount: number, succeeded: number, failed: number) =>
-      JSON.stringify({ runtime: { executionCount }, subcalls: { succeeded, failed }, shown: [] })
+    const result = (
+      succeeded: number,
+      failed: number,
+      failure?: { code: string; message: string },
+    ) => JSON.stringify({ subcalls: { succeeded, failed }, shown: [], failure })
     execute
-      .mockResolvedValueOnce({ success: true, output: result(1, 3, 1) })
-      .mockResolvedValueOnce({ success: false, output: result(2, 1, 1) })
-      .mockResolvedValueOnce({ success: true, output: result(3, 2, 0) })
+      .mockResolvedValueOnce({ success: true, output: result(3, 1) })
+      .mockResolvedValueOnce({
+        success: false,
+        output: result(1, 1, { code: 'js_error', message: 'failed' }),
+      })
+      .mockResolvedValueOnce({ success: true, output: result(2, 0) })
     batchReply([script('a'), script('b'), script('skipped')])
     batchReply([ask])
     await agent.send('分析')
@@ -5293,31 +5205,22 @@ describe('PTC tool selection and session lifetime', () => {
   })
 
   it('sends only meaningful script output and keeps the full result for history and statistics', async () => {
-    const runtime = {
-      state: 'ready',
-      executionCount: 1,
-      modules: ['cv'],
-      jsBytes: 512,
-      mediaBytes: 2048,
+    const base = {
       scriptPath: '/分析.js',
       revision: 'r1',
+      shown: [],
+      subcalls: { succeeded: 2, failed: 0 },
     }
-    const base = { runtime, shown: [], subcalls: { succeeded: 2, failed: 0 } }
-    const printed = JSON.stringify({ runtime, subcalls: 3 }) + '\n'
+    const printed = JSON.stringify({ scriptPath: '/已展示.js', subcalls: 3 }) + '\n'
     const shown = [{ type: 'text', text: printed }]
-    // 已保存的旧结果可能携带额外字段。历史只展示显式输出。
-    const changes = [
-      { tool: 'fs.write', summary: '新建 /报告.json', paths: ['/报告.json'], undoable: false },
-    ]
     const failure = {
       code: 'time_out_of_range',
       message: '源帧越界',
       tool: 'media.readVisual',
-      subcallId: 'step3:2',
+      subcallId: 'step2:2',
       line: 8,
       frames: [
         {
-          run: 1,
           file: '/分析.js',
           line: 8,
           column: 5,
@@ -5326,7 +5229,7 @@ describe('PTC tool selection and session lifetime', () => {
         },
       ],
     }
-    const outputs = [base, { ...base, shown }, { ...base, changes }, { ...base, changes, failure }]
+    const outputs = [base, { ...base, shown }, { ...base, failure }]
     for (const output of outputs)
       execute.mockResolvedValueOnce({
         success: !('failure' in output),
@@ -5339,7 +5242,6 @@ describe('PTC tool selection and session lifetime', () => {
     expect(results.map((m) => m.content)).toEqual([
       [{ type: 'text', text: '（脚本执行成功，无输出）' }],
       [{ type: 'text', text: printed }],
-      [{ type: 'text', text: '（脚本执行成功，无输出）' }],
       [
         {
           type: 'text',
@@ -5355,55 +5257,21 @@ describe('PTC tool selection and session lifetime', () => {
         },
       ],
     ])
-    expect(agent.toolResults.value.step3.parts).toEqual([
-      { type: 'text', text: JSON.stringify(outputs[3]) },
+    expect(agent.toolResults.value.step2.parts).toEqual([
+      { type: 'text', text: JSON.stringify(outputs[2]) },
     ])
-    expect(agent.callStats.value.subcall.total).toBe(8)
+    expect(agent.callStats.value.subcall.total).toBe(6)
   })
 
-  it.each(['closed', 'uninitialized'])(
-    'reports the %s environment with the original failure',
-    async (state) => {
-      const failure = { code: 'worker_lost', message: 'Worker 不可用' }
-      const output = JSON.stringify({
-        runtime: { state, executionCount: 4 },
-        shown: [],
-        subcalls: { succeeded: 0, failed: 1 },
-        failure,
-      })
-      execute.mockResolvedValueOnce({ success: false, output })
-      batchReply([script('lost')])
-      await agent.send('分析')
-      const request = transport.calls.mock.lastCall![0] as StreamParams
-      expect(request.messages.at(-1)?.content).toEqual([
-        {
-          type: 'text',
-          text: expect.stringMatching(
-            new RegExp(
-              '^## 执行总结.*worker_lost.*Worker 不可用.*' +
-                (state === 'closed' ? 'JS 运行环境已重置' : 'JS 运行环境尚未初始化'),
-              's',
-            ),
-          ),
-        },
-      ])
-      await agent.send('继续')
-      expect(JSON.stringify(lastMessages().at(-1))).not.toContain('环境已重置')
-    },
-  )
-
-  it.each([
-    ['ready', '脚本尚未开始，原环境仍可用'],
-    ['closed', 'JS 运行环境已重置'],
-    ['uninitialized', '脚本尚未开始，未创建运行环境'],
-  ])('returns a %s timeout to the model without replaying the script', async (state, notice) => {
+  it('returns a timeout to the model without replaying the script', async () => {
     execute.mockResolvedValueOnce({
       success: false,
       output: JSON.stringify({
-        runtime: { state, executionCount: state === 'uninitialized' ? 0 : 1 },
+        scriptPath: '/slow.js',
+        revision: 'r1',
         shown: [],
         subcalls: { succeeded: 0, failed: 0 },
-        failure: { code: 'timeout', message: '脚本执行超时' },
+        failure: { code: 'timeout', message: '脚本执行超时', line: 3 },
       }),
     })
     batchReply([script('expired'), script('skip')])
@@ -5417,24 +5285,43 @@ describe('PTC tool selection and session lifetime', () => {
       ),
     )
     expect(reply).toContain('timeout')
-    expect(reply).toContain(notice)
+    expect(reply).toContain('/slow.js:3')
+    expect(reply).not.toContain('运行环境')
   })
 
-  it.each(['TOOL_ARGUMENTS_INVALID', '{"error":"旧记录"}'])(
-    'preserves unstructured PTC errors (%s)',
+  it('preserves plain text PTC errors', async () => {
+    const output = 'TOOL_ARGUMENTS_INVALID'
+    execute.mockResolvedValueOnce({ success: false, output })
+    batchReply([script('error')])
+    await agent.send('分析')
+    expect(lastMessages().at(-1)?.content).toEqual([{ type: 'text', text: output }])
+  })
+
+  it.each([
+    '{"shown":[],"runtime":{"scriptPath":"/old.js"},"subcalls":{"succeeded":5,"failed":0},"failure":{"code":"js_error","message":"错误"}}',
+    '{"shown":[{"type":"json","value":{"n":1}}],"subcalls":{"succeeded":5,"failed":0},"failure":{"code":"js_error","message":"错误"}}',
+    '{"shown":[],"subcalls":{"succeeded":0,"failed":0}}',
+    '{"shown":[],"subcalls":{"succeeded":0,"failed":-1},"failure":{"code":"invalid","message":"错误"}}',
+    '{"shown":[{"type":"image","attachmentIndex":1}],"subcalls":{"succeeded":1,"failed":1},"failure":{"code":"invalid","message":"错误"}}',
+  ])(
+    'excludes unsupported PTC results from model history and subcall counts (%s)',
     async (output) => {
       execute.mockResolvedValueOnce({ success: false, output })
       batchReply([script('error')])
       await agent.send('分析')
-      const request = transport.calls.mock.lastCall![0] as StreamParams
-      expect(request.messages.at(-1)?.content).toEqual([{ type: 'text', text: output }])
+      expect(lastMessages().at(-1)?.content).toEqual([
+        {
+          type: 'text',
+          text: '未提供工具调用结果，执行情况未知。请先检查当前工程状态，避免重复执行。',
+        },
+      ])
+      expect(agent.callStats.value.subcall.total).toBe(0)
     },
   )
 
-  it('preserves interleaved output before failure and sends a single final summary after reload', async () => {
+  it('preserves interleaved output and sends one failure summary after reload', async () => {
     batchReply([script('preview-error')])
     const output = JSON.stringify({
-      runtime: { state: 'closed', executionCount: 1 },
       shown: [
         { type: 'text', text: '## 分析\n' },
         { type: 'text', text: '候选 3\n' },
@@ -5476,9 +5363,10 @@ describe('PTC tool selection and session lifetime', () => {
         { type: 'text', text: '{"score":0.95}\n' },
         {
           type: 'text',
-          text: expect.stringMatching(/^## 执行总结.*js_error.*分析失败.*@raw:8.*已重置/s),
+          text: expect.stringMatching(/^## 执行总结.*js_error.*分析失败.*@raw:8/s),
         },
       ])
+      expect(JSON.stringify(tool)).not.toContain('已重置')
       expect(agent.toolResults.value['preview-error']?.toolSuccess).toBe(false)
     }
     check()
@@ -5501,7 +5389,6 @@ describe('PTC tool selection and session lifetime', () => {
     execute.mockImplementationOnce(async (_call, ctx) => ({
       success: true,
       output: JSON.stringify({
-        runtime: { state: 'ready', executionCount: 1 },
         shown,
         subcalls: { succeeded: 1, failed: 0 },
       }),
@@ -5532,7 +5419,7 @@ describe('PTC tool selection and session lifetime', () => {
     })
     expect(upload).toHaveBeenCalledTimes(10)
   })
-  it('rejects legacy, invalid and mixed calls before creating the environment', async () => {
+  it('rejects legacy, invalid and mixed calls before executing a script', async () => {
     batchReply([{ id: 'old', name: 'read_project_info', args: {} }])
     batchReply([
       {
@@ -5542,7 +5429,6 @@ describe('PTC tool selection and session lifetime', () => {
     ])
     batchReply([script('skip'), ask])
     await agent.send('无效调用')
-    expect(created).not.toHaveBeenCalled()
     expect(toolExecution).not.toHaveBeenCalled()
     expect(Object.keys(agent.toolResults.value)).toEqual(['old', 'bad', 'question'])
     expect(agent.callStats.value.script).toEqual({ total: 1, failed: 1, cancelled: 0 })
@@ -5558,7 +5444,6 @@ describe('PTC tool selection and session lifetime', () => {
         success: false,
         output: JSON.stringify({
           shown: [{ type: 'text', text: '/saved.txt' }],
-          runtime: { state: 'closed', executionCount: 1 },
           subcalls: { succeeded: 1, failed: 0 },
           failure: { code: 'cancelled', message: '执行已取消' },
         }),
@@ -5573,33 +5458,33 @@ describe('PTC tool selection and session lifetime', () => {
     release.resolve()
     await task
     expect(transport.calls).toHaveBeenCalledOnce()
-    expect(disposed).not.toHaveBeenCalled()
     expect(Object.keys(agent.toolResults.value)).toEqual(['a'])
     expect(agent.callStats.value.script).toEqual({ total: 1, failed: 0, cancelled: 1 })
     expect(agent.toolResults.value.a.parts[0]).toMatchObject({
       text: expect.stringContaining('saved.txt'),
     })
     expect(agent.busy.value).toBe(false)
-    expect(agent.jsMemory.value).toBeUndefined()
     const a = agent.currentSessionId.value
     agent.newChat()
     batchReply([script('b')])
     await agent.send('另一个会话')
-    expect(execute.mock.contexts[1]).not.toBe(execute.mock.contexts[0])
+    expect(execute.mock.calls[1][1].sessionId).not.toBe(a)
     await agent.selectSession(a)
     batchReply([script('reuse')])
     await agent.send('继续')
-    expect(execute.mock.contexts[2]).toBe(execute.mock.contexts[0])
+    expect(execute.mock.calls[2][1].sessionId).toBe(a)
     expect(execute.mock.calls[2][1].signal.aborted).toBe(false)
     const history = JSON.stringify(lastMessages())
     expect(history).not.toContain('原环境仍可用')
-    expect(history.match(/运行环境已重置/g)).toHaveLength(1)
+    expect(history).toContain('/saved.txt')
+    expect(history).toContain('cancelled')
+    expect(history).not.toContain('运行环境已重置')
     const saved = (await readSessions(new AgentSessionStore(), 'u1', 'p1')).find((s) => s.id === a)!
     expect(saved.messages.filter((m) => m.toolCallId === 'a')).toHaveLength(1)
   })
   it.each([false, true])(
-    'waits for the old account script to drain (cancel waiting script=%s)',
-    async (cancelWaiting) => {
+    'blocks the next account until the old script drains (stopped first=%s)',
+    async (stopFirst) => {
       const entered = deferred()
       const release = deferred()
       execute.mockImplementationOnce(async () => {
@@ -5610,29 +5495,25 @@ describe('PTC tool selection and session lifetime', () => {
       batchReply([script('old')])
       const old = agent.send('旧任务')
       await entered.promise
-      agent.stop()
+      if (stopFirst) agent.stop()
       user.currentUser.value = { id: 'u2', balance: '0' }
       await vi.waitFor(() => expect(agent.ready.value).toBe(true))
-      batchReply([script('new')])
-      const next = agent.send('新任务')
       try {
-        await vi.waitFor(() => expect(agent.toolExecutions.value.new).toBeDefined())
+        expect(agent.busy.value).toBe(true)
+        expect(agent.running.value).toBe(false)
+        expect(await agent.send('排队任务')).toBe(false)
+        expect(transport.calls).toHaveBeenCalledOnce()
         expect(execute).toHaveBeenCalledOnce()
         expect(execute.mock.calls[0][1].isCurrent()).toBe(false)
-        if (cancelWaiting) {
-          agent.stop()
-          await next
-          expect(agent.busy.value).toBe(false)
-        }
+        expect(execute.mock.calls[0][1].signal.aborted).toBe(true)
       } finally {
         release.resolve()
-        await Promise.all([old, next])
+        await old
       }
-      if (cancelWaiting) {
-        expect(execute).toHaveBeenCalledOnce()
-        batchReply([script('new')])
-        await agent.send('重新执行')
-      }
+      expect(agent.busy.value).toBe(false)
+      expect(agent.toolResults.value).toEqual({})
+      batchReply([script('new')])
+      expect(await agent.send('新任务')).toBe(true)
       expect(execute).toHaveBeenCalledTimes(2)
       expect(execute.mock.calls[1][1].userId).toBe('u2')
       expect(Object.keys(agent.toolResults.value)).toEqual(['new'])
@@ -5656,8 +5537,7 @@ describe('PTC tool selection and session lifetime', () => {
     expect(tool.isCurrent()).toBe(false)
     release.resolve()
     await running
-    expect(disposed).toHaveBeenCalledOnce()
-    expect(created).toHaveBeenCalledOnce()
+    expect(execute).toHaveBeenCalledOnce()
     expect(agent.toolResults.value).toEqual({})
     expect(agent.busy.value).toBe(false)
   })

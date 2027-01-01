@@ -2,7 +2,7 @@
  * Resource-first 任务中心的核心类型定义。
  *
  * 这里的“资源”不是 UI 上的一条任务，而是业务真正想要的 ready 状态，
- * 例如 media-ready、media-index-metadata-writeback。JobRuntime 根据这些
+ * 例如 media-ready、timeline-item-ready。JobRuntime 根据这些
  * ResourceRequest 构建运行态 DAG，并把 DAG 投影成任务中心视图。
  */
 
@@ -16,13 +16,6 @@ export type ResourceType =
   | 'media-source-processed'
   | 'media-file-available'
   | 'media-decoded'
-  | 'video-scene-segments'
-  | 'video-segment-exports'
-  | 'video-segment-oss-uploads'
-  | 'media-index-task-submit'
-  | 'media-index-task-complete'
-  | 'media-index-metadata-writeback'
-  | 'music-structure-analysis'
   | 'timeline-item-ready'
 
 /**
@@ -36,9 +29,9 @@ export type ResourceType =
 export type ResourceStatus = 'idle' | 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
 
 /**
- * 调度队列。不同资源类型进入不同队列，避免重型本地计算、远程轮询和导出互相抢占。
+ * 调度队列。不同资源类型进入不同队列，避免重型解码任务阻塞后台任务。
  */
-export type ResourceQueue = 'ai-remote' | 'local-heavy' | 'export' | 'background'
+export type ResourceQueue = 'local-heavy' | 'background'
 
 /**
  * 运行策略，不参与资源身份计算。
@@ -95,7 +88,7 @@ export interface ResourceNode<TInput = unknown, TResult = unknown> {
   error?: ResourceError
   /** 0 到 1 的进度值。业务层如果使用百分比，需要自行转换。 */
   progress?: number
-  /** 当前任务阶段，例如 uploading、polling、decoding；仅用于任务展示，不等同于 mediaStatus/indexStatus。 */
+  /** 当前任务阶段，例如 decoding；仅用于任务展示，不等同于 mediaStatus。 */
   stage?: string
   /** 面向任务中心展示的简短状态文案。 */
   message?: string

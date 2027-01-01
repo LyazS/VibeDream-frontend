@@ -1,7 +1,7 @@
 // QuickJS 内只读取自有数据属性。数组按逻辑顺序抽样，不复制完整缓冲区。
 function _debug(internals) {
   'use strict'
-  const { getHandle, fail, query, sweep } = internals
+  const { getHandle, fail, query } = internals
   const { isArray } = Array
   const { create, defineProperty, getOwnPropertyDescriptor: descriptor, hasOwn, keys, is } = Object
   const { isFinite } = Number
@@ -73,7 +73,6 @@ function _debug(internals) {
         fail('invalid_value', typeof message === 'string' ? message : '断言失败', 'debug.assert')
     },
     memory() {
-      sweep()
       return native('memory')
     },
   }

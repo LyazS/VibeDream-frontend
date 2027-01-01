@@ -33,13 +33,6 @@
         "addEffectTrack": "添加效果轨道"
       },
       "clip": {
-        "smartSceneDetection": "智能分镜头",
-        "autoBeatMarks": "自动节拍",
-        "regenerateBeatMarks": "重新识别节拍",
-        "hideAIMarks": "隐藏自动节拍",
-        "showBeat1": "显示节拍 1",
-        "showBeat1234": "显示节拍 1 2 3 4",
-        "clearAIMarks": "清除自动节拍",
         "copyEffect": "复制效果到剪贴板",
         "duplicateClip": "复制片段",
         "duplicateClipFailed": "复制片段失败：{error}",
@@ -66,48 +59,6 @@
         "addEffectTrack": "效果轨道",
         "deleteTrack": "删除轨道"
       }
-    },
-    "sceneDetection": {
-      "title": "智能分镜头检测",
-      "tip": "正在分析视频内容，请耐心等待...",
-      "modelFallback": "AI 模型不可用，已使用快速检测...",
-      "progress": {
-        "loadingModel": "加载智能分镜模型...",
-        "checkingCache": "检查本地模型缓存...",
-        "loadingFromCache": "加载本地模型缓存...",
-        "downloadingModelPercent": "下载智能分镜模型 {percent}%",
-        "downloadingModelSize": "下载智能分镜模型 {size} MB",
-        "initializingModel": "初始化智能分镜模型...",
-        "modelReady": "智能分镜模型就绪",
-        "detectingBoundaries": "AI 识别镜头边界...",
-        "analyzingFrames": "分析视频帧 {current}/{total}",
-        "finalizingBoundaries": "整理镜头边界..."
-      },
-      "splitting": "检测完成，正在分割 {count} 个场景...",
-      "success": "成功分割为 {count} 个场景",
-      "noScenes": "未检测到明显的场景边界",
-      "cancelled": "场景检测已取消",
-      "error": "场景检测失败: {message}"
-    },
-    "beatDetection": {
-      "title": "智能节拍识别",
-      "tip": "正在分析音频节拍，请耐心等待...",
-      "progress": {
-        "loadingModel": "加载节拍模型...",
-        "checkingCache": "检查本地模型缓存...",
-        "loadingFromCache": "加载本地模型缓存...",
-        "downloadingModel": "下载节拍模型 {percent}%",
-        "initializingModel": "初始化节拍模型...",
-        "modelReady": "节拍模型就绪",
-        "decodingAudio": "解码音频...",
-        "extractingFeatures": "提取音频特征 {current}/{total} 秒",
-        "detectingBeats": "识别节拍...",
-        "finalizingBeats": "整理完整四拍..."
-      },
-      "success": "已生成 {count} 个自动节拍",
-      "noCompleteBars": "未检测到完整四拍",
-      "cancelled": "自动节拍已取消",
-      "error": "自动节拍失败: {message}"
     }
   }
 }

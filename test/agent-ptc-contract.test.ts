@@ -2,7 +2,14 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { routeFor } from '@/core/agent/ptc/sdk/registry'
 import { dispatch } from '@/core/agent/ptc/sdk/dispatch'
 import { validateRequest } from '@/core/agent/ptc/sdk/validation'
-import { hostMethods, localMethods } from '@/core/agent/ptc/shared/capabilitySnapshot'
+import {
+  hostMethods,
+  localMethods,
+  validCapabilities,
+} from '@/core/agent/ptc/shared/capabilitySnapshot'
+import { sdkSignatures } from '@/core/agent/ptc/shared/protocol'
+import * as manifest from '@/core/agent/ptc/shared/computeManifest'
+import { localSignatures } from '@/core/agent/ptc/shared/computeManifest'
 import { signatures } from '@/core/agent/ptc/shared/sdk.generated'
 import type {
   HostMethod,
@@ -13,8 +20,7 @@ import type {
 } from '@/core/agent/ptc/shared/protocol'
 import { ExecutionContext, ExecutionLease } from '@/core/agent/ptc/runtime/execution'
 import { ResultCollector } from '@/core/agent/ptc/runtime/result'
-import { SnapshotStore } from '@/core/agent/ptc/modules/snapshots/snapshotStore'
-import { HelpCache } from '@/core/agent/ptc/worker/helpCache'
+import { sdkHelp } from '@/core/agent/ptc/sdk/help'
 import { createVm } from '@/core/agent/ptc/worker/vm'
 import { supportsImage } from '@/core/asset/files/pixels'
 import { capabilities } from './fixtures/ptc'
@@ -69,7 +75,6 @@ it('enforces captured and live grants per call and reports each subcall exactly 
     lease,
     { projectId: 'p' } as never,
     { assertActive: vi.fn() } as never,
-    { snapshots: new SnapshotStore(), analysis: {} },
     result,
     (name) => grants.has(name),
   )
@@ -103,7 +108,7 @@ it('enforces captured and live grants per call and reports each subcall exactly 
       })
     }
     expect(await call('time.frame2second')).toMatchObject({ error: { code: 'invalid_arguments' } })
-    const summary = JSON.parse(result.seal({ state: 'ready', executionCount: 1 }).output)
+    const summary = JSON.parse(result.seal({}).output)
     expect(summary.subcalls).toEqual({ succeeded: 1, failed: rejected.length + 1 })
     expect(summary).not.toHaveProperty('changes')
   } finally {
@@ -114,7 +119,7 @@ it('enforces captured and live grants per call and reports each subcall exactly 
 it('rejects mixed private operations, forged references and invalid binary layouts before dispatch', () => {
   const writer = { id: 'private', action: 'write' }
   const stream = { id: 'stream', action: 'next' }
-  const pixels = [{ layout: 'gray8', width: 1, height: 1, data: new Uint8Array(1) }]
+  const pixels = { layout: 'gray8', width: 1, height: 1, data: new Uint8Array(1) }
   const array = { shape: [2], dtype: 'float32', data: new Float32Array(1) }
   const malformed = [
     { name: 'fs.createVideo', writer, args: [null] },
@@ -125,9 +130,15 @@ it('rejects mixed private operations, forged references and invalid binary layou
     { name: 'ai.detectScenes', stream },
     { name: 'fs.readText', args: ['/a'], timeline: true },
     { name: 'timeline.tracks', refs: [-1] },
-    { name: 'clip.remove', args: [['a']], listRefs: [null, 1] },
-    { name: 'ai.selectSubject', args: [null, {}], pixels },
-    { name: 'outputImage', args: ['a', null], pixels: [{ ...pixels[0], width: 2 }] },
+    { name: 'clip.remove', args: [['a']], refs: [1] },
+    { name: 'clip.remove', args: [null], refs: [] },
+    { name: 'clip.remove', args: [null], refs: [1, 0] },
+    { name: 'clip.move', args: [null, {}], refs: [1, 2, 3] },
+    { name: 'ai.selectSubject', args: [null, {}], pixels, imageId: 1 },
+    { name: 'outputImage', args: ['a', null], pixels: { ...pixels, width: 2 } },
+    { name: 'outputImage', args: ['a', null], pixels: [pixels] },
+    { name: 'fs.write', args: ['/a.png', null], pixels: [pixels, pixels] },
+    { name: 'ai.detectFaces', args: [null], pixels: null },
     { name: 'fs.write', args: ['/a.npy', null], array },
     { name: 'fs.write', args: ['/a.npy', null], array: { ...array, shape: [1], offset: 1 } },
     { name: 'fs.write', args: ['/a.png', null], pixels, array },
@@ -146,11 +157,48 @@ it('rejects mixed private operations, forged references and invalid binary layou
   ).not.toThrow()
 })
 
-it('reuses only the latest valid help snapshot, including its image and video capabilities', () => {
-  const cache = new HelpCache()
+it('passes only binding names, argument counts and optional forms to QuickJS', () => {
+  const manifest = JSON.parse(JSON.stringify(sdkSignatures))
+  expect(Object.keys(manifest).sort()).toEqual([...Object.keys(signatures), ...localMethods].sort())
+  for (const [name, { min, max }] of Object.entries(signatures)) {
+    expect(manifest[name], name).toEqual({ min, max })
+  }
+  for (const [name, { min, max, form }] of Object.entries(localSignatures)) {
+    expect(manifest[name], name).toEqual({ min, max, form })
+  }
+})
+
+it('resolves only the requested method and caches it within one script', () => {
   const full = capabilities()
-  const first = cache.resolve(full)
-  expect(cache.resolve(structuredClone(full))).toBe(first)
+  const methods = new Set<string>(full.methods)
+  const has = vi.spyOn(methods, 'has')
+  const forms = vi.spyOn(manifest, 'localForms')
+  try {
+    const { page } = sdkHelp(full, methods)
+    expect(page('fs.readText')).toContain('示例')
+    expect(has.mock.calls).toEqual([['fs.readText']])
+    expect(page('fs.readText')).toContain('示例')
+    expect(has).toHaveBeenCalledOnce()
+    expect(page('fs')).toContain('fs.write(')
+    expect(page('cv.filter')).toContain('cv.Canny(')
+    expect(page('VideoWriter.close')).toContain('示例')
+    expect(page('types.cv')).toContain('Component')
+    expect(page('Component')).toContain('label')
+    expect(forms).not.toHaveBeenCalled()
+    expect(page('cv.Canny')).toContain('示例')
+    expect(page('cv.Canny')).toContain('cv.Canny(')
+    expect(forms.mock.calls).toEqual([['cv.Canny']])
+    expect(sdkHelp(full).page('cv.Canny')).toBe(page('cv.Canny'))
+    expect(forms).toHaveBeenCalledTimes(2)
+  } finally {
+    forms.mockRestore()
+  }
+})
+
+it('builds fresh help from a valid snapshot, including its image and video capabilities', () => {
+  const full = capabilities()
+  const first = sdkHelp(full)
+  expect(sdkHelp(structuredClone(full)).page('')).toBe(first.page(''))
   for (const bad of [
     undefined,
     {},
@@ -161,23 +209,22 @@ it('reuses only the latest valid help snapshot, including its image and video ca
     { ...full, video: [] },
     { ...full, pages: {} },
   ])
-    expect(() => cache.resolve(bad as never)).toThrow(/能力/)
-  expect(cache.resolve(full)).toBe(first)
-  const text = cache.resolve(capabilities(() => true, { image: [], video: [] }))
-  expect(text.pages['fs.write']).not.toContain('DisplayImage')
-  expect(text.pages['fs.write']).toContain('string')
-  expect(text.pages['fs.createVideo']).toBeUndefined()
-  const png = cache.resolve(capabilities(() => true, { image: ['media.png'], video: [] }))
-  expect(png.pages['fs.write']).toContain('media.png')
-  expect(png.pages['fs.write']).not.toContain('media.webp')
-  expect(cache.resolve(full)).not.toBe(first)
+    expect(validCapabilities(bad as never)).toBe(false)
+  expect(validCapabilities(full)).toBe(true)
+  const text = sdkHelp(capabilities(() => true, { image: [], video: [] }))
+  expect(text.page('fs.write')).not.toContain('DisplayImage')
+  expect(text.page('fs.write')).toContain('string')
+  expect(text.page('fs.createVideo')).toBeUndefined()
+  const png = sdkHelp(capabilities(() => true, { image: ['media.png'], video: [] }))
+  expect(png.page('fs.write')).toContain('media.png')
+  expect(png.page('fs.write')).not.toContain('media.webp')
+  expect(sdkHelp(full)).not.toBe(first)
 })
 
 const input: Execution = {
   source: 'outputText("executed")',
   filename: '@raw',
   options: {},
-  executionCount: 1,
   deadline: Date.now() + 120000,
   capabilities: capabilities(),
 }
@@ -186,6 +233,7 @@ it('refuses to evaluate a script without an explicit valid capability snapshot',
   const vm = await createVm(vi.fn(), emit)
   try {
     await expect(vm.run({ ...input, capabilities: undefined as never })).rejects.toThrow(/能力/)
+    await expect(vm.run(input)).rejects.toThrow(/重复执行/)
     expect(emit).not.toHaveBeenCalled()
   } finally {
     vm.dispose()
@@ -204,9 +252,9 @@ it('ignores old generations and fails synchronously on overlapping runs or inval
       run: async () => {
         pending.resolve()
         await call({ name: 'timeline.tracks', args: [], refs: [] })
-        return { closed: false }
+        return {}
       },
-      usage: () => ({ modules: [], mediaBytes: 0 }),
+      dispose: vi.fn(),
     }),
   }))
   try {
@@ -221,6 +269,7 @@ it('ignores old generations and fails synchronously on overlapping runs or inval
     expect(() => send({ type: 'run', generation: 3, input })).toThrow(/重复/)
     send(reply)
     await run
+    expect(() => send({ type: 'run', generation: 3, input })).toThrow(/重复/)
     expect(worker.postMessage).toHaveBeenLastCalledWith(
       expect.objectContaining({ type: 'done', generation: 2 }),
     )

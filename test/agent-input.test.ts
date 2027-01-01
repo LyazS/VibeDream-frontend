@@ -891,12 +891,12 @@ it('shows live scene detection progress on the collapsed tool and clears it on s
   expect(bar()).toBeUndefined()
 
   const { callbacks } = startSceneDetectionProgress('scenes', controller.signal)
-  for (const [stage, current, label] of [
-    ['loading-model', 0, '加载模型'],
-    ['analyzing-frames', 62, '分析画面'],
-    ['finalizing-boundaries', 98, '整理切点'],
+  for (const [current, label] of [
+    [0, '加载模型'],
+    [62, '分析画面'],
+    [98, '整理切点'],
   ] as const) {
-    callbacks.onModelProgress({ stage, current, total: 100 })
+    callbacks.onProgress({ current, total: 100 })
     await nextTick()
     expect(bar()?.props['aria-valuenow']).toBe(current)
     expect(
@@ -904,11 +904,11 @@ it('shows live scene detection progress on the collapsed tool and clears it on s
     ).toBeUndefined()
     expect(bar()?.children[0]?.props.style).toEqual({ width: `${current}%` })
   }
-  callbacks.onFallbackProgress(1, 2)
+  callbacks.onProgress({ current: 1, total: 2 })
   await nextTick()
   expect(bar()?.props['aria-valuenow']).toBe(98)
   callbacks.onFallback()
-  callbacks.onFallbackProgress(1, 4)
+  callbacks.onProgress({ current: 1, total: 4 })
   await nextTick()
   expect(bar()?.props['aria-valuenow']).toBe(25)
   controller.abort()
@@ -1367,7 +1367,7 @@ it('hides transient progress in the group header without delaying individual too
   const bar = () => findOptional((node) => node.props.role === 'progressbar', root)
   for (const duration of [50, 300]) {
     const progress = startSceneDetectionProgress('3', new AbortController().signal)
-    progress.callbacks.onFallbackProgress(3, 4)
+    progress.callbacks.onProgress({ current: 3, total: 4 })
     await nextTick()
     await vi.advanceTimersByTimeAsync(duration)
     expect(bar()?.props['aria-valuenow']).toBe(duration === 50 ? undefined : 75)
@@ -1414,7 +1414,7 @@ it('keeps script progress visible across toggles without extra text under the ti
   expectDescriptionOnly('查找切点')
   for (let i = 0; i < 2; i++) {
     const progress = startSceneDetectionProgress('ptc', new AbortController().signal)
-    progress.callbacks.onFallbackProgress(3, 4)
+    progress.callbacks.onProgress({ current: 3, total: 4 })
     await nextTick()
     expectDescriptionOnly('查找切点')
     const bar = findNode((node) => node.props.role === 'progressbar')
@@ -1431,7 +1431,6 @@ it('keeps script progress visible across toggles without extra text under the ti
         {
           type: 'text',
           text: JSON.stringify({
-            runtime: { state: 'ready', executionCount: 16 },
             shown: [],
             subcalls: { succeeded: 1, failed: 0 },
           }),
@@ -1486,10 +1485,9 @@ it('keeps failed cards description-only and preserves original script lines on e
         {
           type: 'text',
           text: JSON.stringify({
-            runtime: { state: 'ready', executionCount: 16 },
             shown: [],
             subcalls: { succeeded: 1, failed: 0 },
-            failure: { message: '切分失败', line: 2 },
+            failure: { code: 'clip_changed', message: '切分失败', line: 2 },
           }),
         },
       ],

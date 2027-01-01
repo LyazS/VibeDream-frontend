@@ -168,7 +168,9 @@ async function buildManifest() {
     projectRoot,
     'src',
     'core',
-    'utils',
+    'agent',
+    'ptc',
+    'ai',
     'music-analysis',
     'dsp-engine.wasm',
   )

@@ -1,17 +1,14 @@
 import { withProjectLibraryLock } from '@/core/directory/libraryLock'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createAssetModule } from '@/core/modules/AssetModule'
+import type { assetPersistenceService } from '@/core/asset/persistence'
 import type { ModuleRegistry } from '@/core/modules/ModuleRegistry'
 import type { UnifiedLibraryAssetData } from '@/core/asset/types'
 import { createTextLibraryAssetData } from '@/core/text-assets/types'
 
 const mocks = vi.hoisted(() => ({
   saveMeta: vi.fn(async () => true),
-  deleteAssetFiles: vi.fn(async () => ({
-    success: true,
-    deletedMedia: true,
-    deletedMeta: true,
-  })),
+  deleteAssetFiles: vi.fn<typeof assetPersistenceService.deleteAssetFiles>(),
   bindAsset: vi.fn(),
   configureLibrary: vi.fn(),
 }))
@@ -84,6 +81,30 @@ describe('AssetModule unified lifecycle', () => {
     expect(module.getAssetsByFamily('media')).toEqual([media])
     expect(module.getAssetsByFamily('text')).toEqual([text])
     expect(mocks.bindAsset).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps one ordered view of assets and looks up an ID without reading other entries', async () => {
+    const module = createModule()
+    const first = createMediaAsset('first', 'first.mp4')
+    const second = createMediaAsset('second', 'second.mp4')
+    const replacement = createMediaAsset('first', 'replacement.mp4')
+    module.addAsset(first)
+    module.addAsset(second)
+    const view = module.assets
+    expect(view.value).toEqual([first, second])
+    const readId = vi.fn(() => 'first')
+    Object.defineProperty(first, 'id', { get: readId })
+    expect(module.getAsset('second')).toBe(view.value[1])
+    expect(module.getAsset('missing')).toBeUndefined()
+    expect(readId).not.toHaveBeenCalled()
+    module.addAsset(replacement)
+    expect(view.value).toEqual([second, replacement])
+    expect(module.getAsset('first')).toBe(view.value[1])
+    const copy = module.getAllAssets()
+    copy.pop()
+    expect(module.getAllAssets()).toEqual([second, replacement])
+    await module.removeAsset('second')
+    expect(view.value).toEqual([replacement])
   })
 
   it('rejects a duplicate name across media and text in the same directory', () => {

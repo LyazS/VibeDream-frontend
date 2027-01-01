@@ -2,13 +2,15 @@ import { abortable } from '@/core/utils/abortable'
 import { AgentSessionStore } from '../../runtime/AgentSessionStore'
 import { readAgentImageSource } from '../../services/agentImageService'
 import type { ToolExecutionContext } from '../../runtime/toolTypes'
-import { assetFiles, type FileOperationContext } from '@/core/asset/files'
+import type { FileOperationContext } from '@/core/asset/files'
 import { textFormats } from '@/core/asset/files/text'
 import { check, PtcError } from '../shared/protocol'
 import { readDocument } from './catalog'
 import type { CallContext } from '../runtime/execution'
 
-export async function original(context: ToolExecutionContext, id: string, verify: () => void) {
+type AttachmentContext = Pick<ToolExecutionContext, 'sessionId' | 'userId' | 'projectId' | 'signal'>
+
+async function original(context: AttachmentContext, id: string, verify: () => void) {
   const { sessionId, userId, projectId } = context
   verify()
   const image = await abortable(
@@ -31,7 +33,7 @@ export async function original(context: ToolExecutionContext, id: string, verify
 }
 
 export function fileContext({ method, execution, assertActive }: CallContext) {
-  const { store, workspace, signal, tool } = execution
+  const { store, workspace, signal } = execution
   let available = 0
   const write =
     method === 'fs.write' ||
@@ -58,7 +60,7 @@ export function fileContext({ method, execution, assertActive }: CallContext) {
       if (operation === 'list') return method.startsWith('fs.')
       return operation === 'read'
     },
-    original: (id) => original(tool, id, assertActive),
+    original: (id) => original(execution, id, assertActive),
     document: async (path) => readDocument(path),
     memory: () => 640 * 1024 ** 2,
     storage: () => available,
@@ -70,8 +72,4 @@ export function fileContext({ method, execution, assertActive }: CallContext) {
     },
   } satisfies FileOperationContext
   return fs
-}
-
-export function visualSource(ctx: CallContext) {
-  return (path: string) => assetFiles.visualFile(fileContext(ctx), path)
 }

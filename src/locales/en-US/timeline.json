@@ -33,13 +33,6 @@
         "addEffectTrack": "Add Effect Track"
       },
       "clip": {
-        "smartSceneDetection": "Scene Detection",
-        "autoBeatMarks": "Auto Beat Marks",
-        "regenerateBeatMarks": "Regenerate Beat Marks",
-        "hideAIMarks": "Hide Auto Beat Marks",
-        "showBeat1": "Show Beat 1",
-        "showBeat1234": "Show Beats 1 2 3 4",
-        "clearAIMarks": "Clear Auto Beat Marks",
         "copyEffect": "Copy Effect",
         "duplicateClip": "Duplicate Clip",
         "duplicateClipFailed": "Duplicate clip failed: {error}",
@@ -66,48 +59,6 @@
         "addEffectTrack": "Effect Track",
         "deleteTrack": "Delete Track"
       }
-    },
-    "sceneDetection": {
-      "title": "Smart Scene Detection",
-      "tip": "Analyzing video content, please wait...",
-      "modelFallback": "AI model unavailable, using fast detection...",
-      "progress": {
-        "loadingModel": "Loading smart scene model...",
-        "checkingCache": "Checking local model cache...",
-        "loadingFromCache": "Loading local model cache...",
-        "downloadingModelPercent": "Downloading smart scene model {percent}%",
-        "downloadingModelSize": "Downloading smart scene model {size} MB",
-        "initializingModel": "Initializing smart scene model...",
-        "modelReady": "Smart scene model ready",
-        "detectingBoundaries": "Detecting shot boundaries with AI...",
-        "analyzingFrames": "Analyzing video frames {current}/{total}",
-        "finalizingBoundaries": "Finalizing shot boundaries..."
-      },
-      "splitting": "Detection complete, splitting {count} scenes...",
-      "success": "Successfully split into {count} scenes",
-      "noScenes": "No obvious scene boundaries detected",
-      "cancelled": "Scene detection cancelled",
-      "error": "Scene detection failed: {message}"
-    },
-    "beatDetection": {
-      "title": "Smart Beat Detection",
-      "tip": "Analyzing audio beats...",
-      "progress": {
-        "loadingModel": "Loading beat model...",
-        "checkingCache": "Checking local model cache...",
-        "loadingFromCache": "Loading local model cache...",
-        "downloadingModel": "Downloading beat model {percent}%",
-        "initializingModel": "Initializing beat model...",
-        "modelReady": "Beat model ready",
-        "decodingAudio": "Decoding audio...",
-        "extractingFeatures": "Extracting audio features {current}/{total}s",
-        "detectingBeats": "Detecting beats...",
-        "finalizingBeats": "Finalizing complete bars..."
-      },
-      "success": "Generated {count} auto beat marks",
-      "noCompleteBars": "No complete four-beat bars detected",
-      "cancelled": "Auto beat detection cancelled",
-      "error": "Auto beat detection failed: {message}"
     }
   }
 }

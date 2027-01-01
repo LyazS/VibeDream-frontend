@@ -52,6 +52,7 @@ export const effectMethods = Object.freeze({
   'effects.compile': owned(effect((m) => m.compileEffect)),
 })
 
+const music = lazyModule(() => import('./ai/music'))
 const scenes = lazyModule(() => import('./ai/scenes'))
 const tracking = lazyModule(() => import('./ai/tracking'))
 const segmentation = lazyModule(() => import('./ai/segmentation'))
@@ -59,6 +60,8 @@ const mediapipe = lazyModule(() => import('./ai/mediapipe'))
 const segment = owned(segmentation((m) => m.segment))
 const vision = owned(mediapipe((m) => m.vision))
 export const analysisMethods = Object.freeze({
+  'ai.detectBeats': owned(music((m) => m.detectBeats)),
+  'ai.analyzeMusic': owned(music((m) => m.analyzeMusic)),
   'ai.detectScenes': owned(scenes((m) => m.detect)),
   'ai.selectSubject': owned(segmentation((m) => m.selectSubject)),
   'ai.trackSubject': owned(tracking((m) => m.trackSubject)),

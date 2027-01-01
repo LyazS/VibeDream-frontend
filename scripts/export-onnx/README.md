@@ -43,8 +43,8 @@ MASK_GPU=1 npm run test:filesystem:browser -- subject-models.spec.ts --workers=1
 
 ## 升级时核对
 
-- [tracker.py](tracker.py) 读取训练快照时使用受限反序列化，严格加载网络参数。预计算无文本提示的 CLIP 特征，保留五模板、六通道输入和 Hann 窗。尺寸及张量顺序对应 [tracking/models.ts](../../src/core/tracking/models.ts)。
-- [segmentation.py](segmentation.py) 固定 1024 × 1024 图像与批次 1，点数动态。Tiny 在图内补提示占位，另外两个模型由 [inference.worker.ts](../../src/core/segmentation/inference.worker.ts) 补位。
+- [tracker.py](tracker.py) 读取训练快照时使用受限反序列化，严格加载网络参数。预计算无文本提示的 CLIP 特征，保留五模板、六通道输入和 Hann 窗。尺寸及张量顺序对应 [tracking/models.ts](../../src/core/agent/ptc/ai/tracking/models.ts)。
+- [segmentation.py](segmentation.py) 固定 1024 × 1024 图像与批次 1，点数动态。Tiny 在图内补提示占位，另外两个模型由 [inference.worker.ts](../../src/core/agent/ptc/ai/segmentation/inference.worker.ts) 补位。
 - [video.py](video.py) 保留锚帧和上一帧，首步重复锚帧并使用相同的位置编码。EdgeTAM 每帧有 512 个记忆 token，Base Plus 有 4096 个。实数旋转编码跳过全局 token 和对象指针。
 - [graph.py](graph.py) 使用 FP32 和 ONNX opset 17。按查询维度分块，每块仍访问全部键。导出时检查 Split / Concat 的缓冲区数量，并逐图比较 PyTorch 与 CPU ONNX Runtime 的输出。只有同一检查点下的所有图通过校验，才会替换对应的本地文件。
 - 更换源码或权重时同步更新 [export.py](export.py) 的提交、路径与摘要，核对 [requirements.txt](requirements.txt) 及上游示例路径。重跑两种浏览器后端。旧实验导出的摘要仅用于核验旧文件。

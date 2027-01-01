@@ -190,7 +190,7 @@ test('edits static clip properties in the panel and keeps them after reload', as
   })
 })
 
-test('subject tracks sample at 30 fps in both directions regardless of video frame rate', async ({
+test('batch scene decoding and bidirectional tracking match individual samples across frame rates', async ({
   page,
 }) => {
   await openWorkspace(page)

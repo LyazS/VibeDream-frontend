@@ -29,7 +29,11 @@ import { encodeImage, supportsImage, readFrame, type Pixels } from './pixels'
 import { inspectMedia, takeInspectedBitmap } from './probe'
 import { openVideoWriter, supportsVideo, supportsVideoWriting, type VideoOptions } from './video'
 import { createEffectDirectory } from './createCustomEffect'
-import { runLibraryCommand } from './libraryStructure'
+import {
+  collectDirectorySubtree,
+  runLibraryCommand,
+  type DirectorySubtree,
+} from './libraryStructure'
 import {
   formatDirectoryPath,
   getAssetPath,
@@ -37,7 +41,9 @@ import {
   parseLibraryPath,
   resolveLibraryEntry,
   resolveLibraryTarget,
+  sameLibraryEntry,
   type LibraryEntryOwner,
+  type ResolvedLibraryEntry,
   type TextEditOperation,
 } from './libraryFileView'
 import { mutateText, serializeJson, textFormats, readTextSource, maxTextBytes } from './text'
@@ -191,44 +197,65 @@ function list(
       host.allow('list', item.path, item.format),
   )
 }
-/** 每个条目按观察时的路径和归属返回。后续读正文时按路径重新授权。 */
+/** 按目录成员遍历指定子树。路径与归属按观察时记录，assetId 仅作本次读正文的查找提示。 */
 async function scan(host: FileOperationContext, path: string) {
   check(host)
-  const root = directory(path).path
+  const { directory: start, path: root } = directory(path)
   requireAccess(host, 'list', root)
-  const items = [...host.store.directories.values(), ...host.store.getAllAssets()]
-  const result: Array<
+  const { store, signal } = host
+  const items: Array<
     { path: string; format: string; owner: LibraryEntryOwner } & (
-      | { kind: 'file'; family: string }
+      | { kind: 'file'; family: string; assetId: string }
       | { kind: 'directory' }
     )
   > = []
-  for (const [i, item] of items.entries()) {
-    if (i && i % 128 === 0) {
-      await yieldToMain(host.signal)
-      requireAccess(host, 'list', root)
+  const dirs = new Set([start.id])
+  let visited = 0
+  for (const id of dirs) {
+    for (const childId of store.directories.get(id)?.childDirIds ?? []) {
+      if (++visited % 128 === 0) {
+        await yieldToMain(signal)
+        requireAccess(host, 'list', root)
+      }
+      if (store.directories.get(childId)?.parentId === id) dirs.add(childId)
     }
-    const dir = 'parentId' in item
-    const directoryId = dir ? item.id : item.parentDirectoryId
-    const folder = buildCanonicalDirectoryPath(directoryId, host.store.directories)
-    if (!folder || (dir && folder === '/')) continue
-    const path = dir ? folder.slice(0, -1) : folder + item.name
-    const format = dir ? item.type : item.format
-    if (
-      path === root ||
-      !matches(path, root) ||
-      internal(path) ||
-      !host.allow('list', path, format)
-    )
-      continue
-    const owner = getDirectoryOwner(directoryId)
-    result.push(
-      dir
-        ? { path, format, owner, kind: 'directory' }
-        : { path, format, owner, kind: 'file', family: item.family },
-    )
   }
-  return result
+
+  function location(id: string) {
+    const folder = buildCanonicalDirectoryPath(id, store.directories)
+    if (!folder || internal(folder) || !matches(folder, root)) return
+    return { folder, owner: getDirectoryOwner(id) }
+  }
+  for (const id of [...dirs].reverse()) {
+    const dir = store.directories.get(id)
+    let current = location(id)
+    if (!dir || !current) continue
+    const dirPath = current.folder.slice(0, -1)
+    if (id !== start.id && host.allow('list', dirPath, dir.type)) {
+      items.push({ path: dirPath, format: dir.type, owner: current.owner, kind: 'directory' })
+    }
+    for (const assetId of store.getAssetIdsInDirectory(id)) {
+      if (++visited % 128 === 0) {
+        await yieldToMain(signal)
+        requireAccess(host, 'list', root)
+        current = location(id)
+        if (!current) break
+      }
+      const asset = store.getAsset(assetId)
+      if (!asset || asset.parentDirectoryId !== id) continue
+      const path = current.folder + asset.name
+      if (internal(path) || !host.allow('list', path, asset.format)) continue
+      items.push({
+        path,
+        format: asset.format,
+        owner: current.owner,
+        kind: 'file',
+        family: asset.family,
+        assetId,
+      })
+    }
+  }
+  return { root, items }
 }
 
 function stat(host: FileOperationContext, path: string) {
@@ -241,8 +268,18 @@ function stat(host: FileOperationContext, path: string) {
   requireAccess(host, 'list', entry.path, result.format)
   return result
 }
-function file(host: FileOperationContext, path: string) {
+function file(host: FileOperationContext, path: string, assetId?: string) {
   check(host)
+  // 路径仍指向所列文件时直接按 ID 取。改名、移动、删除或原路径被占用时按路径重新解析。
+  if (assetId) {
+    const asset = host.store.getAsset(assetId)
+    const folder =
+      asset && buildCanonicalDirectoryPath(asset.parentDirectoryId, host.store.directories)
+    if (asset && folder && folder + asset.name === path) {
+      requireAccess(host, 'read', path, asset.format)
+      return { path, asset, owner: getDirectoryOwner(asset.parentDirectoryId) }
+    }
+  }
   const entry = resolveLibraryEntry(path)
   if (entry.kind !== 'asset') return fail('is_directory', '需要文件路径')
   requireAccess(host, 'read', entry.path, entry.asset.format)
@@ -264,7 +301,11 @@ function checkRead(
   if (fixedPath) fail('state_mismatch', '文件位置已变化')
   requireAccess(host, 'read', current, asset.format)
 }
-async function readSource(host: FileOperationContext, path: string, execute = false) {
+async function readSource(
+  host: FileOperationContext,
+  path: string,
+  { execute = false, assetId }: { execute?: boolean; assetId?: string } = {},
+) {
   check(host)
   path = normalize(path)
   let content: string, revision: string | null
@@ -277,7 +318,7 @@ async function readSource(host: FileOperationContext, path: string, execute = fa
     revision = null
     requireAccess(host, 'read', path)
   } else {
-    const entry = file(host, path),
+    const entry = file(host, path, execute ? undefined : assetId),
       asset = entry.asset
     path = entry.path
     const checkScript = (owner: typeof entry.owner) => {
@@ -305,13 +346,23 @@ async function readText(
     fail('invalid_arguments', '行号和数量须为正整数')
   const snapshot = await readSource(host, path)
   // 换行符归前一行，混合换行原样保留，文件末尾的换行不额外计行。
-  const lines = snapshot.content.match(/[^\r\n]*(?:\r\n|\n|\r)|[^\r\n]+$/g) ?? []
-  const page = lines.slice(offset - 1, offset - 1 + limit)
+  const { content } = snapshot
+  let totalLines = 0
+  let start = offset === 1 ? 0 : content.length
+  let end = content.length
+  for (let i = 0; i < content.length; i++) {
+    if (content[i] === '\r' && content[i + 1] === '\n') i++
+    else if (content[i] !== '\n' && content[i] !== '\r' && i + 1 < content.length) continue
+    totalLines++
+    if (totalLines === offset - 1) start = i + 1
+    if (totalLines - offset + 1 === limit) end = i + 1
+  }
+  const truncated = start !== 0 || end !== content.length
   return {
     ...snapshot,
-    content: page.join(''),
-    totalLines: lines.length,
-    truncated: page.length < lines.length,
+    content: truncated ? content.slice(start, end) : content,
+    totalLines,
+    truncated,
   }
 }
 async function search(host: FileOperationContext, pattern: string, root = '/') {
@@ -494,6 +545,16 @@ async function writeImage(host: FileOperationContext, path: string, pixels: Pixe
     pixels,
   )
 }
+function audioFile(host: FileOperationContext, path: string) {
+  const { asset, path: actual } = file(host, path)
+  if (
+    !isMediaAsset(asset) ||
+    (asset.mediaType !== 'audio' && asset.mediaType !== 'video') ||
+    !assetRegistry.supports(asset, 'timeline.audio')
+  )
+    return fail('unsupported_format', '需要可读音频或带音轨的视频')
+  return { asset, path: actual }
+}
 function visualFile(host: FileOperationContext, path: string) {
   const { asset, path: actual } = file(host, path)
   if (
@@ -578,53 +639,37 @@ async function importAttachment(host: FileOperationContext, id: string, parent: 
     undoable: false,
   }
 }
-function entryObject(entry: ReturnType<typeof resolveLibraryEntry>) {
-  return entry.kind === 'directory' ? entry.directory : entry.asset
-}
 function treeAccess(
   host: FileOperationContext,
-  path: string,
-  to?: string,
-  preview = false,
-  original?: ReturnType<typeof resolveLibraryEntry>,
+  source: ResolvedLibraryEntry,
+  { to, preview, subtree }: { to?: string; preview?: boolean; subtree?: DirectorySubtree },
 ) {
-  const source = resolveLibraryEntry(path)
-  if (original && entryObject(source) !== entryObject(original))
-    fail('path_not_found', '原项目已变化')
   if (internal(source.path)) fail('internal_read_only', '内部文档只读')
-  for (const item of entries(host))
-    if (matches(item.path, source.path)) {
-      requireAccess(host, preview ? 'list' : 'write', item.path, item.format)
-      if (to) requireAccess(host, 'write', to + item.path.slice(source.path.length), item.format)
-    }
-  return source
+  function verify(path: string, format: string) {
+    requireAccess(host, preview ? 'list' : 'write', path, format)
+    if (to) requireAccess(host, 'write', to + path.slice(source.path.length), format)
+  }
+  if (source.kind === 'asset') return verify(source.path, source.asset.format)
+  const { directories, assets } = subtree ?? collectDirectorySubtree(source.directory)
+  for (const dir of directories) verify(formatDirectoryPath(dir.id), dir.type)
+  for (const asset of assets) verify(getAssetPath(asset), asset.format)
 }
 async function move(host: FileOperationContext, paths: string[], targetDir: string) {
   check(host)
-  if (!Array.isArray(paths) || paths.length < 1 || paths.length > 50)
-    fail('invalid_arguments', '需要 1 至 50 个路径')
-  const target = directory(targetDir)
-  const sources = paths.map((path) => resolveLibraryEntry(path))
-  const beforeMove = () => {
-    if (directory(targetDir).directory !== target.directory)
-      fail('directory_not_found', '目标目录已变化')
-    for (const source of sources) {
-      treeAccess(
-        host,
-        source.path,
-        child(target.path, source.path.split('/').at(-1)!),
-        false,
-        source,
-      )
-    }
-  }
-  beforeMove()
-  return runLibraryCommand('move', { paths, targetDir }, { ...command(host), beforeMove })
+  return runLibraryCommand(
+    'move',
+    { paths, targetDir },
+    {
+      ...command(host),
+      beforeMove: (source, to) => treeAccess(host, source, { to }),
+    },
+  )
 }
 async function rename(host: FileOperationContext, path: string, destination: string) {
   check(host)
   const to = normalize(destination)
-  const source = treeAccess(host, path, to)
+  const source = resolveLibraryEntry(path)
+  treeAccess(host, source, { to })
   const parentPath = to.slice(0, to.lastIndexOf('/')) || '/'
   const parent = directory(parentPath)
   const name = to.split('/').at(-1)!
@@ -633,7 +678,7 @@ async function rename(host: FileOperationContext, path: string, destination: str
     return runLibraryCommand(
       'rename',
       { path, newName: name },
-      { ...command(host), beforeCommit: () => treeAccess(host, path, to, false, source) },
+      { ...command(host), checkEntry: (current) => treeAccess(host, current, { to }) },
     )
   const entry = source.kind === 'directory' ? source.directory : source.asset
   const item = { id: entry.id, type: source.kind }
@@ -645,7 +690,9 @@ async function rename(host: FileOperationContext, path: string, destination: str
     () => {
       if (directory(parentPath).directory !== parent.directory)
         fail('directory_not_found', '目标目录已变化')
-      treeAccess(host, path, child(parent.path, name), false, source)
+      const current = resolveLibraryEntry(path)
+      if (!sameLibraryEntry(source, current)) fail('path_not_found', '原项目已变化')
+      treeAccess(host, current, { to: child(parent.path, name) })
     },
     host.signal,
   )
@@ -676,11 +723,14 @@ async function remove(
   options: { confirm?: boolean; recursive?: boolean } = {},
 ) {
   check(host)
-  const source = treeAccess(host, path, undefined, !options.confirm)
+  const preview = !options.confirm
   return runLibraryCommand(
     'delete',
     { ...options, path },
-    { ...command(host), beforeCommit: () => treeAccess(host, path, undefined, false, source) },
+    {
+      ...command(host),
+      checkEntry: (current, subtree) => treeAccess(host, current, { preview, subtree }),
+    },
   )
 }
 async function available(
@@ -720,7 +770,7 @@ async function available(
 }
 
 function script(ctx: FileOperationContext, path: string) {
-  return readSource(ctx, path, true)
+  return readSource(ctx, path, { execute: true })
 }
 export const assetFiles = Object.freeze({
   list,
@@ -736,6 +786,7 @@ export const assetFiles = Object.freeze({
   readArray,
   writeImage,
   visualFile,
+  audioFile,
   frame,
   createVideo,
   importAttachment,

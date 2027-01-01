@@ -6,7 +6,6 @@ import {
 } from '../prompts/contextMarkdown'
 import { executionSummary } from '../ptc/shared/summary'
 import type { RunOutput } from '../ptc/shared/sdk.generated'
-import { environmentReset, highMemorySummary, type PtcMemory } from '../ptc/shared/memory'
 import type { ResolvedAgentImage } from '../services/agentImageService'
 import type { ModelMessage, ImageContentPart, TextContentPart } from '../transport/AgentClient'
 import {
@@ -15,10 +14,9 @@ import {
   MessagePartType,
   type DoodleData,
   type AgentMessage,
-  type TextPart,
   type ToolCallPart,
 } from '../types'
-import { copyToolCall, toolCalls } from './messages'
+import { copyToolCall, scriptResult, toolCalls } from './messages'
 
 /** 只在请求中说明缺失原因。未答的提问没有真实回答，不能加上 [ASK_RESULT]。 */
 function missingToolResultText(call: ToolCallPart) {
@@ -56,30 +54,6 @@ function imageContent(id: string, images: Images, source: 'user' | 'run_js'): Co
   ]
 }
 
-// 只缓存本地结果的解析值。图片可用性、预算和内存提醒在每次请求中重新判定。
-const scriptResults = new WeakMap<TextPart, RunOutput>()
-
-export function scriptResult(message: AgentMessage) {
-  const part = message.parts.at(-1)
-  if (part?.type !== MessagePartType.TEXT || !part.text.startsWith('{')) return
-  const cached = scriptResults.get(part)
-  if (cached) return cached
-  try {
-    const output = JSON.parse(part.text) as RunOutput
-    if (
-      !output.runtime?.state ||
-      !Array.isArray(output.shown) ||
-      (message.toolSuccess === false && !output.failure)
-    )
-      return
-    scriptResults.set(part, output)
-    return output
-  } catch {
-    // 参数校验等执行前错误直接使用原文。
-    return
-  }
-}
-
 function scriptContent(message: AgentMessage, output: RunOutput, images: Images): Content {
   const content: Content = []
   // toolResultMessage 按附件顺序存放图片，末项是 RunOutput。预算省略时原位保留提示。
@@ -90,9 +64,8 @@ function scriptContent(message: AgentMessage, output: RunOutput, images: Images)
     printed = ''
   }
   for (const item of output.shown) {
-    if (item.type !== 'image') {
-      // text 的文本已经包含结尾换行。
-      printed += item.type === 'text' ? item.text : JSON.stringify(item.value) + '\n'
+    if (item.type === 'text') {
+      printed += item.text
       continue
     }
     flush()
@@ -106,22 +79,10 @@ function scriptContent(message: AgentMessage, output: RunOutput, images: Images)
       })
   }
   flush()
+  const summary = executionSummary(output)
+  if (summary) content.push({ type: 'text', text: summary })
+  else if (!content.length) content.push({ type: 'text', text: '（脚本执行成功，无输出）' })
   return content
-}
-
-/** 重载后只有历史、没有 Worker。已记入输入或工具结果的重置不重复提示。 */
-export function inputRuntime(
-  messages: readonly AgentMessage[],
-  current?: AgentMessage['jsRuntime'],
-): AgentMessage['jsRuntime'] {
-  if (current) return current
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const message = messages[i]!
-    if (message.jsRuntime) return message.jsRuntime === 'reset' ? undefined : 'reset'
-    if (message.role !== 'tool' || message.toolName !== 'run_js') continue
-    const state = scriptResult(message)?.runtime.state
-    if (state) return state === 'ready' ? 'reset' : undefined
-  }
 }
 
 /** 只描述定稿时的视图。缺图时避免把注释误配到前一张图片。 */
@@ -171,11 +132,10 @@ export function describeDoodle(data: DoodleData, image: 'attached' | 'missing' |
 
 /** 用户输入和工具结果均按消息部件的写入顺序发送。 */
 function messageContent(message: AgentMessage, images: Images): Content {
-  const { role, parts, jsRuntime } = message
+  const { role, parts } = message
   // [ASK_RESULT] 是模型协议标记，历史和界面只需要用户实际填写的文本。
   if (role === 'tool' && message.toolName === 'ask_user' && message.submittedVia) {
     const answer: Content = [{ type: 'text', text: `[ASK_RESULT]\n${getMessageText(message)}` }]
-    if (jsRuntime === 'reset') answer.push({ type: 'text', text: environmentReset })
     return answer
   }
   return parts.flatMap((part): Content => {
@@ -204,9 +164,7 @@ function messageContent(message: AgentMessage, images: Images): Content {
       part.type === MessagePartType.BACKGROUND_CONTEXT &&
       part.text.trim()
     ) {
-      const runtime =
-        jsRuntime === 'reset' ? environmentReset : jsRuntime && highMemorySummary(jsRuntime)
-      return [{ type: 'text', text: runtime ? part.text + '\n\n' + runtime : part.text }]
+      return [{ type: 'text', text: part.text }]
     }
     return []
   })
@@ -219,7 +177,6 @@ function messageContent(message: AgentMessage, images: Images): Content {
 export function buildModelHistory(
   messages: readonly AgentMessage[],
   images: Images,
-  memory?: PtcMemory,
 ): ModelMessage[] {
   const history: ModelMessage[] = []
   for (let index = 0; index < messages.length; index++) {
@@ -255,20 +212,15 @@ export function buildModelHistory(
       const id = result.toolCallId
       if (id && result.toolName && !results.has(id)) results.set(id, result)
     }
-    // 失败时批内后续调用会被跳过。将内存提醒合入最后一条实际执行的脚本结果。
     for (const call of calls) {
       const result = results.get(call.tool_call_id)
-      const output = result?.toolName === 'run_js' ? scriptResult(result) : undefined
-      const content: Content = !result
-        ? [{ type: 'text', text: missingToolResultText(call) }]
-        : output
-          ? scriptContent(result, output, images)
-          : messageContent(result, images)
-      const lastScript = result?.toolName === 'run_js' && result === messages.at(-1)
-      const summary = executionSummary(output, lastScript ? memory : undefined)
-      if (summary) content.push({ type: 'text', text: summary })
-      else if (output && !content.length)
-        content.push({ type: 'text', text: '（脚本执行成功，无输出）' })
+      const output = result && scriptResult(result)
+      const content: Content =
+        !result || output === null
+          ? [{ type: 'text', text: missingToolResultText(call) }]
+          : output
+            ? scriptContent(result, output, images)
+            : messageContent(result, images)
       history.push({
         role: 'tool',
         tool_call_id: call.tool_call_id,

@@ -8,16 +8,6 @@
       "marker": "手动标记",
       "unmarkTooltip": "移除当前播放头位置的手动标记",
       "markerOutOfRangeTooltip": "播放头不在选中片段内，无法添加标记",
-      "aiMarkerTooltip": "设置 AI 节拍标记的显示方式",
-      "aiMarkerDetectTooltip": "选择节拍模式并自动识别 AI 节拍标记",
-      "aiMarkerUnsupportedTooltip": "只有音频和视频片段支持 AI 节拍标记",
-      "aiMarkerUnavailableTooltip": "片段尚未就绪，暂时无法识别 AI 节拍标记",
-      "musicStructureAnalysis": "音乐结构分析（实验性）",
-      "aiMarkerModes": {
-        "none": "无",
-        "beat1": "舒缓节拍",
-        "beat1234": "急促节拍"
-      },
       "splitTooltip": "在当前时间位置裁剪选中的片段",
       "deleteTooltip": "删除选中的片段",
       "overlapping": "⚠️ {count} 个重叠"

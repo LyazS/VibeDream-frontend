@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
 import { Tensor } from 'onnxruntime-web/webgpu'
-import { readFrames } from '@/core/tracking/reader'
-import type { TimelineClipRuntime } from '@/core/timelineitem/runtime/TimelineClipRuntime'
-import { SubjectTracker } from '@/core/tracking/tracker'
-import { runTracking, type RunOptions } from '@/core/tracking/run'
-import type { TrackFrame } from '@/core/tracking/track'
+import { readFrames } from '@/core/agent/ptc/ai/tracking/reader'
+import type { BunnyMedia } from '@/core/mediabunny/bunny-media'
+import { SubjectTracker } from '@/core/agent/ptc/ai/tracking/tracker'
+import { runTracking, type RunOptions } from '@/core/agent/ptc/ai/tracking/run'
+import type { TrackFrame } from '@/core/agent/ptc/ai/tracking/track'
 import { timelineFrameToSourceFrame } from '@/core/utils/timelineMarkerUtils'
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
 
@@ -88,30 +88,24 @@ describe('source video subject tracking', () => {
   it('releases every reverse-decoded frame when the consumer stops mid-batch', async () => {
     const closes: ReturnType<typeof vi.fn>[] = []
     const dispose = vi.fn()
-    const runtime = {
-      clone: () => ({
-        dispose,
-        async *iterateVisualFrames(indices: number[]) {
-          for (const clipFrame of indices) {
-            const close = vi.fn()
-            closes.push(close)
-            yield {
-              clipFrame,
-              videoFrame: { clone: () => ({ close }) },
-              clockwiseRotation: source.rotation,
+    const media = {
+      ...source,
+      clockwiseRotation: source.rotation,
+      videoSamplesAtTimestamps: () =>
+        async function* (timestamps: number[]) {
+          try {
+            for (let i = 0; i < timestamps.length; i++) {
+              const close = vi.fn()
+              closes.push(close)
+              yield { toVideoFrame: () => ({ close }), close: vi.fn() }
             }
+          } finally {
+            dispose()
           }
         },
-      }),
-    } as unknown as TimelineClipRuntime
+    } as unknown as BunnyMedia
     const received: number[] = []
-    for await (const { index } of readFrames(
-      runtime,
-      source,
-      63,
-      60,
-      new AbortController().signal,
-    )) {
+    for await (const { index } of readFrames(media, source, 63, 60, new AbortController().signal)) {
       received.push(index)
       if (index === 62) break
     }

@@ -2,12 +2,13 @@
 
 主编辑器通过 `package.json` 的 `file:` 依赖加载本目录的版本化 npm 包。开发、CI 和生产构建都使用这份预编译产物，无需安装 Emscripten。只有 [PTC 虚拟机](../../src/core/agent/ptc/worker/vm.ts) 使用此包。自定义效果继续使用官方同步版。
 
-当前版本为 `0.32.0-lightcut.2`，基于 [quickjs-emscripten v0.32.0](https://github.com/justjake/quickjs-emscripten/tree/v0.32.0) 的 Bellard QuickJS。源码和依赖按以下方式维护。
+当前版本为 `0.32.0-lightcut.3`，基于 [quickjs-emscripten v0.32.0](https://github.com/justjake/quickjs-emscripten/tree/v0.32.0) 的 Bellard QuickJS。源码和依赖按以下方式维护。
 
 | 文件 | 用途 |
 | --- | --- |
 | [lc-allocator.h](lc-allocator.h) | 按 Runtime 记录存活分配、上限、峰值和拒绝次数 |
 | [interface.diff](interface.diff) | 修改上游 `c/interface.c`，通过 `JS_NewRuntime2` 注册分配器，公开统计字段，确保状态存活到最后一次释放 |
+| [error-code.diff](error-code.diff) | 在原生异常对象上标记分配失败和语法错误，通过 LC_RunErrorCode 读取既有错误码 |
 | [build.sh](build.sh) | 下载并校验上游归档，应用补丁，调用上游 Asyncify Makefile，打包到本目录的 `dist/` |
 | [构建依赖](build-deps/package.json) 和 [锁文件](build-deps/npm-shrinkwrap.json) | 固定与源码对应的上游包和符号生成工具，仅供重新编译时使用 |
 | [来源和授权](NOTICE.md) | 上游项目与分配策略的参考来源 |
@@ -19,6 +20,8 @@
 普通分配超出软上限时首先被拒绝，此后异常对象和报告代码可以使用剩余预留空间。占用回落并留出余量后再重置预留状态，避免构造异常过程中途关闭预留。脚本可以捕获 OOM 并释放对象。未捕获时，PTC 返回 `memory_exceeded` 并关闭本轮 VM。预留不保证反复捕获并继续申请内存时始终能生成异常。
 
 `runtime.computeMemoryUsage()` 的 `malloc_size` 与限额使用同一口径，供 `debug.memory().jsBytes`、运行结果和内存看板使用。`memory_used_size` 是引擎对对象占用的估算。定制字段还包括普通上限 `lc_soft_limit`、计费峰值 `lc_peak_bytes`、拒绝次数 `lc_refusals` 和动用预留的分配次数 `lc_reserve_allocs`。
+
+引擎标记随异常对象存活，不读取 JS 的 name、code 或 message，也不根据历史拒绝次数推断本次错误。捕获内存异常后仍可继续执行，只有原异常逃出脚本才按内存耗尽收尾。
 
 总 Wasm 线性内存、宿主传入的缓冲区和浏览器进程内存不在 JS 堆计费范围内。图像与数组继续使用独立的媒体额度。
 

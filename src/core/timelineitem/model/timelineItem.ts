@@ -102,45 +102,9 @@ export interface UnifiedTimelineItemRuntime {
  */
 export type MediaItemIdType = string
 
-export type AIMarkMode = 'none' | 'beat1' | 'beat1234'
-
-export type TimelineAnchorSource = 'none' | 'music-structure' | 'beat-this'
-
 export interface TimelineMarker {
   /** 原始媒体中的绝对帧位置，不随片段编辑而改变。 */
   sourceFrame: number
-}
-
-export interface AIMark {
-  /** 原始媒体中的绝对帧位置，不随片段编辑而改变。 */
-  sourceFrame: number
-  /** 完整节拍中的拍号。 */
-  beat: 1 | 2 | 3 | 4
-}
-
-export interface AIMarksGeneratedFor {
-  /** 识别时关联的原始媒体。 */
-  mediaItemId: string
-  /** 已分析素材区间，采用 [start, end) 语义。 */
-  sourceStartFrame: number
-  sourceEndFrame: number
-}
-
-export interface AIMarks {
-  /** 仅影响 UI 显示方式。 */
-  mode: AIMarkMode
-  /** 模型生成的完整四拍结果，使用原始媒体坐标。 */
-  marks: AIMark[]
-  /** 这份结果实际分析过的素材范围。 */
-  generatedFor: AIMarksGeneratedFor
-}
-
-/**
- * Per-clip presentation state for music structure metadata stored on the source media.
- * The analysis itself remains shared by every timeline use of that media item.
- */
-export interface MusicStructureOverlay {
-  visible: boolean
 }
 
 /**
@@ -172,12 +136,6 @@ export interface UnifiedTimelineItemData<T extends MediaType = MediaType> {
   timeRange: UnifiedTimeRange
   /** 手工标记，使用原始媒体坐标。 */
   markers?: TimelineMarker[]
-  /** AI 生成的完整节拍标记；未识别时为 undefined。 */
-  aiMarks?: AIMarks
-  /** Which automatic anchor family is currently shown alongside manual markers. */
-  anchorSource?: TimelineAnchorSource
-  /** 是否在当前音频片段的波形上绘制音乐结构色带。 */
-  musicStructureOverlay?: MusicStructureOverlay
   // ==================== 配置（类型安全） ====================
   baseRenderConfig: TimelineBaseRenderConfig<T>
   runtime: UnifiedTimelineItemRuntime

@@ -19,6 +19,9 @@ const store = {
     [fx.id, fx],
   ]),
   getAllAssets: vi.fn(() => [...assets.values()]),
+  getAssetIdsInDirectory: vi.fn((id: string) =>
+    [...assets.values()].filter((asset) => asset.parentDirectoryId === id).map((asset) => asset.id),
+  ),
   getAsset: (id: string) => assets.get(id),
   ensureTextContent: vi.fn(),
   ensureMediaReady: vi.fn(),
@@ -56,8 +59,60 @@ it('keeps the paths and ownership seen by glob across a batch yield without resc
     entries: [{ kind: 'file', path: '/fx/main.js', family: 'text', owner: 'custom-effect' }],
     truncated: false,
   })
-  expect(store.getAllAssets).toHaveBeenCalledOnce()
+  expect(store.getAllAssets).not.toHaveBeenCalled()
+  expect(store.getAssetIdsInDirectory).toHaveBeenCalledTimes(2)
   expect((await glob(fs, 'hidden.js')).entries).toEqual([])
+})
+
+it('uses the canonical root for matching and only visits the requested directory', async () => {
+  fx.name = 'İ'
+  add('main.js', 'fx')
+  add('helper.js', 'fx')
+  add('unrelated.js')
+  const get = vi.spyOn(store, 'getAsset')
+  const result = await glob(fs, 'main.js', { path: '/i\u0307' })
+  expect(result.entries).toEqual([
+    { path: '/İ/main.js', kind: 'file', family: 'text', owner: 'custom-effect' },
+  ])
+  expect(store.getAssetIdsInDirectory.mock.calls).toEqual([['fx']])
+  expect(get).toHaveBeenCalledTimes(2)
+  expect(store.getAllAssets).not.toHaveBeenCalled()
+})
+
+it('reads each listed text by ID with checks before and after the read', async () => {
+  for (let i = 0; i < 1000; i++) add(i + '.js', 'fx')
+  add('other.js')
+  const get = vi.spyOn(store, 'getAsset')
+  store.ensureTextContent.mockResolvedValue({ success: true, content: 'unchanged', revision: 'r' })
+  vi.stubGlobal(
+    'Worker',
+    class {
+      onmessage?: (event: unknown) => void
+      postMessage() {
+        this.onmessage?.({ data: { count: 0, more: false } })
+      }
+      terminate() {}
+    },
+  )
+  const result = await grep(fs, 'absent', { path: '/fx', outputMode: 'count' })
+  expect(result.scanned).toMatchObject({ files: 1000, skipped: [] })
+  expect(store.getAllAssets).not.toHaveBeenCalled()
+  expect(store.getAssetIdsInDirectory.mock.calls).toEqual([['fx']])
+  expect(get).toHaveBeenCalledTimes(3000)
+})
+
+it('resolves the current occupant of a path when a listed asset moves before reading', async () => {
+  const original = add('a.js')
+  const { items } = await assetFiles.scan(fs, '/')
+  const listed = items.find((item) => item.kind === 'file')
+  if (!listed) throw Error('expected a file')
+  original.name = 'moved.js'
+  const replacement = add('new.js')
+  replacement.name = 'a.js'
+  store.ensureTextContent.mockResolvedValue({ success: true, content: 'new', revision: 'r' })
+  const result = await assetFiles.readSource(fs, listed.path, { assetId: listed.assetId })
+  expect(store.ensureTextContent).toHaveBeenCalledExactlyOnceWith(replacement.id, fs.signal)
+  expect(result.content).toBe('new')
 })
 
 it('keeps observed grep matches when another file disappears, with read and list authorization', async () => {
@@ -136,7 +191,8 @@ it.each(['rename', 'cancel'])(
     })
     assets.set(asset.id, asset)
     expect(stat(fs, '/x.npy')).toMatchObject({ updatedAt: 'b', array: metadata })
-    expect(store.getAllAssets).toHaveBeenCalledOnce()
+    expect(store.getAllAssets).not.toHaveBeenCalled()
+    expect(store.getAssetIdsInDirectory).toHaveBeenCalledExactlyOnceWith('root')
     vi.spyOn(assetPersistenceService, 'readContent').mockResolvedValue({
       content: { kind: 'binary', value },
       revision: null,
@@ -203,7 +259,8 @@ it.each(['relink', 'deleted', 'cancel', 'unrelated'] as const)(
             : 'time_out_of_range',
     })
     expect(store.ensureMediaReady).toHaveBeenCalledExactlyOnceWith('a', signal)
-    expect(store.getAllAssets).toHaveBeenCalledOnce()
+    expect(store.getAllAssets).not.toHaveBeenCalled()
+    expect(store.getAssetIdsInDirectory).toHaveBeenCalledExactlyOnceWith('root')
   },
 )
 
@@ -231,4 +288,40 @@ it('rejects an already decoded frame when the original file becomes unavailable'
   asset.mediaStatus = 'missing'
   await expect(pending).rejects.toMatchObject({ code: 'not_ready' })
   expect(store.ensureMediaReady).not.toHaveBeenCalled()
+})
+
+it('slices text by line without allocating line arrays and preserves all original delimiters', async () => {
+  add('a.js')
+  for (const text of [
+    '',
+    'a',
+    '\n',
+    '\r\n',
+    'one\ntwo\r\n\rthree',
+    '\rfoo\n\rbar\r\n',
+    'a\r\nb\r\n',
+  ]) {
+    const lines = text.match(/[^\r\n]*(?:\r\n|\n|\r)|[^\r\n]+$/g) ?? []
+    store.ensureTextContent.mockResolvedValue({ success: true, content: text, revision: 'v' })
+    for (let offset = 1; offset <= lines.length + 2; offset++) {
+      for (const limit of [1, 2, Number.MAX_SAFE_INTEGER]) {
+        const page = lines.slice(offset - 1, offset - 1 + limit)
+        expect(await assetFiles.readText(fs, '/a.js', { offset, limit })).toMatchObject({
+          content: page.join(''),
+          totalLines: lines.length,
+          truncated: page.length < lines.length,
+        })
+      }
+    }
+  }
+  store.ensureTextContent.mockResolvedValue({
+    success: true,
+    content: '\n'.repeat(1024 ** 2),
+    revision: 'v',
+  })
+  await expect(assetFiles.readText(fs, '/a.js', { limit: 1 })).resolves.toMatchObject({
+    content: '\n',
+    totalLines: 1024 ** 2,
+    truncated: true,
+  })
 })

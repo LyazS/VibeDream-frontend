@@ -1,22 +1,16 @@
 import { sdkHelp } from '@/core/agent/ptc/sdk/help'
 import { capabilities } from './fixtures/ptc'
 import { expect, it, vi } from 'vitest'
-import { createVm } from '@/core/agent/ptc/worker/vm'
+import { createScriptHarness } from './fixtures/scriptHarness'
 import { formatFailure } from '@/core/agent/ptc/shared/formatFailure'
 import { localMethods } from '@/core/agent/ptc/shared/computeManifest'
-import type { Shown } from '@/core/agent/ptc/shared/sdk.generated'
 
 async function setup() {
   const host = vi.fn()
-  const output: unknown[] = []
-  let serial = 0
-  const vm = await createVm(host, (items: Shown[]) => {
-    for (const item of items)
-      output.push(item.type === 'text' ? item.text : item.type === 'json' ? item.value : null)
-  })
+  const output: string[] = []
+  const vm = createScriptHarness(host, (text) => output.push(text))
   const run = (source: string, filename = '@raw', snapshot = capabilities()) =>
     vm.run({
-      executionCount: ++serial,
       source,
       filename,
       options: {},
@@ -71,73 +65,31 @@ it('locates errors after astral characters, in long lines and at the end of a sc
   }
 })
 
-it('resolves file/inline frames to their defining calls and reuses data and callers after repair', async () => {
-  const { vm, run, host, output } = await setup()
+it('reports nested file frames, excludes wrapper code and locates syntax errors', async () => {
+  const { vm, run, output } = await setup()
   try {
-    expect(
-      await run(
-        `state.fn={};state.rows=[{area:2},{area:4},{area:9}];state.config={weight:2}
-     state.fn.score=(c,cfg)=>{
-       debug.assert(Number.isFinite(c.a),"missing score")
-       return c.a*cfg.weight
-     }`,
-        '/analysis.js',
-      ),
-    ).toEqual({ closed: false })
-    await run('state.fn.rank=(c,cfg)=>state.fn.score(c,cfg);state.orig=state.fn.rank')
-    const result = await run('const rows=state.rows\nstate.fn.rank(rows[0],state.config)')
-    expect(result).toMatchObject({
-      closed: false,
-      failure: {
-        code: 'invalid_value',
-        line: 3,
-        tool: 'debug.assert',
-        frames: [
-          {
-            run: 1,
-            file: '/analysis.js',
-            line: 3,
-            functionName: 'state.fn.score',
-            snippet: expect.stringContaining('debug.assert'),
-          },
-          { run: 2, line: 1, functionName: 'state.fn.rank' },
-          { run: 3, file: '@raw', line: 2, functionName: '<script>' },
-        ],
-      },
-    })
-    expect(formatFailure(result.failure!)).toMatch(/^\/analysis\.js L3:\d+ · missing score$/)
-    expect(
-      await run(`state.fn.score=(c,cfg)=>c.area*cfg.weight
-     state.config.weight=3
-     debug.assert(state.orig===state.fn.rank)
-     const scores=state.rows.map(row=>state.fn.rank(row,state.config))
-     outputText(scores,scores.reduce((sum,x)=>sum+x,0)/scores.length,debug.inspect(state),state.fn.score.toString())
-   `),
-    ).toEqual({ closed: false })
-    expect(output).toMatchObject([
-      [6, 12, 27],
-      15,
-      { type: 'Object', preview: { fn: { score: '[function]', rank: '[function]' } } },
-      expect.stringContaining('c.area'),
+    const result = await run(
+      `const fn={}
+fn.score=(row)=>{debug.assert(Number.isFinite(row.area),"missing score")}
+fn.rank=(row)=>fn.score(row)
+fn.rank({})`,
+      '/a.js',
+    )
+    expect(result.failure?.frames).toMatchObject([
+      { file: '/a.js', line: 2, functionName: 'fn.score' },
+      { file: '/a.js', line: 3, functionName: 'fn.rank' },
+      { file: '/a.js', line: 4, functionName: '<script>' },
     ])
-    expect(await run('outputText(1)\nconst = 2')).toMatchObject({
-      failure: { code: 'js_syntax', line: 2, frames: [{ run: 5, line: 2 }] },
+    expect(result.failure?.frames?.[0]).not.toHaveProperty('run')
+    expect(await run('const ok=1\nconst =')).toMatchObject({
+      failure: { code: 'js_syntax', line: 2, frames: [{ line: 2 }] },
     })
-    expect(await run('}); state.escaped=true; __ptcRun(function(){')).toMatchObject({
+    expect(await run('}); outputText(2); __ptcRun(function(){')).toMatchObject({
       failure: { code: 'js_syntax' },
     })
-    await run('outputText(typeof state.escaped)')
-    expect(output.at(-1)).toBe('undefined')
-    expect(host).not.toHaveBeenCalled()
+    expect(output).toEqual([])
   } finally {
     vm.dispose()
-  }
-  const other = await setup()
-  try {
-    await other.run('outputText(debug.inspect(state))')
-    expect(other.output).toEqual([{ type: 'Object', preview: {} }])
-  } finally {
-    other.vm.dispose()
   }
 })
 
@@ -154,7 +106,7 @@ it('reports the exact lossy path without calling getters, filling holes or mutat
       ['[1,,3]', '[1]', 'array hole'],
       ['[1,,]', '[1]', 'array hole'],
       ['{a:()=>1}', '.a', 'function'],
-      ['{get a(){state.ran=true}}', '.a', 'accessor'],
+      ['{get a(){throw Error("getter ran")}}', '.a', 'accessor'],
       ['Object.assign(x,{self:x})', '.self', 'circular'],
     ] as const) {
       const { failure } = await run('const x={};const v=' + expr + ';outputText("ok",v)')
@@ -174,8 +126,7 @@ it('reports the exact lossy path without calling getters, filling holes or mutat
       parameter: 'arguments[1].frames[1].x',
       received: 'NaN',
     })
-    await run('outputText(typeof state.ran)')
-    expect(output).toEqual(['undefined'])
+    expect(output).toEqual([])
     expect(host).not.toHaveBeenCalled()
   } finally {
     vm.dispose()
@@ -186,16 +137,16 @@ it('bounds previews, handles cycles and samples arrays without executing getters
   const { vm, run, output } = await setup()
   try {
     const result = await run(`
-      const obj = { get a(){state.ran=true}, score:NaN }
+      const obj = { get a(){throw Error("getter ran")}, score:NaN }
       obj.self=obj
       const rows = Array.from({length:101},(_,i)=>i)
-      Object.defineProperty(rows,25,{get(){state.ran=true}})
+      Object.defineProperty(rows,25,{get(){throw Error("getter ran")}})
       delete rows[75]
-      outputText(debug.inspect(obj),debug.inspect(rows),debug.inspect([]),debug.inspect([Infinity]))
-      outputText(debug.inspect('x'.repeat(500)),typeof state.ran)
+      outputText([debug.inspect(obj),debug.inspect(rows),debug.inspect([]),debug.inspect([Infinity])])
+      outputText([debug.inspect('x'.repeat(500)),typeof state])
     `)
-    expect(result).toEqual({ closed: false })
-    expect(output).toMatchObject([
+    expect(result).toEqual({})
+    expect(output.flatMap((line) => JSON.parse(line))).toMatchObject([
       {
         type: 'Object',
         preview: { a: '[accessor]', score: 'NaN', self: { self: { self: '[object]' } } },
@@ -217,26 +168,28 @@ it('exposes only three local debug methods, checks permissions and runs every ex
     for (const [name, item] of Object.entries(localMethods)) {
       if (!name.startsWith('debug.')) continue
       expect(item.example).toContain(name + '(')
-      expect(await run(item.example), name).toEqual({ closed: false })
+      expect(await run(item.example), name).toEqual({})
     }
     output.length = 0
     const names = ['assert', 'inspect', 'memory']
-    const { pages } = sdkHelp(capabilities())
+    const { page } = sdkHelp(capabilities())
     expect(
-      Object.keys(pages)
-        .filter((n) => n.startsWith('debug.'))
+      page('debug')!
+        .split('\n')
+        .map((line) => line.split('(')[0])
         .sort(),
     ).toEqual(names.map((n) => 'debug.' + n))
-    await run(`state.inspect=debug.inspect
-      outputText(Object.keys(debug).sort(),debug.memory())`)
-    expect(output).toEqual([
+    await run(`
+      outputText([Object.keys(debug).sort(),debug.memory()])`)
+    const [registered, memory] = JSON.parse(output[0]!)
+    expect([registered, memory]).toEqual([
       names,
       { jsBytes: expect.any(Number), mediaBytes: 0, images: 0, arrays: 0 },
     ])
-    expect(vm.usage().jsBytes).toBeGreaterThan(0)
+    expect(memory.jsBytes).toBeGreaterThan(0)
     const denied = capabilities((n) => !n.startsWith('debug.'))
-    expect(sdkHelp(denied).pages.debug).toBeUndefined()
-    expect((await run('state.inspect([1])', '@raw', denied)).failure).toMatchObject({
+    expect(sdkHelp(denied).page('debug')).toBeUndefined()
+    expect((await run('debug.inspect([1])', '@raw', denied)).failure).toMatchObject({
       code: 'unavailable',
     })
     expect(host).not.toHaveBeenCalled()

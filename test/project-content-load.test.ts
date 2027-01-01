@@ -60,10 +60,6 @@ vi.mock('@/core/composables/useProjectThumbnailService', () => ({
   useProjectThumbnailService: () => ({ generateProjectThumbnail: vi.fn(async () => {}) }),
 }))
 
-vi.mock('@/core/jobs', () => ({
-  shouldRecoverMediaIndexing: () => false,
-}))
-
 const TIMELINE = {
   tracks: [],
   timelineItems: [],

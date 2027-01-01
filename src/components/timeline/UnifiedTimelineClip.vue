@@ -236,9 +236,7 @@ const clipRenderFrame = computed(() =>
 const visibleMarkers = computed(() => {
   const renderFrame = clipRenderFrame.value
   const clipWidth = renderFrame.widthPixels
-  const mediaItem = unifiedStore.getMediaItem(props.data.mediaItemId)
-
-  return getVisibleTimelineMarkers(props.data, mediaItem)
+  return getVisibleTimelineMarkers(props.data)
     .map((offsetFrames) => {
       const absoluteFrame = timelineMarkerToAbsoluteFrame(props.data, offsetFrames)
       const pixelPosition = renderFrame.frameToLocalPixel(absoluteFrame)

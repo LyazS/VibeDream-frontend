@@ -52,12 +52,7 @@ async function project(
   { execution, assertActive: verify }: CallContext,
   req: Request,
 ): Promise<Response> {
-  const {
-    store,
-    signal,
-    workspace: scope,
-    session: { snapshots },
-  } = execution
+  const { store, signal, workspace: scope, snapshots } = execution
   if (req.name === 'project.get') return get(snapshots, store)
   const base = snapshots.projects.get(req.refs[0] ?? 0)
   check(base, '需要工程快照', 'invalid_snapshot')
@@ -74,7 +69,6 @@ async function project(
   const size = v.canvas === undefined ? oldSize : canvas(v.canvas)
   check(size, '画布参数无效')
   verify()
-  scope.assertActive()
   if (name !== undefined) store.projectName = name.trim()
   if (description !== undefined) store.projectDescription = description
   if (v.canvas !== undefined) store.setVideoResolution(size)
@@ -99,12 +93,11 @@ async function project(
       configChanged: true,
       signal,
       assertActive: () => {
-        scope.assertActive()
         verify()
         check(!edited.size, '工程信息已变化', 'match_failed')
       },
     })
-  } catch {
+  } catch (error) {
     try {
       scope.assertActive()
       if (name !== undefined && !edited.has('name')) store.projectName = before.name
@@ -115,6 +108,7 @@ async function project(
       throw new PtcError('workspace_changed', '工程保存上下文已失效')
     }
     verify()
+    if (error instanceof PtcError) throw error
     throw new PtcError('persistence_failed', '工程配置保存失败')
   } finally {
     stops.forEach((stop) => stop())

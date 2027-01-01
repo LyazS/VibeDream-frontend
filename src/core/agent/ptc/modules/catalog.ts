@@ -12,6 +12,7 @@ import {
 } from '../../skills/internalLibrary'
 import { check, record, PtcError } from '../shared/protocol'
 import type { Entry, LineHit, GrepResult, FileHit } from '../shared/sdk.generated'
+import type { GrepBatch, GrepJob } from './grep.worker'
 
 type Files = FileOperationContext & { readonly signal: AbortSignal }
 
@@ -25,19 +26,23 @@ function root(v: unknown = '/') {
 }
 async function entries(fs: Files, path: string) {
   fs.signal.throwIfAborted()
-  const items = isInternalPath(path) ? internalEntries(fs, path) : await assetFiles.scan(fs, path)
-  return items.sort((a, b) => a.path.localeCompare(b.path))
+  return isInternalPath(path) ? internalEntries(fs, path) : assetFiles.scan(fs, path)
+}
+
+function byPath(a: { path: string }, b: { path: string }) {
+  return a.path.localeCompare(b.path)
 }
 function internalEntries(fs: Files, path: string) {
   const listing = listInternalDescendants(path)
   check(fs.allow('list', listing.root.path), '无权列出此目录', 'unavailable')
-  return listing.entries
+  const items = listing.entries
     .map(({ kind, path }) =>
       kind === 'file'
-        ? { kind, path, owner: undefined, family: 'text', format: 'text.md' }
+        ? { kind, path, owner: undefined, family: 'text', format: 'text.md', assetId: undefined }
         : { kind, path, owner: undefined, format: 'directory' },
     )
     .filter((item) => fs.allow('list', item.path, item.format))
+  return { root: listing.root.path, items }
 }
 function bounded(n: unknown, low: number, high: number) {
   check(
@@ -71,9 +76,9 @@ export async function glob(fs: Files, value: unknown, opts: unknown = {}) {
   )
   const max = bounded(limit, 1, 500),
     matcher = pattern(value)
-  const found: Entry[] = []
-  const items = await entries(fs, path)
-  let truncated = false
+  const { items, root: canonicalRoot } = await entries(fs, path)
+  const prefixLength = canonicalRoot === '/' ? 1 : canonicalRoot.length + 1
+  const candidates = []
   for (const [i, item] of items.entries()) {
     if (i && i % 128 === 0) await yieldToMain(fs.signal)
     if (
@@ -82,20 +87,23 @@ export async function glob(fs: Files, value: unknown, opts: unknown = {}) {
         : include === 'files' || family
     )
       continue
-    if (!matcher.test(item.path.slice(path === '/' ? 1 : path.length + 1))) continue
-    if (found.length === max) {
-      truncated = true
-      break
-    }
-    found.push({
-      ...(item.owner === 'custom-effect' ? { owner: item.owner } : {}),
-      path: item.path,
-      kind: item.kind,
-      ...(item.kind === 'file' ? { family: item.family } : {}),
-    } as Entry)
+    if (!matcher.test(item.path.slice(prefixLength))) continue
+    candidates.push(item)
   }
   fs.signal.throwIfAborted()
-  return { entries: found, truncated }
+  const found: Entry[] = candidates
+    .sort(byPath)
+    .slice(0, max)
+    .map(
+      (item) =>
+        ({
+          ...(item.owner === 'custom-effect' ? { owner: item.owner } : {}),
+          path: item.path,
+          kind: item.kind,
+          ...(item.kind === 'file' ? { family: item.family } : {}),
+        }) as Entry,
+    )
+  return { entries: found, truncated: candidates.length > max }
 }
 export function stat(fs: Files, path: unknown) {
   check(typeof path === 'string')
@@ -154,11 +162,16 @@ export async function grep(fs: Files, value: unknown, opts: unknown = {}) {
   const scan = result.scanned
   let worker: Worker | undefined
   try {
-    const items = await abortable(entries(readContext, directory), signal)
+    const { items } = await abortable(entries(readContext, directory), signal)
     checkDeadline()
-    for (const { path, kind, format } of items) {
+    const candidates = []
+    for (const item of items) {
       checkDeadline()
-      if (kind !== 'file' || !textFormats.includes(format)) continue
+      if (item.kind === 'file' && textFormats.includes(item.format)) candidates.push(item)
+    }
+    for (const item of candidates.sort(byPath)) {
+      checkDeadline()
+      const { path } = item
       if (scan.files >= GREP_MAX_FILES) {
         result.stopReason = 'max_files'
         break
@@ -169,7 +182,12 @@ export async function grep(fs: Files, value: unknown, opts: unknown = {}) {
       }
       let content: string
       try {
-        content = (await abortable(assetFiles.readSource(readContext, path), signal)).content
+        content = (
+          await abortable(
+            assetFiles.readSource(readContext, path, { assetId: item.assetId }),
+            signal,
+          )
+        ).content
       } catch (e) {
         checkDeadline()
         if (e instanceof Error && 'code' in e && e.code === 'workspace_changed') throw e
@@ -187,20 +205,24 @@ export async function grep(fs: Files, value: unknown, opts: unknown = {}) {
         type: 'module',
       }))
       const batch = await abortable(
-        new Promise<{ hits: Omit<LineHit, 'path'>[]; more: boolean }>((resolve, reject) => {
+        new Promise<GrepBatch>((resolve, reject) => {
           current.onmessage = ({ data }) => resolve(data)
           current.onerror = current.onmessageerror = () =>
             reject(new PtcError('read_failed', '无法运行搜索'))
-          current.postMessage({ matcher, content, limit: limit - result.matchCount, context })
+          current.postMessage({
+            matcher,
+            content,
+            limit: limit - result.matchCount,
+            ...(outputMode === 'content' && { context }),
+          } satisfies GrepJob)
         }),
         signal,
       )
       checkDeadline()
-      const count = batch.hits.length
+      const count = 'hits' in batch ? batch.hits.length : batch.count
       if (count) {
         result.matchCount += count
-        if (outputMode === 'content')
-          result.matches.push(...batch.hits.map((hit) => ({ path, ...hit })))
+        if ('hits' in batch) result.matches.push(...batch.hits.map((hit) => ({ path, ...hit })))
         else result.matches.push(outputMode === 'count' ? { path, count } : path)
       }
       if (batch.more) {

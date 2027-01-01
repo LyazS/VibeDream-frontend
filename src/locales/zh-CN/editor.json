@@ -107,7 +107,6 @@
       "currentTasks": "当前任务",
       "titles": {
         "mediaReady": "准备素材",
-        "mediaIndexing": "索引素材",
         "timelineItemReady": "准备时间轴素材"
       },
       "statuses": {

@@ -1,92 +1,22 @@
 import type { Handler } from '../../sdk/handler'
-import { visualSource } from '../access'
+import { sourceRange, videoSource, parseSubjectBox } from './source'
 import { reactive } from 'vue'
-import type { assetFiles } from '@/core/asset/files'
-import { useUnifiedStore } from '@/core/unifiedStore'
-import { runSubjectJob } from '@/core/tracking/client'
-import { isTrackingTier } from '@/core/tracking/tiers'
-import type { Box } from '@/core/tracking/track'
-import type { TrackingJob } from '@/core/tracking/workerProtocol'
-import type { ToolExecutionContext } from '../../../runtime/toolTypes'
+import { runSubjectJob } from '../../ai/tracking/client'
+import { isTrackingTier } from '../../ai/tracking/tiers'
+import type { TrackingJob } from '../../ai/tracking/workerProtocol'
+import type { CallContext } from '../../runtime/execution'
 import { frame } from '../../shared/frames'
 import { startPtcProgress } from '../../runtime/progress'
 import { check, record, PtcError, type Request } from '../../shared/protocol'
 
-export type VisualFile = (path: string) => ReturnType<typeof assetFiles.visualFile>
-
-export function parseSubjectBox(box: unknown, width: number, height: number): Box {
-  check(
-    Array.isArray(box) && box.length === 4 && box.every(Number.isFinite),
-    '需要 [x,y,width,height]',
-  )
-  const [x, y, w, h] = box
-  check(
-    x >= 0 && y >= 0 && w > 0 && h > 0 && x + w <= width && y + h <= height,
-    '跟踪框为空或越界',
-    'invalid_range',
-  )
-  return [x, y, w, h]
-}
-
-export async function videoSource(
-  path: unknown,
-  visualFile: VisualFile,
-  verify: () => void,
-  signal: AbortSignal,
-) {
-  verify()
-  check(typeof path === 'string' && path.startsWith('/'), '需要工程绝对路径', 'path_invalid')
-  const { asset } = visualFile(path)
-  check(asset.mediaType === 'video', '仅支持视频', 'unsupported_asset_type')
-  const assetId = asset.id
-  // 文件路径可被其他素材占用。原片重新授权或重建解码资源不改变素材 ID。
-  const current = () => {
-    verify()
-    const { asset: live } = visualFile(path)
-    check(live.id === assetId, '视频路径已被其他素材占用', 'clip_changed')
-    check(live.mediaStatus === 'ready', '素材不可用', 'asset_not_ready')
-    return live
-  }
-  await useUnifiedStore().ensureMediaReady(assetId, signal)
-  const live = current()
-  const media = live.runtime.bunny?.bunnyMedia
-  check(media?.width && media.height, '素材不可用', 'asset_not_ready')
-  const { width, height, clockwiseRotation: rotation } = media
-  return {
-    media,
-    source: { width, height, rotation },
-    duration: live.duration ?? 0,
-    assetId,
-    current,
-  }
-}
-
-async function video(
-  req: Request,
-  visualFile: VisualFile,
-  verify: () => void,
-  signal: AbortSignal,
-) {
-  verify()
+async function video(ctx: CallContext, req: Request) {
   const [path, input] = req.args
   record(input, ['frame', 'box', 'start', 'stop', 'direction', 'model', 'stopBelow'])
-  const { media, source, duration, current } = await videoSource(path, visualFile, verify, signal)
-  const {
-    frame: pivot,
-    box,
-    start = 0,
-    stop = duration,
-    direction = 'both',
-    model = 'tgtrack-s224',
-    stopBelow,
-  } = input
+  const { file, source, duration } = await videoSource(ctx, path)
+  const { start, stop } = sourceRange(input, duration)
+  const { frame: pivot, box, direction = 'both', model = 'tgtrack-s224', stopBelow } = input
   check(
-    frame(start) &&
-      frame(stop) &&
-      frame(pivot) &&
-      start <= pivot &&
-      pivot < stop &&
-      stop <= duration,
+    frame(pivot) && start <= pivot && pivot < stop,
     '需要 0 ≤ start ≤ frame < stop ≤ 素材帧数',
     'invalid_range',
   )
@@ -101,8 +31,7 @@ async function video(
     'invalid_range',
   )
   const job: TrackingJob = {
-    type: 'track',
-    file: media.getOriFile(),
+    file,
     source,
     tier: model,
     pivot,
@@ -113,33 +42,33 @@ async function video(
       end: direction === 'backward' ? pivot + 1 : stop,
     },
   }
-  return { job, current }
+  return job
 }
 
-export async function analyzeSubject(
-  req: Request,
-  visualFile: VisualFile,
-  { signal, toolCallId }: Pick<ToolExecutionContext, 'signal' | 'toolCallId'>,
-  verify: () => void,
-) {
-  const { job, current } = await video(req, visualFile, verify, signal)
-  current()
+export const trackSubject: Handler = async (ctx, req) => {
+  const {
+    execution: { signal, toolCallId },
+    assertActive,
+  } = ctx
+  const job = await video(ctx, req)
+  assertActive()
   const progress = reactive({ percent: 0 })
   const release = startPtcProgress(toolCallId, progress, signal)
   try {
-    const result = await runSubjectJob(job, signal, (percent) => {
-      progress.percent = percent
-    }).catch(() => {
-      current()
-      throw new PtcError('analysis_failed', '主体跟踪失败')
+    const value = await runSubjectJob(job, {
+      signal,
+      assertActive,
+      onProgress(percent) {
+        progress.percent = percent
+      },
     })
-    current()
-    return result
+    assertActive()
+    return { value }
+  } catch (error) {
+    assertActive()
+    if (error instanceof PtcError) throw error
+    throw new PtcError('analysis_failed', '主体跟踪失败')
   } finally {
     release()
   }
 }
-
-export const trackSubject: Handler = async (ctx, req) => ({
-  value: await analyzeSubject(req, visualSource(ctx), ctx.execution.tool, ctx.assertActive),
-})

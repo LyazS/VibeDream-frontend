@@ -29,6 +29,11 @@ export async function dispatch(execution: ExecutionContext, request: Request): P
       failure.code === 'timeout'
     )
       throw new PtcError(failure.code, failure.message)
-    return { error: { ...failure, tool: name, subcallId } }
+    // 参数校验失败时资源可能仍然可用。只在宿主确已释放时通知脚本停止收尾。
+    const id = request.writer?.id ?? request.stream?.id
+    return {
+      error: { ...failure, tool: name, subcallId },
+      ...(id && !execution.resources.has(id) && { closed: true as const }),
+    }
   }
 }

@@ -9,7 +9,7 @@ if [[ -f .local/env.sh ]]; then
 fi
 upstream=$(node -p "require('./build-deps/package.json').dependencies['@jitl/quickjs-wasmfile-release-asyncify']")
 archive_sha=cf3f2aa0d27ab3be9c1599682c2815de6ad8e9498daeca6eecd2434850b6c4b1
-revision=2
+revision=3
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/lightcut-quickjs.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
@@ -24,6 +24,7 @@ fi
 echo "$archive_sha  $archive" | shasum -a 256 --check
 tar -xzf "$archive" --strip-components 1 -C "$work/upstream"
 patch -d "$work/upstream" -p1 -F 0 -i "$vendor/interface.diff"
+patch -d "$work/upstream" -p1 -F 0 -i "$vendor/error-code.diff"
 cp lc-allocator.h "$work/upstream/c/"
 
 variant="$work/upstream/packages/variant-quickjs-wasmfile-release-asyncify"
@@ -45,7 +46,7 @@ for suffix in wasm mjs cjs browser.mjs cloudflare.cjs; do
   cp "$variant/dist/emscripten-module.$suffix" "$stage/dist/"
 done
 mkdir -p "$stage/allocator-src" "$vendor/dist"
-cp interface.diff lc-allocator.h "$stage/allocator-src/"
+cp interface.diff error-code.diff lc-allocator.h "$stage/allocator-src/"
 cp NOTICE.md quickjs-wasi.LICENSE "$stage/"
 cd "$stage"
 npm pkg set "version=$upstream-lightcut.$revision" 'description=LightCut PTC QuickJS Asyncify with per-runtime memory accounting'

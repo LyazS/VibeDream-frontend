@@ -5,7 +5,7 @@ it('advertises run_js strings without single-character patterns to the model', (
   const entry = createPtcEntry()
   const runJs = entry.definitions.find((tool) => tool.name === 'run_js')
   expect(entry.prompt).toContain('不要使用 await')
-  expect(entry.prompt).toContain('跨次共享数据和函数只用 state')
+  expect(entry.prompt).toContain('每次 run_js 在独立环境中执行')
   expect(entry.prompt).toContain('globalThis 不可用')
   expect(entry.prompt).toContain('/__internal__/skills/segmentation/SKILL.md')
   expect(entry.prompt).toContain('fs.readText')
@@ -24,7 +24,6 @@ it('advertises run_js strings without single-character patterns to the model', (
     expect(runJs?.parameters).toHaveProperty(`properties.${field}.minLength`, 1)
     expect(runJs?.parameters).not.toHaveProperty(`properties.${field}.pattern`)
   }
-  entry.dispose()
 })
 
 it('checks outer arguments and never falls back to the legacy tools', () => {
@@ -74,6 +73,5 @@ it('shows authorized vision hints but keeps the tool directory one level deep', 
     expect(entry.prompt).not.toContain('ai.faceLandmarks')
     expect(runJs.description.includes('ai ·')).toBe(entry === restricted)
     expect(runJs.description).not.toMatch(/ai.detectFaces|ai.faceLandmarks/)
-    entry.dispose()
   }
 })

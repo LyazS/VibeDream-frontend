@@ -541,18 +541,14 @@ describe('media metadata parsing', () => {
     ).not.toHaveProperty('duration')
   })
 
-  it('keeps a valid duration and drops malformed analysis results', () => {
+  it('keeps a valid duration and extension data', () => {
     const parsed = family.parseMetadata?.({
       mediaType: 'audio',
       source: { type: 'user-selected' },
       duration: 96,
-      indexing: 'done',
-      musicAnalysis: ['bpm'],
       extraField: 'kept',
     })
     expect(parsed).toMatchObject({ mediaType: 'audio', duration: 96, extraField: 'kept' })
-    expect(parsed).not.toHaveProperty('indexing')
-    expect(parsed).not.toHaveProperty('musicAnalysis')
   })
 
   it('rejects structural metadata instead of casting it', () => {

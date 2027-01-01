@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import type { HolisticLandmarkerResult } from '@mediapipe/tasks-vision'
-import { detections, faces, hands, holistic } from '@/core/mediapipe/results'
+import { detections, faces, hands, holistic } from '@/core/agent/ptc/ai/mediapipe/results'
 
 const size = { width: 200, height: 100 }
 const category = { categoryName: 'person', displayName: '', index: 0, score: 0.9 }

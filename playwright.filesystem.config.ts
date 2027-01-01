@@ -9,6 +9,7 @@ export default defineConfig({
     'linked-media.spec.ts',
     'segmentation.spec.ts',
     'subject-models.spec.ts',
+    'music-analysis.spec.ts',
   ],
   fullyParallel: true,
   timeout: 60_000,

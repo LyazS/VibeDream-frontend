@@ -1,6 +1,7 @@
-import { isVisionMethod } from '@/core/mediapipe/catalog'
+import { isVisionMethod } from '@/core/agent/ptc/ai/mediapipe/catalog'
 import { validateArray } from '@/core/asset/files/npy'
 import { pixelCount } from '@/core/asset/files/pixels'
+import { frame } from '../shared/frames'
 import { signatures } from '../shared/sdk.generated'
 import { check, record, type Request } from '../shared/protocol'
 import type { ValidatedInput } from './handler'
@@ -13,36 +14,16 @@ function refs(value: unknown) {
 
 /** 仅在注册表匹配后调用。私有句柄的类型和方法归属由本次执行的资源表核对。 */
 export function validateRequest(req: Request): ValidatedInput {
-  const { name, args, writer, stream, pixels, array, listRefs, timeline, imageId } = req
+  const { name, args, writer, stream, pixels, array, timeline } = req
   const { min, max } = signatures[name]
-  record(req, [
-    'name',
-    'args',
-    'refs',
-    'writer',
-    'stream',
-    'pixels',
-    'array',
-    'listRefs',
-    'timeline',
-    'imageId',
-  ])
-  check(Array.isArray(args) && refs(req.refs) && req.refs.length <= 2)
+  record(req, ['name', 'args', 'refs', 'writer', 'stream', 'pixels', 'array', 'timeline'])
+  check(Array.isArray(args) && refs(req.refs))
+  if (name === 'clip.remove') check(args[0] === null && req.refs.length > 0)
+  else check(req.refs.length <= 2)
   check(
     timeline === undefined ||
       (typeof timeline === 'boolean' &&
         (!timeline || (name === 'media.readVisual' && args[0] === null))),
-  )
-  check(
-    listRefs === undefined ||
-      (name === 'clip.remove' &&
-        refs(listRefs) &&
-        Array.isArray(args[0]) &&
-        listRefs.length === args[0].length),
-  )
-  check(
-    imageId === undefined ||
-      (name === 'ai.selectSubject' && Number.isSafeInteger(imageId) && imageId > 0),
   )
   if (stream !== undefined) {
     record(stream, ['action', 'id'])
@@ -50,7 +31,6 @@ export function validateRequest(req: Request): ValidatedInput {
       writer === undefined &&
         pixels === undefined &&
         array === undefined &&
-        imageId === undefined &&
         req.refs.every((ref) => ref === null) &&
         !args.length &&
         typeof stream.id === 'string' &&
@@ -70,6 +50,26 @@ export function validateRequest(req: Request): ValidatedInput {
           : (writer.action === 'close' || writer.action === 'abort') && !args.length && !pixels),
     )
   } else check(args.length >= min && (max === null || args.length <= max))
+  if (name === 'ai.detectBeats' || name === 'ai.analyzeMusic') {
+    check(
+      req.refs.every((ref) => ref === null),
+      '音频分析不接受快照',
+    )
+    check(
+      typeof args[0] === 'string' && args[0].startsWith('/'),
+      '需要工程绝对路径',
+      'path_invalid',
+    )
+    if (args.length > 1) {
+      record(args[1], ['start', 'stop'])
+      const { start = 0, stop } = args[1]
+      check(
+        frame(start) && (stop === undefined || (frame(stop) && start < stop)),
+        '需要整数源帧，且 0 ≤ start < stop',
+        'invalid_range',
+      )
+    }
+  }
   if (array !== undefined) {
     check(
       array && name === 'fs.write' && args[1] === null && !pixels && ArrayBuffer.isView(array.data),
@@ -78,7 +78,7 @@ export function validateRequest(req: Request): ValidatedInput {
   }
   if (pixels !== undefined) {
     check(
-      Array.isArray(pixels) && pixels.length === 1 && pixels[0],
+      pixels && typeof pixels === 'object' && !Array.isArray(pixels),
       '需要完整图像',
       'invalid_handle',
     )
@@ -88,7 +88,7 @@ export function validateRequest(req: Request): ValidatedInput {
         (name === 'ai.segmentSubject' && typeof args[0] === 'string') ||
         ((name === 'ai.selectSubject' || isVisionMethod(name)) && args[0] === null),
     )
-    const { width, height, layout, data } = pixels[0]
+    const { width, height, layout, data } = pixels
     check(
       (layout === 'rgba8' || layout === 'gray8') &&
         (data instanceof Uint8Array || data instanceof Uint8ClampedArray) &&
@@ -97,7 +97,6 @@ export function validateRequest(req: Request): ValidatedInput {
       'invalid_content_type',
     )
   }
-  if (name === 'ai.selectSubject') check(imageId !== undefined, '缺少图像标识', 'invalid_handle')
   if (name === 'outputImage' || name === 'ai.selectSubject')
     check(pixels, '缺少图像', 'invalid_handle')
   return req

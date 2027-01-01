@@ -1,13 +1,12 @@
 import type { OpenCodeBudget, LightCutImageUpload } from '../../services/agentProviderService'
 import { buildTextMessages } from '../../prompts/textMessages'
-import type { PtcMemory } from '../../ptc/shared/memory'
 import type { AgentSessionStore } from '../../runtime/AgentSessionStore'
 import type { ModelTool } from '../../transport/AgentClient'
 import type { ResolvedAgentImage } from '../../services/agentImageService'
 import { buildModelHistory, describeDoodle } from '../../session/modelHistory'
 import { isImagePart, MessagePartType, type AgentSession } from '../../types'
 
-export type ModelEntry = { definitions: ModelTool[]; prompt: string; memory?: PtcMemory }
+export type ModelEntry = { definitions: ModelTool[]; prompt: string }
 
 const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length
 const imageBlock = { type: 'image_url', image_url: { url: 'data:image/webp;base64,' } }
@@ -19,7 +18,7 @@ function staticBytes(
   images: Map<string, ResolvedAgentImage>,
   entry: ModelEntry,
 ) {
-  const history = buildTextMessages(buildModelHistory(messages, images, entry.memory), entry.prompt)
+  const history = buildTextMessages(buildModelHistory(messages, images), entry.prompt)
   return bytes({
     model,
     stream: true,

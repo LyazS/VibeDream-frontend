@@ -19,7 +19,7 @@ import type { UnifiedMediaItemData, MediaType } from '@/core/mediaitem/types'
 
 import type { UnifiedTimeRange } from '@/core/types/timeRange'
 
-import { cloneAIMarks, cloneTimelineMarkers } from '@/core/utils/timelineMarkerUtils'
+import { cloneTimelineMarkers } from '@/core/utils/timelineMarkerUtils'
 import { historyLabels } from '@/core/modules/historyLabel'
 
 // ==================== 新架构工具导入 ====================
@@ -146,7 +146,6 @@ export class SplitTimelineItemCommand implements SimpleCommand {
             id: this.splitItemIds[i],
             timeRange: fragmentTimeRange,
             markers: cloneTimelineMarkers(this.originalTimelineItemData.markers),
-            aiMarks: cloneAIMarks(this.originalTimelineItemData.aiMarks),
           },
           getMediaItem: this.mediaModule.getMediaItem,
           signal: this.signal,

@@ -1,4 +1,5 @@
-import { HelpCache } from './helpCache'
+import { sdkHelp } from '../sdk/help'
+import { validCapabilities } from '../shared/capabilitySnapshot'
 import { effectHelp } from '../sdk/effectHelp'
 import { createCompute } from './compute'
 import { jsHeapLimit } from '../shared/memory'
@@ -9,10 +10,9 @@ import { newQuickJSAsyncWASMModuleFromVariant, newVariant, Scope } from 'quickjs
 import RELEASE_ASYNC from '@jitl/quickjs-wasmfile-release-asyncify'
 import wasmUrl from '@jitl/quickjs-wasmfile-release-asyncify/wasm?url'
 import guest from './guest.js?raw'
-import type { JsonValue } from '../shared/sdk.generated'
+import type { JsonValue, RunErrorCode } from '../shared/sdk.generated'
 import {
   sdkSignatures,
-  type TextValue,
   type Execution,
   type Completion,
   type Request,
@@ -21,13 +21,25 @@ import {
 
 export async function createVm(
   call: (request: Request) => Promise<Response>,
-  emitText: (items: TextValue[]) => void,
-  release?: (refs: number[]) => void,
+  emitText: (text: string) => void,
 ) {
   const variant = import.meta.env.SSR
     ? RELEASE_ASYNC
     : newVariant(RELEASE_ASYNC, { wasmLocation: wasmUrl })
-  const wasm = await newQuickJSAsyncWASMModuleFromVariant(variant)
+  // 定制 Asyncify 直接检查异常对象的引擎标记。脚本属性和历史拒绝次数均不参与判断。
+  let errorCode!: (value: number) => RunErrorCode
+  const wasm = await newQuickJSAsyncWASMModuleFromVariant({
+    ...variant,
+    async importFFI() {
+      const FFI = await variant.importFFI()
+      return class extends FFI {
+        constructor(module: ConstructorParameters<typeof FFI>[0]) {
+          super(module)
+          errorCode = module.cwrap('LC_RunErrorCode', 'string', ['number'])
+        }
+      }
+    },
+  })
   const runtime = wasm.newRuntime()
   runtime.setMemoryLimit(jsHeapLimit)
   runtime.setMaxStackSize(512 * 1024)
@@ -41,17 +53,15 @@ export async function createVm(
       .computeMemoryUsage()
       .consume((info) => ctx.getProp(info, 'malloc_size').consume((n) => ctx.getNumber(n)))
   }
-  const expired: number[] = []
-  function flush() {
-    if (expired.length) release?.(expired.splice(0))
-  }
-  const compute = createCompute((request) => {
-    flush()
-    return call(request)
-  })
+  const compute = createCompute(call)
   let input = ''
-  const helpCache = new HelpCache()
-  let activeHelp: ReturnType<HelpCache['resolve']> | undefined
+  let active:
+    | {
+        capabilities: Execution['capabilities']
+        methods: ReadonlySet<string>
+        help?: ReturnType<typeof sdkHelp>
+      }
+    | undefined
   const detach = Scope.withScope((scope) => {
     const install = scope.manage(ctx.unwrapResult(ctx.evalCode('(' + guest + ')', 'sdk.js')))
     const installDebug = scope.manage(
@@ -73,12 +83,11 @@ export async function createVm(
       }),
     )
     const bridge = scope.manage(
-      ctx.newAsyncifiedFunction('request', async (name, args, first, second, extra) => {
+      ctx.newAsyncifiedFunction('request', async (name, args, metadata) => {
         const response = await compute.run(
           ctx.getString(name) as Request['name'],
           JSON.parse(ctx.getString(args)),
-          [ctx.getNumber(first) || null, ctx.getNumber(second) || null],
-          JSON.parse(ctx.getString(extra)),
+          JSON.parse(ctx.getString(metadata)),
         )
         return ctx.newString(
           JSON.stringify(response, (_key, value) =>
@@ -91,27 +100,33 @@ export async function createVm(
       ctx.newFunction('outputText', (data) => {
         const values: JsonValue[] = JSON.parse(ctx.getString(data))
         emitText(
-          values.map((value) =>
-            typeof value === 'string' ? { type: 'text', text: value } : { type: 'json', value },
-          ),
+          values.map((v) => (typeof v === 'string' ? v : JSON.stringify(v))).join(' ') + '\n',
         )
       }),
+    )
+    const isOutOfMemory = scope.manage(
+      ctx.newFunction('isOutOfMemory', (error) =>
+        errorCode(error.value) === 'memory_exceeded' ? ctx.true : ctx.false,
+      ),
     )
     const read = scope.manage(ctx.newFunction('input', () => ctx.newString(input)))
     // 只将请求的页面送进 QuickJS。帮助文档不占用每份脚本的输入和 JS 堆。
     const readHelp = scope.manage(
       ctx.newFunction('readHelp', (key) => {
-        if (!activeHelp) return ctx.undefined
+        if (!active) return ctx.undefined
         const name = ctx.getString(key)
-        if (name === '') return ctx.newString(activeHelp.index)
-        if (Object.hasOwn(activeHelp.pages, name)) return ctx.newString(activeHelp.pages[name]!)
-        const page = activeHelp.methods.has('effects.compile') ? effectHelp(name) : undefined
+        const help = (active.help ??= sdkHelp(active.capabilities, active.methods))
+        const page = name.startsWith('effect-js')
+          ? active.methods.has('effects.compile')
+            ? effectHelp(name)
+            : undefined
+          : help.page(name)
         return page === undefined ? ctx.undefined : ctx.newString(page)
       }),
     )
     const available = scope.manage(
       ctx.newFunction('available', (name) =>
-        activeHelp?.methods.has(ctx.getString(name)) ? ctx.true : ctx.false,
+        active?.methods.has(ctx.getString(name)) ? ctx.true : ctx.false,
       ),
     )
     const manifest = scope.manage(
@@ -122,13 +137,6 @@ export async function createVm(
         }),
       ),
     )
-    const drop = scope.manage(
-      ctx.newFunction('drop', (handle) => {
-        const id = ctx.getNumber(handle)
-        if (id < 0) expired.push(-id)
-        else compute.drop(id)
-      }),
-    )
     return ctx.unwrapResult(
       ctx.callFunction(
         install,
@@ -137,65 +145,55 @@ export async function createVm(
         emit,
         read,
         manifest,
-        drop,
         readHelp,
         available,
         installDebug,
         query,
+        isOutOfMemory,
       ),
     )
   })
 
+  let started = false
   async function run(execution: Execution): Promise<Completion> {
+    if (started) throw Error('重复执行')
+    started = true
     if (Date.now() >= execution.deadline)
-      return { closed: true, failure: { code: 'timeout', message: '执行超时' } }
-    const help = helpCache.resolve(execution.capabilities)
-    const script = trace.prepare(execution.source, execution.filename, execution.executionCount)
-    if (script.failure) return { closed: false, failure: script.failure }
-    activeHelp = help
+      return { failure: { code: 'timeout', message: '执行超时' } }
+    if (!validCapabilities(execution.capabilities)) throw Error('无效的 SDK 能力描述')
+    const methods = new Set(execution.capabilities.methods)
+    const script = trace.prepare(execution.source, execution.filename)
+    if (script.failure) return { failure: script.failure }
+    active = { capabilities: execution.capabilities, methods }
     input = JSON.stringify(execution.options)
     deadline = execution.deadline
     let result
     try {
       result = await ctx.evalCodeAsync(script.program, script.filename, { type: 'global' })
-      if (Date.now() >= deadline)
-        return { closed: true, failure: { code: 'timeout', message: '执行超时' } }
-      if (runtime.hasPendingJob())
-        return { closed: true, failure: { code: 'js_error', message: '脚本留下未完成的异步作业' } }
+      if (Date.now() >= deadline) return { failure: { code: 'timeout', message: '执行超时' } }
       if (result.error) {
+        const code = errorCode(result.error.value)
+        if (code === 'memory_exceeded') return { failure: { code, message: 'out of memory' } }
+        if (code !== 'js_syntax') return { failure: { code, message: 'QuickJS 无法完成执行' } }
         const error = ctx.dump(result.error)
-        if (error?.name === 'SyntaxError')
-          return {
-            closed: false,
-            failure: trace.attach(
-              { code: 'js_syntax', message: String(error.message) },
-              error.stack,
-            ),
-          }
-        return {
-          closed: true,
-          failure: { code: 'memory_exceeded', message: 'QuickJS 无法完成执行' },
-        }
+        return { failure: trace.attach({ code, message: String(error.message) }, error.stack) }
       }
-      const { closed, failure, stack } = JSON.parse(ctx.getString(result.value)) as Completion & {
+      if (runtime.hasPendingJob())
+        return { failure: { code: 'js_error', message: '脚本留下未完成的异步作业' } }
+      const { failure, stack } = JSON.parse(ctx.getString(result.value)) as Completion & {
         stack?: string
       }
-      if (!failure) return { closed }
-      trace.attach(failure, stack)
-      if (failure.message === 'out of memory')
-        return { closed: true, failure: { ...failure, code: 'memory_exceeded' } }
-      return { closed, failure }
+      if (!failure) return {}
+      return { failure: trace.attach(failure, stack) }
     } finally {
       result?.dispose()
       input = ''
-      activeHelp = undefined
+      active = undefined
       deadline = Infinity
-      flush()
     }
   }
   return {
     run,
-    usage: () => ({ ...compute.usage(), jsBytes: jsBytes() }),
     dispose() {
       ctx.callFunction(detach, ctx.undefined).dispose()
       detach.dispose()

@@ -1,8 +1,8 @@
 import { ref, type Ref } from 'vue'
+import { enabledApiCapabilities } from '@/config/apiCapabilities'
 import type { ModuleRegistry } from './ModuleRegistry'
 
 export type LibrarySectionKey = 'media'
-export type AIPanelTabKey = 'agent' | 'media-search-test'
 
 export interface LibraryRevealRequest {
   assetId: string
@@ -11,21 +11,20 @@ export interface LibraryRevealRequest {
 
 export function createUnifiedUIModule(_registry: ModuleRegistry): {
   isChatPanelVisible: Ref<boolean>
-  aiPanelActiveTab: Ref<AIPanelTabKey>
   librarySection: Ref<LibrarySectionKey>
   libraryRevealRequest: Ref<LibraryRevealRequest | null>
   setChatPanelVisible: (visible: boolean) => void
   setLibrarySection: (section: LibrarySectionKey) => void
   requestLibraryAssetReveal: (assetId: string) => void
 } {
-  const isChatPanelVisible = ref(true)
-  const aiPanelActiveTab = ref<AIPanelTabKey>('agent')
+  const showAgent = enabledApiCapabilities.has('agent')
+  const isChatPanelVisible = ref(showAgent)
   const librarySection = ref<LibrarySectionKey>('media')
   const libraryRevealRequest = ref<LibraryRevealRequest | null>(null)
   let libraryRevealRequestId = 0
 
   function setChatPanelVisible(visible: boolean): void {
-    isChatPanelVisible.value = visible
+    isChatPanelVisible.value = showAgent && visible
   }
 
   function setLibrarySection(section: LibrarySectionKey): void {
@@ -41,7 +40,6 @@ export function createUnifiedUIModule(_registry: ModuleRegistry): {
 
   return {
     isChatPanelVisible,
-    aiPanelActiveTab,
     librarySection,
     libraryRevealRequest,
     setChatPanelVisible,

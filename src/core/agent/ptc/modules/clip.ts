@@ -1,15 +1,6 @@
 import { isEqual } from 'lodash'
 import { abortable, yieldToMain } from '@/core/utils/abortable'
-import {
-  capture,
-  reference,
-  lookup,
-  link,
-  list,
-  overlap,
-  sourceRef,
-  current,
-} from './snapshots/clips'
+import { capture, reference, lookup, list, overlap, sourceRef, current } from './snapshots/clips'
 import { move, resize, update } from './timeline'
 import type { Handler } from '../sdk/handler'
 import type { CallContext } from '../runtime/execution'
@@ -19,18 +10,18 @@ import { getSupportedClipPropertyGroups } from '@/core/property-system/catalog'
 import { readClipGroup, resolveEffectParams } from '@/core/property-system/clipSnapshot'
 import { resolveSplitCuts } from '@/core/utils/clipCut'
 import { check, record, type Request, type Response } from '../shared/protocol'
-import type { ClipGroup } from '../shared/sdk.generated'
+import type { ClipGroup, ClipRef } from '../shared/sdk.generated'
 
-async function getClip(ctx: CallContext, id: unknown, opts: unknown = {}) {
-  const {
-    store,
-    signal,
-    session: { snapshots },
-  } = ctx.execution
+async function getClip(ctx: CallContext, id: unknown, opts: unknown = {}, kind?: ClipRef['kind']) {
+  const { store, signal, snapshots } = ctx.execution
   ctx.assertActive()
   check(typeof id === 'string' && id.trim())
   record(opts, ['groups'])
-  const item = store.getTimelineItem(id) ?? store.getCustomEffectItem(id)
+  const item =
+    kind === 'custom-effect'
+      ? store.getCustomEffectItem(id)
+      : (store.getTimelineItem(id) ??
+        (kind === undefined ? store.getCustomEffectItem(id) : undefined))
   check(item, '片段不存在', 'clip_not_found')
   const base = reference(item)
   const supported: readonly ClipGroup[] =
@@ -65,9 +56,12 @@ async function getClip(ctx: CallContext, id: unknown, opts: unknown = {}) {
       })
     }
     check(item === store.getCustomEffectItem(id), '效果已删除', 'clip_changed')
-    const ref = snapshots.allocate()
-    link(snapshots, item, value, ref, opts)
-    snapshots.originals.set(ref, 'effect')
+    const ref = snapshots.addClip({
+      kind: 'effect',
+      identity: new WeakRef(item),
+      options: opts,
+      value: JSON.parse(JSON.stringify(value)),
+    })
     return { ref, value }
   }
   const snapshot = capture(item)
@@ -85,19 +79,17 @@ async function getClip(ctx: CallContext, id: unknown, opts: unknown = {}) {
     check(props, '片段属性尚未就绪', 'clip_not_ready')
     Object.assign(value, { [group]: props })
   }
-  const ref = snapshots.allocate()
-  link(snapshots, snapshot.item, value, ref, opts)
-  snapshots.originals.set(ref, snapshot)
+  const ref = snapshots.addClip({
+    ...snapshot,
+    options: opts,
+    value: JSON.parse(JSON.stringify(value)),
+  })
   return { ref, value }
 }
 
 export const splitClip: Handler = async (ctx, { refs, args }) => {
   const { execution, assertActive } = ctx
-  const {
-    store,
-    signal,
-    session: { snapshots },
-  } = execution
+  const { store, signal, snapshots } = execution
   const cuts = args[1]
   const snapshot = sourceRef(snapshots, refs[0])
   current(store, snapshot)
@@ -135,28 +127,18 @@ export const splitClip: Handler = async (ctx, { refs, args }) => {
 
 export async function edit(ctx: CallContext, req: Request): Promise<Response> {
   const { execution, assertActive: verify } = ctx
-  const {
-    store,
-    signal,
-    session: { snapshots },
-  } = execution
+  const { store, signal, snapshots } = execution
   const {
     name,
     refs,
-    args: [first, second],
+    args: [, second],
   } = req
   const ref = refs[0]
   if (name === 'clip.remove') {
-    check(Array.isArray(first) && first.length && req.listRefs?.length === first.length)
     const items = new Map<string, number>()
     // 索引只用于预检。逐项提交仍查实时身份，分批让出主线程接收用户停止事件。
-    const index =
-      first.length > 64
-        ? new Map(
-            [...store.timelineItems, ...store.customEffectItems].map((item) => [item.id, item]),
-          )
-        : undefined
-    for (const [i, r] of req.listRefs.entries()) {
+    const index = refs.length > 64 ? {} : undefined
+    for (const [i, r] of refs.entries()) {
       if (i && i % 64 === 0) {
         await yieldToMain(signal)
         verify()
@@ -181,12 +163,13 @@ export async function edit(ctx: CallContext, req: Request): Promise<Response> {
     'unavailable',
   )
   verify()
-  const { value, options } = lookup(snapshots, store, ref)
+  const target = lookup(snapshots, store, ref)
+  const { value, options } = target
   if (name === 'clip.move') await move(store, value, second)
   else if (name === 'clip.resize') await resize(store, value, second)
   else
     await update(
-      value,
+      target,
       second,
       () => {
         verify()
@@ -194,7 +177,7 @@ export async function edit(ctx: CallContext, req: Request): Promise<Response> {
       },
       signal,
     )
-  const result = await getClip(ctx, value.id, options)
+  const result = await getClip(ctx, value.id, options, value.kind)
   if (name !== 'clip.update') {
     const info = overlap(store, result.value)
     Object.assign(result.value, info)

@@ -30,6 +30,15 @@ export type ResolvedLibraryEntry =
       owner: LibraryEntryOwner
     }
 
+export function sameLibraryEntry(a: ResolvedLibraryEntry, b: ResolvedLibraryEntry) {
+  return (
+    a.path === b.path &&
+    (a.kind === 'directory'
+      ? b.kind === 'directory' && b.directory === a.directory
+      : b.kind === 'asset' && b.asset === a.asset)
+  )
+}
+
 export interface ParsedLibraryPath {
   segments: string[]
   /** 输入是否以 `/` 结尾；目录两种写法都接受，文件忽略该标记。 */
@@ -56,7 +65,7 @@ function getDirectories(): ReadonlyMap<string, VirtualDirectory> {
 }
 
 function findRootDirectory(): VirtualDirectory | undefined {
-  return Array.from(getDirectories().values()).find((directory) => directory.parentId === null)
+  for (const dir of getDirectories().values()) if (dir.parentId === null) return dir
 }
 
 /** 资产库目录路径：根为 `/`，其余去掉末尾斜杠。 */
@@ -137,7 +146,10 @@ export function parseLibraryPath(input: string): ParsedLibraryPath {
   return { segments, trailingSlash }
 }
 
-function findChildDirectory(parent: VirtualDirectory, name: string): VirtualDirectory | undefined {
+export function findChildDirectory(
+  parent: VirtualDirectory,
+  name: string,
+): VirtualDirectory | undefined {
   const directories = getDirectories()
   const key = getLibraryNameKey(name)
   for (const childId of parent.childDirIds) {
@@ -147,16 +159,37 @@ function findChildDirectory(parent: VirtualDirectory, name: string): VirtualDire
   return undefined
 }
 
-function findAssetInDirectory(
-  directoryId: string,
-  name: string,
-): UnifiedLibraryAssetData | undefined {
+export function* directoryAssets(directoryId: string) {
   const store = getStore()
+  for (const id of store.getAssetIdsInDirectory(directoryId)) {
+    const asset = store.getAsset(id)
+    if (!asset || asset.parentDirectoryId !== directoryId)
+      throw new LibraryToolError('state_mismatch', '素材所属目录已变化')
+    yield asset
+  }
+}
+
+export function findAssetInDirectory(directoryId: string, name: string) {
   const key = getLibraryNameKey(name)
-  const assets = store.getAllAssets ? store.getAllAssets() : []
-  return assets.find(
-    (asset) => asset.parentDirectoryId === directoryId && getLibraryNameKey(asset.name) === key,
-  )
+  for (const asset of directoryAssets(directoryId))
+    if (getLibraryNameKey(asset.name) === key) return asset
+}
+
+/** 批量移动时每轮独立解析。同一目录只读取一次，提交前不复用旧成员。 */
+export function resolveLibraryEntries(paths: string[]) {
+  if (paths.length === 1) return [resolveLibraryEntry(paths[0]!)]
+  const folders = new Map<string, Map<string, UnifiedLibraryAssetData>>()
+  function find(directoryId: string, name: string) {
+    let assets = folders.get(directoryId)
+    if (!assets) {
+      assets = new Map()
+      for (const asset of directoryAssets(directoryId))
+        assets.set(getLibraryNameKey(asset.name), asset)
+      folders.set(directoryId, assets)
+    }
+    return assets.get(getLibraryNameKey(name))
+  }
+  return paths.map((path) => resolveLibraryEntry(path, find))
 }
 
 function buildDirectoryEntry(directory: VirtualDirectory): ResolvedLibraryEntry {
@@ -181,7 +214,10 @@ function buildAssetEntry(asset: UnifiedLibraryAssetData): ResolvedLibraryEntry {
 }
 
 /** 解析已存在的目录或文件；不存在返回 path_not_found，中间段是文件返回 path_invalid。 */
-export function resolveLibraryEntry(input: string): ResolvedLibraryEntry {
+export function resolveLibraryEntry(
+  input: string,
+  findAsset = findAssetInDirectory,
+): ResolvedLibraryEntry {
   const parsed = parseLibraryPath(input)
   const root = findRootDirectory()
   if (!root) {
@@ -208,7 +244,7 @@ export function resolveLibraryEntry(input: string): ResolvedLibraryEntry {
       continue
     }
 
-    const asset = findAssetInDirectory(current.id, segment)
+    const asset = findAsset(current.id, segment)
     if (asset) {
       if (!isLast) {
         throw new LibraryToolError('path_invalid', `路径中间段是文件：${segment}`, {

@@ -1,5 +1,15 @@
 // 只在 QuickJS 内执行。宿主函数、快照标识和原始内建方法只保存在闭包里。
-function _install(request, emit, input, manifest, drop, readHelp, available, installDebug, query) {
+function _install(
+  request,
+  emit,
+  input,
+  manifest,
+  readHelp,
+  available,
+  installDebug,
+  query,
+  isOutOfMemory,
+) {
   'use strict'
   const { parse, stringify } = JSON
   const { freeze, defineProperty, getOwnPropertyDescriptor, getPrototypeOf, hasOwn, create } =
@@ -20,7 +30,7 @@ function _install(request, emit, input, manifest, drop, readHelp, available, ins
   const errorName = nativeErrors.get.bind(nativeErrors)
   const refs = new WeakMap()
   const ref = WeakMap.prototype.get.bind(refs)
-  const remember = WeakMap.prototype.set.bind(refs)
+  const setRef = WeakMap.prototype.set.bind(refs)
   const errors = new WeakMap()
   const failure = WeakMap.prototype.get.bind(errors)
   const tag = WeakMap.prototype.set.bind(errors)
@@ -28,24 +38,8 @@ function _install(request, emit, input, manifest, drop, readHelp, available, ins
   const handles = new WeakMap()
   const getHandle = WeakMap.prototype.get.bind(handles)
   const setHandle = WeakMap.prototype.set.bind(handles)
-  const live = create(null)
-  const Weak = WeakRef
-  const deref = Function.prototype.call.bind(WeakRef.prototype.deref)
   const iterator = Symbol.iterator
   const timeline = Symbol('timeline')
-  let epoch = 0
-  // 负编号标识主线程快照，正编号标识 Worker 内的像素和数组。
-  function setRef(value, id) {
-    remember(value, id)
-    live[-id] = new Weak(value)
-  }
-  function sweep() {
-    for (const id in live)
-      if (!deref(live[id])) {
-        drop(+id)
-        delete live[id]
-      }
-  }
   function unpack(obj) {
     if (obj && hasOwn(obj, 'kind') && (obj.kind === 'array' || obj.kind === 'image')) {
       defineProperty(obj, 'released', { value: false, writable: true })
@@ -53,7 +47,6 @@ function _install(request, emit, input, manifest, drop, readHelp, available, ins
         obj.kind === 'image' ? { width: obj.width, height: obj.height } : create(null),
       )
       setHandle(value, obj)
-      live[obj.id] = new Weak(value)
       return value
     }
     if (isArray(obj)) for (let i = 0; i < obj.length; i++) obj[i] = unpack(obj[i])
@@ -88,7 +81,7 @@ function _install(request, emit, input, manifest, drop, readHelp, available, ins
   }
 
   // 不调用 getter 或 toJSON，不让脚本修改过的原型改变跨界的数据。
-  function encode(value, name, parents = null, slots, path = []) {
+  function encode(value, name, parents = null, extra, path = []) {
     if (value === timeline && name === 'media.readVisual' && path.length === 1 && path[0] === '0')
       return 'null'
     const invalid = (received, at = path) => {
@@ -110,8 +103,9 @@ function _install(request, emit, input, manifest, drop, readHelp, available, ins
         })
       if (name === 'outputText' && resource.kind === 'array' && path.length === 1)
         return encode(resource.meta, name)
-      if (!slots || name === 'fs.writeText' || (name === 'fs.write' && path.length > 1))
+      if (!extra || name === 'fs.writeText' || (name === 'fs.write' && path.length > 1))
         invalid(resource.kind === 'image' ? (resource.frame ? 'Frame' : 'Mat') : 'NDArray')
+      const { slots } = extra
       defineProperty(slots, slots.length, { value: { path, id: resource.id }, enumerable: true })
       return 'null'
     }
@@ -139,6 +133,8 @@ function _install(request, emit, input, manifest, drop, readHelp, available, ins
     if (array ? proto !== arrayPrototype : proto !== objectPrototype && proto !== null)
       invalid('非普通对象')
     const keys = ownKeys(value)
+    // 仍校验稠密普通数组及数据属性。只从内部 WeakMap 取编号，不读取片段字段。
+    const removing = extra && name === 'clip.remove' && array && path.length === 1
     let json = array ? '[' : '{'
     let count = 0
     for (let i = 0; i < keys.length; i++) {
@@ -152,19 +148,38 @@ function _install(request, emit, input, manifest, drop, readHelp, available, ins
       if (typeof key !== 'string') invalid('symbol key', [...path, key])
       if (!d?.enumerable || !hasOwn(d, 'value'))
         invalid(d?.enumerable ? 'accessor' : 'non-enumerable', [...path, key])
-      const item = encode(d.value, name, { value, next: parents }, slots, [...path, key])
+      if (removing) {
+        defineProperty(extra.refs, count++, { value: ref(d.value) || null, enumerable: true })
+        continue
+      }
+      const item = encode(d.value, name, { value, next: parents }, extra, [...path, key])
       if (count) json += ','
       if (!array) json += stringify(key) + ':'
       json += item
       count++
     }
     if (array && count !== value.length) invalid('array hole', [...path, string(count)])
-    return json + (array ? ']' : '}')
+    return removing ? 'null' : json + (array ? ']' : '}')
   }
 
-  function invoke(name, args, writer, stream) {
+  // 仅首参由快照身份决定。后续参数（包括可调整的分镜切点）仍按值传递。
+  const snapshotFirst = {
+    __proto__: null,
+    'clip.move': true,
+    'clip.resize': true,
+    'clip.update': true,
+    'clip.split': true,
+    'time.resolveCut': true,
+    'ai.detectScenes': true,
+    'timeline.moveTrack': true,
+    'timeline.updateTrack': true,
+    'timeline.removeTrack': true,
+    'project.update': true,
+  }
+
+  function invoke(name, args, resource, action) {
     const { min, max, form } = signatures[name]
-    if (!writer && !stream && (args.length < min || (max !== null && args.length > max))) {
+    if (!resource && (args.length < min || (max !== null && args.length > max))) {
       const count = max === null ? '至少 ' + min : min === max ? string(min) : min + '–' + max
       const expected =
         count +
@@ -191,20 +206,25 @@ function _install(request, emit, input, manifest, drop, readHelp, available, ins
       fail('invalid_content_type', '不能直接保存二进制数据', name)
     if (!available(name)) fail('unavailable', '操作未开放', name)
     if (hasOwn(debugNames, name)) return diagnostics[debugNames[name]](...args)
-    const slots = []
-    const json = encode(args, name, null, slots)
-    const extra = { __proto__: null, slots, timeline: args[0] === timeline }
-    if (writer) extra.writer = writer
-    if (stream) extra.stream = stream
-    if (name === 'clip.remove' && isArray(args[0])) {
-      extra.listRefs = []
-      for (let i = 0; i < args[0].length; i++)
-        defineProperty(extra.listRefs, i, { value: ref(args[0][i]) || null, enumerable: true })
+    const extra = {
+      __proto__: null,
+      slots: [],
+      timeline: name === 'media.readVisual' && args[0] === timeline,
+      refs: [],
     }
-    sweep()
-    const response = parse(
-      request(name, json, ref(args[0]) || 0, ref(args[1]) || 0, encode(extra, name)),
-    )
+    if (snapshotFirst[name]) {
+      const first = ref(args[0]) || null
+      extra.refs = name === 'clip.split' ? [first, ref(args[1]) || null] : [first]
+      args[0] = null
+    } else if (name === 'ai.detectBeats' || name === 'ai.analyzeMusic') {
+      // 宿主拒绝把快照当作音频路径或区间。
+      extra.refs = [ref(args[0]) || null, args.length > 1 ? ref(args[1]) || null : null]
+    }
+    if (resource)
+      extra[name === 'fs.createVideo' ? 'writer' : 'stream'] = { id: resource.id, action }
+    const json = encode(args, name, null, extra)
+    const response = parse(request(name, json, encode(extra, name)))
+    if (resource && hasOwn(response, 'closed') && response.closed) resource.closed = true
     if (hasOwn(response, 'error')) {
       const info = response.error
       const e = new GuestError(info.message)
@@ -213,22 +233,18 @@ function _install(request, emit, input, manifest, drop, readHelp, available, ins
       tag(e, info)
       throw e
     }
-    if (name === 'cv.release' || name === 'np.release') getHandle(args[0]).released = true
+    if (name === 'cv.release' || name === 'np.release') {
+      const handle = getHandle(args[0])
+      handle.released = true
+    }
     if (hasOwn(response, 'streamId')) {
-      const id = response.streamId,
-        created = epoch
+      const stream = { id: response.streamId, closed: false }
       const { width, height, start, stop } = response.value
       const sampled = hasOwn(response.value, 'step')
-      const step = sampled ? response.value.step : 1
-      let done = false
-      function checkEpoch() {
-        if (created !== epoch) fail('invalid_handle', '分析流已过期', name)
-      }
       function finish() {
-        checkEpoch()
-        if (!done) {
-          done = true
-          invoke(name, [], undefined, { id, action: 'return' })
+        if (!stream.closed) {
+          stream.closed = true
+          invoke(name, [], stream, 'return')
         }
         return { done: true }
       }
@@ -237,16 +253,13 @@ function _install(request, emit, input, manifest, drop, readHelp, available, ins
         height,
         start,
         stop,
-        ...(sampled ? { step } : {}),
+        ...(sampled ? { step: response.value.step } : {}),
         [iterator]: () => sequence,
         return: finish,
         next() {
-          checkEpoch()
-          if (done) return { done: true }
+          if (stream.closed) return { done: true }
           try {
-            const value = invoke(name, [], undefined, { id, action: 'next' })
-            done = value.frame + step >= stop
-            return { done: false, value }
+            return { done: false, value: invoke(name, [], stream, 'next') }
           } catch (error) {
             // Mat 预算不足等错误也可能发生在宿主取帧成功之后。
             try {
@@ -261,25 +274,22 @@ function _install(request, emit, input, manifest, drop, readHelp, available, ins
       return sequence
     }
     if (hasOwn(response, 'writerId')) {
-      const id = response.writerId,
-        created = epoch
-      let closed = false
+      const writer = { id: response.writerId, closed: false }
       const method =
         (action) =>
         (...values) => {
-          if (created !== epoch) fail('invalid_handle', '写入器已过期', name)
           if (values.length !== (action === 'write' ? 1 : 0))
             fail('invalid_arguments', '写入器参数错误', name)
-          if (closed && action === 'abort') return
-          if (closed) fail('invalid_handle', '写入器已关闭', name)
-          if (action !== 'write') closed = true
-          return invoke(name, values, { id, action })
+          if (writer.closed && action === 'abort') return
+          if (writer.closed) fail('invalid_handle', '写入器已关闭', name)
+          if (action !== 'write') writer.closed = true
+          return invoke(name, values, writer, action)
         }
       return freeze({ write: method('write'), close: method('close'), abort: method('abort') })
     }
     if (hasOwn(response, 'resources')) {
       const item = unpack(response.resources)
-      if (name === 'ai.selectSubject' || stream) return { ...response.value, mask: item }
+      if (name === 'ai.selectSubject' || action === 'next') return { ...response.value, mask: item }
       return item
     }
     if (hasOwn(response, 'links')) {
@@ -297,7 +307,6 @@ function _install(request, emit, input, manifest, drop, readHelp, available, ins
     getHandle,
     fail,
     query: (op, id) => query(op, id),
-    sweep,
   })
   const debugNames = create(null)
   for (const name in signatures) {
@@ -316,7 +325,6 @@ function _install(request, emit, input, manifest, drop, readHelp, available, ins
   freeze(modules.np.random)
   modules.media.TIMELINE = timeline
   for (const name in modules) expose(name, freeze(modules[name]))
-  expose('state', {})
   let running = false
   let activeOptions
   defineProperty(global, 'options', { get: () => activeOptions })
@@ -326,34 +334,41 @@ function _install(request, emit, input, manifest, drop, readHelp, available, ins
     try {
       const options = parse(input())
       activeOptions = options
-      epoch++
       const result = fn(options)
       if (result != null && typeof result.then === 'function')
-        return '{"closed":true,"failure":{"code":"js_error","message":"脚本不能返回 thenable"}}'
-      return '{"closed":false}'
+        return '{"failure":{"code":"js_error","message":"脚本不能返回 thenable"}}'
+      return '{}'
     } catch (e) {
       const info = failure(e)
-      const code = 'js_error'
-      const name = !info && isError(e) && errorName(getPrototypeOf(e))
-      const message = (name ? name + ': ' : '') + string(e?.message ?? e)
-      const stack = string(e?.stack ?? '')
+      // 原样交还引擎以免在 OOM 后读取用户属性或分配诊断字符串。
+      if (!info && isError(e) && isOutOfMemory(e)) throw e
+      let message = '脚本抛出了无法显示的异常'
+      let stack = ''
+      try {
+        if (!info) {
+          const name = isError(e) && errorName(getPrototypeOf(e))
+          message = (name ? name + ': ' : '') + string(e?.message ?? e)
+        }
+        stack = string(e?.stack ?? '')
+      } catch {
+        // throw 可以携带无原型对象、代理或抛错的 getter。
+      }
       return (
-        '{"closed":false,"failure":' +
-        encode(info || { code, message }) +
+        '{"failure":' +
+        encode(info || { code: 'js_error', message }) +
         ',"stack":' +
         stringify(stack) +
         '}'
       )
     } finally {
-      sweep()
       activeOptions = undefined
       running = false
     }
   })
-  // SDK 注册完毕后只浅冻结 QuickJS 全局对象，state 的内容仍可跨次修改。
+  // SDK 注册完毕后只浅冻结 QuickJS 全局对象。
   delete global.globalThis
   freeze(global)
   return () => {
-    request = emit = input = drop = readHelp = available = query = undefined
+    request = emit = input = readHelp = available = query = isOutOfMemory = undefined
   }
 }

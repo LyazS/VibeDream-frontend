@@ -1,46 +1,68 @@
+import type { CallContext } from '@/core/agent/ptc/runtime/execution'
 import { ExecutionResources } from '@/core/agent/ptc/runtime/resources'
 import { getPtcProgress } from '@/core/agent/ptc/runtime/progress'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type * as trackingReader from '@/core/tracking/reader'
-import {
-  invokeMask,
-  selectSubject,
-  type SelectionCache,
-} from '@/core/agent/ptc/modules/ai/segmentation'
+import type * as trackingReader from '@/core/agent/ptc/ai/tracking/reader'
+import { segment, selectSubject } from '@/core/agent/ptc/modules/ai/segmentation'
 import type { ExecutionContext } from '@/core/agent/ptc/runtime/execution'
 import { PtcError, type Request } from '@/core/agent/ptc/shared/protocol'
 
-const { infer, select, dispose, release, readerClosed } = vi.hoisted(() => ({
+const { infer, select, dispose, release, readerClosed, opened } = vi.hoisted(() => ({
   infer: vi.fn(),
   select: vi.fn(),
   dispose: vi.fn(),
   release: vi.fn(),
   readerClosed: vi.fn(),
+  opened: vi.fn(),
 }))
-// 分析用例直接注入 visualFile，不加载浏览器的文件和附件服务。
-vi.mock('@/core/agent/ptc/modules/access', () => ({
-  visualSource: () => {
-    throw Error('unexpected editor access')
-  },
+const { visualFile, ensureMediaReady } = vi.hoisted(() => ({
+  visualFile: vi.fn(),
+  ensureMediaReady: vi.fn(),
 }))
-vi.mock('@/core/unifiedStore', () => ({
-  useUnifiedStore: () => ({ ensureMediaReady: async () => {} }),
-}))
-vi.mock('@/core/segmentation/inference', () => ({
+vi.mock('@/core/asset/files', () => ({ assetFiles: { visualFile } }))
+vi.mock('@/core/agent/ptc/modules/access', () => ({ fileContext: () => ({}) }))
+vi.mock('@/core/agent/ptc/ai/segmentation/inference', () => ({
   MaskInference: class {
     constructor(readonly model: string) {}
     select = select
-    infer = infer
     dispose = dispose
     fallback = () => false
   },
 }))
-vi.mock('@/core/timelineitem/runtime/MediaBunnyTimelineClipRuntime', () => ({
-  MediaBunnyTimelineClipRuntime: class {
+vi.mock('@/core/mediabunny/bunny-media', () => ({
+  BunnyMedia: class {
+    constructor(file: File) {
+      opened(file)
+    }
+    ready = Promise.resolve()
     dispose = release
   },
 }))
-vi.mock('@/core/tracking/reader', async (importOriginal) => ({
+vi.mock('@/core/agent/ptc/ai/segmentation/input', () => ({
+  VideoInput: class {
+    prepare = (...args: unknown[]) => args
+    dispose = dispose
+  },
+}))
+vi.mock('@/core/agent/ptc/ai/segmentation/model', () => ({
+  inferMask: async (args: unknown[]) => ({ alpha: await infer(...args) }),
+}))
+vi.mock('@/core/agent/ptc/ai/segmentation/client', async () => {
+  const { streamMasks } = await import('@/core/agent/ptc/ai/segmentation/masks')
+  return {
+    readMasks: (
+      job: Parameters<typeof streamMasks>[0],
+      signal: AbortSignal,
+      verify: () => void,
+      update: (percent: number) => void,
+    ) =>
+      streamMasks(job, 'wasm', signal, (percent) => {
+        verify()
+        update(percent)
+      }),
+  }
+})
+vi.mock('@/core/agent/ptc/ai/tracking/reader', async (importOriginal) => ({
   ...(await importOriginal<typeof trackingReader>()),
   async *readFrames(
     _: unknown,
@@ -66,12 +88,23 @@ const ctx = {
   translate: vi.fn(),
   drawImage: vi.fn(),
 }
+const file = new File([], 'a.mp4')
+const getOriFile = vi.fn(() => file)
 const asset = {
   id: 'v',
   mediaType: 'video',
   mediaStatus: 'ready',
   duration: 65,
-  runtime: { bunny: { bunnyMedia: { width: 5, height: 3, clockwiseRotation: 90 } } },
+  runtime: {
+    bunny: {
+      bunnyMedia: {
+        width: 5,
+        height: 3,
+        clockwiseRotation: 90,
+        getOriFile,
+      },
+    },
+  },
 }
 const seed = {
   width: 5,
@@ -79,18 +112,23 @@ const seed = {
   layout: 'gray8' as const,
   data: Uint8Array.from({ length: 15 }, (_, i) => (i === 10 ? 255 : 0)),
 }
-const visualFile = vi.fn()
 let controller: AbortController
 function invoke(req: Request) {
-  return invokeMask(
+  return segment(
+    {
+      method: req.name,
+      execution: {
+        resources,
+        signal: controller.signal,
+        toolCallId: 'mask',
+        store: { ensureMediaReady },
+      },
+      assertActive() {
+        controller.signal.throwIfAborted()
+        if (!allowed) throw new PtcError('unavailable', 'denied')
+      },
+    } as unknown as CallContext,
     req,
-    resources,
-    visualFile,
-    { signal: controller.signal, toolCallId: 'mask' },
-    () => {
-      controller.signal.throwIfAborted()
-      if (!allowed) throw new PtcError('unavailable', 'denied')
-    },
   )
 }
 let resources: ExecutionResources
@@ -100,7 +138,12 @@ beforeEach(() => {
   allowed = true
   controller = new AbortController()
   visualFile.mockReturnValue({ asset })
-  vi.stubGlobal('document', { createElement: () => ({ getContext: () => ctx }) })
+  vi.stubGlobal(
+    'OffscreenCanvas',
+    class {
+      getContext = () => ctx
+    },
+  )
   infer.mockResolvedValue(new Uint8Array(15).fill(255))
   resources = new ExecutionResources()
 })
@@ -117,20 +160,18 @@ async function open(options: Record<string, unknown>, pixels?: Request['pixels']
   return () => invoke({ name, refs: [], args: [], stream: { id, action: 'next' } })
 }
 
-it('replaces a cancelled selection engine before retrying in the same session', async () => {
+it('releases an aborted engine and owns only the current selection engine per execution', async () => {
   vi.stubGlobal('ImageData', class {})
-  const analysis: SelectionCache = {}
   const request = () => {
     const { signal } = controller
-    const execution = { session: { analysis }, signal, toolCallId: 'mask' } as ExecutionContext
+    const execution = { resources, signal, toolCallId: 'mask' } as ExecutionContext
     return selectSubject(
       { execution, method: 'ai.selectSubject', assertActive: () => signal.throwIfAborted() },
       {
         name: 'ai.selectSubject',
         args: [null, { points: [{ x: 1, y: 1 }] }],
-        imageId: 1,
         refs: [],
-        pixels: [seed],
+        pixels: seed,
       },
     )
   }
@@ -140,26 +181,38 @@ it('replaces a cancelled selection engine before retrying in the same session', 
   })
   await expect(request()).rejects.toMatchObject({ code: 'cancelled' })
   expect(dispose).toHaveBeenCalledOnce()
-  expect(analysis.engine).toBeUndefined()
+  expect(resources.size).toBe(0)
   controller = new AbortController()
   select.mockResolvedValueOnce({ alpha: new Uint8Array(15).fill(255), score: 1 })
   await expect(request()).resolves.toMatchObject({ value: { score: 1 } })
-  expect(analysis.engine).toBeDefined()
+  const engine = resources.find('selection', 'ai.selectSubject')
+  expect(engine).toBeDefined()
+  select.mockResolvedValueOnce({ alpha: new Uint8Array(15).fill(255), score: 1 })
+  await request()
+  expect(resources.find('selection', 'ai.selectSubject')).toEqual(engine)
+  expect(select).toHaveBeenCalledTimes(3)
+  expect(visualFile).not.toHaveBeenCalled()
+  expect(resources.size).toBe(1)
   expect(dispose).toHaveBeenCalledOnce()
 })
 
-it('draws rotated frames upright, checks each reverse frame and closes when the path points to another asset', async () => {
-  const next = await open({ start: 60, frame: 63, mask: null }, [seed])
+it('keeps the original file and rotation across reverse and forward sweeps after path replacement', async () => {
+  const next = await open({ start: 60, frame: 63, mask: null }, seed)
+  expect(getOriFile).toHaveBeenCalledOnce()
   infer.mockResolvedValueOnce(new Uint8Array(15).fill(255)).mockImplementationOnce(() => {
-    visualFile.mockReturnValue({ asset: { ...asset, id: 'other' } })
+    visualFile.mockReturnValue({ asset: { ...asset, id: 'other', mediaStatus: 'missing' } })
     return new Uint8Array(15)
   })
-  await expect(next()).rejects.toMatchObject({ code: 'clip_changed' })
+  for (const frame of [60, 61, 62, 63, 64])
+    await expect(next()).resolves.toMatchObject({ value: { frame } })
+  expect(visualFile).toHaveBeenCalledOnce()
+  expect(getOriFile).toHaveBeenCalledOnce()
+  expect(opened.mock.calls[0][0]).toBe(file)
   expect(ctx.rotate).toHaveBeenCalledWith(Math.PI / 2)
-  expect(ctx.drawImage).toHaveBeenLastCalledWith({ index: 62 }, -1.5, -2.5, 3, 5)
-  expect(infer).toHaveBeenCalledTimes(2)
+  expect(ctx.drawImage).toHaveBeenCalledWith({ index: 62 }, -1.5, -2.5, 3, 5)
+  expect(infer).toHaveBeenCalledTimes(5)
   expect(dispose).toHaveBeenCalledOnce()
-  expect(readerClosed).toHaveBeenCalledTimes(2)
+  expect(readerClosed).toHaveBeenCalledTimes(3)
   expect(release).toHaveBeenCalledOnce()
   await expect(next()).rejects.toMatchObject({ code: 'invalid_handle' })
 })
@@ -167,7 +220,7 @@ it('draws rotated frames upright, checks each reverse frame and closes when the 
 it.each(['cancelled', 'worker_lost', 'unavailable'])(
   'discards the buffered prefix on %s',
   async (code) => {
-    const next = await open({ start: 60, frame: 62, mask: null }, [seed])
+    const next = await open({ start: 60, frame: 62, mask: null }, seed)
     await expect(next()).resolves.toMatchObject({ value: { frame: 60 } })
     if (code === 'unavailable') allowed = false
     else controller.abort(new PtcError(code as 'cancelled' | 'worker_lost', code))
@@ -181,18 +234,18 @@ it.each(['cancelled', 'worker_lost', 'unavailable'])(
 )
 it('returns a copy of a single confirmed anchor without loading a worker', async () => {
   const { data } = seed
-  const next = await open({ start: 64, frame: 64, mask: null }, [seed])
+  const next = await open({ start: 64, frame: 64, mask: null }, seed)
   const res = await next()
   expect(res).toMatchObject({ value: { frame: 64 }, pixels: { data } })
   expect('pixels' in res && res.pixels?.data).not.toBe(data)
   expect(infer).not.toHaveBeenCalled()
 })
 it('uses the input anchor even when the initialization result differs', async () => {
-  const next = await open({ start: 62, frame: 62, stop: 64, mask: null }, [seed])
+  const next = await open({ start: 62, frame: 62, stop: 64, mask: null }, seed)
   await expect(next()).resolves.toMatchObject({ value: { frame: 62 }, pixels: { data: seed.data } })
-  expect(infer).toHaveBeenCalledWith(expect.anything(), [], true, expect.any(AbortSignal), {
-    kind: 'anchor',
-    alpha: seed.data,
+  expect(infer).toHaveBeenCalledWith(expect.anything(), 'edgetam', 'wasm', {
+    task: 'anchor',
+    prior: seed.data,
   })
 })
 
@@ -201,7 +254,7 @@ it.each([{}, { points: [{ x: 1, y: 1 }] }, { box: [0, 0, 4, 3] }])(
   async (input) => {
     await expect(open({ frame: 0, ...input })).rejects.toMatchObject({ code: 'invalid_arguments' })
     if (Object.keys(input).length) {
-      await expect(open({ frame: 0, mask: null, ...input }, [seed])).rejects.toMatchObject({
+      await expect(open({ frame: 0, mask: null, ...input }, seed)).rejects.toMatchObject({
         code: 'invalid_arguments',
       })
     }
@@ -217,17 +270,17 @@ it('rejects mismatched, nonbinary and empty masks', async () => {
     const data = new Uint8Array(width * 3).fill(255)
     data[1] = value
     await expect(
-      open({ frame: 0, mask: null }, [{ width, height: 3, layout: 'gray8', data }]),
+      open({ frame: 0, mask: null }, { width, height: 3, layout: 'gray8', data }),
     ).rejects.toThrow()
   }
   await expect(
-    open({ frame: 0, mask: null }, [{ ...seed, data: new Uint8Array(15) }]),
+    open({ frame: 0, mask: null }, { ...seed, data: new Uint8Array(15) }),
   ).rejects.toThrow()
   expect(infer).not.toHaveBeenCalled()
 })
 
 it('counts the anchor and both sweeps once, including before the first mask is delivered', async () => {
-  const next = await open({ start: 60, frame: 62, mask: null }, [seed])
+  const next = await open({ start: 60, frame: 62, mask: null }, seed)
   expect(getPtcProgress('mask')).toBeUndefined()
   const seen: (number | undefined)[] = []
   infer.mockImplementation(() => {
@@ -247,8 +300,13 @@ it('clears portrait progress on early iterator return', async () => {
   const res = await invoke({ name, refs: [], args: ['/a.mp4', { start: 61 }] })
   if (!('streamId' in res) || !res.streamId) throw Error('no stream')
   const id = res.streamId
+  visualFile.mockImplementation(() => {
+    throw Error('removed')
+  })
   await invoke({ name, refs: [], args: [], stream: { id, action: 'next' } })
   expect(getPtcProgress('mask')?.percent).toBe(25)
+  expect(getOriFile).toHaveBeenCalledOnce()
+  expect(visualFile).toHaveBeenCalledOnce()
   await invoke({ name, refs: [], args: [], stream: { id, action: 'return' } })
   expect(getPtcProgress('mask')).toBeUndefined()
 })
@@ -260,11 +318,11 @@ it('ends blocked inference before a late result, releasing the frame, engine and
     start.resolve()
     return gate.promise
   })
-  const next = await open({ start: 60, frame: 63, mask: null }, [seed])
+  const next = await open({ start: 60, frame: 63, mask: null }, seed)
   const pending = next()
   try {
     await start.promise
-    const inferenceSignal = infer.mock.calls[0]![3] as AbortSignal
+    const inferenceSignal = controller.signal
     expect(inferenceSignal.aborted).toBe(false)
     controller.abort()
     expect(inferenceSignal.aborted).toBe(true)
@@ -282,8 +340,15 @@ it('ends blocked inference before a late result, releasing the frame, engine and
 
 it('releases a partially opened mask stream when the canvas is unavailable', async () => {
   const canvas = { getContext: () => null, width: 0, height: 0 }
-  vi.stubGlobal('document', { createElement: () => canvas })
-  const next = await open({ start: 0, stop: 3, frame: 0, mask: null }, [seed])
+  vi.stubGlobal(
+    'OffscreenCanvas',
+    class {
+      constructor() {
+        return canvas
+      }
+    },
+  )
+  const next = await open({ start: 0, stop: 3, frame: 0, mask: null }, seed)
   await expect(next()).rejects.toMatchObject({ code: 'analysis_failed' })
   expect(resources.size).toBe(0)
   expect(dispose).toHaveBeenCalledOnce()
@@ -291,22 +356,29 @@ it('releases a partially opened mask stream when the canvas is unavailable', asy
   expect(canvas).toMatchObject({ width: 0, height: 0 })
 })
 
-it('keeps the initialization error and reports every failed cleanup to the session', async () => {
+it('keeps the initialization error and reports every failed cleanup independently', async () => {
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
   const engineError = new Error('engine cleanup')
   const runtimeError = new Error('runtime cleanup')
   const canvas = { getContext: () => null, width: 0, height: 0 }
-  vi.stubGlobal('document', { createElement: () => canvas })
+  vi.stubGlobal(
+    'OffscreenCanvas',
+    class {
+      constructor() {
+        return canvas
+      }
+    },
+  )
   dispose.mockImplementationOnce(() => {
     throw engineError
   })
   release.mockRejectedValueOnce(runtimeError)
   try {
-    const next = await open({ start: 0, stop: 3, frame: 0, mask: null }, [seed])
+    const next = await open({ start: 0, stop: 3, frame: 0, mask: null }, seed)
     await expect(next()).rejects.toMatchObject({ code: 'analysis_failed' })
-    expect(await resources.dispose()).toBe(false)
-    expect(warn).toHaveBeenCalledWith('释放脚本资源失败', engineError)
-    expect(warn).toHaveBeenCalledWith('释放脚本资源失败', runtimeError)
+    await resources.dispose()
+    expect(warn).toHaveBeenCalledWith('释放分割资源失败', engineError)
+    expect(warn).toHaveBeenCalledWith('释放分割资源失败', runtimeError)
     expect(canvas).toMatchObject({ width: 0, height: 0 })
   } finally {
     warn.mockRestore()
@@ -343,7 +415,7 @@ it.each(['last frame', 'return', 'dispose'])(
       expect(dispose).not.toHaveBeenCalled()
       gate.resolve()
       await closing
-      expect(await resources.dispose()).toBe(false)
+      await resources.dispose()
       expect(warn).toHaveBeenCalledWith('释放脚本资源失败', failure)
       expect(release).toHaveBeenCalledOnce()
       expect(dispose).toHaveBeenCalledOnce()
@@ -354,3 +426,23 @@ it.each(['last frame', 'return', 'dispose'])(
     }
   },
 )
+
+it('restarts forward propagation from the initial anchor and returns the input mask exactly once', async () => {
+  infer.mockImplementationOnce(() => new Uint8Array(15))
+  const next = await open({ start: 60, frame: 62, mask: null }, seed)
+  for (const frame of [60, 61, 62, 63, 64]) {
+    const row = await next()
+    expect(row).toMatchObject({
+      value: { frame },
+      pixels: { data: frame === 62 ? seed.data : new Uint8Array(15).fill(255) },
+    })
+  }
+  expect(infer.mock.calls.map((args) => args[3])).toEqual([
+    { task: 'anchor', prior: seed.data },
+    { task: 'propagate', last: false },
+    { task: 'propagate', last: true },
+    { task: 'propagate', last: false },
+    { task: 'propagate', last: true },
+  ])
+  expect(resources.size).toBe(0)
+})

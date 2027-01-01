@@ -6,14 +6,12 @@ import { TimelineItemFactory } from '@/core/timelineitem/runtime/factory'
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
 import type { UnifiedTrackData } from '@/core/track/TrackTypes'
 import { createUnifiedTrackData } from '@/core/track/TrackTypes'
-import type { UnifiedMediaItemData } from '@/core/mediaitem/types'
 import { CUSTOM_EFFECT_DIRECTORY_TYPE } from '@/core/custom-effects/types'
 import { cloneCustomEffectTimelineItem } from '@/core/custom-effects/timelineItem'
 import type { CustomEffectTimelineItemData } from '@/core/custom-effects/types'
 import { assetPersistenceService } from '@/core/asset/persistence'
 import { globalMediaItemLoader } from '@/core/managers/media/MediaItemLoader'
 import { isMediaAsset } from '@/core/asset/types'
-import { shouldRecoverMediaIndexing } from '@/core/jobs'
 import { useProjectThumbnailService } from '@/core/composables/useProjectThumbnailService'
 import { framesToSeconds } from '@/core/utils/timeUtils'
 import { useAppI18n } from '@/core/composables/useI18n'
@@ -69,7 +67,6 @@ export function createUnifiedProjectModule(registry: ModuleRegistry) {
   const loadingDetails = ref('') // 详细信息
 
   let ensureMediaReadyForProjectLoad: ((mediaId: string) => Promise<unknown>) | null = null
-  let ensureMediaIndexingForProjectLoad: ((mediaId: string) => Promise<unknown>) | null = null
   let ensureTimelineItemResolvedForProjectLoad:
     | ((timelineItemId: string) => Promise<unknown>)
     | null = null
@@ -117,10 +114,6 @@ export function createUnifiedProjectModule(registry: ModuleRegistry) {
 
   function setMediaReadyEnsurer(ensurer: (mediaId: string) => Promise<unknown>): void {
     ensureMediaReadyForProjectLoad = ensurer
-  }
-
-  function setMediaIndexingEnsurer(ensurer: (mediaId: string) => Promise<unknown>): void {
-    ensureMediaIndexingForProjectLoad = ensurer
   }
 
   function setTimelineItemResolvedEnsurer(
@@ -473,39 +466,6 @@ export function createUnifiedProjectModule(registry: ModuleRegistry) {
           continue
         }
 
-        if (isMediaAsset(mediaItem) && isRecoverableMediaIndexing(mediaItem)) {
-          if (ensureMediaIndexingForProjectLoad) {
-            void ensureMediaIndexingForProjectLoad(mediaItem.id).catch((error) => {
-              console.error(
-                `❌ [rebuildMediaItems] 恢复素材索引任务失败，已跳过: ${mediaItem.name}`,
-                error,
-              )
-            })
-          } else {
-            console.warn(
-              `⚠️ [rebuildMediaItems] ensureMediaIndexing 未初始化，跳过恢复: ${mediaItem.name}`,
-            )
-          }
-
-          if (immediateLoadIds.has(mediaItem.id) && mediaItem.mediaStatus === 'pending') {
-            if (ensureMediaReadyForProjectLoad) {
-              void ensureMediaReadyForProjectLoad(mediaItem.id).catch((error) => {
-                console.error(
-                  `❌ [rebuildMediaItems] 恢复索引中的素材本地加载失败，已跳过: ${mediaItem.name}`,
-                  error,
-                )
-              })
-            } else {
-              console.warn(
-                `⚠️ [rebuildMediaItems] ensureMediaReady 未初始化，跳过索引中素材立即加载: ${mediaItem.name}`,
-              )
-            }
-          }
-
-          immediateCount++
-          continue
-        }
-
         if (immediateLoadIds.has(mediaItem.id)) {
           if (isMediaAsset(mediaItem) && mediaItem.mediaStatus === 'pending') {
             if (ensureMediaReadyForProjectLoad) {
@@ -779,7 +739,6 @@ export function createUnifiedProjectModule(registry: ModuleRegistry) {
 
     // 加载进度方法
     setMediaReadyEnsurer,
-    setMediaIndexingEnsurer,
     setTimelineItemResolvedEnsurer,
     updateLoadingProgress,
     resetLoadingState,
@@ -788,11 +747,3 @@ export function createUnifiedProjectModule(registry: ModuleRegistry) {
 
 // 导出类型定义
 export type UnifiedProjectModule = ReturnType<typeof createUnifiedProjectModule>
-
-function isRecoverableMediaIndexing(mediaItem: UnifiedMediaItemData): boolean {
-  if (mediaItem.mediaType !== 'video' && mediaItem.mediaType !== 'image') {
-    return false
-  }
-
-  return shouldRecoverMediaIndexing(mediaItem.metadata?.indexing)
-}

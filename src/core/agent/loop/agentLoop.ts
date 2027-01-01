@@ -9,8 +9,6 @@ import { executeToolBatch } from './executeToolBatch'
 export interface LoopServices {
   client: AgentClient
   sessions: AgentSessions
-  /** 切换账号可继续对话，下一段脚本仍要等待旧脚本完成工程写入与资源释放。 */
-  pendingScript?: Promise<void>
   isCurrent: (run: AgentRun) => boolean
   commitQueued: (run: AgentRun, batch: readonly QueuedInput[]) => Promise<void>
 }
@@ -77,7 +75,7 @@ export async function runLoop(run: AgentRun, services: LoopServices) {
       }
 
       // 内层已经确认没有插队消息。若有排队消息，立即进入下一个任务并提交它，
-      // 不在选中和开始写入之间等待。新任务重新获取供应商配置，沿用本会话的 PTC 环境。
+      // 不在选中和开始写入之间等待。新任务重新获取供应商配置，每次 run_js 独立执行。
       const task = followUp.shift()
       if (!task) return
       next = [task]

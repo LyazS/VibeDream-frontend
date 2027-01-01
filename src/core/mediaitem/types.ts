@@ -10,7 +10,6 @@ import type { MediaInfo } from '@/core/asset/files/probe'
 import type { LibraryAssetBase } from '@/core/asset/types'
 import { BunnyMedia } from '../mediabunny/bunny-media'
 import type { AudioWaveformLOD } from '../audiowaveform/types'
-import type { MusicAnalysisAnchor } from '../utils/music-analysis/types'
 import { isMediaExtension } from '../utils/mediaPathUtils'
 // ==================== 类型定义 ====================
 // ==================== 类型定义 ====================
@@ -69,7 +68,7 @@ export interface UnifiedMediaItemData extends LibraryAssetBase {
 
   // ==================== 元数据（状态相关） ====================
   duration?: number // 媒体时长（帧数），可能在不同阶段获得：服务器提供、用户输入、解析等
-  metadata?: UnifiedMediaItemMetadata // 素材分析元数据
+  metadata?: UnifiedMediaItemMetadata // 素材元数据
 }
 
 /**
@@ -77,102 +76,7 @@ export interface UnifiedMediaItemData extends LibraryAssetBase {
  */
 export interface UnifiedMediaItemMetadata {
   info?: MediaInfo
-  /** 素材 AI 索引结果 */
-  indexing?: UnifiedMediaIndexMetadata
-  /** 本地 All-In-One 音乐结构分析结果 */
-  musicAnalysis?: MusicAnalysisMetadata
 }
-
-export interface MusicAnalysisSegment {
-  start: number
-  end: number
-  label: string
-}
-
-/**
- * Persisted result of the local All-In-One pipeline. Runtime progress and errors
- * belong to JobRuntime; this object only records a completed analysis.
- */
-export interface MusicAnalysisMetadata {
-  schemaVersion: 1 | 2
-  pipelineVersion: string
-  analyzedAt: string
-  input: {
-    durationSeconds: number
-    sampleRate: 44_100
-  }
-  bpm: number | null
-  meter: number
-  beats: number[]
-  downbeats: number[]
-  beatPositions: number[]
-  segments: MusicAnalysisSegment[]
-  /** Compact, deterministic anchors intended for timeline editing. */
-  editingAnchors?: MusicAnalysisAnchor[]
-}
-
-export type MediaIndexStatus =
-  | 'idle'
-  | 'pending'
-  | 'processing'
-  | 'completed'
-  | 'partial_failed'
-  | 'failed'
-
-export interface BaseUnifiedMediaIndexMetadata {
-  mediaKind: 'video' | 'image'
-  indexStatus: MediaIndexStatus
-  /** User scoped current index identity. Legacy records may omit these fields. */
-  assetId?: string
-  manifestId?: string
-  contentSha256?: string
-  indexRecipeId?: string
-  indexVersion?: string
-  segmentPlanHash?: string
-  indexedAt?: string
-  taskId?: string
-}
-
-export interface UnifiedVideoIndexSegmentSummary {
-  pointId?: string
-  segmentKey?: string
-  segmentIndex: number
-  startTimecode: string
-  endTimecode: string
-  title?: string
-  summary?: string
-}
-
-export interface UnifiedImageIndexSummary {
-  title?: string
-  summary?: string
-}
-
-export interface UnifiedVideoMediaIndexMetadata extends BaseUnifiedMediaIndexMetadata {
-  mediaKind: 'video'
-  segmentCount?: number
-  failedSegmentCount?: number
-  summary?: UnifiedImageIndexSummary
-  segmentSummaries?: UnifiedVideoIndexSegmentSummary[]
-  segments?: Array<{
-    pointId: string
-    segmentKey: string
-    segmentIndex?: number
-    startTimecode?: string
-    endTimecode?: string
-    title?: string
-    summary?: string
-  }>
-}
-
-export interface UnifiedImageMediaIndexMetadata extends BaseUnifiedMediaIndexMetadata {
-  mediaKind: 'image'
-  summary?: UnifiedImageIndexSummary
-}
-
-export type UnifiedMediaIndexMetadata =
-  | UnifiedVideoMediaIndexMetadata
-  | UnifiedImageMediaIndexMetadata
 
 // ==================== 专门的状态类型定义 ====================
 

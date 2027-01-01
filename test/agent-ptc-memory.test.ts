@@ -6,76 +6,48 @@ import { MiB, jsHeapLimit } from '@/core/agent/ptc/shared/memory'
 import type { Request, ToWorker } from '@/core/agent/ptc/shared/protocol'
 import { createVm } from '@/core/agent/ptc/worker/vm'
 
-it('charges retained buffers across PTC runs and an Asyncify host call', async () => {
-  const host = vi.fn(async (req: Request) => {
-    await Promise.resolve()
-    return { value: { id: req.args[0] }, ref: 42 }
-  })
+it('charges buffers across an Asyncify host call and rejects allocations over the limit', async () => {
+  const host = vi.fn(async (req: Request) => ({ value: { id: req.args[0] }, ref: 42 }))
   const emit = vi.fn()
-  let serial = 0
   const vm = await createVm(host, emit)
-  const run = (source: string) =>
-    vm.run({
-      executionCount: ++serial,
-      capabilities: capabilities(),
-      source,
-      options: {},
-      filename: '@raw',
-      deadline: Date.now() + 5000,
-    })
-  try {
-    expect(await run('state.a = new Uint8Array(48 * 1024 ** 2); state.a[0] = 77')).toEqual({
-      closed: false,
-    })
-    expect(vm.usage().jsBytes).toBeGreaterThan(48 * MiB)
-    expect(
-      await run(`
-        outputText(clip.get("x").id, state.a[0])
-        state.b = new ArrayBuffer(20 * 1024 ** 2)
-      `),
-    ).toMatchObject({ closed: true, failure: { code: 'memory_exceeded' } })
-    expect(host).toHaveBeenCalledOnce()
-    expect(emit).toHaveBeenCalledWith([
-      { type: 'text', text: 'x' },
-      { type: 'json', value: 77 },
-    ])
-    expect(vm.usage().jsBytes).toBeLessThanOrEqual(jsHeapLimit)
-  } finally {
-    vm.dispose()
-  }
+  const result = await vm.run({
+    source: `const a=new Uint8Array(48*1024**2); a[0]=77
+    outputText(clip.get("x").id,a[0],debug.memory().jsBytes)
+    new ArrayBuffer(20*1024**2)`,
+    capabilities: capabilities(),
+    options: {},
+    filename: '@raw',
+    deadline: Date.now() + 5000,
+  })
+  expect(result.failure?.code).toBe('memory_exceeded')
+  expect(host).toHaveBeenCalledOnce()
+  const [id, byte, heap] = emit.mock.calls[0]![0].trimEnd().split(' ')
+  expect([id, byte]).toEqual(['x', '77'])
+  expect(Number(heap)).toBeGreaterThan(48 * MiB)
+  expect(Number(heap)).toBeLessThanOrEqual(jsHeapLimit)
 })
 
-it('allows the guest to catch OOM, free retained buffers and allocate again', async () => {
+it('allows a caught allocation failure to be handled inside one script', async () => {
   const emit = vi.fn()
-  let serial = 0
   const vm = await createVm(vi.fn(), emit)
-  const run = (source: string) =>
-    vm.run({
-      executionCount: ++serial,
-      capabilities: capabilities(),
-      source,
-      options: {},
-      filename: '@raw',
-      deadline: Date.now() + 5000,
-    })
   try {
     expect(
-      await run(`
-        state.a = new ArrayBuffer(48 * 1024 ** 2)
-        try { state.b = new ArrayBuffer(20 * 1024 ** 2) }
-        catch (e) { outputText(e.name, e.message) }
-        delete state.a
-      `),
-    ).toEqual({ closed: false })
-    expect(emit).toHaveBeenCalledWith([
-      { type: 'text', text: 'InternalError' },
-      { type: 'text', text: 'out of memory' },
-    ])
-    expect(vm.usage().jsBytes).toBeLessThan(16 * MiB)
-    expect(
-      await run('state.a = new ArrayBuffer(48 * 1024 ** 2); outputText(debug.memory().jsBytes)'),
-    ).toEqual({ closed: false })
-    expect(emit.mock.lastCall?.[0][0].value).toBeGreaterThan(48 * MiB)
+      await vm.run({
+        source: `let a=new ArrayBuffer(48*1024**2)
+      try { new ArrayBuffer(20*1024**2) } catch(e){outputText(e.name,e.message)}
+      a=null
+      outputText(debug.memory().jsBytes)
+      a=new ArrayBuffer(48*1024**2)
+      outputText(debug.memory().jsBytes)`,
+        capabilities: capabilities(),
+        options: {},
+        filename: '@raw',
+        deadline: Date.now() + 5000,
+      }),
+    ).toEqual({})
+    expect(emit).toHaveBeenCalledWith('InternalError out of memory\n')
+    expect(Number(emit.mock.calls[1]![0])).toBeLessThan(16 * MiB)
+    expect(Number(emit.mock.calls[2]![0])).toBeGreaterThan(48 * MiB)
   } finally {
     vm.dispose()
   }
@@ -127,8 +99,8 @@ it('uses the reserve to report OOM without charging diagnostics to it', async ()
 })
 
 it('reports OOM without re-entering the closed VM to query heap usage', async () => {
-  const result = { closed: true, failure: { code: 'memory_exceeded', message: 'out of memory' } }
-  const usage = vi.fn()
+  const result = { failure: { code: 'memory_exceeded', message: 'out of memory' } }
+  const dispose = vi.fn()
   const worker: {
     postMessage: ReturnType<typeof vi.fn>
     onmessage?: (event: { data: ToWorker }) => Promise<void>
@@ -137,7 +109,7 @@ it('reports OOM without re-entering the closed VM to query heap usage', async ()
   vi.doMock('@/core/agent/ptc/worker/vm', () => ({
     createVm: async () => ({
       run: async () => result,
-      usage,
+      dispose,
     }),
   }))
   try {
@@ -147,7 +119,6 @@ it('reports OOM without re-entering the closed VM to query heap usage', async ()
         type: 'run',
         generation: 1,
         input: {
-          executionCount: 1,
           capabilities: capabilities(),
           source: '',
           filename: '@raw',
@@ -156,10 +127,38 @@ it('reports OOM without re-entering the closed VM to query heap usage', async ()
         },
       },
     })
-    expect(usage).not.toHaveBeenCalled()
+    expect(dispose).not.toHaveBeenCalled()
     expect(worker.postMessage).toHaveBeenCalledWith({ type: 'done', generation: 1, result })
   } finally {
     vi.doUnmock('@/core/agent/ptc/worker/vm')
     vi.unstubAllGlobals()
   }
+})
+
+it.each([
+  ['throw Error("out of memory")', 'js_error'],
+  ['throw Object.create(null)', 'js_error'],
+  ['throw { name:"SyntaxError", code:"js_syntax", get message(){throw 1} }', 'js_error'],
+  [
+    'throw Object.assign(new Error("out of memory"), { name:"InternalError", code:"memory_exceeded" })',
+    'js_error',
+  ],
+  ['try { new ArrayBuffer(80*1024**2) } catch { throw new Error("ordinary") }', 'js_error'],
+  ['try { new ArrayBuffer(80*1024**2) } catch (e) { throw Object.create(e) }', 'js_error'],
+  [
+    'try { new ArrayBuffer(80*1024**2) } catch (e) { e.message="ordinary";e.code="js_error";Object.setPrototypeOf(e,null);throw e }',
+    'memory_exceeded',
+  ],
+  ['throw new InternalError("out of memory")', 'js_error'],
+])('classifies the actual thrown value in %s', async (source, code) => {
+  const vm = await createVm(vi.fn(), vi.fn())
+  const result = await vm.run({
+    source,
+    capabilities: capabilities(),
+    options: {},
+    filename: '@raw',
+    deadline: Date.now() + 5000,
+  })
+  if (result.failure?.code !== 'memory_exceeded') vm.dispose()
+  expect(result.failure?.code).toBe(code)
 })

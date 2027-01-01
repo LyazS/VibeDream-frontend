@@ -42,3 +42,29 @@ export async function checkSourceTimes() {
     }
   }
 }
+
+/** 用逐帧绘制的真实视频驱动正式分割流，覆盖 Worker 中的解码和时序传播。 */
+export async function maskVideo(
+  canvas: HTMLCanvasElement,
+  count: number,
+  draw?: (index: number) => void | Promise<void>,
+) {
+  const { Output, WebMOutputFormat, BufferTarget, CanvasSource } = await import('mediabunny')
+  const target = new BufferTarget()
+  const output = new Output({ format: new WebMOutputFormat(), target })
+  const source = new CanvasSource(canvas, { codec: 'vp9', bitrate: 8_000_000 })
+  output.addVideoTrack(source, { frameRate: 30 })
+  await output.start()
+  for (let i = 0; i < count; i++) {
+    await draw?.(i)
+    await source.add(i / 30, 1 / 30)
+  }
+  source.close()
+  await output.finalize()
+  const { width, height } = canvas
+  return {
+    file: new File([target.buffer!], 'sample.webm', { type: 'video/webm' }),
+    source: { width, height, rotation: 0 },
+    range: { width, height, start: 0, stop: count },
+  }
+}

@@ -2,7 +2,7 @@
 
 ![alt text](docs/image.png)
 基于 Vue 3 与 TypeScript 的浏览器视频编辑器，支持本地文件、远程素材、时间轴编辑、
-Agent 对话和统一 AI 任务。账户、持久化任务与模型调用由 `cloudflare-backend/` 提供。
+Agent 对话和本地媒体分析。账户与对话模型调用由 `cloudflare-backend/` 提供。
 
 ## 本地完整联调
 
@@ -28,7 +28,7 @@ npx playwright install chromium
 npm run test:filesystem:browser
 ```
 
-已安装 Google Chrome 时，可使用 `PLAYWRIGHT_CHANNEL=chrome npm run test:filesystem:browser`，无需下载测试浏览器。浏览器测试会启动独立的 Vite 服务（端口 5183），使用隔离上下文和仓库内小型视频素材，验证导入解码、刷新恢复、Agent 附件文件、IndexedDB 隔离与访问失败重试；不调用真实模型。
+已安装 Google Chrome 时，可使用 `PLAYWRIGHT_CHANNEL=chrome npm run test:filesystem:browser`，无需下载测试浏览器。浏览器测试会启动独立的 Vite 服务（端口 5183），使用隔离上下文和仓库内小型视频素材，验证导入解码、刷新恢复、Agent 附件文件、IndexedDB 隔离与访问失败重试。默认跳过需本地权重的推理用例，测试不会调用远端对话模型。
 
 实现见 [OPFSAdapter](src/core/filesystem/adapters/OPFSAdapter.ts)，单元与浏览器回归分别在
 [filesystem-opfs.test.ts](test/filesystem-opfs.test.ts) 和 [opfs.spec.ts](test/browser/opfs.spec.ts)。
@@ -48,10 +48,10 @@ LightCut-frontend/
     components/       Vue 组件、编辑面板与调试面板
     core/
       agent/          Agent 运行时、工具与本地会话
-      ai-tasks/       统一 AI 任务前端客户端与类型
+        ptc/ai/       本地视觉与音乐分析 Worker
       filesystem/     File System Access 与 OPFS 适配器
       effect-template/ 转场与滤镜目录
-      utils/          时间轴、媒体与音乐分析工具
+      utils/          时间轴和媒体工具
     config/           API 能力与运行时配置
     locales/          中英文文案
   test/               Vitest 与 Playwright 测试

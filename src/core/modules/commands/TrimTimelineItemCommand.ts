@@ -6,17 +6,12 @@
 import { generateCommandId } from '@/core/utils/idGenerator'
 import type { SimpleCommand } from '@/core/modules/commands/types'
 import type {
-  AIMarks,
   TimelineMarker,
   UnifiedTimelineItemData,
 } from '@/core/timelineitem/model/timelineItem'
 import type { MediaType, UnifiedMediaItemData } from '@/core/mediaitem/types'
 import type { UnifiedTimeRange } from '@/core/types/timeRange'
-import {
-  cloneAIMarks,
-  cloneTimelineMarkers,
-  normalizeTimelineMarkers,
-} from '@/core/utils/timelineMarkerUtils'
+import { cloneTimelineMarkers, normalizeTimelineMarkers } from '@/core/utils/timelineMarkerUtils'
 import { historyLabels } from '@/core/modules/historyLabel'
 
 export type TrimTimelineItemSide = 'start' | 'end'
@@ -118,10 +113,8 @@ export class TrimTimelineItemCommand implements SimpleCommand {
   public readonly historyLabel: ReturnType<typeof historyLabels.trimTimelineItem>
   private originalTimeRange: UnifiedTimeRange
   private originalMarkers: TimelineMarker[]
-  private originalAIMarks: AIMarks | undefined
   private newTimeRange: UnifiedTimeRange
   private nextMarkers: TimelineMarker[]
-  private nextAIMarks: AIMarks | undefined
   private _isDisposed = false
 
   constructor(
@@ -143,7 +136,6 @@ export class TrimTimelineItemCommand implements SimpleCommand {
       originalTimelineItem.markers,
       this.originalTimeRange,
     )
-    this.originalAIMarks = cloneAIMarks(originalTimelineItem.aiMarks)
 
     const mediaItem = this.mediaModule.getMediaItem(originalTimelineItem.mediaItemId)
     this.newTimeRange = calculateTrimTimeRange({
@@ -154,16 +146,11 @@ export class TrimTimelineItemCommand implements SimpleCommand {
     })
 
     this.nextMarkers = cloneTimelineMarkers(this.originalMarkers)
-    this.nextAIMarks = cloneAIMarks(this.originalAIMarks)
 
     this.historyLabel = historyLabels.trimTimelineItem(mediaItem?.name)
   }
 
-  private applyState(
-    timeRange: UnifiedTimeRange,
-    markers: TimelineMarker[],
-    aiMarks: AIMarks | undefined,
-  ): void {
+  private applyState(timeRange: UnifiedTimeRange, markers: TimelineMarker[]): void {
     const timelineItem = this.timelineModule.getTimelineItem(this.timelineItemId)
     if (!timelineItem) {
       throw new Error(`找不到时间轴项目: ${this.timelineItemId}`)
@@ -171,15 +158,14 @@ export class TrimTimelineItemCommand implements SimpleCommand {
 
     this.timelineModule.setTimelineItemTimeRangeForCmd(this.timelineItemId, timeRange)
     timelineItem.markers = cloneTimelineMarkers(markers)
-    timelineItem.aiMarks = cloneAIMarks(aiMarks)
   }
 
   async execute(): Promise<void> {
-    this.applyState(this.newTimeRange, this.nextMarkers, this.nextAIMarks)
+    this.applyState(this.newTimeRange, this.nextMarkers)
   }
 
   async undo(): Promise<void> {
-    this.applyState(this.originalTimeRange, this.originalMarkers, this.originalAIMarks)
+    this.applyState(this.originalTimeRange, this.originalMarkers)
   }
 
   get isDisposed(): boolean {

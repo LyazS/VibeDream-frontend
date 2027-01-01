@@ -295,7 +295,6 @@ import { ref, computed, nextTick, onBeforeUnmount, onMounted, watch, type Compon
 import { NScrollbar, type ScrollbarInst } from 'naive-ui'
 import { useAppI18n } from '@/core/composables/useI18n'
 import { useMarqueeSelection } from '@/core/composables/useMarqueeSelection'
-import { useMusicStructureAnalysis } from '@/core/composables/useMusicStructureAnalysis'
 import { useUnifiedStore } from '@/core/unifiedStore'
 import type { DisplayItem, VirtualDirectory, ClipboardItem, SortBy } from '@/core/directory/types'
 import { CUSTOM_EFFECT_DIRECTORY_TYPE } from '@/core/custom-effects/types'
@@ -332,10 +331,6 @@ import AssetThumbnail from '@/components/panels/AssetThumbnail.vue'
 import MediaPreviewModal from '@/components/modals/MediaPreviewModal.vue'
 import LibraryBreadcrumb from './LibraryBreadcrumb.vue'
 import {
-  MUSIC_ANALYSIS_MAX_DURATION_SECONDS,
-  MUSIC_ANALYSIS_MIN_DURATION_SECONDS,
-} from '@/core/utils/music-analysis'
-import {
   captureDroppedRoots,
   createMediaFileImportService,
   importLibraryAssets,
@@ -362,7 +357,6 @@ import {
 const unifiedStore = useUnifiedStore()
 const mediaFileImportService = createMediaFileImportService(unifiedStore)
 const { t } = useAppI18n()
-const { analyzeMusicStructure } = useMusicStructureAnalysis()
 const fileNameTooltip = ref({
   visible: false,
   name: '',
@@ -910,32 +904,6 @@ const currentMenuItems = computed((): MenuItem[] => {
           showContextMenu.value = false
         },
       },
-      ...(canStartMediaIndexing(target)
-        ? ([
-            { type: 'separator' as const },
-            {
-              label: t('media.startIndexing'),
-              icon: IconComponents.SEARCH,
-              onClick: handleStartMediaIndexing,
-            },
-          ] satisfies MenuItem[])
-        : []),
-      ...(canStartMusicStructureAnalysis(target)
-        ? ([
-            { type: 'separator' as const },
-            {
-              label: t('media.musicAnalysis'),
-              icon: IconComponents.MUSIC,
-              onClick: handleStartMusicStructureAnalysis,
-            },
-            {
-              label: t('media.musicAnalysisCancel'),
-              icon: IconComponents.CLOSE,
-              onClick: handleCancelMusicStructureAnalysis,
-              disabled: !canCancelMusicStructureAnalysis(target),
-            },
-          ] satisfies MenuItem[])
-        : []),
       ...(getMediaItem(target.id)
         ? ([
             { type: 'separator' as const },
@@ -1914,7 +1882,6 @@ async function handlePasteFromClipboard(): Promise<void> {
 
 /**
  * 判断素材是否可以取消
- * 仅媒体处理链路的根任务支持取消；索引任务单独走 indexStatus，不在这里混用。
  */
 function canCancel(item: DisplayItem): boolean {
   if (item.type !== 'asset') return false
@@ -1955,114 +1922,6 @@ async function handleCancelTask(): Promise<void> {
     }
   } else {
     unifiedStore.messageWarning(t('media.cancelFailed', { name: mediaItem.name }))
-  }
-}
-
-function canStartMediaIndexing(item: DisplayItem): boolean {
-  if (item.type !== 'asset') {
-    return false
-  }
-
-  const mediaItem = getMediaItem(item.id)
-  return Boolean(
-    mediaItem &&
-      (mediaItem.mediaType === 'video' || mediaItem.mediaType === 'image') &&
-      mediaItem.mediaStatus === 'ready',
-  )
-}
-
-async function handleStartMediaIndexing(): Promise<void> {
-  if (!contextMenuTarget.value || contextMenuTarget.value.type !== 'asset') return
-
-  const mediaItem = getMediaItem(contextMenuTarget.value.id)
-  if (!mediaItem || (mediaItem.mediaType !== 'video' && mediaItem.mediaType !== 'image')) {
-    return
-  }
-
-  showContextMenu.value = false
-  unifiedStore.messageSuccess(t('media.startIndexingStarted', { name: mediaItem.name }))
-
-  try {
-    await unifiedStore.ensureMediaIndexing(mediaItem.id)
-    const status = mediaItem.metadata?.indexing?.indexStatus
-    unifiedStore.messageSuccess(
-      t(
-        status === 'partial_failed'
-          ? 'media.startIndexingPartialSuccess'
-          : 'media.startIndexingSuccess',
-        { name: mediaItem.name },
-      ),
-    )
-  } catch (error) {
-    console.error('素材索引失败:', error)
-    unifiedStore.messageError(
-      t('media.startIndexingFailed', {
-        name: mediaItem.name,
-        error: error instanceof Error ? error.message : t('media.unknown'),
-      }),
-    )
-  }
-}
-
-function getMusicAnalysisDurationSeconds(mediaItem: UnifiedMediaItemData): number | null {
-  const duration = mediaItem.runtime.bunny?.bunnyMedia?.duration
-  return typeof duration === 'number' && Number.isFinite(duration) ? duration : null
-}
-
-function canStartMusicStructureAnalysis(item: DisplayItem): boolean {
-  if (item.type !== 'asset') return false
-
-  const mediaItem = getMediaItem(item.id)
-  if (
-    !mediaItem ||
-    mediaItem.mediaStatus !== 'ready' ||
-    (mediaItem.mediaType !== 'audio' && mediaItem.mediaType !== 'video')
-  ) {
-    return false
-  }
-
-  const duration = getMusicAnalysisDurationSeconds(mediaItem)
-  return (
-    duration !== null &&
-    Boolean(mediaItem.runtime.bunny?.bunnyMedia?.getAudioTrackInfo()) &&
-    duration >= MUSIC_ANALYSIS_MIN_DURATION_SECONDS &&
-    duration <= MUSIC_ANALYSIS_MAX_DURATION_SECONDS
-  )
-}
-
-function canCancelMusicStructureAnalysis(item: DisplayItem): boolean {
-  if (item.type !== 'asset') return false
-
-  const task = unifiedStore.jobTaskViews.find(
-    (candidate) =>
-      candidate.rootResourceId === `music-structure-analysis:${item.id}` &&
-      candidate.actions.canCancel,
-  )
-  return Boolean(task)
-}
-
-async function handleStartMusicStructureAnalysis(): Promise<void> {
-  if (!contextMenuTarget.value || contextMenuTarget.value.type !== 'asset') return
-
-  const mediaItem = getMediaItem(contextMenuTarget.value.id)
-  if (!mediaItem || !canStartMusicStructureAnalysis(contextMenuTarget.value)) return
-
-  showContextMenu.value = false
-  await analyzeMusicStructure(mediaItem.id, true)
-}
-
-async function handleCancelMusicStructureAnalysis(): Promise<void> {
-  if (!contextMenuTarget.value || contextMenuTarget.value.type !== 'asset') return
-
-  const mediaItem = getMediaItem(contextMenuTarget.value.id)
-  if (!mediaItem) return
-
-  showContextMenu.value = false
-  const cancelled = await unifiedStore.cancelMusicStructureAnalysis(mediaItem.id)
-  if (cancelled) {
-    unifiedStore.messageSuccess(t('media.musicAnalysisCancelSuccess', { name: mediaItem.name }))
-  } else {
-    unifiedStore.messageWarning(t('media.musicAnalysisCancelFailed', { name: mediaItem.name }))
   }
 }
 
@@ -2338,8 +2197,6 @@ async function handleBatchDelete(): Promise<void> {
     },
   })
 }
-
-// ==================== AI 描述分析功能 ====================
 </script>
 
 <style scoped>

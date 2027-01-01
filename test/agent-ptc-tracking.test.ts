@@ -1,37 +1,37 @@
-import { selectionBox } from '@/core/tracking/segment'
+import type { CallContext } from '@/core/agent/ptc/runtime/execution'
+import { selectionBox } from '@/core/agent/ptc/ai/tracking/segment'
 import { beforeEach, expect, it, vi } from 'vitest'
-import { analyzeSubject } from '@/core/agent/ptc/modules/ai/tracking'
+import { trackSubject } from '@/core/agent/ptc/modules/ai/tracking'
 import { getPtcProgress } from '@/core/agent/ptc/runtime/progress'
-import type { TrackingJob, TrackingReply } from '@/core/tracking/workerProtocol'
+import { ExecutionResources } from '@/core/agent/ptc/runtime/resources'
+import type { TrackingJob } from '@/core/agent/ptc/ai/tracking/workerProtocol'
 
 const { run, terminate } = vi.hoisted(() => ({
-  run: vi.fn<(job: TrackingJob, emit: (data: TrackingReply) => void) => void>(),
+  run: vi.fn<(job: TrackingJob, emit: (data: object) => void) => void>(),
   terminate: vi.fn(),
 }))
-// 分析用例直接注入 visualFile，不加载浏览器的文件和附件服务。
-vi.mock('@/core/agent/ptc/modules/access', () => ({
-  visualSource: () => {
-    throw Error('unexpected editor access')
-  },
+const { visualFile, ensureMediaReady } = vi.hoisted(() => ({
+  visualFile: vi.fn(),
+  ensureMediaReady: vi.fn(),
 }))
-vi.mock('@/core/unifiedStore', () => ({
-  useUnifiedStore: () => ({ ensureMediaReady: async () => {} }),
-}))
-vi.mock('@/core/tracking/tracking.worker.ts?worker', () => ({
+vi.mock('@/core/asset/files', () => ({ assetFiles: { visualFile } }))
+vi.mock('@/core/agent/ptc/modules/access', () => ({ fileContext: () => ({}) }))
+vi.mock('@/core/agent/ptc/ai/tracking/tracking.worker.ts?worker', () => ({
   default: class {
-    onmessage!: (event: { data: TrackingReply }) => void
-    postMessage(job: TrackingJob) {
-      run(job, (data) => this.onmessage({ data }))
+    onmessage!: (event: { data: unknown }) => void
+    postMessage({ id, input }: { id: number; input: TrackingJob }) {
+      const deliver = this.onmessage
+      run(input, (data) => deliver({ data: { ...data, id } }))
     }
     terminate = terminate
   },
 }))
 
 const toolCallId = 'track'
+const anchor = { frame: 8, box: [10, 20, 40, 50], score: 1 }
 const path = '/v.mp4'
 const file = new File([], 'v.mp4')
-const visualFile = vi.fn()
-const media = { width: 200, height: 120, clockwiseRotation: 90, getOriFile: () => file }
+const media = { width: 200, height: 120, clockwiseRotation: 90, getOriFile: vi.fn(() => file) }
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -48,15 +48,22 @@ beforeEach(() => {
 })
 
 function track(options = {}, signal = new AbortController().signal) {
-  return analyzeSubject(
+  return trackSubject(
+    {
+      method: 'ai.trackSubject',
+      execution: {
+        signal,
+        toolCallId,
+        resources: new ExecutionResources(),
+        store: { ensureMediaReady },
+      },
+      assertActive: () => signal.throwIfAborted(),
+    } as unknown as CallContext,
     {
       name: 'ai.trackSubject',
       args: [path, { frame: 8, box: [10, 20, 40, 50], ...options }],
       refs: [],
     },
-    visualFile,
-    { signal, toolCallId },
-    () => signal.throwIfAborted(),
   )
 }
 
@@ -67,14 +74,13 @@ it.each([
   [{ direction: 'backward', start: 3, stop: 17, stopBelow: 1 }, 3, 9, 1],
 ] as const)('bounds the source frame sweep for %j', async (options, start, end, stopBelow) => {
   run.mockImplementationOnce((_, emit) => {
-    emit({ type: 'progress', percent: 40 })
+    emit({ type: 'progress', event: 40 })
     expect(getPtcProgress(toolCallId)?.percent).toBe(40)
-    emit({ type: 'done', result: [] })
+    emit({ type: 'done', result: [anchor] })
   })
-  await expect(track(options)).resolves.toEqual([])
-  expect(visualFile).toHaveBeenCalledWith(path)
+  await expect(track(options)).resolves.toEqual({ value: [anchor] })
+  expect(visualFile).toHaveBeenCalledWith(expect.anything(), path)
   expect(run.mock.calls[0][0]).toEqual({
-    type: 'track',
     pivot: 8,
     span: { start, end },
     stopBelow,
@@ -96,25 +102,41 @@ it.each([-0.01, 1.01, '0.35', null, NaN, Infinity])(
   },
 )
 
-it('keeps results through a relink and a decoder rebuild of the same video', async () => {
-  run.mockImplementationOnce((_, emit) => {
-    const { asset } = visualFile(path)
-    visualFile.mockReturnValue({
-      path,
-      asset: { ...asset, source: {}, runtime: { bunny: { bunnyMedia: { ...media } } } },
-    })
-    emit({ type: 'done', result: [] })
+it('uses the captured file for progress and completion even if the path is taken', async () => {
+  run.mockImplementationOnce((job, emit) => {
+    expect(job.file).toBe(file)
+    visualFile.mockReturnValue({ path, asset: { mediaType: 'image', id: 'replacement' } })
+    emit({ type: 'progress', event: 40 })
+    emit({ type: 'done', result: [anchor] })
   })
-  await expect(track()).resolves.toEqual([])
+  await expect(track()).resolves.toEqual({ value: [anchor] })
+  expect(media.getOriFile).toHaveBeenCalledOnce()
+  expect(visualFile).toHaveBeenCalledOnce()
+  await expect(track()).rejects.toMatchObject({ code: 'unsupported_asset_type' })
   expect(terminate).toHaveBeenCalledOnce()
+  expect(getPtcProgress(toolCallId)).toBeUndefined()
 })
 
-it('discards results if another asset takes the video path while tracking', async () => {
+it.each([
+  { type: 'unknown' },
+  { type: 'done' },
+  { type: 'done', result: null },
+  { type: 'done', result: [] },
+  { type: 'done', result: [{ ...anchor, frame: 7 }] },
+  { type: 'done', result: [{ ...anchor, score: NaN }] },
+  { type: 'done', result: [{ frame: 8 }] },
+  { type: 'progress', event: Infinity },
+  { type: 'error', message: 42 },
+])('rejects a malformed tracking reply %j without looking up a removed asset', async (data) => {
   run.mockImplementationOnce((_, emit) => {
-    visualFile.mockReturnValue({ path, asset: { id: 'replacement' } })
-    emit({ type: 'done', result: [] })
+    visualFile.mockImplementation(() => {
+      throw Error('removed')
+    })
+    emit(data)
   })
-  await expect(track()).rejects.toMatchObject({ code: 'clip_changed' })
+  await expect(track()).rejects.toMatchObject({ code: 'analysis_failed' })
+  expect(visualFile).toHaveBeenCalledOnce()
+  expect(media.getOriFile).toHaveBeenCalledOnce()
   expect(terminate).toHaveBeenCalledOnce()
   expect(getPtcProgress(toolCallId)).toBeUndefined()
 })

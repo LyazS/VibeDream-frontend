@@ -7,7 +7,7 @@ export default defineConfig({
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
   },
   define: {
-    'import.meta.env.VITE_API_CAPABILITIES': JSON.stringify('media.indexing'),
+    'import.meta.env.VITE_API_CAPABILITIES': JSON.stringify('media,other'),
   },
   test: {
     environment: 'node',
@@ -17,7 +17,8 @@ export default defineConfig({
       'test/text-asset.test.ts',
       'test/media-persistence.test.ts',
       'test/project-content-load.test.ts',
-      'test/media-analysis.test.ts',
+      'test/music-analysis.test.ts',
+      'test/manual-editing.test.ts',
       'test/preview-playback.test.ts',
       'test/source-texture-uploader.test.ts',
       'test/timeline-items-buffer-manager.test.ts',

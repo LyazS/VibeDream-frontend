@@ -1,40 +1,33 @@
-import { sourceRef, current } from '../snapshots/clips'
+import { sourceRef } from '../snapshots/clips'
 import type { CallContext } from '../../runtime/execution'
 import { sourceSceneCuts } from '@/core/utils/clipCut'
-import { detectSceneCuts } from '@/core/utils/sceneDetection'
+import { detectSceneCuts } from '../../ai/scenes/sceneDetection'
 import { startSceneDetectionProgress } from './sceneDetectionProgress'
 import type { SceneCuts } from '../../shared/sdk.generated'
-import { check, PtcError, type Request } from '../../shared/protocol'
+import { sceneSource } from './source'
+import { PtcError, type Request } from '../../shared/protocol'
 
-export async function detect({ execution, assertActive }: CallContext, req: Request) {
-  const {
-    store,
-    signal,
-    toolCallId,
-    session: { snapshots },
-  } = execution
+export async function detect(ctx: CallContext, req: Request) {
+  const { execution, assertActive } = ctx
+  const { signal, toolCallId, snapshots } = execution
   const ref = req.refs[0] ?? 0
   const snapshot = sourceRef(snapshots, ref)
-  const item = current(store, snapshot)
-  check(item.mediaType === 'video', '分镜仅支持视频', 'unsupported_clip_type')
   const progress = startSceneDetectionProgress(toolCallId, signal)
   try {
-    const frames = await detectSceneCuts(item, store.getMediaItem(item.mediaItemId), {
+    const { range, file } = await sceneSource(ctx, snapshot)
+    const frames = await detectSceneCuts(range, file, {
       signal,
+      assertActive,
       ...progress.callbacks,
     })
     assertActive()
-    current(store, snapshot)
-    const value: SceneCuts = {
-      timeBase: 'source',
-      frames: sourceSceneCuts(snapshot.range, frames),
-    }
+    const value: SceneCuts = { timeBase: 'source', frames: sourceSceneCuts(range, frames) }
+    // 分镜使用入口快照的时间映射。仅在真正切分时复核片段及素材。
     const next = snapshots.allocate()
     snapshots.scenes.set(next, ref)
     return { value, ref: next }
   } catch (error) {
     assertActive()
-    current(store, snapshot)
     if (error instanceof PtcError) throw error
     throw new PtcError('analysis_failed', '分镜检测失败')
   } finally {

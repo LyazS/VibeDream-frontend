@@ -13,7 +13,6 @@ import {
 import type { SimpleCommand } from '@/core/modules/commands/types'
 import { AssetFileError as LibraryToolError } from './errors'
 import { assertWritableLibraryPath } from './libraryFileView'
-import type { FileCommandContext } from './libraryStructure'
 import { useUnifiedStore } from '@/core/unifiedStore'
 import { getDirectoryOwner, isCustomEffectDirectory, resolveLibraryEntry } from './libraryFileView'
 
@@ -22,11 +21,6 @@ import { getDirectoryOwner, isCustomEffectDirectory, resolveLibraryEntry } from 
  * 新包只写入渲染骨架与直通着色器，参数和效果内容交给后续 fs.writeText。
  */
 const DEFAULT_AGENT_PRESET_ID = 'blank'
-
-function getLatestHistoryDescription(): string | null {
-  const commands = useUnifiedStore().getHistorySummary().commands
-  return commands[commands.length - 1]?.description ?? null
-}
 
 interface CustomEffectStore {
   createCustomEffect(
@@ -97,7 +91,7 @@ class CreateCustomEffectCommand implements SimpleCommand {
 
 export async function createEffectDirectory(
   args: Record<string, unknown>,
-  context: FileCommandContext,
+  context: CommitGuard & { isCurrent(): boolean },
 ) {
   context.signal?.throwIfAborted()
   if (!context.isCurrent()) {
@@ -204,6 +198,5 @@ export async function createEffectDirectory(
     path,
     presetId,
     createdFiles,
-    historyDescription: getLatestHistoryDescription(),
   }
 }

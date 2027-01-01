@@ -40,12 +40,6 @@ import { createUnifiedMediaBunnyModule } from '@/core/modules/UnifiedMediaBunnyM
 import { createUnifiedUIModule } from '@/core/modules/UnifiedUIModule'
 import { createUnifiedAgentModule } from '@/core/modules/UnifiedAgentModule'
 import {
-  createMediaIndexMetadataWritebackRequest,
-  createMediaIndexMetadataWritebackResolver,
-  createMediaIndexTaskCompleteResolver,
-  createMediaIndexTaskSubmitResolver,
-  createMusicStructureAnalysisRequest,
-  createMusicStructureAnalysisResolver,
   getResourceId,
   createJobRuntime,
   createMediaDecodedResolver,
@@ -53,24 +47,15 @@ import {
   createMediaReadyRequest,
   createMediaReadyResolver,
   createMediaSourceProcessedResolver,
-  MEDIA_INDEX_METADATA_WRITEBACK_RESOURCE_TYPE,
-  MUSIC_STRUCTURE_ANALYSIS_RESOURCE_TYPE,
   MEDIA_READY_RESOURCE_TYPE,
   createTimelineItemReadyRequest,
   createTimelineItemReadyResolver,
-  createVideoSceneSegmentsResolver,
-  createVideoSegmentExportsResolver,
-  createVideoSegmentOssUploadsResolver,
-  persistMediaItem,
-  setIndexingMetadata,
-  canResumeMediaIndexingFromRemote,
   useJobTaskCenter,
 } from '@/core/jobs'
 import { ModuleRegistry, MODULE_NAMES } from '@/core/modules/ModuleRegistry'
 import { useHistoryOperations } from '@/core/composables/useHistoryOperations'
 import { useUnifiedDrag } from '@/core/composables/useUnifiedDrag'
 import { revealMediaInLibrary as coordinateMediaReveal } from '@/core/directory/LibraryReveal'
-import type { UnifiedMediaIndexMetadata } from '@/core/mediaitem/types'
 import { frameToPixel, pixelToFrame } from '@/core/utils/timelineScaleUtils'
 import {
   getTimelineItemsByTrack,
@@ -255,47 +240,6 @@ export const useUnifiedStore = defineStore('unified', () => {
   jobRuntime.registerResolver(createMediaSourceProcessedResolver(unifiedMediaModule))
   jobRuntime.registerResolver(createMediaReadyResolver(unifiedMediaModule))
   jobRuntime.registerResolver(
-    createMusicStructureAnalysisResolver({
-      getMediaItem: unifiedMediaModule.getMediaItem,
-    }),
-  )
-  jobRuntime.registerResolver(
-    createVideoSceneSegmentsResolver({
-      getMediaItem: unifiedMediaModule.getMediaItem,
-      ensureMediaReady,
-    }),
-  )
-  jobRuntime.registerResolver(
-    createVideoSegmentExportsResolver({
-      getMediaItem: unifiedMediaModule.getMediaItem,
-      ensureMediaReady,
-    }),
-  )
-  jobRuntime.registerResolver(
-    createVideoSegmentOssUploadsResolver({
-      getMediaItem: unifiedMediaModule.getMediaItem,
-      ensureMediaReady,
-    }),
-  )
-  jobRuntime.registerResolver(
-    createMediaIndexTaskSubmitResolver({
-      getMediaItem: unifiedMediaModule.getMediaItem,
-      ensureMediaReady,
-    }),
-  )
-  jobRuntime.registerResolver(
-    createMediaIndexTaskCompleteResolver({
-      getMediaItem: unifiedMediaModule.getMediaItem,
-      ensureMediaReady,
-    }),
-  )
-  jobRuntime.registerResolver(
-    createMediaIndexMetadataWritebackResolver({
-      getMediaItem: unifiedMediaModule.getMediaItem,
-      ensureMediaReady,
-    }),
-  )
-  jobRuntime.registerResolver(
     createTimelineItemReadyResolver({
       getTimelineItem: unifiedTimelineModule.getTimelineItem,
       getMediaItem: unifiedMediaModule.getMediaItem,
@@ -307,42 +251,6 @@ export const useUnifiedStore = defineStore('unified', () => {
     return jobRuntime.ensure(createMediaReadyRequest(mediaId), signal)
   }
 
-  async function ensureMediaIndexing(mediaId: string) {
-    const mediaItem = unifiedMediaModule.getMediaItem(mediaId)
-    if (mediaItem && (mediaItem.mediaType === 'video' || mediaItem.mediaType === 'image')) {
-      const indexing = mediaItem.metadata?.indexing
-      const hasReusableIndex = (value: UnifiedMediaIndexMetadata | undefined): boolean =>
-        (value?.indexStatus === 'completed' || value?.indexStatus === 'partial_failed') &&
-        Boolean(value.assetId && value.manifestId && value.indexedAt)
-      if (!hasReusableIndex(indexing) && !canResumeMediaIndexingFromRemote(indexing)) {
-        setIndexingMetadata(mediaItem, {
-          mediaKind: mediaItem.mediaType,
-          indexStatus: 'pending',
-          indexedAt: undefined,
-          taskId: undefined,
-          failedSegmentCount: mediaItem.mediaType === 'video' ? 0 : undefined,
-          segmentCount:
-            mediaItem.mediaType === 'video' && indexing?.mediaKind === 'video'
-              ? indexing.segmentCount
-              : undefined,
-          segmentSummaries: undefined,
-          summary: undefined,
-        })
-        await persistMediaItem(mediaItem)
-      }
-    }
-
-    return jobRuntime.ensure(createMediaIndexMetadataWritebackRequest(mediaId))
-  }
-  function cancelMediaIndexing(mediaId: string) {
-    return jobRuntime.cancel(getResourceId(MEDIA_INDEX_METADATA_WRITEBACK_RESOURCE_TYPE, mediaId))
-  }
-  function ensureMusicStructureAnalysis(mediaId: string, force = false) {
-    return jobRuntime.ensure(createMusicStructureAnalysisRequest(mediaId, { force }))
-  }
-  function cancelMusicStructureAnalysis(mediaId: string) {
-    return jobRuntime.cancel(getResourceId(MUSIC_STRUCTURE_ANALYSIS_RESOURCE_TYPE, mediaId))
-  }
   /** 已落盘的图片换帧。保留引用该资产的片段、裁剪范围和变换。 */
   async function replaceImageRuntime(media: UnifiedMediaItemData, bunny: BunnyObjects) {
     if (unifiedMediaModule.getMediaItem(media.id) !== media) {
@@ -408,14 +316,10 @@ export const useUnifiedStore = defineStore('unified', () => {
     return jobRuntime.ensure(createTimelineItemReadyRequest(timelineItemId))
   }
   function findMediaProcessingTaskView(mediaId: string) {
-    const candidateRootIds = [
-      getResourceId(MEDIA_READY_RESOURCE_TYPE, mediaId),
-      getResourceId(MEDIA_INDEX_METADATA_WRITEBACK_RESOURCE_TYPE, mediaId),
-    ]
-
+    const rootId = getResourceId(MEDIA_READY_RESOURCE_TYPE, mediaId)
     return jobTaskCenter.taskViews.value.find(
       (taskView) =>
-        candidateRootIds.includes(taskView.rootResourceId) && taskView.actions.canCancel,
+        taskView.rootResourceId === rootId && taskView.actions.canCancel,
     )
   }
   function ensureTimelineItemResolved(timelineItemId: string) {
@@ -431,7 +335,6 @@ export const useUnifiedStore = defineStore('unified', () => {
     return Promise.resolve(null)
   }
   unifiedProjectModule.setMediaReadyEnsurer(ensureMediaReady)
-  unifiedProjectModule.setMediaIndexingEnsurer(ensureMediaIndexing)
   unifiedProjectModule.setTimelineItemResolvedEnsurer(ensureTimelineItemResolved)
   unifiedDirectoryModule.setMediaReadyEnsurer(ensureMediaReady)
 
@@ -897,7 +800,6 @@ export const useUnifiedStore = defineStore('unified', () => {
     agentCallStats: unifiedAgentModule.callStats,
     agentUsage: unifiedAgentModule.usage,
     agentContextUsage: unifiedAgentModule.contextUsage,
-    agentJsMemory: unifiedAgentModule.jsMemory,
     agentToolExecutions: unifiedAgentModule.toolExecutions,
     agentToolResults: unifiedAgentModule.toolResults,
     agentPendingInteraction: unifiedAgentModule.pendingInteraction,
@@ -935,12 +837,6 @@ export const useUnifiedStore = defineStore('unified', () => {
     splitTimelineItemAtTimeWithHistory: historyOperations.splitTimelineItemAtTimeWithHistory,
     toggleTimelineItemMarkerWithHistory: historyOperations.toggleTimelineItemMarkerWithHistory,
     clearTimelineItemMarkersWithHistory: historyOperations.clearTimelineItemMarkersWithHistory,
-    updateAIMarksWithHistory: historyOperations.updateAIMarksWithHistory,
-    setAIMarksModeWithHistory: historyOperations.setAIMarksModeWithHistory,
-    clearAIMarksWithHistory: historyOperations.clearAIMarksWithHistory,
-    setTimelineAnchorSourceWithHistory: historyOperations.setTimelineAnchorSourceWithHistory,
-    setMusicStructureOverlayVisibleWithHistory:
-      historyOperations.setMusicStructureOverlayVisibleWithHistory,
     duplicateTimelineItemWithHistory: historyOperations.duplicateTimelineItemWithHistory,
     resizeTimelineItemWithHistory: historyOperations.resizeTimelineItemWithHistory,
     trimTimelineItemWithHistory: historyOperations.trimTimelineItemWithHistory,
@@ -1001,10 +897,6 @@ export const useUnifiedStore = defineStore('unified', () => {
     ensureMediaReady,
     reloadLinkedMedia,
     replaceImageRuntime,
-    ensureMusicStructureAnalysis,
-    ensureMediaIndexing,
-    cancelMediaIndexing,
-    cancelMusicStructureAnalysis,
     ensureTimelineItemReady,
     ensureTimelineItemResolved,
 
@@ -1455,7 +1347,6 @@ export const useUnifiedStore = defineStore('unified', () => {
 
     // AI 面板状态
     isChatPanelVisible: unifiedUIModule.isChatPanelVisible,
-    aiPanelActiveTab: unifiedUIModule.aiPanelActiveTab,
     librarySection: unifiedUIModule.librarySection,
     libraryRevealRequest: unifiedUIModule.libraryRevealRequest,
 

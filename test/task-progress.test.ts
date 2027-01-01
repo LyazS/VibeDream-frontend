@@ -43,7 +43,7 @@ function snapshot(revision: number, heartbeat: boolean): string {
   return JSON.stringify({
     type: 'task.snapshot',
     heartbeat,
-    task: { task_id: 'task-001', type: 'media.indexing', status: 'processing', revision },
+    task: { task_id: 'task-001', type: 'example', status: 'processing', revision },
   })
 }
 

@@ -1,16 +1,11 @@
 import { generateCommandId } from '@/core/utils/idGenerator'
 import { framesToTimecode } from '@/core/utils/timeUtils'
 import type { SimpleCommand } from '@/core/modules/commands/types'
-import {
-  cloneAIMarks,
-  cloneTimelineMarkers,
-  normalizeTimelineMarkers,
-} from '@/core/utils/timelineMarkerUtils'
+import { cloneTimelineMarkers, normalizeTimelineMarkers } from '@/core/utils/timelineMarkerUtils'
 import { historyLabels } from '@/core/modules/historyLabel'
 
 // 类型导入
 import type {
-  AIMarks,
   TimelineMarker,
   UnifiedTimelineItemData,
 } from '@/core/timelineitem/model/timelineItem'
@@ -33,8 +28,6 @@ export class ResizeTimelineItemCommand implements SimpleCommand {
   private newDurationFrames: number
   private originalMarkers: TimelineMarker[]
   private newMarkers: TimelineMarker[]
-  private originalAIMarks: AIMarks | undefined
-  private newAIMarks: AIMarks | undefined
   private _isDisposed = false
 
   constructor(
@@ -56,9 +49,7 @@ export class ResizeTimelineItemCommand implements SimpleCommand {
     this.newTimeRange = { ...newTimeRange }
     const timelineItem = this.timelineModule.getTimelineItem(timelineItemId)
     this.originalMarkers = normalizeTimelineMarkers(timelineItem?.markers, this.originalTimeRange)
-    this.originalAIMarks = cloneAIMarks(timelineItem?.aiMarks)
     this.newMarkers = cloneTimelineMarkers(this.originalMarkers)
-    this.newAIMarks = cloneAIMarks(this.originalAIMarks)
 
     // 计算时长变化
     this.oldDurationFrames =
@@ -93,7 +84,6 @@ export class ResizeTimelineItemCommand implements SimpleCommand {
   private async applyTimeRange(
     timeRange: UnifiedTimeRange,
     markers: TimelineMarker[],
-    aiMarks: AIMarks | undefined,
   ): Promise<void> {
     const timelineItem = this.timelineModule.getTimelineItem(this.timelineItemId)
     if (!timelineItem) {
@@ -103,7 +93,6 @@ export class ResizeTimelineItemCommand implements SimpleCommand {
     // 同步 timeRange 到 TimelineItem，并在模块内统一刷新转场绑定
     this.timelineModule.setTimelineItemTimeRangeForCmd(this.timelineItemId, timeRange)
     timelineItem.markers = cloneTimelineMarkers(markers)
-    timelineItem.aiMarks = cloneAIMarks(aiMarks)
   }
 
   /**
@@ -113,7 +102,7 @@ export class ResizeTimelineItemCommand implements SimpleCommand {
     try {
       console.log(`🔄 执行调整时间范围操作: ${this.timelineItemId}...`)
 
-      await this.applyTimeRange(this.newTimeRange, this.newMarkers, this.newAIMarks)
+      await this.applyTimeRange(this.newTimeRange, this.newMarkers)
 
       const timelineItem = this.timelineModule.getTimelineItem(this.timelineItemId)
       const mediaItem = timelineItem
@@ -140,7 +129,7 @@ export class ResizeTimelineItemCommand implements SimpleCommand {
     try {
       console.log(`🔄 撤销调整时间范围操作：恢复 ${this.timelineItemId} 的原始时间范围...`)
 
-      await this.applyTimeRange(this.originalTimeRange, this.originalMarkers, this.originalAIMarks)
+      await this.applyTimeRange(this.originalTimeRange, this.originalMarkers)
 
       const timelineItem = this.timelineModule.getTimelineItem(this.timelineItemId)
       const mediaItem = timelineItem

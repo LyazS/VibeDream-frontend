@@ -138,7 +138,7 @@ export class FetchClient {
   }
 
   private async request<T = unknown>(url: string, config: RequestConfig): Promise<ApiResponse<T>> {
-    assertApiCapabilityEnabled(url, config.body)
+    assertApiCapabilityEnabled(url)
     const notifyUnauthorized = this.captureUnauthorizedHandler()
     const fullUrl = this.buildURL(url, config.params)
     const headers = { ...this.defaultHeaders, ...config.headers }

@@ -21,27 +21,8 @@ describe('asset meta envelope', () => {
     metadata: {
       mediaType: 'audio',
       source: { type: 'user-selected' },
-      musicAnalysis: {
-        schemaVersion: 2,
-        pipelineVersion: 'allinone-web-v2',
-        analyzedAt: '2026-10-15T00:00:00.000Z',
-        input: { durationSeconds: 120, sampleRate: 44_100 },
-        bpm: 120,
-        meter: 4,
-        beats: [0, 0.5],
-        downbeats: [0],
-        beatPositions: [1, 2],
-        segments: [{ start: 0, end: 120, label: 'verse' }],
-        editingAnchors: [
-          {
-            id: 'anchor-1',
-            time: 0,
-            eventLabel: 'section_entry',
-            roles: ['section_entry'],
-            strength: 1,
-          },
-        ],
-      },
+      duration: 3600,
+      info: { seconds: 120, frames: 3600, hasAudio: true },
     },
   }
 

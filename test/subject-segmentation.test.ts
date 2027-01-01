@@ -1,7 +1,7 @@
-import { readFrames } from '@/core/tracking/reader'
+import { readFrames } from '@/core/agent/ptc/ai/tracking/reader'
 import { describe, expect, it, vi } from 'vitest'
 import { readLumaPlane, readMaskPlane } from '@/core/segmentation/frames'
-import { anchorLogits, foregroundPoint } from '@/core/segmentation/correction'
+import { anchorLogits, foregroundPoint } from '@/core/agent/ptc/ai/segmentation/correction'
 import { MediaBunnyTimelineClipRuntime } from '@/core/timelineitem/runtime/MediaBunnyTimelineClipRuntime'
 import type { BunnyMedia } from '@/core/mediabunny/bunny-media'
 
@@ -148,10 +148,16 @@ it('closes the exact Gray8 sample and frame without waiting for a stalled copy',
 it('closes a borrowed frame on early return without reporting cancellation as a cleanup error', async () => {
   const controller = new AbortController()
   const frame = fakeFrame('I420')
-  const { runtime, sample } = createGrayRuntime(0.067, frame)
+  const { runtime, sample, media } = createGrayRuntime(0.067, frame)
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
   try {
-    const rows = readFrames(runtime, { width: 3, height: 2, rotation: 0 }, 2, 2, controller.signal)
+    const rows = readFrames(
+      { ...media, width: 3, height: 2 } as unknown as BunnyMedia,
+      { width: 3, height: 2, rotation: 0 },
+      2,
+      2,
+      controller.signal,
+    )
     expect((await rows.next()).done).toBe(false)
     controller.abort()
     await rows.return()

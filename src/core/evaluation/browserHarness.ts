@@ -3,31 +3,12 @@ import router from '@/router'
 import { fileSystemService } from '@/core/managers'
 import { useUnifiedStore } from '@/core/unifiedStore'
 import type { EvalSnapshot, AgentEval, EvalImagePoint, EvalScriptImage } from '@/types/global'
-import type { EvalIndexWarmupResult } from '@/types/global'
-import { verifyOnnxWasmAssets } from '@/core/onnx/loader'
-import { verifyTransNetV2Backend } from '@/core/utils/transnetv2/modelRunner'
 import { createPtcEntry } from '@/core/agent/ptc/entry'
 import type { AgentToolImage } from '@/core/agent/types'
 import { createToolImageStaging } from '@/core/agent/runtime/ToolImageStaging'
 
 const DEFAULT_TIMEOUT_MS = 120_000
 const POLL_INTERVAL_MS = 50
-const WARMUP_MEDIA_TIMEOUT_MS = 600_000
-const WARMUP_PREFLIGHT_TIMEOUT_MS = 60_000
-
-async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
-  let timer: number | undefined
-  try {
-    return await Promise.race([
-      promise,
-      new Promise<never>((_, reject) => {
-        timer = window.setTimeout(() => reject(new Error(message)), timeoutMs)
-      }),
-    ])
-  } finally {
-    if (timer !== undefined) window.clearTimeout(timer)
-  }
-}
 
 function assertProjectId(projectId: string): void {
   if (!/^[a-zA-Z0-9_-]{1,120}$/.test(projectId)) throw new Error('INVALID_PROJECT_ID')
@@ -191,9 +172,9 @@ export async function downloadEvalWorkspace(projectId: string): Promise<void> {
 function installBrowserHarness(): AgentEval {
   const store = useUnifiedStore()
   let preparedProjectId: string | undefined
-  // 固定脚本在专用工作区内共享 state，与真实模型的会话隔离。
+  // 固定脚本只共享编辑器。上一次提交和图片导出完成后才能重新检查授权。
   const scripts = createPtcEntry()
-  let executing = false
+  let pending: Promise<void> | undefined
 
   const api: AgentEval = {
     version: 1,
@@ -241,97 +222,6 @@ function installBrowserHarness(): AgentEval {
         snapshot: createSnapshot(store),
       }
     },
-    async warmupIndex() {
-      if (!preparedProjectId) throw new Error('PREPARE_REQUIRED')
-      const startedAt = new Date().toISOString()
-      const started = Date.now()
-      const diagnostics: NonNullable<EvalIndexWarmupResult['diagnostics']> = []
-      await withTimeout(
-        (async () => {
-          await verifyOnnxWasmAssets()
-          await verifyTransNetV2Backend()
-        })(),
-        WARMUP_PREFLIGHT_TIMEOUT_MS,
-        `WARMUP_PREFLIGHT_TIMEOUT:${WARMUP_PREFLIGHT_TIMEOUT_MS}`,
-      )
-      const indexableItems = store.mediaItems.filter(
-        (item) => item.mediaType === 'video' || item.mediaType === 'image',
-      )
-      let indexedCount = 0
-      const skippedCount = 0
-      let failedCount = 0
-
-      for (const mediaItem of indexableItems) {
-        const itemStarted = Date.now()
-        try {
-          await withTimeout(
-            store.ensureMediaIndexing(mediaItem.id),
-            WARMUP_MEDIA_TIMEOUT_MS,
-            `INDEX_MEDIA_TIMEOUT:${WARMUP_MEDIA_TIMEOUT_MS}`,
-          )
-          indexedCount += 1
-          diagnostics.push({
-            mediaId: mediaItem.id,
-            stage: 'indexing',
-            status: 'completed',
-            durationMs: Date.now() - itemStarted,
-          })
-        } catch (error) {
-          failedCount += 1
-          const message = error instanceof Error ? error.message : String(error)
-          const timedOut = message.startsWith('INDEX_MEDIA_TIMEOUT:')
-          if (timedOut) await store.cancelMediaIndexing(mediaItem.id)
-          diagnostics.push({
-            mediaId: mediaItem.id,
-            stage: timedOut ? 'timeout' : 'indexing',
-            status: timedOut ? 'timeout' : 'failed',
-            durationMs: Date.now() - itemStarted,
-            message,
-          })
-          console.error('[AgentEval] index warmup failed', mediaItem.id, error)
-        }
-      }
-
-      const completedAt = new Date().toISOString()
-      const items = indexableItems.map((mediaItem) => {
-        const indexing = mediaItem.metadata?.indexing
-        return {
-          mediaId: mediaItem.id,
-          mediaKind: mediaItem.mediaType as 'video' | 'image',
-          indexStatus: indexing?.indexStatus || 'idle',
-          ...(indexing?.indexedAt ? { indexedAt: indexing.indexedAt } : {}),
-          ...(indexing?.taskId ? { taskId: indexing.taskId } : {}),
-          ...(indexing?.assetId ? { assetId: indexing.assetId } : {}),
-          ...(indexing?.manifestId ? { manifestId: indexing.manifestId } : {}),
-          ...(indexing?.contentSha256 ? { contentSha256: indexing.contentSha256 } : {}),
-          ...(indexing?.indexRecipeId ? { indexRecipeId: indexing.indexRecipeId } : {}),
-          ...(indexing?.indexVersion ? { indexVersion: indexing.indexVersion } : {}),
-          ...(indexing?.segmentPlanHash ? { segmentPlanHash: indexing.segmentPlanHash } : {}),
-          ...(indexing?.mediaKind === 'video' && indexing.segmentCount !== undefined
-            ? { segmentCount: indexing.segmentCount }
-            : {}),
-          ...(indexing?.mediaKind === 'video' && indexing.failedSegmentCount !== undefined
-            ? { failedSegmentCount: indexing.failedSegmentCount }
-            : {}),
-          ...(indexing?.summary ? { summary: indexing.summary } : {}),
-          ...(indexing?.mediaKind === 'video' && indexing.segmentSummaries
-            ? { segmentSummaries: indexing.segmentSummaries }
-            : {}),
-        }
-      })
-      const result: EvalIndexWarmupResult = {
-        projectId: store.projectId,
-        startedAt,
-        completedAt,
-        durationMs: Date.now() - started,
-        indexedCount,
-        skippedCount,
-        failedCount,
-        items,
-        diagnostics,
-      }
-      return result
-    },
     async exportWorkspace() {
       if (!preparedProjectId) throw new Error('PREPARE_REQUIRED')
       await waitUntil(
@@ -352,6 +242,7 @@ function installBrowserHarness(): AgentEval {
       ) {
         throw new Error('EVAL_SCRIPT_NOT_ALLOWED')
       }
+      while (pending) await pending
       const { projectId, agentSessionId } = store
       if (
         !preparedProjectId ||
@@ -359,8 +250,7 @@ function installBrowserHarness(): AgentEval {
         !store.isProjectTimelineReady ||
         !store.agentReady ||
         !agentSessionId ||
-        store.agentBusy ||
-        executing
+        store.agentBusy
       ) {
         throw new Error('EVAL_PROJECT_NOT_READY')
       }
@@ -375,8 +265,11 @@ function installBrowserHarness(): AgentEval {
         isCurrent: () => store.projectId === projectId && store.agentSessionId === agentSessionId,
       }
       const staging = createToolImageStaging(context)
+      let release!: () => void
+      pending = new Promise<void>((resolve) => {
+        release = resolve
+      })
       try {
-        executing = true
         const result = await scripts.execute(
           { id, name: 'run_js', args },
           { ...context, stageImage: staging.stageImage },
@@ -393,7 +286,8 @@ function installBrowserHarness(): AgentEval {
         )
         return { ...result, images }
       } finally {
-        executing = false
+        pending = undefined
+        release()
         staging.dispose()
       }
     },

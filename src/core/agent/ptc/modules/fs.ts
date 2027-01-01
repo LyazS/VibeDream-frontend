@@ -1,6 +1,5 @@
 import type { Handler } from '../sdk/handler'
-import { timecodeToFrames } from '@/core/utils/timeUtils'
-import { resolveLibraryEntry, parseLibraryPath } from '@/core/asset/files/libraryFileView'
+import { parseLibraryPath } from '@/core/asset/files/libraryFileView'
 import type { CallContext } from '../runtime/execution'
 import type { Response } from '../shared/protocol'
 import { fileContext } from './access'
@@ -86,22 +85,17 @@ export const move: Handler = async (ctx, { args: [first, second] }) => {
   const fs = fileContext(ctx)
 
   check(typeof second === 'string')
-  const sources = Array.isArray(first) ? first : [first]
-  sources.forEach(writable)
-  const from = sources.map((p) => resolveLibraryEntry(p).path)
-  let moved: { from: string; to: string }[]
   if (Array.isArray(first)) {
-    const result = await assetFiles.move(fs, sources, second)
+    first.forEach(writable)
+    const result = await assetFiles.move(fs, first, second)
     check('moved' in result && Array.isArray(result.moved))
-    moved = result.moved
-  } else {
-    writable(first)
-    writable(second)
-    const result = await assetFiles.rename(fs, first, second)
-    check('path' in result)
-    moved = [{ from: from[0]!, to: String(result.path) }]
+    return { value: result.moved }
   }
-  return { value: moved }
+  writable(first)
+  writable(second)
+  const result = await assetFiles.rename(fs, first, second)
+  check('path' in result && 'previousPath' in result)
+  return { value: [{ from: result.previousPath, to: result.path }] }
 }
 
 export const writeFile: Handler = async (ctx, { name, args: [first, second], pixels, array }) => {
@@ -112,7 +106,7 @@ export const writeFile: Handler = async (ctx, { name, args: [first, second], pix
     return encoded(
       array
         ? await assetFiles.writeArray(fs, first, array)
-        : await assetFiles.writeImage(fs, first, pixels![0]!),
+        : await assetFiles.writeImage(fs, first, pixels!),
     )
   }
   check(name === 'fs.write' || name === 'fs.writeText')
@@ -134,7 +128,7 @@ export const videoWriter: Handler = async (
     if (writer.action === 'abort') await resources.release('writer', name, writer.id)
     else {
       try {
-        await active.write(pixels![0]!)
+        await active.write(pixels!)
       } catch (error) {
         await resources.release('writer', name, writer.id)
         throw error
@@ -211,26 +205,7 @@ export const remove: Handler = async (ctx, { args: [first, opts = {}] }) => {
     confirm: !opts.dryRun,
     recursive: opts.recursive === true,
   })
-  if ('preview' in result && result.preview) {
-    const preview = result.preview as {
-      timelineRefs: { items: { track: string; start: string; end: string }[]; count: number }
-    }
-    return {
-      value: {
-        preview: {
-          ...preview,
-          timelineRefs: {
-            count: preview.timelineRefs.count,
-            items: preview.timelineRefs.items.map((r) => ({
-              track: r.track,
-              start: timecodeToFrames(r.start),
-              stop: timecodeToFrames(r.end),
-            })),
-          },
-        },
-      },
-    }
-  }
+  if ('preview' in result && result.preview) return { value: { preview: result.preview } }
   check('deleted' in result)
   const { deleted, undoable, removedTimelineClips, warning } = result
   return { value: { deleted, undoable, removedTimelineClips, warning } }

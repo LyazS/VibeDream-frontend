@@ -1,14 +1,7 @@
-import { AI_TASK_TYPES, type AiTaskType } from '@/core/ai-tasks/types'
+export type ApiCapability = 'auth' | 'account' | 'media' | 'agent' | 'admin' | 'other'
 
-export type ApiCapability =
-  | 'auth'
-  | 'account'
-  | 'media'
-  | 'agent'
-  | 'admin'
-  | 'other'
-  | 'ai-tasks'
-  | AiTaskType
+// 已退役的路由不可由 media、other 或旧的环境变量重新启用。
+type ApiRoute = ApiCapability | 'disabled'
 
 const capabilityPrefixes: readonly [string, ApiCapability][] = [
   ['/api/auth/', 'auth'],
@@ -18,7 +11,6 @@ const capabilityPrefixes: readonly [string, ApiCapability][] = [
   ['/api/admin/', 'admin'],
   ['/api/media/', 'media'],
   ['/api/agent/', 'agent'],
-  ['/api/ai/tasks', 'ai-tasks'],
 ]
 
 function readEnabledCapabilities(): ReadonlySet<ApiCapability> {
@@ -28,16 +20,7 @@ function readEnabledCapabilities(): ReadonlySet<ApiCapability> {
       .split(',')
       .map((value) => value.trim())
       .filter((value): value is ApiCapability =>
-        [
-          'auth',
-          'account',
-          'media',
-          'agent',
-          'admin',
-          'other',
-          'ai-tasks',
-          ...AI_TASK_TYPES,
-        ].includes(value),
+        ['auth', 'account', 'media', 'agent', 'admin', 'other'].includes(value),
       ),
   )
 }
@@ -45,10 +28,10 @@ function readEnabledCapabilities(): ReadonlySet<ApiCapability> {
 export const enabledApiCapabilities = readEnabledCapabilities()
 
 export class ApiCapabilityDisabledError extends Error {
-  readonly capability: ApiCapability
+  readonly capability: ApiRoute
   readonly path: string
 
-  constructor(path: string, capability: ApiCapability) {
+  constructor(path: string, capability: ApiRoute) {
     super(`API 能力暂未开放（${capability}）: ${path}`)
     this.name = 'ApiCapabilityDisabledError'
     this.capability = capability
@@ -73,27 +56,25 @@ export function getApiPath(url: string): string | undefined {
   return undefined
 }
 
-export function getApiCapability(path: string, _body?: BodyInit | null): ApiCapability {
+export function getApiCapability(path: string): ApiRoute {
   if (path === '/api/providers/dashscope/agent/uploads') return 'agent'
   if (path === '/api/providers/lightcut/agent/uploads') return 'agent'
   if (path === '/api/providers/deepseek/agent/uploads') return 'agent'
   if (
-    path === '/api/media/indexing/resolve' ||
-    path === '/api/media/indexing/submit' ||
-    path === '/api/media/indexing/clear'
-  )
-    return 'media.indexing'
-  if (path === '/api/providers/dashscope/uploads/policy') return 'ai-tasks'
+    /^\/api\/(?:ai\/tasks|media\/indexing|providers\/dashscope\/uploads\/policy)(?:\/|$)/.test(path)
+  ) {
+    return 'disabled'
+  }
   return capabilityPrefixes.find(([prefix]) => path.startsWith(prefix))?.[1] ?? 'other'
 }
 
 /** Reject disabled API calls before fetch so unmigrated FastAPI routes are never contacted. */
-export function assertApiCapabilityEnabled(url: string, body?: BodyInit | null): void {
+export function assertApiCapabilityEnabled(url: string): void {
   const path = getApiPath(url)
   if (!path) return
 
-  const capability = getApiCapability(path, body)
-  if (!enabledApiCapabilities.has(capability)) {
+  const capability = getApiCapability(path)
+  if (capability === 'disabled' || !enabledApiCapabilities.has(capability)) {
     throw new ApiCapabilityDisabledError(path, capability)
   }
 }

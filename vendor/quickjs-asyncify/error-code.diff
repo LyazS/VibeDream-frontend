@@ -1,0 +1,38 @@
+--- a/vendor/quickjs/quickjs.c
++++ b/vendor/quickjs/quickjs.c
+@@ -22,6 +22,7 @@
+  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+  * THE SOFTWARE.
+  */
++#include <emscripten/emscripten.h>
+ #include <stdlib.h>
+ #include <stdio.h>
+ #include <stdarg.h>
+@@ -7219,6 +7220,16 @@
+     return JS_NewObjectClass(ctx, JS_CLASS_ERROR);
+ }
+ 
++/* Only JS_CLASS_ERROR uses this slot here. It starts NULL, lives with
++   the object, and is never a JS property. Inspecting a thrown value must
++   neither allocate on the JS heap nor invoke a user getter. */
++EMSCRIPTEN_KEEPALIVE
++const char *LC_RunErrorCode(JSValueConst *value)
++{
++    const char *code = JS_GetOpaque(*value, JS_CLASS_ERROR);
++    return code ? code : "js_error";
++}
++
+ static JSValue JS_ThrowError2(JSContext *ctx, JSErrorEnum error_num,
+                               const char *fmt, va_list ap, BOOL add_backtrace)
+ {
+@@ -7232,6 +7243,10 @@
+         /* out of memory: throw JS_NULL to avoid recursing */
+         obj = JS_NULL;
+     } else {
++        if (ctx->rt->in_out_of_memory && error_num == JS_INTERNAL_ERROR)
++            JS_SetOpaque(obj, (void *)"memory_exceeded");
++        else if (error_num == JS_SYNTAX_ERROR)
++            JS_SetOpaque(obj, (void *)"js_syntax");
+         JS_DefinePropertyValue(ctx, obj, JS_ATOM_message,
+                                JS_NewString(ctx, buf),
+                                JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);

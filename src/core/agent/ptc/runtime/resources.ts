@@ -1,12 +1,12 @@
+import type { MaskInference } from '../ai/segmentation/inference'
 import type { assetFiles } from '@/core/asset/files'
-import type { MaskStream } from '../modules/ai/segmentation'
-import type { VisionStream } from '../modules/ai/mediapipe'
+import type { FrameStream } from '../modules/ai/stream'
 import { check, type HostMethod } from '../shared/protocol'
 
 type Resources = {
   writer: Awaited<ReturnType<typeof assetFiles.createVideo>>
-  mask: MaskStream
-  vision: VisionStream
+  stream: FrameStream
+  selection: MaskInference
 }
 type Kind = keyof Resources
 type Entry = {
@@ -20,9 +20,12 @@ type Entry = {
 export class ExecutionResources {
   private entries?: Map<string, Entry>
   private closed = false
-  private failed = false
   get size() {
     return this.entries?.size ?? 0
+  }
+
+  has(id: string) {
+    return this.entries?.has(id) ?? false
   }
 
   async register<K extends Kind>(
@@ -44,6 +47,14 @@ export class ExecutionResources {
       throw error
     }
   }
+  find<K extends Kind>(kind: K, method: HostMethod) {
+    if (this.entries) {
+      for (const [id, item] of this.entries) {
+        if (item.kind === kind && item.method === method)
+          return { id, value: this.get(kind, method, id) }
+      }
+    }
+  }
   get<K extends Kind>(kind: K, method: HostMethod, id: string): Resources[K] {
     const item = this.entries?.get(id)
     check(
@@ -60,13 +71,13 @@ export class ExecutionResources {
     return value
   }
   async release(kind: Kind, method: HostMethod, id: string) {
-    // next() 在最后一帧关闭流后也可能发现源已变更。收尾必须幂等且保留原错误。
+    // 最后一帧关闭流后，调用权限仍可能失效。收尾必须幂等且保留原错误。
     const item = this.entries?.get(id)
     if (!item) return
     this.take(kind, method, id)
     await this.cleanup(item.release)
   }
-  /** 资源自身的清理失败不覆盖调用的停止原因，统一交给会话决定是否销毁环境。 */
+  /** 资源自身的清理失败不覆盖调用的停止原因，继续释放剩余资源。 */
   async cleanup(release: () => void | Promise<unknown>) {
     try {
       await release()
@@ -75,7 +86,6 @@ export class ExecutionResources {
     }
   }
   cleanupFailed(error: unknown) {
-    this.failed = true
     console.warn('释放脚本资源失败', error)
   }
   async dispose() {
@@ -86,6 +96,5 @@ export class ExecutionResources {
         await this.cleanup(entry.release)
       }
     }
-    return !this.failed
   }
 }

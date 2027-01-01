@@ -120,7 +120,7 @@ function createHarness() {
   })
 
   return {
-    assets: assetModule.assets.value,
+    assets: assetModule.assets,
     assetModule,
     directoryModule,
     module: createUnifiedTextAssetModule(registry),
@@ -184,7 +184,7 @@ describe('text asset persistence', () => {
 
     if (!created.success) throw new Error(created.error)
     const asset = created.asset
-    expect(assets).toContain(asset)
+    expect(assets.value).toContainEqual(asset)
     expect(asset.name).toBe('scene-notes.json')
     expect(asset.family).toBe('text')
     expect(asset.format).toBe('text.json')
@@ -237,7 +237,7 @@ describe('text asset persistence', () => {
   })
 
   it('waits for the project library lock and aborts when the asset is deleted', async () => {
-    const { module, assets } = createHarness()
+    const { module, assetModule } = createHarness()
     const created = await module.createTextAsset({
       name: 'race-notes',
       ext: '.txt',
@@ -256,22 +256,22 @@ describe('text asset persistence', () => {
     })
     const holder = withProjectLibraryLock(
       { projectId: 'project', workspaceKey: null },
-      async () => {
+      async (lock) => {
         notifyAcquired()
         await gate
+        await assetModule.removeAssetInLock(created.asset.id, lock)
       },
     )
     await acquired
 
     const saving = module.saveTextContent(created.asset.id, 'changed')
     await Promise.resolve()
-    const index = assets.indexOf(created.asset)
-    if (index >= 0) assets.splice(index, 1)
     releaseLock()
     await holder
 
     await expect(saving).resolves.toMatchObject({ success: false })
-    expect(memory.files.get(contentPath)).toBe('')
+    expect(assetModule.getAsset(created.asset.id)).toBeUndefined()
+    expect(memory.files.has(contentPath)).toBe(false)
   })
 
   it('removes content, meta and runtime state together', async () => {
@@ -308,7 +308,7 @@ describe('text asset persistence', () => {
       code: 'missing',
     })
     expect(assetRuntimeStore.getState(created.asset.id).contentStatus).toBe('missing')
-    expect(assets).toContain(created.asset)
+    expect(assets.value).toContainEqual(created.asset)
     expect(memory.files.has(`projects/project/assets/${created.asset.id}.meta`)).toBe(true)
   })
 
@@ -897,20 +897,25 @@ it('aborts a new content size check before publishing Meta and releases the libr
     entered.resolve(signal)
     return gate.promise
   })
-  const request = { name: 'draft', ext: '.txt', parentDirectoryId: 'dir_root', content: 'first' }
+  const request = {
+    name: 'draft',
+    ext: '.txt',
+    parentDirectoryId: 'dir_root',
+    content: 'first',
+  } as const
   const pending = module.createTextAsset({ ...request, signal: controller.signal })
   try {
     expect(await entered.promise).toBe(controller.signal)
     expect(memory.files.size).toBe(1)
     controller.abort()
     await expect(pending).rejects.toBe(controller.signal.reason)
-    expect(assets).toHaveLength(0)
+    expect(assets.value).toHaveLength(0)
     expect(memory.files.size).toBe(0)
     expect((await module.createTextAsset(request)).success).toBe(true)
   } finally {
     gate.resolve(new Blob(['first']))
   }
-  expect(assets).toHaveLength(1)
+  expect(assets.value).toHaveLength(1)
 })
 
 it('cancels the new text revision before the first write', async () => {

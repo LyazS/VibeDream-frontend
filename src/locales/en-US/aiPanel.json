@@ -88,31 +88,6 @@
     "history": {
       "daysAgo": "{count} days ago"
     },
-    "devtools": {
-      "resultLimit": "Result limit",
-      "mediaSearch": {
-        "title": "Media Search Test",
-        "placeholder": "Describe a shot, scene or editing purpose",
-        "openProject": "Open a project to test media search.",
-        "indexProgress": "Indexing {resolved}/{total}",
-        "cancelled": "Search cancelled.",
-        "noResults": "No usable results found.",
-        "resultCount": "Returned {count} usable results",
-        "review": "Needs review",
-        "score": "Score {score}",
-        "reveal": "Show in media library",
-        "revealFailed": "Unable to locate this media item.",
-        "searchFailed": "Media search failed. Please try again.",
-        "stages": {
-          "preparing": "Preparing search",
-          "indexing": "Updating media indexes",
-          "retrieval": "Retrieving candidate media",
-          "rerank": "Reranking candidate media",
-          "validate": "Validating candidate media"
-        },
-        "removed": "Skipped {count} results for removed or reindexed media."
-      }
-    },
     "queue": {
       "label": "Send while running",
       "toggle": "Current mode is {mode}. Switch sending mode",
@@ -134,9 +109,6 @@
       "cancelled": "{count} cancelled",
       "context": "Context utilization",
       "contextTokens": "Context usage",
-      "jsMemory": "JS runtime memory",
-      "jsHeap": "JS heap",
-      "imagesAndArrays": "Images and arrays",
       "unknown": "Not yet measured",
       "input": "Input tokens",
       "output": "Output tokens",
@@ -171,15 +143,6 @@
       "running": "Running",
       "waiting": "Awaiting answer",
       "completed": "Completed"
-    },
-    "indexAllMediaSuccess": "Submitted indexing tasks for {count} media items",
-    "indexAllMediaNoItems": "No media items to index",
-    "search": {
-      "video": "Video",
-      "image": "Image",
-      "rerankFailed": "Could not rerank the candidates.",
-      "validationFailed": "Could not validate search results.",
-      "validationPrepareFailed": "Could not prepare media for validation."
     }
   }
 }

@@ -1,8 +1,9 @@
-import { labels } from '../../../mediapipe/catalog'
-import { helpIndex } from './helpDirectory'
-import { addComputeHelp } from './computeHelp'
+import { labels } from '../ai/mediapipe/catalog'
+import { methodDirectory, typeDirectory, modelDirectory } from './helpDirectory'
+import { computePage, localTypes } from './computeHelp'
+import { typeUsers } from './typeUsers.generated'
 import { definitions, signatures, type Sdk } from '../shared/sdk.generated'
-import type { CapabilitySnapshot, Authorize } from '../shared/protocol'
+import type { CapabilitySnapshot } from '../shared/protocol'
 
 const writing =
   '父目录必须存在。文本或 JSON 新建或整篇覆盖，最多 1 MiB。对象和数组只能写 .json。不检查版本，工程撤销无法找回。错误包括 invalid_content_type、text_too_large、unsupported_extension。'
@@ -12,7 +13,7 @@ const usage: Record<keyof Sdk, string> = {
   outputImage:
     '每次展示一张 Frame 或 Mat，必须提供非空图注。预览长边至多 2048，图注紧随图片。\n示例 outputImage("原始画面",frame)',
   'media.readVisual':
-    '资产图片和 {attachmentId} 不传帧号。视频须传 30 fps 源帧。默认返回 RGBA Frame。仅未旋转的原尺寸资产库视频可传第三参 {pixelFormat:"gray8"}，从 I420 或 NV12 原样读取 Y 平面为 Gray8 Mat。时间轴使用 media.TIMELINE 和工程帧。\n示例 const f=media.readVisual("/影片.mp4",15); outputImage("第 15 帧",f)',
+    '资产图片和 {attachmentId} 不传帧号。视频须传 30 fps 源帧，与 AI 分析取同一画面。默认返回 RGBA Frame。仅未旋转的原尺寸资产库视频可传第三参 {pixelFormat:"gray8"}，从 I420 或 NV12 原样读取 Y 平面为 Gray8 Mat。时间轴使用 media.TIMELINE 和工程帧。用完调用 cv.release。\n示例 const f=media.readVisual("/影片.mp4",15); try{outputImage("第 15 帧",f)}finally{cv.release(f)}',
   'fs.glob':
     '相对目录匹配 *、?、**、{a,b}，模式最长 200 字符。默认从 / 递归，include 默认 files，limit 为 1–500，默认 100。\n示例 outputText(fs.glob("**/*"))',
   'fs.grep':
@@ -27,7 +28,8 @@ const usage: Record<keyof Sdk, string> = {
     '直接删除，非空目录需 recursive:true。媒体和递归删除可能不可撤销。\n示例 outputText(fs.delete("/old",{dryRun:true}))',
   'fs.createVideo':
     '只新建 .webm 无声视频，VP9、30 fps，逐帧写入同尺寸画面。pixelFormat 默认 "rgba"，普通视频采用高质量有损编码。保存蒙版用 "gray8"，自动无损编码，只接受单通道 Gray8 Mat。尺寸或模式不可用时抛 unavailable。必须本次脚本内 close 提交，否则自动中止。\n示例 const w=fs.createVideo("/a.webm",{width:640,height:360,fps:30});w.write(frame);outputText(w.close())',
-  'fs.readArray': '读取 NPY 成独立数组。\n示例 outputText(np.mean(fs.readArray("/x.npy")))',
+  'fs.readArray':
+    '读取 NPY 成独立数组，用完调用 np.release。\n示例 const a=fs.readArray("/x.npy"); try{outputText(np.mean(a))}finally{np.release(a)}',
   'project.get': '读取工程名、描述和画布设置。\n示例 outputText(project.get())',
   'time.code2frame':
     '时间码固定使用 HH:MM:SS+FF 格式。\n示例 outputText(time.code2frame("00:00:01+15")) // 45',
@@ -38,18 +40,19 @@ const usage: Record<keyof Sdk, string> = {
   'time.second2frame': '非负秒数乘以 30，四舍五入。\n示例 outputText(time.second2frame(1.5))',
   'time.second2code': '非负秒数转到最近帧的时间码。\n示例 outputText(time.second2code(1.5))',
   'time.resolveCut':
-    '按音视频快照的变速比例换算绝对帧。端点可换算，不可切分。\n示例 outputText(time.resolveCut(state.c,"source",45))',
+    '按音视频快照的变速比例换算绝对帧。端点可换算，不可切分。\n示例 outputText(time.resolveCut(clip.get(options.clipId),"source",45))',
   'timeline.addTrack':
     '索引从底层 0 开始，默认在最上层新增。\n示例 outputText(timeline.addTrack("video"))',
   'timeline.updateTrack':
-    '以轨道原始快照校验更新字段。音轨不能写 visible。\n示例 outputText(timeline.updateTrack(state.t,{muted:true}))',
+    '以轨道原始快照校验更新字段。音轨不能写 visible。\n示例 outputText(timeline.updateTrack(timeline.tracks().find(t=>t.id===options.trackId),{muted:true}))',
   'timeline.moveTrack':
-    '传轨道快照和新的索引，底层为 0。\n示例 outputText(timeline.moveTrack(state.t,0))',
+    '传轨道快照和新的索引，底层为 0。\n示例 outputText(timeline.moveTrack(timeline.tracks().find(t=>t.id===options.trackId),0))',
   'timeline.removeTrack':
-    '删除轨道及其全部片段，不删除资产。最后一条轨道不可移除。\n示例 outputText(timeline.removeTrack(state.t))',
-  'clip.move': '保持时长，可同时换到兼容轨道。\n示例 outputText(clip.move(state.c,{start:30}))',
+    '删除轨道及其全部片段，不删除资产。最后一条轨道不可移除。\n示例 outputText(timeline.removeTrack(timeline.tracks().find(t=>t.id===options.trackId)))',
+  'clip.move':
+    '保持时长，可同时换到兼容轨道。\n示例 outputText(clip.move(clip.get(options.clipId),{start:30}))',
   'clip.remove':
-    '传非空原始快照数组，按 ID 去重。保留资产文件。\n示例 outputText(clip.remove([state.c]))',
+    '传非空原始快照数组，按 ID 去重。保留资产文件。\n示例 outputText(clip.remove([clip.get(options.clipId)]))',
   'project.update':
     '传 project.get() 原始快照，校验变更前的字段，尺寸上限 7680×4320。\n示例 outputText(project.update(project.get(),{name:"新工程"}))',
   'timeline.tracks':
@@ -57,8 +60,9 @@ const usage: Record<keyof Sdk, string> = {
   'timeline.insert':
     '传资产绝对路径、轨道和工程起始帧。效果包默认 90 帧。\n示例 outputText(timeline.insert("/a.png",{trackId:options.trackId,start:0}))',
   'clip.update':
-    '传原始快照和叶子路径。\n示例 outputText(clip.update(state.c,{"visual.rotation":15}))',
-  'clip.resize': '媒体只能调整一侧边界。\n示例 outputText(clip.resize(state.c,{stop:120}))',
+    '传原始快照和叶子路径。\n示例 outputText(clip.update(clip.get(options.clipId),{"visual.rotation":15}))',
+  'clip.resize':
+    '媒体只能调整一侧边界。\n示例 outputText(clip.resize(clip.get(options.clipId),{stop:120}))',
   'effects.compile':
     '按包根目录编译工程内已有实例。编写效果模块先查 help("effect-js")。\n示例 outputText(effects.compile("/柔光"))',
   help: '省略名称返回根目录。传目录名逐层查询，如 types → types.clip。已知成员或类型名可直接查详情。未知或未开放的名称抛 unavailable。\n示例 outputText(help("clip.get"))',
@@ -73,17 +77,20 @@ const usage: Record<keyof Sdk, string> = {
   'timeline.clips':
     '默认按轨道及起点列出所有片段。时间筛选为与 [start, stop) 相交，默认从 0 至末尾。错误包括 invalid_range、track_not_found。\n示例 outputText(timeline.clips({mediaType:"video"}))',
   'clip.get':
-    '默认读取片段的全部适用属性，groups: [] 只取基础字段。片段缺失抛 clip_not_found。请保留原对象作为快照。\n示例 state.c = clip.get(options.clipId)',
+    '默认读取片段的全部适用属性，groups: [] 只取基础字段。片段缺失抛 clip_not_found。请保留原对象作为快照。\n示例 outputText(clip.get(options.clipId))',
   'clip.split':
-    '使用原始快照。切点为源或工程绝对帧，非空，去重排序，换算后两侧均须在片段内部且严格递增。可一次撤销。错误包括 invalid_snapshot、clip_changed、invalid_split_time。\n示例 outputText(clip.split(state.c, {timeBase:"timeline", frames:[60]}))',
+    '使用原始快照。切点为源或工程绝对帧，非空，去重排序，换算后两侧均须在片段内部且严格递增。可一次撤销。错误包括 invalid_snapshot、clip_changed、invalid_split_time。\n示例 outputText(clip.split(clip.get(options.clipId), {timeBase:"timeline", frames:[60]}))',
   'ai.detectFaces':
     visionHelp +
     '短距人脸检测，minScore 默认 0.5，范围 0–1。按分数降序返回框和面部定位点。\n示例 const f=media.readVisual("/影片.mp4",0); try{outputText(ai.detectFaces(f)[0]?.box ?? null)}finally{cv.release(f)}',
-  'ai.detectObjects':
-    visionHelp +
-    '按分数降序返回物体框，可交给 ai.trackSubject。index 为模型标签表中的原始索引，未知为 -1。minScore 默认 0.5，范围 0–1。maxResults 默认 10。categories 默认全部，可选标签 ' +
-    labels.join('、') +
-    '。\n示例 for(const {frame,items} of ai.detectObjects("/影片.mp4",{categories:["person"],step:10})){outputText(frame,items.length);break}',
+  get 'ai.detectObjects'() {
+    return (
+      visionHelp +
+      '按分数降序返回物体框，可交给 ai.trackSubject。index 为模型标签表中的原始索引，未知为 -1。minScore 默认 0.5，范围 0–1。maxResults 默认 10。categories 默认全部，可选标签 ' +
+      labels.join('、') +
+      '。\n示例 for(const {frame,items} of ai.detectObjects("/影片.mp4",{categories:["person"],step:10})){outputText(frame,items.length);break}'
+    )
+  },
   'ai.faceLandmarks':
     visionHelp +
     '每张脸 478 点。maxFaces 默认 1。blendshapes 和 transformationMatrix 默认关闭，可选表情系数和变换矩阵。\n示例 const f=media.readVisual("/照片.png"); try{outputText(ai.faceLandmarks(f,{blendshapes:true})[0]?.blendshapes?.[0] ?? null)}finally{cv.release(f)}',
@@ -97,73 +104,97 @@ const usage: Record<keyof Sdk, string> = {
     visionHelp +
     '单人联动，face、pose、leftHand、rightHand 缺失时为 null。blendshapes 和 world 默认关闭，可选表情系数及身体、双手各自的米制坐标。\n示例 for(const {frame,items} of ai.holisticLandmarks("/影片.mp4")){outputText(frame,items[0]?.rightHand?.points[8] ?? null);break}',
   'ai.selectSubject':
-    '在 Frame 或 Mat 上用原图像素点选。至少一个前景点（label 默认 1）或 [x,y,width,height] 框，可加排除点（label 0）。fast 默认 Tiny，precise 用 B+。返回原尺寸二值 Gray8 mask、候选 score 和可空 box。跟踪时使用旋正原素材帧。即使 box 为空也要释放 mask。\n示例 const img=media.readVisual("/影片.mp4",60); const {box,mask}=ai.selectSubject(img,{points:[{x:320,y:180}]}); cv.release(mask); cv.release(img); outputText(box)',
+    '在 Frame 或 Mat 上用原图像素点选。每次重新编码，尽量一次传齐正负点。至少一个前景点（label 默认 1）或 [x,y,width,height] 框，可加排除点（label 0）。fast 默认 Tiny，precise 用 B+。返回原尺寸二值 Gray8 mask、候选 score 和可空 box。跟踪时使用旋正原素材帧。即使 box 为空也要释放 mask。\n示例 const img=media.readVisual("/影片.mp4",60); const {box,mask}=ai.selectSubject(img,{points:[{x:320,y:180}]}); cv.release(mask); cv.release(img); outputText(box)',
   'ai.segmentPortrait':
     '只读资产库视频，默认 RVM MobileNetV3。30 fps 源帧 [start,stop) 默认全片。按升序返回原尺寸 Gray8 人像蒙版，0–255 保留透明度。仅本次脚本内迭代一次，可 break，每帧须释放。\n示例 for(const {mask} of ai.segmentPortrait("/影片.mp4",{start:60,stop:61})){try{outputImage("人像",mask)}finally{cv.release(mask)}}',
   'ai.segmentSubject':
     '只读资产库视频，30 fps 源帧 [start,stop) 默认全片。必传区间内的 frame 和同帧原尺寸非空二值 Gray8 mask（仅 0、255）。点选或框选请先用 ai.selectSubject。输入蒙版保留到迭代结束并释放。fast 默认 EdgeTAM，precise 用 B+。先倒推再升序交付，锚帧只出现一次。仅本次脚本内迭代一次，可 break，每帧须释放。\n示例 const path="/影片.mp4", img=media.readVisual(path,0); const seed=ai.selectSubject(img,{box:[20,20,60,80]}).mask; cv.release(img); try{for(const {frame,mask} of ai.segmentSubject(path,{frame:0,stop:3,mask:seed})){try{outputImage("主体 "+frame,mask)}finally{cv.release(mask)}}}finally{cv.release(seed)}',
   'ai.trackSubject':
     '在资产库视频上从 frame 的 box=[x,y,width,height] 跟踪。左上原点，旋转校正后的原图像素。30 fps 源帧区间 [start,stop) 默认整个视频，必须包含 frame。direction 默认 both，从该帧分别向两侧跟踪，forward 向 stop-1，backward 向 start。model 默认 tgtrack-s224，可选 tgtrack-b384。stopBelow 取值 0 到 1，默认 0.35，0 关闭。每个方向连续 3 帧 score < stopBelow 时独立停止，达到阈值就重新计数。按帧升序返回连续的 {frame,box,score} 数组，保留触发停止的 3 帧，起点仅一次且 score=1。检查首尾 frame 和 score，按需重新选框。自行处理平滑、映射和保存。可用 fs.write 写入效果包清单声明的 JSON，效果 setup 用 rg.loadJSON 读取。\n示例 const rows=ai.trackSubject("/影片.mp4",{frame:60,box:[100,50,80,120],start:0,stop:120}); outputText(rows[0].frame,rows.at(-1).frame)',
+  'ai.detectBeats':
+    '本地分析可读音频或带音轨视频的 30 fps 源帧 [start,stop)，默认全长。返回升序 beats，sourceFrame 是绝对源帧，beat 为 1 表示重拍。无节拍时返回空数组。不会写入时间轴。\n示例 const r=ai.detectBeats("/音乐.wav",{start:30,stop:300}); outputText(r.beats.slice(0,4))',
+  'ai.analyzeMusic':
+    '本地分析整份 76–660 秒音频或带音轨视频，返回 input、可空 bpm、meter、beats、downbeats、beatPositions、segments 与 editingAnchors。时间用源秒，拍位是序号。短片用 ai.detectBeats。完整分析较慢，建议将 run_js 的 timeoutMs 设为 600000。不会上传或自动保存。\n示例 const r=ai.analyzeMusic("/音乐.wav"); outputText(r.bpm,r.segments)',
   'ai.detectScenes':
-    '只分析视频快照，返回有序源帧。无切点返回空数组。片段变化抛 clip_changed，检测失败抛 analysis_failed。\n示例 const c=clip.get(options.clipId); const cuts=ai.detectScenes(c); if(cuts.frames.length) outputText(clip.split(c,cuts))',
+    '只分析视频快照，返回有序源帧。无切点返回空数组。取文件前快照已过期抛 clip_changed。检测按入口文件和区间返回结果，clip.split 会再次核对目标。检测失败抛 analysis_failed。\n示例 const c=clip.get(options.clipId); const cuts=ai.detectScenes(c); if(cuts.frames.length) outputText(clip.split(c,cuts))',
 }
 
-const names = Object.keys(signatures) as (keyof Sdk)[]
-export function sdkHelp(codecs: CapabilitySnapshot) {
-  const methods: ReadonlySet<string> = new Set(codecs.methods)
-  const allow: Authorize = (name) => methods.has(name)
+const imageTypes = new Set(['DisplayImage', 'Frame', 'ImageMat'])
 
-  const visible = names.filter((name) => name === 'outputText' || name === 'help' || allow(name))
-  const pages: Record<string, string> = Object.create(null)
-  addComputeHelp(pages, allow)
-  pages.state = `state 在同一会话内跨轮共享，最终回复、ask_user 和切换聊天均保留。执行中的脚本被停止或超时时，整个会话的 JS 环境会重置。环境重置后变量、函数和句柄失效，按需重读工程。需要跨刷新保留的内容可写入资产库。
-临时数据用局部变量。跨次共享数据和函数只写入 state 的属性，例如 state.count = 1。不能替换 state 本身。globalThis 不可用，全局对象已冻结。
-用 debug.memory() 检查占用，及时用 cv.release 和 np.release 释放不用的图像、数组，用 delete 移除引用。
-可用 state.fn 管理函数。动态调用 state.fn.name(...)，显式传配置，避免闭包保留旧 options 或已释放句柄。缓存轻量中间值，依赖变化后仅重算受影响部分。不要继续用已释放的资源。
-示例 state.fn ??= {}; state.config={weight:2}; state.fn.score=(c,cfg)=>c.x*cfg.weight; state.fn.rank=(rows,cfg)=>rows.map(c=>state.fn.score(c,cfg)); state.rows=[{x:3}]; outputText(state.fn.rank(state.rows,state.config))
-后续脚本可只替换评分函数或调参。state.fn.score=(c,cfg)=>c.x+cfg.weight; state.config.weight=4; outputText(state.fn.rank(state.rows,state.config))`
-  pages.options =
-    'options 是本次 run_js 传入的 JSON 对象，默认 {}。每次调用使用本次参数。\n示例 outputText(options)'
-  for (const name of visible) {
-    const { signatures: forms, types } = signatures[name]
-    let description = usage[name]
-    const methods: string[] = forms.map((s) => name + s)
-    const declarations: Record<string, string> = Object.fromEntries(
-      types.map((t) => [t, definitions[t]!]),
-    )
-    if (name === 'fs.write') {
-      const index = methods.findIndex((s) => s.includes('value: DisplayImage'))
-      if (!codecs.image.length) {
-        methods.splice(index, 1)
-        for (const key of ['DisplayImage', 'Frame', 'ImageMat']) delete declarations[key]
-      } else
-        methods[index] = methods[index]!.replace(
-          /'media\.png'[^>]*'media\.webp'/,
-          codecs.image.map((f) => "'" + f + "'").join(' | '),
-        )
-      description = description.replace(
-        'PNG、JPG、WebP、',
-        codecs.image
-          .map((f) => (f === 'media.webp' ? 'WebP' : f.slice(6).toUpperCase()) + '、')
-          .join(''),
+function methodPage(name: keyof Sdk, codecs: CapabilitySnapshot) {
+  const { signatures: forms, types } = signatures[name]
+  const textOnly = name === 'fs.write' && !codecs.image.length
+  const visibleTypes = textOnly ? types.filter((key) => !imageTypes.has(key)) : types
+  let description = usage[name]
+  const methods = forms.map((form) => name + form)
+  if (name === 'fs.write') {
+    const index = methods.findIndex((s) => s.includes('value: DisplayImage'))
+    if (textOnly) methods.splice(index, 1)
+    else
+      methods[index] = methods[index]!.replace(
+        /'media\.png'[^>]*'media\.webp'/,
+        codecs.image.map((f) => "'" + f + "'").join(' | '),
       )
+    description = description.replace(
+      'PNG、JPG、WebP、',
+      codecs.image
+        .map((f) => (f === 'media.webp' ? 'WebP' : f.slice(6).toUpperCase()) + '、')
+        .join(''),
+    )
+  }
+  return [...methods, description, ...visibleTypes.map((key) => definitions[key])].join('\n')
+}
+
+/** 每次 run_js 单独缓存。单项只查询该名称的权限和依赖，不登记其余页面。 */
+export function sdkHelp(codecs: CapabilitySnapshot, allowed?: ReadonlySet<string>) {
+  const methods = allowed ?? new Set<string>(codecs.methods)
+  const visible = (name: string) => name === 'outputText' || name === 'help' || methods.has(name)
+  const pages = new Map<string, string>()
+
+  function typePage(name: string) {
+    if (!Object.hasOwn(typeUsers, name)) return
+    const user = typeUsers[name]!.find(
+      (key) =>
+        visible(key) && !(key === 'fs.write' && !codecs.image.length && imageTypes.has(name)),
+    )
+    if (!user) return
+    return Object.hasOwn(signatures, user) ? definitions[name] : localTypes[name]
+  }
+  function render(name: string) {
+    if (!name) return modelDirectory(visible)
+    if (Object.hasOwn(signatures, name))
+      return visible(name) ? methodPage(name as keyof Sdk, codecs) : undefined
+    if (name === 'options')
+      return 'options 是本次 run_js 传入的 JSON 对象，默认 {}。每次执行独立，重新读取快照和素材。\n示例 outputText(options)'
+    if (name === 'media.TIMELINE' && visible('media.readVisual'))
+      return '读取时间轴画面的只读常量，帧号为工程绝对帧。\n示例 const frame=media.readVisual(media.TIMELINE,0)'
+    if (name.startsWith('VideoWriter.') && visible('fs.createVideo')) {
+      if (name === 'VideoWriter.write')
+        return (
+          'writer.write(frame: DisplayImage): void\n传入与创建尺寸相同的一帧。pixelFormat 为 "gray8" 时只接受 Gray8 Mat。仅当前脚本内有效。\n示例 writer.write(frame)\n' +
+          typePage('DisplayImage')
+        )
+      if (name === 'VideoWriter.close')
+        return (
+          'writer.close()\n提交 WebM / VP9 视频并返回编码结果。\n示例 outputText(writer.close())\n' +
+          definitions.VideoWriter +
+          '\n' +
+          definitions.EncodedWriteResult
+        )
+      if (name === 'VideoWriter.abort')
+        return 'writer.abort(): void\n放弃未提交的视频。\n示例 writer.abort()'
     }
-    for (const [key, definition] of Object.entries(declarations)) pages[key] ??= definition
-    pages[name] = [...methods, description, ...Object.values(declarations)].join('\n')
+    if (name === 'types' || name.startsWith('types.'))
+      return typeDirectory(name, (type) => typePage(type) !== undefined)
+    if (/^[A-Z]/.test(name)) return typePage(name)
+    return methodDirectory(name, visible) ?? computePage(name, visible)
   }
-  if (pages['media.readVisual'])
-    pages['media.TIMELINE'] =
-      '读取时间轴画面的只读常量，帧号为工程绝对帧。\n示例 const frame=media.readVisual(media.TIMELINE,0)'
-  if (pages.VideoWriter) {
-    pages['VideoWriter.write'] =
-      'writer.write(frame: DisplayImage): void\n传入与创建尺寸相同的一帧。pixelFormat 为 "gray8" 时只接受 Gray8 Mat。仅当前脚本内有效。\n示例 writer.write(frame)\n' +
-      pages.DisplayImage
-    pages['VideoWriter.close'] =
-      'writer.close()\n提交 WebM / VP9 视频并返回编码结果。\n示例 outputText(writer.close())\n' +
-      pages.VideoWriter +
-      '\n' +
-      pages.EncodedWriteResult
-    pages['VideoWriter.abort'] = 'writer.abort(): void\n放弃未提交的视频。\n示例 writer.abort()'
+  function page(name: string) {
+    const cached = pages.get(name)
+    if (cached !== undefined) return cached
+    const text = render(name)
+    if (text !== undefined) pages.set(name, text)
+    return text
   }
-  return { index: helpIndex(pages, visible), pages, methods }
+  return { page }
 }

@@ -1,5 +1,4 @@
 import type { AgentUsageRecord } from './runtime/AgentUsage'
-import type { PtcMemory } from './ptc/shared/memory'
 
 export enum AgentMessageRole {
   USER = 'user',
@@ -149,8 +148,6 @@ export interface AgentMessage {
   /** 仅助手消息记录调用状态，只有 completed 的回复会进入后续模型请求。 */
   modelCallStatus?: 'running' | 'completed' | 'cancelled' | 'failed'
   created_at: string
-  /** 输入时的环境快照。只记录计量或重置事件，不持久化脚本数据。 */
-  jsRuntime?: PtcMemory | 'reset'
   toolCallId?: string
   toolName?: string
   /** 工具结果单独记录是否成功，调用本身只保留模型给出的参数。 */

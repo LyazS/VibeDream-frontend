@@ -1,12 +1,6 @@
 import type { CommitGuard } from '@/core/asset/persistence'
 import type { MediaType } from '@/core'
-import type {
-  AIMarkMode,
-  AIMarks,
-  MusicStructureOverlay,
-  TimelineAnchorSource,
-  UnifiedTimelineItemData,
-} from '@/core/timelineitem/model/timelineItem'
+import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
 import type { ClipCut } from '@/core/utils/clipCut'
 import type { UnifiedTimeRange } from '@/core/types/timeRange'
 import type { UnifiedTrackType } from '@/core/track/TrackTypes'
@@ -40,9 +34,6 @@ import {
   DeleteEmptyDirectoryCommand,
   RenameAssetCommand,
   MoveLibraryItemsCommand,
-  UpdateAIMarksCommand,
-  UpdateTimelineAnchorSourceCommand,
-  UpdateMusicStructureOverlayCommand,
   UpdateTimelineMarkersCommand,
   AddCustomEffectTimelineItemCommand,
   RemoveCustomEffectTimelineItemCommand,
@@ -66,7 +57,6 @@ import type { TimelineSelectionId } from '@/core/types/timelineSelection'
 import type { ClipPropertyChange } from '@/core/property-system'
 import type { TrimTimelineItemSide } from '@/core/modules/commands/timelineCommands'
 import {
-  cloneAIMarks,
   getTimelineMarkerSourceFramesAtTimelineFrame,
   normalizeTimelineMarkers,
   timelineFrameToSourceFrame,
@@ -531,99 +521,6 @@ export function useHistoryOperations(
     return true
   }
 
-  async function updateAIMarksWithHistory(
-    timelineItemId: string,
-    aiMarks: AIMarks | undefined,
-    historyLabel = historyLabels.generateAIMarks(),
-  ): Promise<boolean> {
-    const timelineItem = getEditableTimelineItemOrWarn(timelineItemId, '更新 AI 节拍')
-    if (!timelineItem) {
-      return false
-    }
-
-    await unifiedHistoryModule.executeCommand(
-      new UpdateAIMarksCommand(
-        timelineItemId,
-        timelineItem.aiMarks,
-        aiMarks,
-        unifiedTimelineModule,
-        historyLabel,
-      ),
-    )
-    return true
-  }
-
-  async function setAIMarksModeWithHistory(
-    timelineItemId: string,
-    mode: AIMarkMode,
-  ): Promise<boolean> {
-    const timelineItem = getEditableTimelineItemOrWarn(timelineItemId, '修改 AI 节拍显示')
-    const beforeAIMarks = cloneAIMarks(timelineItem?.aiMarks)
-    if (!timelineItem || !beforeAIMarks || beforeAIMarks.mode === mode) {
-      return false
-    }
-
-    return updateAIMarksWithHistory(
-      timelineItemId,
-      { ...beforeAIMarks, mode },
-      historyLabels.updateAIMarksMode(),
-    )
-  }
-
-  async function clearAIMarksWithHistory(timelineItemId: string): Promise<boolean> {
-    const timelineItem = getEditableTimelineItemOrWarn(timelineItemId, '清除 AI 节拍')
-    if (!timelineItem || !timelineItem.aiMarks) {
-      return false
-    }
-
-    return updateAIMarksWithHistory(timelineItemId, undefined, historyLabels.clearAIMarks())
-  }
-
-  async function setTimelineAnchorSourceWithHistory(
-    timelineItemId: string,
-    source: TimelineAnchorSource,
-  ): Promise<boolean> {
-    const timelineItem = getEditableTimelineItemOrWarn(timelineItemId, '修改自动锚点来源')
-    if (!timelineItem || timelineItem.anchorSource === source) {
-      return false
-    }
-
-    await unifiedHistoryModule.executeCommand(
-      new UpdateTimelineAnchorSourceCommand(
-        timelineItemId,
-        timelineItem.anchorSource,
-        source,
-        unifiedTimelineModule,
-      ),
-    )
-    return true
-  }
-
-  async function setMusicStructureOverlayVisibleWithHistory(
-    timelineItemId: string,
-    visible: boolean,
-  ): Promise<boolean> {
-    const timelineItem = getEditableTimelineItemOrWarn(timelineItemId, '修改音乐结构显示')
-    if (!timelineItem || timelineItem.musicStructureOverlay?.visible === visible) {
-      return false
-    }
-
-    const beforeOverlay: MusicStructureOverlay | undefined = timelineItem.musicStructureOverlay
-      ? { ...timelineItem.musicStructureOverlay }
-      : undefined
-    const afterOverlay: MusicStructureOverlay | undefined = visible ? { visible: true } : undefined
-
-    await unifiedHistoryModule.executeCommand(
-      new UpdateMusicStructureOverlayCommand(
-        timelineItemId,
-        beforeOverlay,
-        afterOverlay,
-        unifiedTimelineModule,
-      ),
-    )
-    return true
-  }
-
   /**
    * 带历史记录的复制时间轴项目方法
    * @param timelineItemId 要复制的时间轴项目ID
@@ -985,11 +882,6 @@ export function useHistoryOperations(
     splitTimelineItemAtTimeWithHistory,
     toggleTimelineItemMarkerWithHistory,
     clearTimelineItemMarkersWithHistory,
-    updateAIMarksWithHistory,
-    setAIMarksModeWithHistory,
-    clearAIMarksWithHistory,
-    setTimelineAnchorSourceWithHistory,
-    setMusicStructureOverlayVisibleWithHistory,
     duplicateTimelineItemWithHistory,
     resizeTimelineItemWithHistory,
     trimTimelineItemWithHistory,

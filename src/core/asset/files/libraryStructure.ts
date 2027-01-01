@@ -1,7 +1,7 @@
 /**
  * 基于路径的资产库结构工具：mkdir / rename / move / delete。
  *
- * 使用路径定位目录和文件，返回路径、类型与计数。删除预检以轨道名和时间码表示引用片段。
+ * 使用路径定位目录和文件，返回路径、类型与计数。删除预检使用工程帧区间 [start, stop)。
  */
 
 import {
@@ -20,15 +20,19 @@ import {
   normalizeLibraryName,
 } from '@/core/directory/libraryName'
 import { validateTextAssetFileName } from '@/core/text-assets/textFileDefinitions'
-import { framesToTimecode } from '@/core/utils/timeUtils'
 import { AssetFileError as LibraryToolError } from './errors'
-import { assertWritableLibraryPath } from './libraryFileView'
 import { useUnifiedStore } from '@/core/unifiedStore'
 import {
+  assertWritableLibraryPath,
+  directoryAssets,
+  findAssetInDirectory,
+  findChildDirectory,
+  sameLibraryEntry,
   formatDirectoryPath,
   getAssetPath,
   isCustomEffectDirectory,
   parseLibraryPath,
+  resolveLibraryEntries,
   resolveLibraryEntry,
   type ResolvedLibraryEntry,
 } from './libraryFileView'
@@ -36,8 +40,8 @@ import {
 export interface FileCommandContext {
   signal?: AbortSignal
   isCurrent(): boolean
-  beforeMove?(): void
-  beforeCommit?(): void
+  beforeMove?(source: ResolvedLibraryEntry, destination: string): void
+  checkEntry?(entry: ResolvedLibraryEntry, subtree?: DirectorySubtree): void
 }
 const MAX_DELETE_PREVIEW_ITEMS = 20
 const MAX_TIMELINE_REF_ITEMS = 20
@@ -54,8 +58,8 @@ type EntryKind =
 
 interface TimelineRef {
   track: string
-  start: string
-  end: string
+  start: number
+  stop: number
 }
 
 function assertCurrent(context: FileCommandContext): void {
@@ -71,13 +75,9 @@ function entryGuard(entry: ResolvedLibraryEntry, context: FileCommandContext) {
     beforeCommit() {
       assertCurrent(context)
       const current = resolveLibraryEntry(entry.path)
-      if (
-        entry.kind === 'directory'
-          ? current.kind !== 'directory' || current.directory !== entry.directory
-          : current.kind !== 'asset' || current.asset !== entry.asset
-      )
+      if (!sameLibraryEntry(entry, current))
         throw new LibraryToolError('state_mismatch', '目标已变化')
-      context.beforeCommit?.()
+      context.checkEntry?.(current)
     },
   }
 }
@@ -88,12 +88,6 @@ function readRequiredString(args: Record<string, unknown>, field: string): strin
     throw new LibraryToolError('invalid_arguments', `${field} 必须是非空字符串。`)
   }
   return value
-}
-
-function getLatestHistoryDescription(): string | null {
-  const commands = useUnifiedStore().getHistorySummary().commands
-  const latest = commands[commands.length - 1]
-  return latest?.description || null
 }
 
 /** 把历史命令抛出的 toolCode 转成工具错误码。 */
@@ -128,100 +122,71 @@ function directoryKind(directory: VirtualDirectory): EntryKind {
   return isCustomEffectDirectory(directory) ? 'effect-package' : 'directory'
 }
 
-function collectAssetsInDirectory(directoryId: string): UnifiedLibraryAssetData[] {
-  return useUnifiedStore()
-    .getAllAssets()
-    .filter((asset) => asset.parentDirectoryId === directoryId)
-}
-
-interface DirectorySubtree {
-  directories: VirtualDirectory[]
-  assets: UnifiedLibraryAssetData[]
-}
-
-function collectDirectorySubtree(root: VirtualDirectory): DirectorySubtree {
+export function collectDirectorySubtree(root: VirtualDirectory) {
   const store = useUnifiedStore()
-  const directories: VirtualDirectory[] = []
+  const directories = [root]
   const assets: UnifiedLibraryAssetData[] = []
-  const queue: VirtualDirectory[] = [root]
-  const visited = new Set<string>()
-  while (queue.length > 0) {
-    const directory = queue.shift()!
-    if (visited.has(directory.id)) continue
-    visited.add(directory.id)
-    directories.push(directory)
-    assets.push(...collectAssetsInDirectory(directory.id))
-    for (const childId of directory.childDirIds) {
-      const child = store.getDirectory(childId)
-      if (child) queue.push(child)
+  const visited = new Set([root.id])
+  for (const directory of directories) {
+    for (const asset of directoryAssets(directory.id)) assets.push(asset)
+    for (const id of directory.childDirIds) {
+      const child = store.getDirectory(id)
+      if (!child || visited.has(id) || child.parentId !== directory.id)
+        throw new LibraryToolError('state_mismatch', '目录结构已变化')
+      visited.add(id)
+      directories.push(child)
     }
   }
   return { directories, assets }
 }
 
-function buildTimelineRef(trackId: string, start: number, end: number): TimelineRef {
-  const track = useUnifiedStore().getTrack(trackId)
-  return {
-    track: track?.name ?? '未知轨道',
-    start: framesToTimecode(start),
-    end: framesToTimecode(end),
-  }
-}
+export type DirectorySubtree = ReturnType<typeof collectDirectorySubtree>
 
-function collectTimelineRefs(subtree: DirectorySubtree): TimelineRef[] {
+/** 正式删除只统计媒体片段。预览按素材顺序列出前 20 条，效果引用仅用于预览。 */
+function timelineRefs(subtree: DirectorySubtree, preview: boolean) {
   const store = useUnifiedStore()
-  const refs: TimelineRef[] = []
+  type Clip = (typeof store.timelineItems)[number] | (typeof store.customEffectItems)[number]
+  const media = new Set(subtree.assets.filter(isMediaAsset).map((asset) => asset.id))
   const seen = new Set<string>()
-  const effectDirectoryIds = new Set(
-    subtree.directories.filter(isCustomEffectDirectory).map((directory) => directory.id),
-  )
-
-  for (const asset of subtree.assets) {
-    if (!isMediaAsset(asset)) continue
+  const items: TimelineRef[] = []
+  const add = (item: Clip) => {
+    if (items.length >= MAX_TIMELINE_REF_ITEMS) return
+    items.push({
+      track: store.getTrack(item.trackId)?.name ?? '未知轨道',
+      start: item.timeRange.timelineStartTime,
+      stop: item.timeRange.timelineEndTime,
+    })
+  }
+  if (media.size) {
+    const matches = preview ? new Map<string, Clip[]>() : undefined
     for (const item of store.timelineItems) {
-      if (item.mediaItemId !== asset.id || seen.has(item.id)) continue
+      const id = item.mediaItemId
+      if (!media.has(id) || seen.has(item.id)) continue
       seen.add(item.id)
-      refs.push(
-        buildTimelineRef(
-          item.trackId,
-          item.timeRange.timelineStartTime,
-          item.timeRange.timelineEndTime,
-        ),
-      )
+      if (!matches) continue
+      let clips = matches.get(id)
+      if (!clips) matches.set(id, (clips = []))
+      if (clips.length < MAX_TIMELINE_REF_ITEMS) clips.push(item)
+    }
+    if (!matches) return { count: seen.size, items }
+    for (const id of media) {
+      if (items.length === MAX_TIMELINE_REF_ITEMS) break
+      for (const item of matches.get(id) ?? []) add(item)
     }
   }
-
-  for (const item of store.customEffectItems || []) {
-    if (!effectDirectoryIds.has(item.effectDirectoryId) || seen.has(item.id)) continue
-    seen.add(item.id)
-    refs.push(
-      buildTimelineRef(
-        item.trackId,
-        item.timeRange.timelineStartTime,
-        item.timeRange.timelineEndTime,
-      ),
+  if (preview) {
+    const effects = new Set(
+      subtree.directories.filter(isCustomEffectDirectory).map((dir) => dir.id),
     )
+    if (effects.size) {
+      for (const item of store.customEffectItems) {
+        if (!effects.has(item.effectDirectoryId) || seen.has(item.id)) continue
+        seen.add(item.id)
+        add(item)
+      }
+    }
   }
-
-  return refs
-}
-
-function findChildDirectoryByName(
-  parent: VirtualDirectory,
-  name: string,
-): VirtualDirectory | undefined {
-  const store = useUnifiedStore()
-  const key = name.toLowerCase()
-  return parent.childDirIds
-    .map((id) => store.getDirectory(id))
-    .find((child): child is VirtualDirectory => Boolean(child && child.name.toLowerCase() === key))
-}
-
-function findAssetByName(parentId: string, name: string): UnifiedLibraryAssetData | undefined {
-  const key = name.toLowerCase()
-  return useUnifiedStore()
-    .getAllAssets()
-    .find((asset) => asset.parentDirectoryId === parentId && asset.name.toLowerCase() === key)
+  return { count: seen.size, items }
 }
 
 async function executeMkdir(args: Record<string, unknown>, context: FileCommandContext) {
@@ -245,7 +210,7 @@ async function executeMkdir(args: Record<string, unknown>, context: FileCommandC
     assertCurrent(context)
     const segment = normalizeLibraryName(parsed.segments[index]!)
     const isLast = index === parsed.segments.length - 1
-    const child = findChildDirectoryByName(current, segment)
+    const child = findChildDirectory(current, segment)
     if (child) {
       if (isLast) {
         throw new LibraryToolError('path_exists', '目标目录已存在。', {
@@ -256,7 +221,7 @@ async function executeMkdir(args: Record<string, unknown>, context: FileCommandC
       continue
     }
 
-    const asset = findAssetByName(current.id, segment)
+    const asset = findAssetInDirectory(current.id, segment)
     if (asset) {
       throw new LibraryToolError('path_exists', '目标路径已被文件占用。', {
         path: getAssetPath(asset),
@@ -287,7 +252,6 @@ async function executeMkdir(args: Record<string, unknown>, context: FileCommandC
   return {
     path: formatDirectoryPath(current.id),
     createdDirectories,
-    historyDescription: getLatestHistoryDescription(),
   }
 }
 
@@ -320,7 +284,6 @@ async function executeRename(args: Record<string, unknown>, context: FileCommand
         previousPath: entry.path,
         kind: 'directory',
         changed: false,
-        historyDescription: null,
       }
     }
     const parentId = entry.directory.parentId
@@ -342,7 +305,6 @@ async function executeRename(args: Record<string, unknown>, context: FileCommand
       previousPath: entry.path,
       kind: 'directory',
       changed: true,
-      historyDescription: getLatestHistoryDescription(),
     }
   }
 
@@ -365,7 +327,6 @@ async function executeRename(args: Record<string, unknown>, context: FileCommand
       previousPath: entry.path,
       kind: 'file',
       changed: false,
-      historyDescription: null,
     }
   }
   try {
@@ -381,7 +342,6 @@ async function executeRename(args: Record<string, unknown>, context: FileCommand
     previousPath: entry.path,
     kind: 'file',
     changed: true,
-    historyDescription: getLatestHistoryDescription(),
   }
 }
 
@@ -400,15 +360,10 @@ async function executeMove(args: Record<string, unknown>, context: FileCommandCo
     })
   }
 
-  const entries: ResolvedLibraryEntry[] = []
+  const entries = resolveLibraryEntries(paths)
   const seenPaths = new Set<string>()
   const items: DisplayItem[] = []
-  for (const value of paths) {
-    assertCurrent(context)
-    if (typeof value !== 'string' || !value.trim()) {
-      throw new LibraryToolError('invalid_arguments', 'paths 只能包含非空字符串。')
-    }
-    const entry = resolveLibraryEntry(value)
+  for (const entry of entries) {
     if (seenPaths.has(entry.path)) {
       throw new LibraryToolError('duplicate_item', 'paths 中存在重复条目。', { path: entry.path })
     }
@@ -416,7 +371,6 @@ async function executeMove(args: Record<string, unknown>, context: FileCommandCo
     if (entry.kind === 'directory' && entry.directory.parentId === null) {
       throw new LibraryToolError('root_protected', '根目录不可移动。')
     }
-    entries.push(entry)
     items.push(
       entry.kind === 'directory'
         ? { id: entry.directory.id, type: 'directory' }
@@ -426,19 +380,28 @@ async function executeMove(args: Record<string, unknown>, context: FileCommandCo
 
   const store = useUnifiedStore()
   try {
+    const checkAccess = (sources: ResolvedLibraryEntry[]) => {
+      for (const entry of sources) {
+        const item = entry.kind === 'directory' ? entry.directory : entry.asset
+        context.beforeMove?.(
+          entry,
+          (targetEntry.path === '/' ? '' : targetEntry.path) + '/' + item.name,
+        )
+      }
+    }
+    checkAccess(entries)
     const verify = () => {
       assertCurrent(context)
-      if (
-        formatDirectoryPath(targetEntry.directory.id) !== targetEntry.path ||
-        entries.some(
-          (entry) =>
-            (entry.kind === 'directory'
-              ? formatDirectoryPath(entry.directory.id)
-              : getAssetPath(entry.asset)) !== entry.path,
-        )
-      )
-        throw new LibraryToolError('state_mismatch', '移动目标或来源路径已变化')
-      context.beforeMove?.()
+      const target = resolveLibraryEntry(targetDirPath)
+      if (!sameLibraryEntry(targetEntry, target))
+        throw new LibraryToolError('directory_not_found', '目标目录已变化')
+      const current = resolveLibraryEntries(paths)
+      for (const [i, entry] of entries.entries()) {
+        const now = current[i]!
+        if (!sameLibraryEntry(entry, now))
+          throw new LibraryToolError('state_mismatch', '移动来源已变化')
+      }
+      checkAccess(current)
     }
     await store.moveLibraryItemsWithHistory(items, targetEntry.directory.id, verify, context.signal)
   } catch (error) {
@@ -456,41 +419,27 @@ async function executeMove(args: Record<string, unknown>, context: FileCommandCo
   })
   return {
     moved,
-    historyDescription: getLatestHistoryDescription(),
   }
 }
 
-function buildDeletePreview(entry: ResolvedLibraryEntry) {
-  const subtree: DirectorySubtree =
-    entry.kind === 'directory'
-      ? collectDirectorySubtree(entry.directory)
-      : { directories: [], assets: [entry.asset] }
-
+function buildDeletePreview(subtree: DirectorySubtree) {
+  const { directories, assets } = subtree
   const willDelete: Array<{ path: string; kind: EntryKind }> = []
-  for (const directory of subtree.directories) {
+  for (const directory of directories) {
+    if (willDelete.length === MAX_DELETE_PREVIEW_ITEMS) break
     willDelete.push({ path: formatDirectoryPath(directory.id), kind: directoryKind(directory) })
   }
-  for (const asset of subtree.assets) {
+  for (const asset of assets) {
+    if (willDelete.length === MAX_DELETE_PREVIEW_ITEMS) break
     willDelete.push({ path: getAssetPath(asset), kind: entryKind(asset) })
   }
-  const refs = collectTimelineRefs(subtree)
-  const effectPackageDeleted = subtree.directories.some(isCustomEffectDirectory)
-
+  const remainingItems = directories.length + assets.length - willDelete.length
   return {
-    subtree,
-    effectPackageDeleted,
-    preview: {
-      willDelete: willDelete.slice(0, MAX_DELETE_PREVIEW_ITEMS),
-      directories: subtree.directories.length,
-      assets: subtree.assets.length,
-      timelineRefs: {
-        count: refs.length,
-        items: refs.slice(0, MAX_TIMELINE_REF_ITEMS),
-      },
-      ...(willDelete.length > MAX_DELETE_PREVIEW_ITEMS
-        ? { remainingItems: willDelete.length - MAX_DELETE_PREVIEW_ITEMS }
-        : {}),
-    },
+    willDelete,
+    directories: directories.length,
+    assets: assets.length,
+    timelineRefs: timelineRefs(subtree, true),
+    ...(remainingItems && { remainingItems }),
   }
 }
 
@@ -504,12 +453,16 @@ async function executeDelete(args: Record<string, unknown>, context: FileCommand
     throw new LibraryToolError('root_protected', '根目录不可删除。')
   }
 
-  const { subtree, preview, effectPackageDeleted } = buildDeletePreview(entry)
+  const subtree =
+    entry.kind === 'directory'
+      ? collectDirectorySubtree(entry.directory)
+      : { directories: [], assets: [entry.asset] }
+  context.checkEntry?.(entry, subtree)
   if (!confirm) {
     return {
       path: entry.path,
       confirmRequired: true,
-      preview,
+      preview: buildDeletePreview(subtree),
     }
   }
 
@@ -534,10 +487,7 @@ async function executeDelete(args: Record<string, unknown>, context: FileCommand
       result.undoable = true
       return result
     }
-    result.removedTimelineClips = collectTimelineRefs({
-      directories: [],
-      assets: subtree.assets,
-    }).length
+    result.removedTimelineClips = timelineRefs(subtree, false).count
     await store.removeAsset(entry.asset.id, entryGuard(entry, context))
     assertCurrent(context)
     return result
@@ -561,10 +511,8 @@ async function executeDelete(args: Record<string, unknown>, context: FileCommand
     })
   }
 
-  const removedMediaRefs = collectTimelineRefs({
-    directories: subtree.directories.filter((directory) => !isCustomEffectDirectory(directory)),
-    assets: subtree.assets,
-  }).length
+  const removedMediaRefs = timelineRefs(subtree, false).count
+  const effectPackageDeleted = subtree.directories.some(isCustomEffectDirectory)
   const removed = await store.deleteDirectory(directory.id, entryGuard(entry, context))
   assertCurrent(context)
   if (!removed.success) {

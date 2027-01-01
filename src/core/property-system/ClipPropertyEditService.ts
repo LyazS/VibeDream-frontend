@@ -2,7 +2,6 @@ import { useUnifiedStore } from '@/core/unifiedStore'
 import { TimelineItemQueries } from '@/core/timelineitem/queries'
 import { abortable } from '@/core/utils/abortable'
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
-import { isEqual } from 'lodash'
 import { coerceCustomEffectParamValue } from '@/core/custom-effects/config'
 import type {
   CustomEffectParamDefinition,
@@ -20,7 +19,6 @@ import {
   type ClipPropertyPath,
 } from '@/core/property-system'
 
-const NUMERIC_MATCH_EPSILON = 0.01
 const NUMERIC_DISPLAY_DECIMALS = 2
 
 /** 自定义效果片段的参数路径前缀：`effect.<参数名>`。 */
@@ -29,7 +27,7 @@ const EFFECT_PROPERTY_PATH_PREFIX = 'effect.'
 type UpdateClipPropertiesArgs = {
   beforeCommit?: () => void
   signal?: AbortSignal
-  clipId: string
+  item: UnifiedTimelineItemData | CustomEffectTimelineItemData
   match: Record<string, unknown>
   apply: Record<string, unknown>
 }
@@ -56,19 +54,17 @@ const PATH_VALIDATORS: Record<ClipPropertyPath, PathValidator> = {
 export class ClipPropertyEditService {
   async updateClipProperties(args: UpdateClipPropertiesArgs) {
     args.signal?.throwIfAborted()
-    const target = this.resolveItem(args.clipId)
-    if (target.kind === 'custom-effect') {
-      return this.updateCustomEffectProperties(target.item, args)
-    }
-
-    const item = target.item
+    const { item } = args
     validateApplyPayload(args.match, args.apply)
+    if (!('mediaType' in item)) return this.updateCustomEffectProperties(item, args)
 
     const currentValues = this.buildCurrentPathValues(item)
     const normalizedPatchValues = normalizePatchValues(args.apply, currentValues)
-    const resultKeys = Object.keys(normalizedPatchValues) as ClipPropertyPath[]
-
-    for (const key of resultKeys) {
+    const change: ClipPropertyChange = {
+      timelineItemId: item.id,
+      historyLabel: historyLabels.updateClipProperties(),
+    }
+    for (const key of Object.keys(normalizedPatchValues) as ClipPropertyPath[]) {
       if (!Object.hasOwn(CLIP_PROPERTY_FIELDS, key)) {
         throw toolError('invalid_patch_path', `不支持的属性路径: ${key}`, { path: key })
       }
@@ -77,54 +73,26 @@ export class ClipPropertyEditService {
       if (!validated.ok) {
         throw toolError(validated.code, validated.message, validated.details)
       }
-      if (Object.hasOwn(args.apply, key) && !isEqualValue(currentValues[key], args.match[key])) {
+      if (Object.hasOwn(args.apply, key) && currentValues[key] !== args.match[key]) {
         throw toolError('match_failed', `属性匹配失败: ${key}`, {
           path: key,
           expected: args.match[key],
           actual: currentValues[key],
         })
       }
-    }
-
-    const before = pickValues(currentValues, resultKeys)
-    const change: ClipPropertyChange = {
-      timelineItemId: item.id,
-      historyLabel: historyLabels.updateClipProperties(),
-    }
-    for (const key of resultKeys) {
+      // 快照按两位小数匹配，写入判断使用实际存储值，包括按比例联动的另一轴。
       const { groupId, field } = CLIP_PROPERTY_FIELDS[key]
-      Object.assign((change[groupId] ??= {}), { [field]: normalizedPatchValues[key] })
+      const config = item.baseRenderConfig
+      const stored =
+        groupId === 'visual'
+          ? 'visual' in config && config.visual[field]
+          : 'audio' in config && config.audio[field]
+      if (stored !== normalizedPatchValues[key])
+        Object.assign((change[groupId] ??= {}), { [field]: normalizedPatchValues[key] })
     }
-
+    if (!change.visual && !change.audio) return
     args.beforeCommit?.()
     await useUnifiedStore().updateClipPropertiesWithHistory(change)
-
-    return {
-      clipId: item.id,
-      itemType: 'clip' as const,
-      before,
-      after: normalizedPatchValues,
-    }
-  }
-
-  /** 按 id 解析时间轴项：媒体片段或自定义效果片段。 */
-  private resolveItem(
-    clipId: string,
-  ):
-    | { kind: 'clip'; item: UnifiedTimelineItemData }
-    | { kind: 'custom-effect'; item: CustomEffectTimelineItemData } {
-    if (!clipId || typeof clipId !== 'string') {
-      throw toolError('invalid_arguments', 'clipId 必须是非空字符串')
-    }
-
-    const store = useUnifiedStore()
-    const item = store.getTimelineItem(clipId)
-    if (item) return { kind: 'clip', item }
-
-    const effectItem = store.getCustomEffectItem(clipId)
-    if (effectItem) return { kind: 'custom-effect', item: effectItem }
-
-    throw toolError('clip_not_found', '未找到该时间轴片段。', { clipId })
   }
 
   /** 更新自定义效果片段：属性路径是 effect.<参数名>，按效果包 config.json 定义校验。 */
@@ -132,8 +100,6 @@ export class ClipPropertyEditService {
     item: CustomEffectTimelineItemData,
     args: UpdateClipPropertiesArgs,
   ) {
-    validateApplyPayload(args.match, args.apply)
-
     const store = useUnifiedStore()
     const paths = Object.keys(args.apply)
     const definitions = await abortable(
@@ -143,8 +109,7 @@ export class ClipPropertyEditService {
     args.signal?.throwIfAborted()
     const currentParams = resolveEffectParams(definitions, item.effectParams)
     const patch: Record<string, CustomEffectParamValue> = {}
-    const before: Record<string, unknown> = {}
-    const after: Record<string, unknown> = {}
+    let changed = false
 
     for (const path of paths) {
       if (!path.startsWith(EFFECT_PROPERTY_PATH_PREFIX)) {
@@ -166,7 +131,7 @@ export class ClipPropertyEditService {
       }
 
       const currentValue = currentParams[paramKey]
-      if (!isEqualValue(currentValue, args.match[path])) {
+      if (currentValue !== args.match[path]) {
         throw toolError('match_failed', `属性匹配失败: ${path}`, {
           path,
           expected: args.match[path],
@@ -181,11 +146,8 @@ export class ClipPropertyEditService {
         itemId: item.id,
         value: args.apply[path],
       })
-      before[path] = currentValue
-      after[path] = patch[paramKey]
+      if (currentValue !== patch[paramKey]) changed = true
     }
-
-    const changed = paths.some((path) => !isEqualValue(before[path], after[path]))
     if (changed) {
       // before 传原始存储值，撤销回到操作前的真实状态，而不是回落到默认值的解析结果。
       const next = { ...currentParams, ...patch }
@@ -193,14 +155,6 @@ export class ClipPropertyEditService {
       await store.setCustomEffectParams(item.id, next, {
         ...(item.effectParams ?? {}),
       })
-    }
-
-    return {
-      clipId: item.id,
-      itemType: 'custom-effect' as const,
-      changed,
-      before,
-      after,
     }
   }
 
@@ -395,26 +349,8 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value)
 }
 
-function pickValues(source: Record<string, unknown>, keys: string[]) {
-  return Object.fromEntries(keys.map((key) => [key, source[key]]))
-}
-
-function isEqualValue(a: unknown, b: unknown): boolean {
-  if (isNullish(a) && isNullish(b)) {
-    return true
-  }
-  if (typeof a === 'number' && typeof b === 'number') {
-    return Math.abs(a - b) <= NUMERIC_MATCH_EPSILON
-  }
-  return isEqual(a, b)
-}
-
 function roundNumeric(value: number): number {
   return Number(value.toFixed(NUMERIC_DISPLAY_DECIMALS))
-}
-
-function isNullish(value: unknown): value is null | undefined {
-  return value === null || value === undefined
 }
 
 function toolError(code: string, message: string, details?: Record<string, unknown>) {
@@ -430,7 +366,7 @@ function toolError(code: string, message: string, details?: Record<string, unkno
 /**
  * 按参数定义校验并纠偏单个效果参数的提交值。
  *
- * 数值越界直接拒绝而不是静默截断；精度按定义格式化后返回，调用方拿到的 after 即落盘值。
+ * 数值越界直接拒绝而不是静默截断；精度按定义规范化后再比较和写入。
  * `texture` 槽位存的是源片段 id：空串表示解除绑定，非空必须是存在的视频或图片片段。
  */
 function validateEffectParamValue(params: {

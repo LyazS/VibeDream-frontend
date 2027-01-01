@@ -26,9 +26,6 @@ export { ResizeTimelineItemCommand } from './ResizeTimelineItemCommand' // ok
 export { TrimTimelineItemCommand } from './TrimTimelineItemCommand'
 export type { TrimTimelineItemSide } from './TrimTimelineItemCommand'
 export { UpdateTimelineMarkersCommand } from './UpdateTimelineMarkersCommand'
-export { UpdateAIMarksCommand } from './UpdateAIMarksCommand'
-export { UpdateTimelineAnchorSourceCommand } from './UpdateTimelineAnchorSourceCommand'
-export { UpdateMusicStructureOverlayCommand } from './UpdateMusicStructureOverlayCommand'
 export { SelectTimelineSelectionsCommand } from './SelectTimelineItemsCommand' // ok
 export { AddCustomEffectTimelineItemCommand } from './AddCustomEffectTimelineItemCommand'
 export { RemoveCustomEffectTimelineItemCommand } from './RemoveCustomEffectTimelineItemCommand'

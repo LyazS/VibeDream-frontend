@@ -10,7 +10,6 @@ import { getAgentErrorKey } from '../src/components/agent/agentErrorMessage'
 import { AgentClientError } from '../src/core/agent/transport/AgentClient'
 import MessageList from '../src/components/agent/MessageList.vue'
 import SessionHistoryPanel from '../src/components/agent/SessionHistoryPanel.vue'
-import MediaSearchTestPanel from '../src/components/devtools/MediaSearchTestPanel.vue'
 
 const mocks = vi.hoisted(() => ({
   store: {
@@ -48,7 +47,6 @@ vi.mock('@/components/agent/AgentMessage.vue', () => ({ default: { render: () =>
 vi.mock('@/components/agent/UserMessage.vue', () => ({ default: { render: () => null } }))
 vi.mock('@/components/agent/ThinkingIndicator.vue', () => ({ default: { render: () => null } }))
 vi.mock('@/components/agent/InteractionCard.vue', () => ({ default: { render: () => null } }))
-vi.mock('@/core/agent/services/mediaIndexService', () => ({ searchMedia: vi.fn() }))
 vi.mock('naive-ui', async () => {
   const { defineComponent, h } = await import('vue')
   const wrapper = defineComponent({
@@ -141,25 +139,14 @@ it('formats older history dates using the selected locale', async () => {
   expect(await render(SessionHistoryPanel)).toContain(date.toLocaleDateString('zh-CN'))
 })
 
-it('renders media search placeholders and notices in both languages', async () => {
-  for (const language of ['en-US', 'zh-CN'] as const) {
-    i18n.global.locale.value = language
-    const messages = language === 'en-US' ? en.aiPanel.devtools : zh.aiPanel.devtools
-    const media = await render(MediaSearchTestPanel)
-    expect(media).toContain(messages.mediaSearch.placeholder)
-    expect(media).toContain(messages.mediaSearch.openProject)
-    if (language === 'en-US') expect(media).not.toMatch(/\p{Script=Han}/u)
-  }
-})
-
-it('keeps error and test panel translation keys and parameters aligned', () => {
+it('keeps error translation keys and parameters aligned', () => {
   function entries(value: object, prefix = ''): [string, string][] {
     return Object.entries(value).flatMap(([key, item]) =>
       typeof item === 'string' ? [[`${prefix}${key}`, item]] : entries(item, `${prefix}${key}.`),
     )
   }
-  const english = entries({ errors: en.aiPanel.errors, devtools: en.aiPanel.devtools })
-  const chinese = new Map(entries({ errors: zh.aiPanel.errors, devtools: zh.aiPanel.devtools }))
+  const english = entries(en.aiPanel.errors)
+  const chinese = new Map(entries(zh.aiPanel.errors))
   expect(english.map(([key]) => key)).toEqual([...chinese.keys()])
   for (const [key, text] of english) {
     const params = (message: string) => [...message.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort()

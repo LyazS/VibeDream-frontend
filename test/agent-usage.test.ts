@@ -6,29 +6,14 @@ import {
 } from '../src/core/agent/runtime/AgentUsage'
 import { AgentMessageRole, MessagePartType } from '../src/core/agent/types'
 import { textMessage } from '../src/core/agent/session/messages'
-import { memoryMetrics } from '../src/core/agent/ptc/shared/memory'
 
 describe('Agent session usage', () => {
-  it('displays the two memory limits independently and distinguishes zero from missing data', () => {
-    const MiB = 1024 ** 2
-    expect(memoryMetrics({})).toEqual([])
-    expect(memoryMetrics({ jsBytes: 0, mediaBytes: 104 * MiB })).toEqual([
-      { key: 'jsHeap', usedMiB: 0, limitMiB: 64, ratio: 0, high: false },
-      { key: 'imagesAndArrays', usedMiB: 104, limitMiB: 256, ratio: 0.40625, high: false },
-    ])
-    expect(memoryMetrics({ mediaBytes: 208 * MiB })).toEqual([
-      { key: 'imagesAndArrays', usedMiB: 208, limitMiB: 256, ratio: 0.8125, high: true },
-    ])
-    const threshold = Math.ceil(0.8 * 64 * MiB)
-    expect(memoryMetrics({ jsBytes: threshold - 1 })).toMatchObject([
-      { usedMiB: 51.2, high: false },
-    ])
-    expect(memoryMetrics({ jsBytes: threshold })).toMatchObject([{ usedMiB: 51.2, high: true }])
-  })
-
   it('separates model errors and cancellations and ignores unrelated or invalid counts', () => {
     const assistant = textMessage(AgentMessageRole.ASSISTANT, '')
-    const result = textMessage('tool', '{"subcalls":{"succeeded":3,"failed":1}}')
+    const result = textMessage(
+      'tool',
+      '{"shown":[{"type":"image","attachmentIndex":0}],"subcalls":{"succeeded":3,"failed":1}}',
+    )
     result.parts.unshift({ type: MessagePartType.IMAGE, attachmentId: 'preview' })
     expect(
       summarizeAgentCalls([
@@ -40,7 +25,7 @@ describe('Agent session usage', () => {
         { ...result, toolName: 'ask_user' },
         { ...result, toolName: 'run_js', toolSuccess: true },
         {
-          ...textMessage('tool', '{"subcalls":{"succeeded":-10,"failed":"2"}}'),
+          ...textMessage('tool', '{"shown":[],"subcalls":{"succeeded":-10,"failed":"2"}}'),
           toolName: 'run_js',
           toolSuccess: false,
         },

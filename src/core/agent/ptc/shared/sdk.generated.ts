@@ -1,5 +1,5 @@
 // 由 npm run generate:ptc-sdk 从 docs/agent-js-sdk.d.ts 生成。
-export const sdkVersion = '327d0aae567ef08d'
+export const sdkVersion = 'c8fc1be8055480b3'
 export declare const arrayTag: unique symbol
 export declare const matTag: unique symbol
 export declare const timelineSourceTag: unique symbol
@@ -328,6 +328,28 @@ export type Frame = {
   readonly height: PositiveInt
 }
 export type SceneCuts = { timeBase: 'source'; frames: FrameNo[] }
+export type BeatDetection = {
+  timeBase: 'source'
+  start: FrameNo
+  stop: FrameNo
+  beats: { sourceFrame: FrameNo; beat: 1 | 2 | 3 | 4 }[]
+}
+export type MusicAnalysis = {
+  input: { durationSeconds: number; sampleRate: 44100 }
+  bpm: number | null
+  meter: number
+  beats: number[]
+  downbeats: number[]
+  beatPositions: number[]
+  segments: { start: number; end: number; label: string }[]
+  editingAnchors: {
+    id: string
+    time: number
+    eventLabel: string
+    roles: string[]
+    strength: number
+  }[]
+}
 export type SubjectPoint = { x: number; y: number; label?: 0 | 1 }
 export type SubjectBox = [number, number, number, number]
 export type SubjectQuality = 'fast' | 'precise'
@@ -469,19 +491,7 @@ export type RunJsArgs = {
   options?: JsonObject
   timeoutMs?: PositiveInt
 }
-export type Shown =
-  | { type: 'text'; text: string }
-  | { type: 'json'; value: JsonValue }
-  | { type: 'image'; attachmentIndex: Nat }
-export type RunState = {
-  executionCount: Nat
-  state: 'ready' | 'closed' | 'uninitialized'
-  modules?: string[]
-  jsBytes?: Nat
-  mediaBytes?: Nat
-  scriptPath?: Path
-  revision?: Revision
-}
+export type Shown = { type: 'text'; text: string } | { type: 'image'; attachmentIndex: Nat }
 export type RunErrorCode =
   | SdkErrorCode
   | 'runtime_busy'
@@ -493,7 +503,6 @@ export type RunErrorCode =
   | 'memory_exceeded'
   | 'worker_lost'
 export type ScriptFrame = {
-  run: PositiveInt
   file: string
   line: PositiveInt
   column?: PositiveInt
@@ -511,7 +520,8 @@ export type RunFailure = ArgumentIssue & {
 }
 export type RunOutput = {
   shown: Shown[]
-  runtime: RunState
+  scriptPath?: Path
+  revision?: Revision
   subcalls: { succeeded: Nat; failed: Nat }
   failure?: RunFailure
 }
@@ -588,6 +598,8 @@ export interface Sdk {
   'media.readVisual'(source: ImageAttachment): Frame
   'media.readVisual'(source: TimelineSource, at: FrameNo): Frame
   'ai.detectScenes'(clip: VideoClip): SceneCuts
+  'ai.detectBeats'(path: Path, options?: SourceRange): BeatDetection
+  'ai.analyzeMusic'(path: Path): MusicAnalysis
   'ai.selectSubject'(
     image: DisplayImage,
     options: SubjectPrompt & { quality?: SubjectQuality },
@@ -614,6 +626,63 @@ export interface Sdk {
     options?: HolisticOptions & VisionRange,
   ): VisionStream<HolisticPerson>
 }
+export const runErrorCodes: readonly string[] = [
+  'unavailable',
+  'invalid_arguments',
+  'invalid_value',
+  'invalid_time',
+  'invalid_range',
+  'not_serializable',
+  'invalid_handle',
+  'invalid_snapshot',
+  'match_failed',
+  'path_invalid',
+  'path_not_found',
+  'path_exists',
+  'directory_not_found',
+  'directory_not_empty',
+  'root_protected',
+  'read_only',
+  'invalid_pattern',
+  'unsupported_asset_type',
+  'unsupported_extension',
+  'content_missing',
+  'invalid_content_type',
+  'unsupported_encoding',
+  'text_too_large',
+  'read_failed',
+  'persistence_failed',
+  'attachment_not_found',
+  'asset_not_ready',
+  'track_not_found',
+  'invalid_track_type',
+  'last_track',
+  'clip_not_found',
+  'clip_not_ready',
+  'clip_changed',
+  'unsupported_clip_type',
+  'invalid_source_range',
+  'invalid_split_time',
+  'group_not_supported',
+  'missing_group',
+  'invalid_property',
+  'time_out_of_range',
+  'effect_package_invalid',
+  'not_an_effect_package',
+  'invalid_binding',
+  'decode_failed',
+  'render_failed',
+  'analysis_failed',
+  'internal_error',
+  'runtime_busy',
+  'js_syntax',
+  'js_error',
+  'cancelled',
+  'timeout',
+  'workspace_changed',
+  'memory_exceeded',
+  'worker_lost',
+]
 export const shortForms = {
   help: 'name?',
   outputText: '...values',
@@ -655,6 +724,8 @@ export const shortForms = {
   'effects.compile': 'path',
   'media.readVisual': 'source, at?, options?',
   'ai.detectScenes': 'clip',
+  'ai.detectBeats': 'path, options?',
+  'ai.analyzeMusic': 'path',
   'ai.selectSubject': 'image, options',
   'ai.segmentPortrait': 'path, options?',
   'ai.segmentSubject': 'path, options',
@@ -1325,6 +1396,18 @@ export const signatures = {
       'SceneCuts',
     ],
   },
+  'ai.detectBeats': {
+    min: 1,
+    max: 2,
+    signatures: ['(path: Path, options?: SourceRange): BeatDetection'],
+    types: ['Path', 'SourceRange', 'FrameNo', 'Nat', 'Int', 'BeatDetection'],
+  },
+  'ai.analyzeMusic': {
+    min: 1,
+    max: 1,
+    signatures: ['(path: Path): MusicAnalysis'],
+    types: ['Path', 'MusicAnalysis'],
+  },
   'ai.selectSubject': {
     min: 2,
     max: 2,
@@ -1690,6 +1773,11 @@ export const definitions: Record<string, string> = {
   CompileFailure: 'type CompileFailure = { message: string }',
   ImageAttachment: 'type ImageAttachment = { attachmentId: AttachmentId }',
   TimelineSource: 'type TimelineSource = typeof timelineSourceTag',
+  SourceRange: 'type SourceRange = { start?: FrameNo, stop?: FrameNo }',
+  BeatDetection:
+    "type BeatDetection = {\n  timeBase: 'source'\n  start: FrameNo\n  stop: FrameNo\n  beats: { sourceFrame: FrameNo, beat: 1 | 2 | 3 | 4 }[]\n}",
+  MusicAnalysis:
+    'type MusicAnalysis = {\n  input: { durationSeconds: number, sampleRate: 44100 }\n  bpm: number | null\n  meter: number\n  beats: number[]\n  downbeats: number[]\n  beatPositions: number[]\n  segments: { start: number, end: number, label: string }[]\n  editingAnchors: { id: string, time: number, eventLabel: string, roles: string[], strength: number }[]\n}',
   SubjectPrompt:
     'type SubjectPrompt = (\n  | { points: NonEmpty<SubjectPoint>, box?: SubjectBox }\n  | { box: SubjectBox, points?: NonEmpty<SubjectPoint> }\n)',
   SubjectPoint: 'type SubjectPoint = { x: number, y: number, label?: 0 | 1 }',
@@ -1699,7 +1787,6 @@ export const definitions: Record<string, string> = {
     'type SubjectSelection = {\n  mask: ImageMat\n  box: SubjectBox | null\n  score: number\n}',
   PortraitOptions:
     "type PortraitOptions = SourceRange & {\n  model?: 'rvm-mobilenetv3' | 'rvm-resnet50'\n}",
-  SourceRange: 'type SourceRange = { start?: FrameNo, stop?: FrameNo }',
   MaskStream:
     'type MaskStream = Iterable<{ frame: FrameNo, mask: ImageMat }> & {\n  readonly width: PositiveInt\n  readonly height: PositiveInt\n  readonly start: FrameNo\n  readonly stop: FrameNo\n}',
   SubjectOptions:

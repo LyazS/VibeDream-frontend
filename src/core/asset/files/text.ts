@@ -186,7 +186,6 @@ export function mutateText(
         byteLength: getTextByteLength(content),
         lineCount: splitTextContent(content).lines.length,
         ...edit,
-        historyDescription: null,
         undoable: false as const,
       }
     },

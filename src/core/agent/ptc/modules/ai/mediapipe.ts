@@ -1,28 +1,18 @@
+import { openStream, readStream } from './stream'
 import type { Handler } from '../../sdk/handler'
-import { visualSource } from '../access'
-import type { ExecutionResources } from '../../runtime/resources'
 import { reactive } from 'vue'
 import { pixelCount, rgba } from '@/core/asset/files/pixels'
-import { isVisionMethod, labels, type VisionMethod } from '@/core/mediapipe/catalog'
-import { analyze, AnalysisFailure, preferredDelegate } from '@/core/mediapipe/client'
-import { VisionCache } from '@/core/mediapipe/cache'
-import type { Config, Delegate, Items, Range } from '@/core/mediapipe/protocol'
-import { versionOf } from '@/core/mediapipe/resources'
+import { isVisionMethod, labels, type VisionMethod } from '../../ai/mediapipe/catalog'
+import { analyze, AnalysisFailure } from '../../ai/mediapipe/client'
+import type { Config, Range } from '../../ai/mediapipe/protocol'
 import type { ToolExecutionContext } from '../../../runtime/toolTypes'
 import { frame } from '../../shared/frames'
 import { startPtcProgress } from '../../runtime/progress'
-import {
-  argumentError,
-  check,
-  PtcError,
-  record,
-  type Request,
-  type Response,
-} from '../../shared/protocol'
-import { videoSource, type VisualFile } from './tracking'
+import { argumentError, check, PtcError, record } from '../../shared/protocol'
+import { sourceRange, videoSource } from './source'
 
 type Source = Awaited<ReturnType<typeof videoSource>>
-type Context = Pick<ToolExecutionContext, 'projectId' | 'signal' | 'toolCallId'>
+type Context = Pick<ToolExecutionContext, 'signal' | 'toolCallId'>
 const fields: Record<VisionMethod, string[]> = {
   'ai.detectFaces': ['minScore'],
   'ai.detectObjects': ['minScore', 'maxResults', 'categories'],
@@ -116,119 +106,50 @@ function progressFor({ toolCallId, signal }: Context) {
 }
 
 async function* samples(
-  video: Source,
+  { source, file }: Source,
   config: Config,
   range: Range,
   context: Context,
-  cache: VisionCache,
+  verify: () => void,
 ) {
-  const { current, source, media, assetId } = video
   const { start, stop, step } = range
-  const key = (delegate: Delegate) =>
-    JSON.stringify([
-      context.projectId,
-      assetId,
-      source,
-      config,
-      range,
-      versionOf(config.name),
-      delegate,
-    ])
-  current()
-  const hit = cache.get(key(preferredDelegate))
-  if (hit) {
-    for (const row of hit) yield JSON.parse(row) as Items
-    return
-  }
-  const input = { file: media.getOriFile(), source, range }
+  const input = { file, source, range }
   const total = Math.ceil((stop - start) / step)
   const progress = progressFor(context)
-  const candidate = cache.begin()
-  const iterator = analyze(config, input, context.signal, progress.downloading, current)
-  let closed = false
   let index = start
   try {
-    for (let n = 1; n <= total; ++n, index += step) {
-      current()
-      const row = await iterator.next()
-      current()
-      check(
-        !row.done && row.value.frame === index,
-        config.name + ' 缺少源帧 ' + index,
-        'decode_failed',
-      )
-      const { items, delegate } = row.value
-      candidate.add(items)
-      progress.completed(n / total)
-      if (n === total) {
-        closed = true
-        await iterator.return(undefined)
-        current()
-        candidate.commit(key(delegate))
-      }
-      yield items
+    for await (const { frame, items } of analyze(
+      config,
+      input,
+      context.signal,
+      progress.downloading,
+      verify,
+    )) {
+      check(frame === index, config.name + ' 缺少源帧 ' + index, 'decode_failed')
+      progress.completed((1 + (index - start) / step) / total)
+      yield { value: { frame, items } }
+      index += step
     }
   } catch (error) {
-    current()
+    verify()
     failure(error, config.name, index)
   } finally {
-    candidate.discard()
     progress.release()
-    if (!closed) await iterator.return(undefined)
   }
 }
 
-export type VisionStream = {
-  next: number
-  range: Range
-  current: () => void
-  iterator: ReturnType<typeof samples>
-}
-
-export async function invokeVision(
-  req: Request,
-  resources: ExecutionResources,
-  visualFile: VisualFile,
-  context: Context,
-  verify: () => void,
-  cache: VisionCache,
-): Promise<Response> {
+export const vision: Handler = async (ctx, req) => {
+  const { execution: context, assertActive: verify } = ctx
   const { name } = req
   check(isVisionMethod(name))
-  if (req.stream) {
-    const { id, action } = req.stream
-    const stream = resources.get('vision', name, id)
-    if (action === 'return') {
-      await resources.release('vision', name, id)
-      return { value: undefined }
-    }
-    check(action === 'next')
-    try {
-      stream.current()
-      const row = await stream.iterator.next()
-      stream.current()
-      check(!row.done, '视觉分析缺帧', 'decode_failed')
-      const frame = stream.next
-      stream.next += stream.range.step
-      if (stream.next >= stream.range.stop) await resources.release('vision', name, id)
-      stream.current()
-      return { value: { frame, items: row.value } }
-    } catch (error) {
-      await resources.release('vision', name, id)
-      throw error
-    }
-  }
+  if (req.stream) return readStream(ctx, req.stream)
   const [first, options = {}] = req.args
   const video = typeof first === 'string'
   record(options, video ? [...fields[name], 'start', 'stop', 'step'] : fields[name])
   const config = configOf(name, options)
   if (!video) {
-    const pixels = req.pixels?.[0]
-    check(
-      first === null && pixels && req.pixels?.length === 1,
-      '需要有效的图像句柄',
-      'invalid_handle',
-    )
+    const pixels = req.pixels
+    check(first === null && pixels, '需要有效的图像句柄', 'invalid_handle')
     const image = new ImageData(rgba(pixels, 640 * 1024 ** 2), pixels.width, pixels.height)
     const progress = progressFor(context)
     try {
@@ -251,42 +172,14 @@ export async function invokeVision(
     }
   }
   check(!req.pixels, '视频路径不能与图像混用', 'invalid_handle')
-  const source = await videoSource(first, visualFile, verify, context.signal)
+  const source = await videoSource(ctx, first)
   const { width, height } = source.source
   pixelCount(width, height)
-  const { start = 0, stop = source.duration } = options
   const step = positive(options.step, 'step', 1)
-  check(
-    frame(start) && frame(stop) && start < stop && stop <= source.duration,
-    '需要 0 ≤ start < stop ≤ 素材帧数',
-    'invalid_range',
-  )
-  const range = { start, stop, step }
-  const stream = {
-    next: start,
-    range,
-    current: source.current,
-    iterator: samples(source, config, range, context, cache),
-  }
-  const id = await resources.register(
-    'vision',
-    name,
-    stream,
-    () => stream.iterator.return(undefined),
-    verify,
-  )
-  return { streamId: id, value: { ...range, width, height } }
-}
-
-export const vision: Handler = (ctx, req) => {
-  const { execution, assertActive } = ctx
-  const cache = (execution.session.analysis.vision ??= new VisionCache())
-  return invokeVision(
-    req,
-    execution.resources,
-    visualSource(ctx),
-    execution.tool,
-    assertActive,
-    cache,
+  const range = { ...sourceRange(options, source.duration), step }
+  return openStream(
+    ctx,
+    { ...range, width, height },
+    samples(source, config, range, context, verify),
   )
 }

@@ -6,7 +6,7 @@ import { AgentMessageRole, MessagePartType, type AgentMessage } from '../src/cor
 import { agentImageFixture } from './helpers/agent-files'
 
 const session = { id: 'chat', userId: 'u1', projectId: 'p1', createdAt: 'a', updatedAt: 'b' }
-const sessionKey = JSON.stringify([JSON.stringify(['u1', 'p1']), session.id])
+let sessionKey: string
 function message(id: string, text = id): AgentMessage {
   return {
     id,
@@ -20,6 +20,7 @@ beforeEach(async () => {
   indexedDBService.close()
   vi.stubGlobal('indexedDB', new IDBFactory())
   sessionStore = new AgentSessionStore()
+  sessionKey = JSON.stringify([sessionStore.owner(session.userId, session.projectId), session.id])
   await sessionStore.append({ session, parentId: null, message: message('z', '长'.repeat(500)) })
 })
 afterEach(() => {
@@ -47,6 +48,34 @@ it('appends one new node without reading or rewriting its parent, then lists onl
   expect(indexed.mock.contexts.map((index) => index.objectStore.name)).toEqual(['agentSessions'])
   expect(all).not.toHaveBeenCalled()
   expect(await sessionStore.loadMessages(session)).toEqual([message('z', '长'.repeat(500)), next])
+})
+
+it('isolates earlier chats and attachments without migrating or overwriting them', async () => {
+  const previousStore = new AgentSessionStore()
+  vi.spyOn(previousStore, 'owner').mockReturnValue(
+    JSON.stringify([session.userId, session.projectId]),
+  )
+  const past = { ...session, id: 'prior' }
+  const image = agentImageFixture('original')
+  const old: AgentMessage = {
+    ...message('old'),
+    parts: [{ type: MessagePartType.IMAGE, attachmentId: image.id }],
+  }
+  await previousStore.append({ session: past, message: old, parentId: null, images: [image] })
+  indexedDBService.close()
+
+  const active = new AgentSessionStore()
+  expect((await active.list(session.userId, session.projectId)).map((row) => row.id)).toEqual([
+    session.id,
+  ])
+  await expect(active.loadMessages(past)).rejects.toThrow('AGENT_SESSION_NOT_FOUND')
+  expect(await active.readImage(past, image.id)).toBeUndefined()
+
+  await active.append({ session: past, parentId: null, message: message('fresh') })
+  expect(await active.loadMessages(past)).toEqual([message('fresh')])
+  await active.delete(past)
+  expect(await previousStore.loadMessages(past)).toEqual([old])
+  expect(await previousStore.readImage(past, image.id)).toMatchObject({ messageId: 'old' })
 })
 
 it('allows exactly one of two tabs to advance the same leaf', async () => {

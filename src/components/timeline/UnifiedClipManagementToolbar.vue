@@ -40,21 +40,6 @@
             </span>
           </template>
         </HoverButton>
-
-        <n-dropdown
-          placement="bottom-start"
-          trigger="click"
-          :disabled="isAIMarkerButtonDisabled"
-          :options="aiMarkModeOptions"
-          @select="handleAIMarkModeSelect"
-        >
-          <HoverButton :disabled="isAIMarkerButtonDisabled" :title="aiMarkerButtonTooltip">
-            <template #icon>
-              <component :is="IconComponents.MUSIC" size="14px" aria-hidden="true" />
-            </template>
-            <component :is="IconComponents.DROPDOWN" size="14px" aria-hidden="true" />
-          </HoverButton>
-        </n-dropdown>
       </template>
       <HoverButton
         v-if="unifiedStore.selectedClipTimelineItemId && !isEffectSelection"
@@ -121,25 +106,13 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { NDropdown, type DropdownOption } from 'naive-ui'
 import { RiFlagFill, RiFlagOffLine } from '@remixicon/vue'
 import { useUnifiedStore } from '@/core/unifiedStore'
 import { useAppI18n } from '@/core/composables/useI18n'
-import { useBeatMarkDetection } from '@/core/composables/useBeatMarkDetection'
-import { useMusicStructureAnalysis } from '@/core/composables/useMusicStructureAnalysis'
-import type { AIMarkMode } from '@/core/timelineitem/model/timelineItem'
 import { shortcutTitle } from '@/core/composables/useKeyboardShortcuts'
 import { useTimelineItemOperations } from '@/core/composables/useTimelineItemOperations'
-import {
-  MUSIC_ANALYSIS_MAX_DURATION_SECONDS,
-  MUSIC_ANALYSIS_MIN_DURATION_SECONDS,
-  MUSIC_ANALYSIS_PIPELINE_VERSION,
-} from '@/core/utils/music-analysis'
 import { countOverlappingItems } from '@/core/utils/timeOverlapUtils'
-import {
-  getAIMarksStatus,
-  getTimelineMarkerSourceFramesAtTimelineFrame,
-} from '@/core/utils/timelineMarkerUtils'
+import { getTimelineMarkerSourceFramesAtTimelineFrame } from '@/core/utils/timelineMarkerUtils'
 import HoverButton from '@/components/base/HoverButton.vue'
 import SliderInput from '@/components/base/SliderInput.vue'
 import { IconComponents, getSnapIcon } from '@/constants/iconComponents'
@@ -147,8 +120,6 @@ import { IconComponents, getSnapIcon } from '@/constants/iconComponents'
 const unifiedStore = useUnifiedStore()
 const { removeSelectedTimelineItems } = useTimelineItemOperations()
 const { t } = useAppI18n()
-const { isDetectingBeatMarks, detectBeatMarks } = useBeatMarkDetection()
-const { isAnalyzingMusicStructure, analyzeMusicStructure } = useMusicStructureAnalysis()
 
 const timelineItems = computed(() => unifiedStore.timelineItems)
 
@@ -256,133 +227,6 @@ const selectedTimelineItem = computed(() => {
   const selectedId = unifiedStore.selectedClipTimelineItemId
   return selectedId ? unifiedStore.getTimelineItem(selectedId) : undefined
 })
-
-const aiMarkModeOptions = computed<DropdownOption[]>(() => [
-  { label: t('toolbar.clip.aiMarkerModes.none'), key: 'none' },
-  { label: t('toolbar.clip.aiMarkerModes.beat1'), key: 'beat1' },
-  { label: t('toolbar.clip.aiMarkerModes.beat1234'), key: 'beat1234' },
-  { type: 'divider', key: 'music-structure-divider' },
-  {
-    label: t('toolbar.clip.musicStructureAnalysis'),
-    key: 'music-structure',
-    disabled: isMusicStructureMenuDisabled.value,
-  },
-])
-
-const supportsAIMarkDetection = computed(() => {
-  const mediaType = selectedTimelineItem.value?.mediaType
-  return mediaType === 'video' || mediaType === 'audio'
-})
-
-const isAIMarkDetectionReady = computed(() => {
-  const item = selectedTimelineItem.value
-  if (!item || item.timelineStatus !== 'ready') return false
-
-  return unifiedStore.getMediaItem(item.mediaItemId)?.mediaStatus === 'ready'
-})
-
-const isAIMarkerButtonDisabled = computed(
-  () =>
-    !supportsAIMarkDetection.value ||
-    !isAIMarkDetectionReady.value ||
-    isDetectingBeatMarks.value ||
-    isAnalyzingMusicStructure.value,
-)
-
-const aiMarksStatus = computed(() => {
-  const item = selectedTimelineItem.value
-  return item ? getAIMarksStatus(item) : 'unsupported'
-})
-
-const selectedMusicAnalysis = computed(() => {
-  const mediaItemId = selectedTimelineItem.value?.mediaItemId
-  const analysis =
-    typeof mediaItemId === 'string'
-      ? unifiedStore.getMediaItem(mediaItemId)?.metadata?.musicAnalysis
-      : undefined
-  return analysis?.pipelineVersion === MUSIC_ANALYSIS_PIPELINE_VERSION ? analysis : undefined
-})
-
-const supportsMusicStructureOverlay = computed(
-  () => selectedTimelineItem.value?.mediaType === 'audio',
-)
-
-const canStartMusicStructureAnalysis = computed(() => {
-  const item = selectedTimelineItem.value
-  if (!item || item.timelineStatus !== 'ready' || item.mediaType !== 'audio') return false
-
-  const mediaItem = unifiedStore.getMediaItem(item.mediaItemId)
-  const bunnyMedia = mediaItem?.runtime.bunny?.bunnyMedia
-  const duration = bunnyMedia?.duration
-  return (
-    mediaItem?.mediaStatus === 'ready' &&
-    typeof duration === 'number' &&
-    Number.isFinite(duration) &&
-    duration >= MUSIC_ANALYSIS_MIN_DURATION_SECONDS &&
-    duration <= MUSIC_ANALYSIS_MAX_DURATION_SECONDS &&
-    Boolean(bunnyMedia?.getAudioTrackInfo())
-  )
-})
-
-const isMusicStructureMenuDisabled = computed(
-  () =>
-    !supportsMusicStructureOverlay.value ||
-    (!selectedMusicAnalysis.value && !canStartMusicStructureAnalysis.value),
-)
-
-const aiMarkerButtonTooltip = computed(() =>
-  !supportsAIMarkDetection.value
-    ? t('toolbar.clip.aiMarkerUnsupportedTooltip')
-    : !isAIMarkDetectionReady.value
-      ? t('toolbar.clip.aiMarkerUnavailableTooltip')
-      : aiMarksStatus.value === 'available'
-        ? t('toolbar.clip.aiMarkerTooltip')
-        : t('toolbar.clip.aiMarkerDetectTooltip'),
-)
-
-function isAIMarkMode(value: string | number): value is AIMarkMode {
-  return value === 'none' || value === 'beat1' || value === 'beat1234'
-}
-
-async function handleAIMarkModeSelect(value: string | number) {
-  if (value === 'music-structure') {
-    await toggleSelectedClipMusicStructure()
-    return
-  }
-
-  const selectedId = unifiedStore.selectedClipTimelineItemId
-  if (!selectedId || !isAIMarkMode(value)) return
-
-  if (value === 'none') {
-    await unifiedStore.setTimelineAnchorSourceWithHistory(selectedId, 'none')
-    return
-  }
-
-  if (aiMarksStatus.value === 'available') {
-    await unifiedStore.setAIMarksModeWithHistory(selectedId, value)
-    await unifiedStore.setTimelineAnchorSourceWithHistory(selectedId, 'beat-this')
-    return
-  }
-
-  if (aiMarksStatus.value !== 'unsupported') {
-    await detectBeatMarks(selectedId, value)
-  }
-}
-
-async function toggleSelectedClipMusicStructure(): Promise<void> {
-  const timelineItem = selectedTimelineItem.value
-  if (!timelineItem || typeof timelineItem.mediaItemId !== 'string') return
-  if (isMusicStructureMenuDisabled.value) return
-  const analysis =
-    selectedMusicAnalysis.value ?? (await analyzeMusicStructure(timelineItem.mediaItemId))
-  if (!analysis) return
-
-  const currentTimelineItem = unifiedStore.getTimelineItem(timelineItem.id)
-  if (!currentTimelineItem || currentTimelineItem.mediaItemId !== timelineItem.mediaItemId) return
-
-  await unifiedStore.setTimelineAnchorSourceWithHistory(timelineItem.id, 'music-structure')
-  await unifiedStore.setMusicStructureOverlayVisibleWithHistory(timelineItem.id, true)
-}
 
 const markerOffsetAtPlayhead = computed(() => {
   const item = selectedTimelineItem.value

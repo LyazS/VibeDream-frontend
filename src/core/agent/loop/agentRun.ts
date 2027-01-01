@@ -130,22 +130,7 @@ export function createAgentRunner({ client, sessions, ready }: RunnerOptions) {
     return false
   }
 
-  // 只跨轮保留 PTC 入口。用会话对象区分同 ID 的重载历史，每轮独立创建模型请求和取消信号。
-  const environments = shallowReactive(new Map<AgentSession, ReturnType<typeof createPtcEntry>>())
-  // 统计面板跟随正在查看的会话，只读取存活的环境，不消费重置提示。
-  const jsMemory = computed(() => environments.get(current.value)?.memory)
-  function releaseEnvironment(session: AgentSession) {
-    environments.get(session)?.dispose()
-    environments.delete(session)
-  }
-
-  function toolsForRun(session: AgentSession) {
-    const entry = environments.get(session)
-    if (entry) return entry
-    const tools = createPtcEntry()
-    environments.set(session, tools)
-    return tools
-  }
+  const tools = createPtcEntry()
   const services: LoopServices = {
     client,
     sessions,
@@ -177,7 +162,6 @@ export function createAgentRunner({ client, sessions, ready }: RunnerOptions) {
 
   function finish(run: AgentRun, reason: 'completed' | 'cancelled' | 'failed', error?: unknown) {
     if (active.value !== run) return
-    if (sessions.api.storageError.value) releaseEnvironment(run.session)
     if (reason !== 'completed') {
       // 批次中未提交的消息已放回原队首。将所有未提交的输入一次性交还原会话。
       if (sessions.owns(run.session)) drafts.restore(run.session, drainQueues(run.queues))
@@ -199,7 +183,7 @@ export function createAgentRunner({ client, sessions, ready }: RunnerOptions) {
 
   /** 每条消息单独提交。写入期间原图由草稿任务保护，成功后移交给历史。 */
   function saveInput(run: AgentRun, input: AgentInput) {
-    const write = sessions.commitInput(run.session, input, run.tools)
+    const write = sessions.commitInput(run.session, input)
     if (input.kind !== 'answer' && input.images.length) drafts.protectImages(input.images, write)
     return write
   }
@@ -233,7 +217,7 @@ export function createAgentRunner({ client, sessions, ready }: RunnerOptions) {
     const session = current.value
     const run: AgentRun = shallowReactive({
       session,
-      tools: toolsForRun(session),
+      tools,
       controller: new AbortController(),
       saving: input,
       queues: queuesFor(session),
@@ -283,7 +267,6 @@ export function createAgentRunner({ client, sessions, ready }: RunnerOptions) {
   }
 
   function discardSession(session: AgentSession) {
-    releaseEnvironment(session)
     const queues = sessionQueues.get(session)
     if (queues) {
       for (const item of drainQueues(queues)) drafts.releaseImages(item.images)
@@ -294,15 +277,14 @@ export function createAgentRunner({ client, sessions, ready }: RunnerOptions) {
 
   function reset() {
     const run = active.value
-    for (const tools of environments.values()) tools.dispose()
-    environments.clear()
     drafts.reset()
     if (run) {
       drainQueues(run.queues)
+      run.accepting = false
       run.controller.abort()
-      finish(run, 'cancelled')
+      // 保持提交屏障直到执行和附件清理结束，失效分区不会接收结果。
+      if (!run.script) finish(run, 'cancelled')
     }
-    active.value = null
   }
 
   return {
@@ -310,7 +292,6 @@ export function createAgentRunner({ client, sessions, ready }: RunnerOptions) {
     discardSession,
     api: {
       ...drafts.api,
-      jsMemory,
       queueMode,
       toggleQueueMode,
       queuedMessages: readonly(queuedMessages),

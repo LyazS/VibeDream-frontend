@@ -6,12 +6,8 @@ import {
   QUALITY_MEDIUM,
   VideoSampleSink,
 } from 'mediabunny'
-import {
-  createTemporaryVideoTimelineItem,
-  createMediaIndexTaskSubmitRequest,
-} from '@/core/jobs/resolvers/mediaIndexingShared'
-import { MediaIndexTaskSubmitResolver } from '@/core/jobs/resolvers/MediaIndexTaskSubmitResolver'
-import { createResourceNode } from '@/core/jobs/ResourceTypes'
+import { videoClip } from './videoClip'
+import { resolveLibraryEntry } from '@/core/asset/files/libraryFileView'
 import { setupTimelineItemBunny } from '@/core/bunnyUtils/timelineItemSetup'
 import { useUnifiedStore } from '@/core/unifiedStore'
 import { fileSystemService } from '@/core/managers/filesystem/fileSystemService'
@@ -230,11 +226,8 @@ export async function attachTrimmedClip(id: string, clipStartTime = 32, clipEndT
   const store = useUnifiedStore()
   await store.ensureMediaReady(id)
   const media = store.getMediaItem(id) as VideoMediaItem
-  const clip = createTemporaryVideoTimelineItem(media, clipStartTime, clipEndTime, 'linked-trim')
-  clip.trackId = store.tracks.find((track) => track.type === 'video')!.id
-  // Canvas there can be larger than this deliberately tiny fixture.
-  clip.baseRenderConfig.visual.x = 0
-  clip.baseRenderConfig.visual.y = 0
+  const trackId = store.tracks.find((track) => track.type === 'video')!.id
+  const clip = videoClip(media, clipStartTime, clipEndTime, 'linked-trim', trackId)
   await setupTimelineItemBunny(clip, media)
   await store.addTimelineItem(clip)
   await store.saveCurrentProject({ contentChanged: true })
@@ -299,19 +292,47 @@ export async function readMedia(id: string, verifyContent = true) {
   return hashFile(await assetPersistenceService.loadMediaFile(media, { verifyContent }))
 }
 
-export async function submitIndex(id: string) {
+export function lookupAsset(path: string) {
+  const entry = resolveLibraryEntry(path)
+  return entry.kind === 'asset' ? entry.asset.id : undefined
+}
+
+export async function editWithMarkers() {
   const store = useUnifiedStore()
-  const request = createMediaIndexTaskSubmitRequest(id)
-  return new MediaIndexTaskSubmitResolver(store).resolve({
-    node: createResourceNode(request),
-    input: request.input,
-    signal: new AbortController().signal,
-    ensure: async () => {
-      throw new Error('Indexing must stop before segment export')
-    },
-    update: () => {},
-    emit: () => {},
+  for (const frame of [2, 10, 16])
+    await store.toggleTimelineItemMarkerWithHistory('linked-trim', frame)
+  await store.splitTimelineItemAtTimeWithHistory('linked-trim', [10])
+  const split = markerState()
+  await store.undo()
+  const restored = markerState()
+  await store.redo()
+  await store.saveCurrentProject({ contentChanged: true })
+  return { split, restored }
+}
+
+export function markerState() {
+  const store = useUnifiedStore()
+  const targets = store.collectSnapTargets({
+    includeClipBoundaries: false,
+    includePlayhead: false,
+    includeTimelineStart: false,
   })
+  return [...store.timelineItems]
+    .sort((a, b) => a.timeRange.timelineStartTime - b.timeRange.timelineStartTime)
+    .map((clip) =>
+      targets
+        .filter((target) => target.type === 'marker' && target.clipId === clip.id)
+        .map((target) => target.frame),
+    )
+}
+
+export async function playback(action: 'play' | 'pause' | 'position') {
+  const store = useUnifiedStore()
+  if (action === 'play') {
+    store.seekToFrame(0)
+    await store.play()
+  } else if (action === 'pause') await store.pause()
+  return store.currentFrame
 }
 
 export async function removeContentDigest(id: string) {

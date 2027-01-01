@@ -38,13 +38,14 @@ import {
   displayMessage,
   pendingQuestion,
   pendingTools,
+  scriptResult,
   toolResultMessage,
   summarizeCall,
   textMessage,
   toolCalls,
 } from './messages'
 import { selectImages, type ModelEntry } from '../providers/opencode/budget'
-import { buildModelHistory, inputRuntime, scriptResult } from './modelHistory'
+import { buildModelHistory } from './modelHistory'
 
 export type AgentSessions = ReturnType<typeof createAgentSessions>
 
@@ -162,9 +163,9 @@ export function createAgentSessions(
       if (tool && !tool.context.isCurrent()) return false
       const conflict = error instanceof Error && error.message === 'AGENT_SESSION_CONFLICT'
       if (tool?.images.length && !conflict) {
-        // 只重试一次。脚本已有失败结果时保留原始原因、环境状态和已交付的文本。
+        // 只重试一次。脚本已有失败结果时保留原始原因和已交付的文本。
         const diagnostic = 'tool_image_save_failed：工具图片保存失败，本次观察未提交。'
-        const script = message.toolName === 'run_js' ? scriptResult(message) : undefined
+        const script = scriptResult(message)
         const output = script?.failure
           ? JSON.stringify({
               ...script,
@@ -185,15 +186,9 @@ export function createAgentSessions(
   }
 
   /** 输入和回答都要等本地提交完成后再请求模型。只有普通输入需要采集工程上下文。 */
-  async function commitInput(
-    session: AgentSession,
-    input: AgentInput,
-    ptc: { captureInput: () => AgentMessage['jsRuntime'] },
-  ) {
-    const runtime = inputRuntime(session.messages, ptc.captureInput())
+  async function commitInput(session: AgentSession, input: AgentInput) {
     if (input.kind === 'answer') {
       const message = textMessage('tool', input.text)
-      if (runtime === 'reset') message.jsRuntime = runtime
       message.toolCallId = input.toolCallId
       message.toolName = 'ask_user'
       message.toolSuccess = true
@@ -203,7 +198,6 @@ export function createAgentSessions(
       return
     }
     const message = userMessage(input, input.kind === 'queued' ? input.context : captureContext())
-    if (runtime) message.jsRuntime = runtime
     await commitMessage(session, { message, images: input.images })
     if (input.images.length && owns(session))
       rememberAgentImages(sessionStore, session, input.images)
@@ -301,7 +295,7 @@ export function createAgentSessions(
       if (!image || image.kind === 'unavailable' || image.source === 'missing')
         throw Object.assign(new Error('AGENT_IMAGE_REQUIRED'), { code: 'AGENT_IMAGE_REQUIRED' })
     }
-    return isCurrent() ? buildModelHistory(messages, images, entry.memory) : []
+    return isCurrent() ? buildModelHistory(messages, images) : []
   }
 
   function invalidateImageUploads(

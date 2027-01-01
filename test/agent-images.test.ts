@@ -348,13 +348,11 @@ it('rolls back all three stores when deletion fails and refuses late upload cach
 })
 
 it('allows image policies with only agent enabled', () => {
-  expect(() => assertApiCapabilityEnabled('/api/providers/dashscope/agent/uploads')).not.toThrow()
-  expect(() =>
-    assertApiCapabilityEnabled(
-      '/api/providers/dashscope/uploads/policy',
-      JSON.stringify({ capability: 'indexing' }),
-    ),
-  ).toThrow()
+  for (const provider of ['dashscope', 'lightcut', 'deepseek'])
+    expect(() =>
+      assertApiCapabilityEnabled(`/api/providers/${provider}/agent/uploads?project_id=demo`),
+    ).not.toThrow()
+  expect(() => assertApiCapabilityEnabled('/api/providers/dashscope/uploads/policy')).toThrow()
 })
 
 function stubEncoding(width = 100, height = 80) {

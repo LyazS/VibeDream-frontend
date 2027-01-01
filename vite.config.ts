@@ -87,7 +87,7 @@ function mediaPipeHeaders(): Plugin {
     server.middlewares.use((request, response, next) => {
       const path = request.url?.split('?')[0]
       if (
-        path === '/src/core/mediapipe/mediapipe.worker.ts' ||
+        path === '/src/core/agent/ptc/ai/mediapipe/mediapipe.worker.ts' ||
         path?.startsWith('/assets/mediapipe.worker-')
       )
         response.setHeader('Content-Security-Policy', "connect-src 'self' blob:")

@@ -8,18 +8,17 @@ import { resolveLibraryEntry } from '@/core/asset/files/libraryFileView'
 import { assetFiles, type FileOperationContext } from '@/core/asset/files'
 import { useTimelineItemOperations } from '@/core/composables/useTimelineItemOperations'
 import { createToolImageStaging } from '@/core/agent/runtime/ToolImageStaging'
+export { TimelineWebGLRenderer } from '@/core/webgl2/renderer/TimelineWebGLRenderer'
 export { createProject, projectReady, importVideo } from './opfsHarness'
 
 const denied = new Set<string>()
 const allow = (name: string) => !denied.has(name)
-let entry = createPtcEntry(allow)
+const entry = createPtcEntry(allow)
 export function revoke(name: string) {
   denied.add(name)
 }
 export function end() {
-  entry.dispose()
   denied.clear()
-  entry = createPtcEntry(allow)
 }
 
 let staged: { width: number; height: number; description: string }[] = []
@@ -70,36 +69,26 @@ async function runInSession(
 }
 
 export async function switchSessions() {
-  const a = createPtcEntry(allow)
-  const b = createPtcEntry(allow)
-  const reloaded = createPtcEntry(allow)
-  try {
-    const first = await runInSession(a, 'A', {
-      script: `
-    state.track=timeline.tracks()[0]
-    state.values=np.ones([2],"uint8")
-    state.add=(n)=>np.tolist(state.values).map(x=>x+n)
-    const local=42
-    fs.write('/reuse.js','outputText(typeof local, state.add(options.n), timeline.updateTrack(state.track,{name:"resumed"}).name)')
-   `,
-    })
-    const inspect = {
-      script: 'outputText(typeof state.values, typeof state.track, typeof state.add)',
-    }
-    const other = await runInSession(b, 'B', inspect)
-    const resumed = await runInSession(a, 'A', {
-      script: '/reuse.js',
-      mode: 'file',
-      options: { n: 3 },
-    })
-    a.dispose()
-    const fresh = await runInSession(reloaded, 'A', inspect)
-    return { first, other, resumed, fresh }
-  } finally {
-    a.dispose()
-    b.dispose()
-    reloaded.dispose()
+  const first = await runInSession(entry, 'A', {
+    script: `
+    const track=timeline.tracks()[0]
+    const values=np.ones([2],"uint8")
+    const add=(n)=>np.tolist(values).map(x=>x+n)
+    Object.prototype.leaked=42
+    fs.write('/reuse.js','outputText(typeof add, [1,1].map(x=>x+options.n), timeline.updateTrack(timeline.tracks()[0],{name:"resumed"}).name)')
+    `,
+  })
+  const inspect = {
+    script: 'outputText(typeof values,typeof track,typeof add,typeof ({}).leaked,typeof state)',
   }
+  const other = await runInSession(entry, 'B', inspect)
+  const resumed = await runInSession(entry, 'A', {
+    script: '/reuse.js',
+    mode: 'file',
+    options: { n: 3 },
+  })
+  const fresh = await runInSession(createPtcEntry(allow), 'A', inspect)
+  return { first, other, resumed, fresh }
 }
 
 export async function prepareClip(originalSpeed = false) {
@@ -141,6 +130,24 @@ export async function prepareClip(originalSpeed = false) {
   return clip.id
 }
 
+export async function writerFrames(path: string) {
+  const file = resolveLibraryEntry(path)
+  if (file.kind !== 'asset') throw Error('missing video')
+  const store = useUnifiedStore()
+  await store.ensureMediaReady(file.asset.id)
+  const asset = store.getMediaItem(file.asset.id)!
+  const media = asset.runtime.bunny!.bunnyMedia!
+  if (!media.isWriterVideo) throw Error('missing LightCut writer marker')
+  const { compareSourceFrames, compareSceneFrames } = await import('./trackingHarness')
+  const samples = await compareSourceFrames(asset, 0)
+  if (path === '/cuts.webm') {
+    await compareSceneFrames(media, 0, 90, 90)
+    await compareSceneFrames(media, 9, 81, 144)
+    await compareSceneFrames(media, 9, 81, 36)
+  }
+  return { gray: media.gray8, frames: samples.length }
+}
+
 export async function history() {
   const store = useUnifiedStore()
   const spans = () => store.timelineItems.map((c) => c.timeRange)
@@ -174,7 +181,7 @@ export async function cancel() {
   try {
     const result = await run(
       {
-        script: 'fs.write("/keep.txt","kept");state.old=true;outputText("loop");while(true){}',
+        script: 'fs.write("/keep.txt","kept");const old=true;outputText("loop");while(true){}',
       },
       controller.signal,
     )
@@ -208,9 +215,6 @@ export async function interruptRead(reason: 'cancelled' | 'timeout') {
   try {
     const seed = await run({
       script: `
-      state.track=timeline.tracks()[0]
-      state.fn=n=>n+20
-      state.report="untouched"
       fs.write("/read.txt","fresh")
     `,
     })
@@ -230,18 +234,18 @@ export async function interruptRead(reason: 'cancelled' | 'timeout') {
       {
         timeoutMs: reason === 'timeout' ? 500 : 5000,
         script: `
-      state.n=4
+      let n=4
       outputText("before")
-      try { state.report=fs.readText("/read.txt").content }
-      catch(e) { state.n=8;fs.write("/bad.txt","bad") }
-      finally { state.n=9;outputText("late");fs.write("/bad.txt","late") }
+      try { const report=fs.readText("/read.txt").content }
+      catch(e) { n=8;fs.write("/bad.txt","bad") }
+      finally { n=9;outputText("late");fs.write("/bad.txt","late") }
     `,
       },
       controller.signal,
     )
     const resumed = await run({
       script: `
-      outputText(Object.keys(state).length,fs.readText("/read.txt").content,
+      outputText(typeof state,fs.readText("/read.txt").content,
         fs.glob("**/bad.txt").entries.length)
     `,
     })
@@ -353,7 +357,9 @@ export async function seedImages() {
   return ids
 }
 
-export async function interruptWriter(reason: 'cancelled' | 'worker_lost' | 'timeout' | 'dispose') {
+export async function interruptWriter(
+  reason: 'cancelled' | 'worker_lost' | 'timeout' | 'page_exit',
+) {
   const controller = new AbortController()
   const { watch } = await import('vue')
   const Native = window.Worker
@@ -377,7 +383,7 @@ export async function interruptWriter(reason: 'cancelled' | 'worker_lost' | 'tim
       {
         options: { reason },
         script: `
-    const w=state.w=fs.createVideo("/pending.webm",{width:96,height:64,fps:30})
+    const w=fs.createVideo("/pending.webm",{width:96,height:64,fps:30})
     const frame=cv.asMat(np.ones([64,96,4],"uint8"))
     w.write(frame);outputImage("首帧",frame)
     fs.write("/"+options.reason+".json",options)
@@ -399,7 +405,7 @@ export async function interruptWriter(reason: 'cancelled' | 'worker_lost' | 'tim
     try {
       await Promise.race([registered.promise, result])
       if (reason === 'worker_lost') simulateLoss?.()
-      else if (reason === 'dispose') entry.dispose()
+      else if (reason === 'page_exit') controller.abort()
     } finally {
       stopWatching()
     }
@@ -650,7 +656,6 @@ export async function stopTimelineEdit(operation: 'split' | 'track' | 'remove') 
     return {
       id,
       code: result.failure?.code,
-      state: result.runtime.state,
       before,
       after,
       delta,
@@ -663,21 +668,28 @@ export async function stopTimelineEdit(operation: 'split' | 'track' | 'remove') 
   }
 }
 
-/** 等真实模型报告已就绪再停止，第二次调用必须由新 Worker 完成推理。 */
+/** 等真实模型结束加载、开始分析画面再停止，第二次调用必须由新 Worker 完成推理。 */
 export async function interruptSceneDetection() {
   const controller = new AbortController()
   const id = await prepareClip(true)
   const Native = window.Worker
-  let loads = 0,
+  let extraProgressFields = 0,
+    loads = 0,
     completed = 0,
     terminated = 0
   window.Worker = class extends Native {
     constructor(url: string | URL, options?: WorkerOptions) {
       super(url, options)
       if (!String(url).includes('transnetv2.worker')) return
+      let analyzing = false
       this.addEventListener('message', ({ data }) => {
-        if (data.type === 'progress' && data.event.stage === 'model-ready' && ++loads === 1)
-          controller.abort()
+        if (data.type === 'progress') {
+          if (Object.keys(data.event).sort().join() !== 'current,total') extraProgressFields++
+          if (!analyzing && data.event.current > 20) {
+            analyzing = true
+            if (++loads === 1) controller.abort()
+          }
+        }
         if (data.type === 'done') completed++
       })
       this.terminate = () => {
@@ -692,7 +704,6 @@ export async function interruptSceneDetection() {
     const first = await detect(controller.signal)
     const afterStop = {
       code: first.failure?.code,
-      state: first.runtime.state,
       completed,
       terminated,
     }
@@ -702,8 +713,8 @@ export async function interruptSceneDetection() {
       completed,
       terminated,
       loads,
+      extraProgressFields,
       retried: !second.failure,
-      count: second.runtime.executionCount,
     }
   } finally {
     window.Worker = Native

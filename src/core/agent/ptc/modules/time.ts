@@ -38,7 +38,7 @@ export const timeMethods = Object.freeze({
   'time.second2code': read(convert),
   'time.resolveCut': read(({ execution }, { args, refs }) => {
     const [, second, third] = args
-    const snap = sourceRef(execution.session.snapshots, refs[0])
+    const snap = sourceRef(execution.snapshots, refs[0])
     current(execution.store, snap)
     check(snap.mediaType !== 'image', '静态图像无源区间', 'unsupported_clip_type')
     check(second === 'source' || second === 'timeline')

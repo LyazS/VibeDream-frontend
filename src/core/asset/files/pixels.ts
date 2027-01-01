@@ -103,7 +103,9 @@ export async function readFrame(
   checkBudget(pixelCount(width, height) * 12, available)
   if (pixelFormat && imageClip)
     throw new AssetFileError('input_mismatch', '只有视频支持原始 Y 平面')
-  const pending = imageClip ? null : bunnyMedia?.videoGetSample()?.(sampleTime(index, true))
+  const pending = imageClip
+    ? null
+    : bunnyMedia?.videoGetSample()?.(sampleTime(index, bunnyMedia.isWriterVideo))
   const sample = pending ? await abortable(pending, signal, (late) => late?.close()) : null
   try {
     signal?.throwIfAborted()

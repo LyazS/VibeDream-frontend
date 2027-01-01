@@ -1,4 +1,4 @@
-import { ref } from 'vue'
+import { computed, reactive } from 'vue'
 import type {
   AssetFamilyId,
   AssetNameUpdateResult,
@@ -47,7 +47,9 @@ type AssetNameValidator = (assetId: string, newName: string) => NameNormalizatio
  * 目录索引与自动保存监听通过生命周期回调接入。
  */
 export function createAssetModule(_registry: ModuleRegistry) {
-  const assets = ref<UnifiedLibraryAssetData[]>([])
+  // 只维护一份按插入顺序排列的集合，数组视图仍供现有编辑器读取。
+  const byId = reactive(new Map<string, UnifiedLibraryAssetData>())
+  const assets = computed(() => [...byId.values()])
   const familyHandlers = new Map<AssetFamilyId, AssetFamilyHandler>()
   const lifecycleListeners = new Set<AssetLifecycleListener>()
   let assetNameValidator: AssetNameValidator | null = null
@@ -67,12 +69,10 @@ export function createAssetModule(_registry: ModuleRegistry) {
 
   function addAsset(asset: UnifiedLibraryAssetData): void {
     assetPersistenceService.bindAsset(asset)
-    const existingIndex = assets.value.findIndex((item) => item.id === asset.id)
-    if (existingIndex >= 0) {
-      assets.value.splice(existingIndex, 1)
+    if (byId.delete(asset.id)) {
       console.warn(`[AssetModule] 替换已存在的资产: ${asset.id}`)
     }
-    assets.value.push(asset)
+    byId.set(asset.id, asset)
     notifyLifecycle('onAssetAdded', asset)
     console.log('[AssetModule] 已登记资产', {
       id: asset.id,
@@ -84,11 +84,11 @@ export function createAssetModule(_registry: ModuleRegistry) {
 
   function getAsset(assetId: string | null): UnifiedLibraryAssetData | undefined {
     if (assetId === null) return undefined
-    return assets.value.find((asset) => asset.id === assetId)
+    return byId.get(assetId)
   }
 
   function getAllAssets(): UnifiedLibraryAssetData[] {
-    return [...assets.value]
+    return [...byId.values()]
   }
 
   function getAssetsByFamily(family: AssetFamilyId): UnifiedLibraryAssetData[] {
@@ -332,8 +332,7 @@ export function createAssetModule(_registry: ModuleRegistry) {
     // 正文不缓存，删除后只需丢弃展示状态，不依赖 Family 是否注册 cleanupRuntime。
     assetRuntimeStore.reset(asset.id)
 
-    const index = assets.value.findIndex((item) => item.id === asset.id)
-    if (index >= 0) assets.value.splice(index, 1)
+    byId.delete(asset.id)
     notifyLifecycle('onAssetRemoved', asset)
 
     console.log('[AssetModule] 已删除资产', {

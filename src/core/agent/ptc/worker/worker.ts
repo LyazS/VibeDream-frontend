@@ -1,9 +1,8 @@
+import { validRunFailure } from '../shared/runOutput'
 import { createVm } from './vm'
 import type { FromWorker, Response, ToWorker } from '../shared/protocol'
 
-let vm: Awaited<ReturnType<typeof createVm>> | undefined
 let generation = 0
-let running = false
 let serial = 0
 let resume: ((response: Response) => void) | undefined
 
@@ -20,9 +19,9 @@ self.onmessage = ({ data }: MessageEvent<ToWorker>) => {
       !resume ||
       !response ||
       typeof response !== 'object' ||
+      ('closed' in response && response.closed !== true) ||
       Object.hasOwn(response, 'value') === Object.hasOwn(response, 'error') ||
-      ('error' in response &&
-        (typeof response.error?.code !== 'string' || typeof response.error.message !== 'string'))
+      ('error' in response && !validRunFailure(response.error))
     )
       throw Error('无效的宿主回复')
     const resolve = resume
@@ -30,12 +29,10 @@ self.onmessage = ({ data }: MessageEvent<ToWorker>) => {
     resolve(data.response)
     return
   }
-  if (running || data.generation === generation) throw Error('重复执行')
+  if (generation !== 0) throw Error('重复执行')
   const { input } = data
   if (
     !input ||
-    !Number.isSafeInteger(input.executionCount) ||
-    input.executionCount < 1 ||
     typeof input.source !== 'string' ||
     typeof input.filename !== 'string' ||
     !Number.isFinite(input.deadline) ||
@@ -49,35 +46,37 @@ self.onmessage = ({ data }: MessageEvent<ToWorker>) => {
 
 // 协议错误在同步消息处理器中抛出，确保主线程收到 error 并立即关闭失效环境。
 async function run(data: Extract<ToWorker, { type: 'run' }>) {
-  serial = 0
-  running = true
   generation = data.generation
   try {
-    vm ??= await createVm(
+    const vm = await createVm(
       (request) =>
         new Promise((resolve) => {
+          if (resume) throw Error('重复挂起')
           resume = resolve
           send({ type: 'call', generation, id: ++serial, request })
         }),
-      (shown) => send({ type: 'text', generation, shown }),
-      (refs) => send({ type: 'release', generation, refs }),
+      (text) => send({ type: 'text', generation, text }),
     )
     const result = await vm.run(data.input)
     if (resume) throw Error('脚本仍有挂起请求')
-    // 用量查询也会分配对象。已关闭的 VM 不再进入 QuickJS。
-    if (!result.closed) result.usage = vm.usage()
+    // 耗尽内存后不能再进入来宾代码，宿主收到 done 即销毁线程。
+    if (result.failure?.code !== 'memory_exceeded') {
+      try {
+        vm.dispose()
+      } catch (error) {
+        console.warn('释放 QuickJS 失败', error)
+      }
+    }
     send({ type: 'done', generation, result })
   } catch {
     send({
       type: 'done',
       generation,
       result: {
-        closed: true,
-        failure: { code: 'worker_lost', message: 'QuickJS 执行环境已丢失，请重新读取工程' },
+        failure: { code: 'worker_lost', message: 'QuickJS 执行失败，请核对已提交的操作' },
       },
     })
   } finally {
     resume = undefined
-    running = false
   }
 }

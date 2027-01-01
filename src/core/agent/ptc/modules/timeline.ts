@@ -1,5 +1,4 @@
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
-import { isEqual } from 'lodash'
 import { isCustomEffectDirectory, resolveLibraryEntry } from '@/core/asset/files/libraryFileView'
 import { isMediaAsset } from '@/core/asset/types'
 import { CUSTOM_EFFECT_DEFAULT_DURATION_FRAMES } from '@/core/custom-effects/types'
@@ -12,7 +11,7 @@ import {
 } from './insertMedia'
 import { ClipPropertyEditService } from '@/core/property-system/ClipPropertyEditService'
 import { frame } from '../shared/frames'
-import { reference, overlap, link, list } from './snapshots/clips'
+import { reference, overlap, link, list, type lookup } from './snapshots/clips'
 import type { Handler } from '../sdk/handler'
 import { check, PtcError, record } from '../shared/protocol'
 import type { ClipRef } from '../shared/sdk.generated'
@@ -131,10 +130,9 @@ export async function move(store: Store, base: ClipRef, opts: unknown) {
     '目标轨道类型不匹配',
     'invalid_track_type',
   )
-  if (trackId === base.trackId && start === base.start) return false
+  if (trackId === base.trackId && start === base.start) return
   if (base.kind === 'custom-effect') await store.moveCustomEffectItem(base.id, start, trackId)
   else await store.moveTimelineItemWithHistory(base.id, start, trackId)
-  return true
 }
 export async function resize(store: Store, base: ClipRef, opts: unknown) {
   record(opts, ['start', 'stop'])
@@ -142,7 +140,7 @@ export async function resize(store: Store, base: ClipRef, opts: unknown) {
   check(n === 1 || (n === 2 && base.kind === 'custom-effect'))
   const { start = base.start, stop = base.stop } = opts
   check(frame(start) && frame(stop) && stop > start, '区间无效', 'invalid_range')
-  if (start === base.start && stop === base.stop) return false
+  if (start === base.start && stop === base.stop) return
   if (base.kind === 'custom-effect') {
     await store.resizeCustomEffectItem(base.id, { timelineStartTime: start, timelineEndTime: stop })
   } else {
@@ -164,10 +162,9 @@ export async function resize(store: Store, base: ClipRef, opts: unknown) {
       : store.trimTimelineItemWithHistory(base.id, 'end', stop))
     check(ok, '无法修改当前片段', 'clip_changed')
   }
-  return true
 }
 export async function update(
-  base: ClipRef,
+  { item, value: base }: ReturnType<typeof lookup>,
   patch: unknown,
   beforeCommit: () => void,
   signal: AbortSignal,
@@ -196,24 +193,19 @@ export async function update(
     }
     match[key] = current
   }
-  const result = await new ClipPropertyEditService().updateClipProperties({
-    clipId: base.id,
+  await new ClipPropertyEditService().updateClipProperties({
+    item,
     match,
     apply,
     beforeCommit,
     signal,
   })
-  return !isEqual(result.before, result.after)
 }
 
 export const queryClips: Handler = (ctx, { args }) => list(ctx, { filter: args[0] })
 
 export const insertClip: Handler = async ({ execution, assertActive }, { args }) => {
-  const {
-    store,
-    session: { snapshots },
-    signal,
-  } = execution
+  const { store, snapshots, signal } = execution
   const id = await insert(store, args[0], args[1], assertActive, signal)
   assertActive()
   const item = store.getTimelineItem(id) ?? store.getCustomEffectItem(id)

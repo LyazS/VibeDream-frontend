@@ -2,10 +2,9 @@ import { createAssetFileInput } from '@/core/asset/registry'
 import { splitGrepLines } from '@/core/asset/files/grepPattern'
 import { inspectMedia } from '@/core/asset/files/probe'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { PtcSession } from '@/core/agent/ptc/runtime/session'
+import { executeScript } from '@/core/agent/ptc/runtime/execute'
 import { dispatch } from '@/core/agent/ptc/sdk/dispatch'
 import type { ToWorker, FromWorker, Request, Authorize } from '@/core/agent/ptc/shared/protocol'
-import { SnapshotStore } from '@/core/agent/ptc/modules/snapshots/snapshotStore'
 import { ExecutionContext, ExecutionLease } from '@/core/agent/ptc/runtime/execution'
 import { ResultCollector } from '@/core/agent/ptc/runtime/result'
 import { resolveCapabilities } from '@/core/agent/ptc/runtime/capabilities'
@@ -43,7 +42,14 @@ function setup() {
   const registry = new ModuleRegistry()
   const assets = createAssetModule(registry)
   const root = { id: 'root', name: 'root', type: 'base', parentId: null, childDirIds: [] }
-  const directory = { getDirectory: () => root }
+  const directory = {
+    getDirectory: () => root,
+    getAssetIdsInDirectory: (id: string) =>
+      assets
+        .getAllAssets()
+        .filter((a) => a.parentDirectoryId === id)
+        .map((a) => a.id),
+  }
   registry.register(MODULE_NAMES.ASSET, assets)
   registry.register(MODULE_NAMES.DIRECTORY, directory)
   assets.addAsset(createTextLibraryAssetData('source', 'source.js', '.js', 'root'))
@@ -62,8 +68,12 @@ function setup() {
 }
 let store: ReturnType<typeof setup>
 let controller: AbortController
+let owner: AbortController
 let request: Request
-let turn: PtcSession
+const execute = (
+  args: Parameters<typeof executeScript>[0],
+  tool: Parameters<typeof executeScript>[1],
+) => executeScript(args, tool, () => true)
 const terminated = vi.fn()
 class WorkerStub {
   static current: WorkerStub | undefined
@@ -85,22 +95,22 @@ function context() {
     projectId: 'p',
     toolCallId: 't',
     modelCallId: 'm',
-    signal: controller.signal,
+    signal: AbortSignal.any([controller.signal, owner.signal]),
     isCurrent: () => true,
   }
 }
-function harness(snapshots = new SnapshotStore(), allow: Authorize = () => true) {
+function harness(allow: Authorize = () => true) {
   const tool = context()
   const lease = new ExecutionLease(tool)
   const execution = new ExecutionContext(
     lease,
     store as never,
     store.captureLibraryContext(),
-    { snapshots, analysis: {} },
     new ResultCollector(),
     allow,
   )
   return {
+    snapshots: execution.snapshots,
     signal: execution.signal,
     prepare: () => resolveCapabilities(execution),
     script: (path: string) => scriptFile(execution.call('fs.readText'), path),
@@ -118,12 +128,11 @@ beforeEach(async () => {
   await assetPersistenceService.initialize('p')
   store = setup()
   controller = new AbortController()
-  turn = new PtcSession(() => true)
+  owner = new AbortController()
   request = { name: 'fs.readText', args: ['/source.js'], refs: [] }
 })
 afterEach(() => {
   controller.abort()
-  turn.dispose()
   vi.useRealTimers()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
@@ -140,15 +149,15 @@ it('a renamed script fails just that read and the same chat can run a new script
   ) {
     if (data.type === 'run')
       this.onmessage?.({
-        data: { type: 'done', generation: data.generation, result: { closed: false } },
+        data: { type: 'done', generation: data.generation, result: {} },
       })
   })
-  const failed = await turn.execute(
+  const failed = await execute(
     { mode: 'file', script: '/source.js', description: 'file' },
     context(),
   )
   expect(send).not.toHaveBeenCalled()
-  const next = await turn.execute({ script: '1', description: 'fresh' }, context())
+  const next = await execute({ script: '1', description: 'fresh' }, context())
   expect(JSON.parse(failed.output).failure.code).toBe('match_failed')
   expect(next.success).toBe(true)
   expect(send).toHaveBeenCalledOnce()
@@ -233,7 +242,7 @@ it.each(['file', 'prepare', 'estimate', 'grep', 'array'])(
 )
 
 for (const kind of ['read', 'queued'] as const) {
-  it.each(['cancelled', 'timeout', 'worker_lost', 'dispose'])(
+  it.each(['cancelled', 'timeout', 'worker_lost', 'owner_lost'])(
     'interrupts ' + kind + ' work on %s with real PTC dispatch',
     async (reason) => {
       vi.useFakeTimers()
@@ -258,19 +267,16 @@ for (const kind of ['read', 'queued'] as const) {
           return new Blob(['late'])
         })
       try {
-        const result = turn.execute(
-          { script: '1', description: 'test', timeoutMs: 1000 },
-          context(),
-        )
+        const result = execute({ script: '1', description: 'test', timeoutMs: 1000 }, context())
         await started.promise
         expect(WorkerStub.current).toBeDefined()
         if (reason === 'cancelled') controller.abort()
         if (reason === 'timeout') vi.advanceTimersByTime(1000)
         if (reason === 'worker_lost') WorkerStub.current!.onerror!()
-        if (reason === 'dispose') turn.dispose()
+        if (reason === 'owner_lost') owner.abort()
         const output = JSON.parse((await result).output)
-        expect(output.failure.code).toBe(reason === 'dispose' ? 'cancelled' : reason)
-        expect(output.runtime.state).toBe('closed')
+        expect(output.failure.code).toBe(reason === 'owner_lost' ? 'cancelled' : reason)
+        expect(output).not.toHaveProperty('runtime')
         expect(terminated).toHaveBeenCalledOnce()
         expect(output.subcalls).toEqual({ succeeded: 0, failed: 1 })
         gate.resolve()
@@ -535,8 +541,8 @@ it.each(['cancel', 'replace'] as const)(
         return gate.promise
       },
     })
-    const snapshots = new SnapshotStore()
-    const service = harness(snapshots)
+    const service = harness()
+    const { snapshots } = service
     try {
       const reading = service.call({ name: 'clip.get', args: ['effect'], refs: [] })
       await entered.promise
@@ -558,7 +564,7 @@ it.each(['cancel', 'replace'] as const)(
   },
 )
 
-it.each(['cancelled', 'timeout', 'worker_lost', 'dispose'])(
+it.each(['cancelled', 'timeout', 'worker_lost', 'owner_lost'])(
   'releases clip.update before a blocked effect definition read returns on %s',
   async (reason) => {
     vi.useFakeTimers()
@@ -588,14 +594,15 @@ it.each(['cancelled', 'timeout', 'worker_lost', 'dispose'])(
       setCustomEffectParams: commit,
     })
     request = { name: 'clip.get', args: [item.id], refs: [] }
+    let runs = 0
     const post = WorkerStub.prototype.postMessage
     vi.spyOn(WorkerStub.prototype, 'postMessage').mockImplementation(function (
       this: WorkerStub,
       data,
     ) {
-      if (data.type === 'run' && data.generation > 1) {
+      if (data.type === 'run' && ++runs > 1) {
         this.onmessage?.({
-          data: { type: 'done', generation: data.generation, result: { closed: false } },
+          data: { type: 'done', generation: data.generation, result: {} },
         })
       } else if (data.type === 'reply' && data.id === 1 && !('error' in data.response)) {
         const { value, ref } = data.response
@@ -611,26 +618,25 @@ it.each(['cancelled', 'timeout', 'worker_lost', 'dispose'])(
     })
     const args = { script: '1', description: 'edit', timeoutMs: 1000 }
     try {
-      const task = turn.execute(args, context())
+      const task = execute(args, context())
       await entered.promise
       const signal = readParams.mock.calls[0]![1]
       expect(readParams.mock.calls[1]![1]).toBe(signal)
       if (reason === 'cancelled') controller.abort()
       if (reason === 'timeout') vi.advanceTimersByTime(1000)
       if (reason === 'worker_lost') WorkerStub.current!.onerror!()
-      if (reason === 'dispose') turn.dispose()
+      if (reason === 'owner_lost') owner.abort()
       expect(signal.aborted).toBe(true)
       expect(JSON.parse((await task).output)).toMatchObject({
-        failure: { code: reason === 'dispose' ? 'cancelled' : reason },
-        runtime: { state: 'closed' },
+        failure: { code: reason === 'owner_lost' ? 'cancelled' : reason },
         subcalls: { succeeded: 1, failed: 1 },
       })
       expect(terminated).toHaveBeenCalledOnce()
-      if (reason !== 'dispose') {
+      if (reason !== 'owner_lost') {
         controller = new AbortController()
-        const next = await turn.execute(args, context())
+        const next = await execute(args, context())
         expect(next.success).toBe(true)
-        expect(JSON.parse(next.output).runtime.executionCount).toBe(1)
+        expect(JSON.parse(next.output)).not.toHaveProperty('runtime')
       }
     } finally {
       gate.resolve()
@@ -684,9 +690,8 @@ it.each(['relink', 'deleted', 'rebound', 'replaced'] as const)(
       if (change === 'replaced') clip = { ...clip }
       const result = await service.call({
         name: 'clip.remove',
-        args: [[snapshot.value]],
-        refs: [],
-        listRefs: [snapshot.ref!],
+        args: [null],
+        refs: [snapshot.ref!],
       })
       if (change === 'relink') {
         expect(result).toMatchObject({ value: { removedIds: [clip.id] } })
@@ -821,7 +826,7 @@ it('avoids all probes without binary write grants and keeps text operations when
     video = vi.fn()
   vi.stubGlobal('OffscreenCanvas', canvas)
   vi.stubGlobal('VideoEncoder', { isConfigSupported: video })
-  const readOnly = harness(undefined, (n) => n === 'fs.readText')
+  const readOnly = harness((n) => n === 'fs.readText')
   try {
     expect(await readOnly.prepare()).toMatchObject({
       methods: ['fs.readText'],
@@ -869,7 +874,7 @@ it('refreshes storage after acquiring the library lock and rechecks grants befor
     return pending
   })
   let granted = true
-  const service = harness(undefined, () => granted)
+  const service = harness(() => granted)
   try {
     const result = service.call({ name: 'fs.write', args: ['/source.js', 'edit'], refs: [] })
     await queued.promise
@@ -891,8 +896,8 @@ it('refreshes storage after acquiring the library lock and rechecks grants befor
 it.each(['timeline.clips', 'timeline.tracks'] as const)(
   'returns observed %s values across yields but rejects writes to replaced or edited targets',
   async (name) => {
-    const snapshots = new SnapshotStore()
-    const service = harness(snapshots)
+    const service = harness()
+    const { snapshots } = service
     const items = Array.from({ length: 260 }, (_, index) => ({
       id: 'clip-' + index,
       trackId: 'v',
@@ -918,7 +923,7 @@ it.each(['timeline.clips', 'timeline.tracks'] as const)(
     try {
       const result = await query()
       if ('error' in result) throw result.error
-      expect(snapshots.details.size).toBe(260)
+      expect(snapshots.clips.size).toBe(260)
       expect(find).not.toHaveBeenCalled()
       snapshots.clear()
       const timers = await import('@/core/utils/abortable')
@@ -932,7 +937,7 @@ it.each(['timeline.clips', 'timeline.tracks'] as const)(
       if ('error' in observed) throw observed.error
       expect(yieldSpy).toHaveBeenCalledTimes(2)
       expect(find).not.toHaveBeenCalled()
-      expect(snapshots.details.size).toBe(260)
+      expect(snapshots.clips.size).toBe(260)
       expect(snapshots.tracks.size).toBe(name === 'timeline.clips' ? 0 : 2)
       expect(observed.value).toHaveProperty(
         name === 'timeline.clips' ? '259.stop' : '0.clips.259.stop',
@@ -941,7 +946,7 @@ it.each(['timeline.clips', 'timeline.tracks'] as const)(
       for (const i of [0, 259]) {
         const clip = observed.links![name === 'timeline.clips' ? i : i + 1]!
         expect(
-          await service.call({ name: 'clip.remove', args: [[{}]], listRefs: [clip.ref], refs: [] }),
+          await service.call({ name: 'clip.remove', args: [null], refs: [clip.ref] }),
         ).toMatchObject({ error: { code: 'clip_changed' } })
       }
       if (name === 'timeline.tracks') {
@@ -962,7 +967,7 @@ it.each(['timeline.clips', 'timeline.tracks'] as const)(
       snapshots.clear()
       yieldSpy.mockImplementation(async () => controller.abort())
       await expect(query()).rejects.toBe(service.signal.reason)
-      expect(snapshots.details.size).toBe(0)
+      expect(snapshots.clips.size).toBe(0)
       expect(snapshots.tracks.size).toBe(0)
     } finally {
       await service.close()

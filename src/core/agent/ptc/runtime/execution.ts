@@ -1,8 +1,7 @@
 import type { AssetPersistenceContext } from '@/core/asset/persistence'
 import type { useUnifiedStore } from '@/core/unifiedStore'
-import type { VisionCache } from '@/core/mediapipe/cache'
-import type { SelectionCache } from '../modules/ai/segmentation'
-import type { SnapshotStore } from '../modules/snapshots/snapshotStore'
+import { SnapshotStore } from '../modules/snapshots/snapshotStore'
+import type { RunOutput } from '../shared/sdk.generated'
 import type { ToolExecutionContext } from '../../runtime/toolTypes'
 import { hostMethods, localMethods } from '../shared/capabilitySnapshot'
 import {
@@ -15,10 +14,6 @@ import {
 import { ExecutionResources } from './resources'
 import { ResultCollector } from './result'
 
-export interface SessionServices {
-  readonly snapshots: SnapshotStore
-  readonly analysis: SelectionCache & { vision?: VisionCache }
-}
 export type HostStore = ReturnType<typeof useUnifiedStore>
 export interface CallContext {
   readonly execution: ExecutionContext
@@ -65,28 +60,31 @@ export class ExecutionLease {
 
 export class ExecutionContext {
   readonly signal: AbortSignal
-  readonly deadline: number
   readonly toolCallId: string
-  readonly modelCallId: string
+  readonly userId: string
+  readonly projectId: string
+  readonly sessionId: string
+  readonly stageImage: ToolExecutionContext['stageImage']
+  readonly source: Pick<RunOutput, 'scriptPath' | 'revision'> = {}
+  readonly snapshots = new SnapshotStore()
   readonly resources = new ExecutionResources()
   private imageFormats: readonly string[] = []
   private readonly methods: Set<Parameters<Authorize>[0]>
-  readonly tool: Readonly<ToolExecutionContext>
 
   constructor(
     lease: ExecutionLease,
     readonly store: HostStore,
     readonly workspace: AssetPersistenceContext,
-    readonly session: SessionServices,
     readonly result: ResultCollector,
     private readonly allow: Authorize,
   ) {
     const { tool } = lease
     this.signal = lease.signal
-    this.deadline = lease.deadline
     this.toolCallId = tool.toolCallId
-    this.modelCallId = tool.modelCallId
-    this.tool = Object.freeze({ ...tool, signal: this.signal })
+    this.userId = tool.userId
+    this.projectId = tool.projectId
+    this.sessionId = tool.sessionId
+    this.stageImage = tool.stageImage
     this.methods = new Set(
       [...hostMethods, ...localMethods].filter(
         (name) => (name !== 'outputImage' || !!tool.stageImage) && allow(name),

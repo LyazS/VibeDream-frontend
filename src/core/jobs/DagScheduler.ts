@@ -22,12 +22,10 @@ export interface DagSchedulerOptions {
 /**
  * MVP 默认并发。
  *
- * local-heavy/export 先保守设置为 1，避免解码、导出这类重任务互相抢资源。
+ * local-heavy 先保守设置为 1，避免多个解码任务互相抢资源。
  */
 const DEFAULT_CONCURRENCY: Record<ResourceQueue, number> = {
-  'ai-remote': 2,
   'local-heavy': 1,
-  export: 1,
   background: 2,
 }
 

@@ -82,12 +82,11 @@ describe('static clip properties', () => {
   it('applies visual and audio edits together without rounding the untouched axis', async () => {
     const { clip, history, service } = setup()
     const request = {
-      clipId: clip.id,
+      item: clip,
       match: { 'visual.position.x': 10, 'visual.size.width': 320, 'audio.volume': 1 },
       apply: { 'visual.position.x': 30, 'visual.size.width': 640, 'audio.volume': 0.25 },
     }
-    const result = await service.updateClipProperties(request)
-    expect(result.after).toMatchObject({ ...request.apply, 'visual.size.height': 360 })
+    await service.updateClipProperties(request)
     expect(clip.baseRenderConfig.visual).toMatchObject({
       x: 30,
       y: -5.123,
@@ -113,7 +112,7 @@ describe('static clip properties', () => {
     const { clip, history, service } = setup()
     await expect(
       service.updateClipProperties({
-        clipId: clip.id,
+        item: clip,
         match: { 'visual.size.width': 320, 'audio.volume': 1 },
         apply: { 'visual.size.width': 0.001, 'audio.volume': 0.3 },
       }),
@@ -138,4 +137,26 @@ describe('static clip properties', () => {
     expect(clip.baseRenderConfig.audio).toEqual({ volume: 0, isMuted: true })
     await expect(controls.setRotationDirectly(NaN)).rejects.toThrow('finite')
   })
+})
+
+it('matches displayed values exactly, skips unchanged storage and undoes sub-cent changes', async () => {
+  const { clip, history, service } = setup()
+  const write = (path: string, old: number, value: number) =>
+    service.updateClipProperties({
+      item: clip,
+      match: { [path]: old },
+      apply: { [path]: value },
+    })
+  await write('audio.volume', 1, 1)
+  await write('visual.size.width', 320, 320)
+  await write('visual.position.y', -5.12, -5.123)
+  expect(history).toHaveLength(0)
+  await expect(write('audio.volume', 0.995, 0.6)).rejects.toMatchObject({
+    toolCode: 'match_failed',
+  })
+  await write('visual.position.y', -5.12, -5.12)
+  expect(clip.baseRenderConfig.visual.y).toBe(-5.12)
+  expect(history).toHaveLength(1)
+  await history[0]!.undo()
+  expect(clip.baseRenderConfig.visual.y).toBe(-5.123)
 })

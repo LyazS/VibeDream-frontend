@@ -140,15 +140,17 @@ it('protects every image in the current steering batch and only omits older imag
   ).rejects.toThrow('AGENT_IMAGE_BUDGET_EXCEEDED')
 })
 
-it('budgets the compact run_js response while still counting printed data', async () => {
+it('budgets explicit run_js output and excludes metadata', async () => {
   const budget = { ...opencode, max_json_bytes: 1024 }
   const entry = { prompt: '', definitions: [] }
   const large = 'x'.repeat(2048)
-  const select = (shown: unknown[]) => {
+  const select = (shown: unknown[], failure?: { code: string; message: string; line?: number }) => {
     const text = JSON.stringify({
-      runtime: { state: 'ready', executionCount: 1, scriptPath: '/' + large + '.js' },
+      scriptPath: '/' + large + '.js',
+      revision: 'r1',
       subcalls: { succeeded: 1, failed: 0 },
       shown,
+      failure,
     })
     const session = {
       messages: [
@@ -164,6 +166,13 @@ it('budgets the compact run_js response while still counting printed data', asyn
     return selectImages(session, store(100), signal, budget, image_upload, entry)
   }
   await expect(select([])).resolves.toMatchObject({ omitted: 0 })
+  await expect(
+    select([{ type: 'text', text: JSON.stringify({ big: large }) + '\n' }]),
+  ).rejects.toThrow('AGENT_IMAGE_BUDGET_EXCEEDED')
+  // 带行号的错误会展示来源路径，预算必须包含该路径。
+  await expect(select([], { code: 'js_error', message: 'failed', line: 4 })).rejects.toThrow(
+    'AGENT_IMAGE_BUDGET_EXCEEDED',
+  )
   await expect(select([{ type: 'text', text: large }])).rejects.toThrow(
     'AGENT_IMAGE_BUDGET_EXCEEDED',
   )
@@ -277,9 +286,9 @@ it.each(['not_accepted', 'accepted', 'unknown'] as const)(
   },
 )
 
-it('replaces omitted and missing PTC previews in place without shifting later captions or exposing IDs', async () => {
+it('replaces omitted and missing PTC previews in place without shifting captions or exposing IDs', async () => {
   const text = JSON.stringify({
-    runtime: { state: 'ready', executionCount: 1 },
+    subcalls: { succeeded: 4, failed: 0 },
     shown: [
       { type: 'text', text: '前\n' },
       { type: 'image', attachmentIndex: 0 },

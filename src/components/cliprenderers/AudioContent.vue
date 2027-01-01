@@ -1,20 +1,6 @@
 <!-- AudioContentTemplate.vue -->
 <template>
   <div class="audio-content" :class="{ selected: isSelected }">
-    <div
-      v-if="musicStructureSegments.length > 0"
-      class="music-structure-overlay"
-      aria-hidden="true"
-    >
-      <span
-        v-for="segment in musicStructureSegments"
-        :key="segment.key"
-        class="music-structure-overlay__segment"
-        :class="`music-structure-overlay__segment--${segment.colorKey}`"
-        :style="{ left: `${segment.leftPercent}%`, width: `${segment.widthPercent}%` }"
-      />
-    </div>
-
     <!-- 波形Canvas容器 -->
     <!-- 音频波形Canvas - 添加拖拽事件处理 -->
     <canvas
@@ -38,9 +24,7 @@ import { AudioWaveformLODGenerator } from '@/core/audiowaveform/AudioWaveformLOD
 import { AudioWaveformLODSelector } from '@/core/audiowaveform/AudioWaveformLODSelector'
 import { AudioWaveformRenderer } from '@/core/audiowaveform/AudioWaveformRenderer'
 import type { BunnyMedia } from '@/core/mediabunny/bunny-media'
-import type { MusicAnalysisSegment, UnifiedMediaItemData } from '@/core/mediaitem/types'
-import { getMusicAnalysisSegmentColorKey } from '@/core/utils/music-analysis'
-import { RENDERER_FPS } from '@/core/mediabunny/constant'
+import type { UnifiedMediaItemData } from '@/core/mediaitem/types'
 
 const props = defineProps<ContentTemplateProps<'audio'>>()
 const unifiedStore = useUnifiedStore()
@@ -89,31 +73,6 @@ const sampleWaveform = computed(() => {
     viewportTLEndFrame,
     clipWidthPixels: Math.floor(clipWidthPixels),
   }
-})
-
-const musicStructureSegments = computed(() => {
-  if (!props.data.musicStructureOverlay?.visible) return []
-
-  const analysis = unifiedStore.getMediaItem(props.data.mediaItemId)?.metadata?.musicAnalysis
-  if (!analysis) return []
-
-  const sourceStart = props.data.timeRange.clipStartTime / RENDERER_FPS
-  const sourceEnd = props.data.timeRange.clipEndTime / RENDERER_FPS
-  const sourceDuration = sourceEnd - sourceStart
-  if (sourceDuration <= 0) return []
-
-  return analysis.segments
-    .map((segment: MusicAnalysisSegment) => {
-      const start = Math.max(sourceStart, segment.start)
-      const end = Math.min(sourceEnd, segment.end)
-      return {
-        key: `${segment.start}-${segment.end}-${segment.label}`,
-        colorKey: getMusicAnalysisSegmentColorKey(segment.label),
-        leftPercent: ((start - sourceStart) / sourceDuration) * 100,
-        widthPercent: ((end - start) / sourceDuration) * 100,
-      }
-    })
-    .filter((segment) => Number.isFinite(segment.widthPercent) && segment.widthPercent > 0)
 })
 
 const canvasDisplayLeft = computed(() => {
@@ -411,69 +370,6 @@ async function generateWaveformLODAsync(mediaItem: UnifiedMediaItemData, bunnyMe
   height: 100%;
   overflow: hidden; /* 确保canvas不会超出容器边界 */
   border-radius: var(--border-radius-medium);
-}
-
-.music-structure-overlay {
-  position: absolute;
-  z-index: 0;
-  inset: 2px 0;
-  overflow: hidden;
-  border-radius: inherit;
-  pointer-events: none;
-}
-
-.music-structure-overlay__segment {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  opacity: 0.38;
-  box-shadow: inset 1px 0 rgb(255 255 255 / 30%);
-  transition-property: opacity;
-  transition-duration: 160ms;
-}
-
-.music-structure-overlay__segment--start {
-  background: #e2b93b;
-}
-
-.music-structure-overlay__segment--intro {
-  background: #2d7ff9;
-}
-
-.music-structure-overlay__segment--verse {
-  background: #20a464;
-}
-
-.music-structure-overlay__segment--chorus {
-  background: #e65b3d;
-}
-
-.music-structure-overlay__segment--bridge {
-  background: #8b5cf6;
-}
-
-.music-structure-overlay__segment--break {
-  background: #19a7a3;
-}
-
-.music-structure-overlay__segment--instrumental {
-  background: #d99822;
-}
-
-.music-structure-overlay__segment--solo {
-  background: #c844b7;
-}
-
-.music-structure-overlay__segment--outro {
-  background: #a94e6d;
-}
-
-.music-structure-overlay__segment--end {
-  background: #4b5563;
-}
-
-.music-structure-overlay__segment--other {
-  background: #78838f;
 }
 
 .waveform-canvas {

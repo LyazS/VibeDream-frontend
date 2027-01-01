@@ -1,4 +1,3 @@
-import { environmentReset, highMemorySummary, type PtcMemory } from './memory'
 import type { RunFailure, RunOutput, ScriptFrame } from './sdk.generated'
 
 function location(frame: ScriptFrame) {
@@ -28,7 +27,7 @@ function failureText(failure: RunFailure, scriptPath = '@raw') {
     lines.push('', '调用栈（从错误源到调用方）')
     for (const frame of frames) {
       const name = frame.functionName || '<script>'
-      lines.push(`- 第 ${frame.run} 次执行，${name}，${location(frame)}`)
+      lines.push(`- ${name}，${location(frame)}`)
       if (frame.snippet) lines.push('  源码：' + frame.snippet)
     }
   } else if (origin) {
@@ -39,18 +38,8 @@ function failureText(failure: RunFailure, scriptPath = '@raw') {
   return lines.join('\n')
 }
 
-/** 只在本批最后一条工具结果中加入当前内存提醒，历史记录不保存瞬时警告。 */
-export function executionSummary(output?: RunOutput, memory?: PtcMemory) {
-  const sections: string[] = []
-  if (output?.failure) sections.push(failureText(output.failure, output.runtime.scriptPath))
-  const environment = []
-  const stopped = output?.failure?.code === 'cancelled' || output?.failure?.code === 'timeout'
-  if (stopped && output.runtime.state === 'ready') environment.push('脚本尚未开始，原环境仍可用。')
-  if (output?.runtime.state === 'closed') environment.push(environmentReset)
-  if (output?.runtime.state === 'uninitialized')
-    environment.push(stopped ? '脚本尚未开始，未创建运行环境。' : 'JS 运行环境尚未初始化。')
-  const high = memory && highMemorySummary(memory)
-  if (high) environment.push('内存占用较高（' + high + '），请及时释放不再需要的资源。')
-  if (environment.length) sections.push('### 运行环境\n- ' + environment.join('\n- '))
-  return sections.length ? ['## 执行总结', ...sections].join('\n\n') : ''
+export function executionSummary(output?: RunOutput) {
+  return output?.failure
+    ? ['## 执行总结', failureText(output.failure, output.scriptPath)].join('\n\n')
+    : ''
 }

@@ -11,8 +11,6 @@ import {
 } from '@/constants/iconComponents'
 import type { UnifiedTrackType, UnifiedTrackData } from '@/core/track/TrackTypes'
 import type { UnifiedTimelineItemData } from '@/core/timelineitem/model/timelineItem'
-import { detectSceneCuts } from '@/core/utils/sceneDetection'
-import type { TransNetV2ProgressEvent } from '@/core/utils/transnetv2/types'
 import { canRevealTimelineSource } from '@/core/timelineitem/TimelineSourceReveal'
 
 /**
@@ -167,45 +165,6 @@ export function useTimelineContextMenu(
     // 只有 ready 状态的 timelineItem 才有各种右键选项
     // 非 ready 状态（loading 或 error）只有删除选项
     if (timelineItem && timelineItem.timelineStatus === 'ready') {
-      // 智能分镜头 - 仅视频类型支持
-      if (timelineItem.mediaType === 'video') {
-        menuItems.push({
-          label: t('timeline.contextMenu.clip.smartSceneDetection'),
-          icon: IconComponents.LAYOUT,
-          onClick: () => detectSceneBoundaries(),
-        })
-
-        appendMenuSeparator(menuItems)
-      }
-
-      // 清除视频和音频片段的标记
-      if (timelineItem.mediaType === 'video' || timelineItem.mediaType === 'audio') {
-        const hasAIMarks = timelineItem.aiMarks !== undefined
-        const hasManualMarkers = Boolean(timelineItem.markers?.length)
-
-        if (hasAIMarks || hasManualMarkers) {
-          appendMenuSeparator(menuItems)
-          if (hasManualMarkers) {
-            menuItems.push({
-              label: t('timeline.contextMenu.clip.clearManualMarkers'),
-              icon: IconComponents.MARKER_OFF,
-              onClick: () => clearClipMarkers(),
-            })
-          }
-          if (hasAIMarks) {
-            menuItems.push({
-              label: t('timeline.contextMenu.clip.clearAIMarks'),
-              icon: IconComponents.MARKER_OFF,
-              onClick: () => clearClipAIMarks(),
-            })
-          }
-        }
-
-        if (hasAIMarks || hasManualMarkers) {
-          appendMenuSeparator(menuItems)
-        }
-      }
-
       // 复制片段 - 所有类型都支持
       menuItems.push({
         label: t('timeline.contextMenu.clip.duplicateClip'),
@@ -213,11 +172,7 @@ export function useTimelineContextMenu(
         onClick: () => duplicateClip(),
       })
 
-      if (
-        timelineItem.mediaType !== 'video' &&
-        timelineItem.mediaType !== 'audio' &&
-        timelineItem.markers?.length
-      ) {
+      if (timelineItem.markers?.length) {
         menuItems.push({
           label: t('timeline.contextMenu.clip.clearManualMarkers'),
           icon: IconComponents.MARKER_OFF,
@@ -491,162 +446,6 @@ export function useTimelineContextMenu(
     }
   }
 
-  async function clearClipAIMarks() {
-    const clipId = contextMenuTarget.value.clipId
-    if (!clipId) return
-
-    try {
-      await unifiedStore.clearAIMarksWithHistory(clipId)
-    } finally {
-      showContextMenu.value = false
-    }
-  }
-
-  /**
-   * 智能分镜头检测（使用 createLoading）
-   */
-  async function detectSceneBoundaries() {
-    const clipId = contextMenuTarget.value.clipId
-    if (!clipId) return
-
-    const timelineItem = unifiedStore.getTimelineItem(clipId)
-    if (!timelineItem) return
-
-    console.log('🎬 开始智能分镜头检测...')
-
-    // 暂停播放
-    await unifiedStore.pause()
-
-    // 创建 AbortController 用于取消操作
-    const abortController = new AbortController()
-
-    // 创建 loading 实例
-    const loading = unifiedStore.createLoading({
-      title: t('timeline.sceneDetection.title'),
-      showProgress: true,
-      showDetails: true,
-      showTips: true,
-      tipText: t('timeline.sceneDetection.tip'),
-      showCancel: true,
-      cancelText: t('common.cancel'),
-      onCancel: () => {
-        abortController.abort()
-        console.log('⚠️ 用户取消场景检测')
-      },
-    })
-
-    try {
-      const updateDetectionProgress = (current: number, total: number, message: string) => {
-        const progress = total > 0 ? (current / total) * 100 : 0
-
-        loading.update({
-          progress: Math.min(100, Math.round(progress)),
-          details: message,
-        })
-      }
-
-      const updateTransNetV2Progress = (event: TransNetV2ProgressEvent) => {
-        let message: string
-
-        switch (event.stage) {
-          case 'loading-model':
-            message = t('timeline.sceneDetection.progress.loadingModel')
-            break
-          case 'checking-cache':
-            message = t('timeline.sceneDetection.progress.checkingCache')
-            break
-          case 'loading-from-cache':
-            message = t('timeline.sceneDetection.progress.loadingFromCache')
-            break
-          case 'downloading-model':
-            message =
-              typeof event.totalBytes === 'number' && event.totalBytes > 0
-                ? t('timeline.sceneDetection.progress.downloadingModelPercent', {
-                    percent: Math.round((event.progress ?? 0) * 100),
-                  })
-                : t('timeline.sceneDetection.progress.downloadingModelSize', {
-                    size: ((event.loadedBytes ?? 0) / 1024 / 1024).toFixed(1),
-                  })
-            break
-          case 'initializing-model':
-            message = t('timeline.sceneDetection.progress.initializingModel')
-            break
-          case 'model-ready':
-            message = t('timeline.sceneDetection.progress.modelReady')
-            break
-          case 'detecting-boundaries':
-            message = t('timeline.sceneDetection.progress.detectingBoundaries')
-            break
-          case 'analyzing-frames':
-            message = t('timeline.sceneDetection.progress.analyzingFrames', {
-              current: event.frameCurrent ?? 0,
-              total: event.frameTotal ?? 0,
-            })
-            break
-          case 'finalizing-boundaries':
-            message = t('timeline.sceneDetection.progress.finalizingBoundaries')
-            break
-        }
-
-        updateDetectionProgress(event.current, event.total, message)
-      }
-
-      const mediaItem = unifiedStore.getMediaItem(timelineItem.mediaItemId)
-      const boundaries = await detectSceneCuts(timelineItem, mediaItem, {
-        signal: abortController.signal,
-        onModelProgress: updateTransNetV2Progress,
-        onFallback: () =>
-          loading.update({ progress: 0, details: t('timeline.sceneDetection.modelFallback') }),
-        onFallbackProgress: updateDetectionProgress,
-      })
-
-      // 检查是否被取消
-      if (abortController.signal.aborted) {
-        loading.close()
-        unifiedStore.messageInfo(t('timeline.sceneDetection.cancelled'))
-        return
-      }
-
-      // 处理检测结果
-      if (boundaries.length > 0) {
-        console.log('✅ 检测完成，共发现', boundaries.length, '个分割点')
-
-        loading.update({
-          progress: 100,
-          details: t('timeline.sceneDetection.splitting', { count: boundaries.length }),
-        })
-
-        await unifiedStore.splitTimelineItemAtTimeWithHistory(clipId, boundaries)
-
-        loading.close()
-        unifiedStore.messageSuccess(
-          t('timeline.sceneDetection.success', { count: boundaries.length }),
-        )
-        console.log('✅ 时间轴项目分割成功')
-      } else {
-        console.log('⚠️ 未检测到场景边界')
-        loading.close()
-        unifiedStore.messageWarning(t('timeline.sceneDetection.noScenes'))
-      }
-    } catch (error) {
-      loading.close()
-
-      // 区分取消和错误
-      if (error instanceof Error && error.name === 'AbortError') {
-        unifiedStore.messageInfo(t('timeline.sceneDetection.cancelled'))
-      } else {
-        console.error('❌ 智能分镜头检测失败:', error)
-        unifiedStore.messageError(
-          t('timeline.sceneDetection.error', {
-            message: error instanceof Error ? error.message : String(error),
-          }),
-        )
-      }
-    }
-
-    showContextMenu.value = false
-  }
-
   /**
    * 重命名轨道
    */
@@ -697,6 +496,5 @@ export function useTimelineContextMenu(
     duplicateClip,
     renameTrack,
     showAddTrackMenu,
-    detectSceneBoundaries,
   }
 }

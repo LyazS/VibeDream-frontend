@@ -3,8 +3,8 @@ import { dirname, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 
 const projectRoot = resolve(import.meta.dirname, '..')
-const wasmRoot = resolve(projectRoot, 'src/core/utils/music-analysis/wasm')
-const output = resolve(projectRoot, 'src/core/utils/music-analysis/dsp-engine.wasm')
+const wasmRoot = resolve(projectRoot, 'src/core/agent/ptc/ai/music-analysis/wasm')
+const output = resolve(projectRoot, 'src/core/agent/ptc/ai/music-analysis/dsp-engine.wasm')
 const configuredCargo = process.env.CARGO
 let cargo = configuredCargo ?? 'cargo'
 let cargoArgs = ['build', '--release', '--target', 'wasm32-unknown-unknown']

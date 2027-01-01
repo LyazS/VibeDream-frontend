@@ -3,7 +3,7 @@ import { hostMethods, localMethods } from '../shared/capabilitySnapshot'
 import { shortForms, type Sdk } from '../shared/sdk.generated'
 
 const modules = {
-  global: '全局函数与会话变量',
+  global: '全局函数与脚本参数',
   project: '工程信息与设置',
   time: '帧、秒与时间码转换',
   fs: '资产文件系统',
@@ -11,7 +11,7 @@ const modules = {
   clip: '片段查询与编辑',
   media: '素材与时间轴画面',
   effects: '效果包管理',
-  ai: '场景、主体与视觉分析',
+  ai: '分镜、视觉与音乐分析',
   cv: '图像处理',
   np: '数值计算',
   debug: '本地调试',
@@ -59,6 +59,8 @@ const summaries: Record<keyof Sdk, string> = {
   'clip.remove': '移除片段',
   'effects.compile': '编译效果包实例',
   'media.readVisual': '读取图片或视频帧',
+  'ai.detectBeats': '检测源帧节拍与重拍',
+  'ai.analyzeMusic': '分析整首音乐结构与剪辑锚点',
   'ai.detectScenes': '检测镜头切点',
   'ai.selectSubject': '点选或框选主体',
   'ai.segmentPortrait': '生成人像蒙版',
@@ -84,40 +86,41 @@ const typeGroups = {
   effects:
     'ParamOption ParamDefinition ParamValue EffectProperties EffectChanges CompileFailure CompileResult',
   media: 'AttachmentId MediaType TimelineSource ImageAttachment Frame DisplayImage ImageMat',
-  ai: 'SceneCuts SubjectPoint SubjectBox SubjectQuality SubjectPrompt SubjectSelection MaskStream SourceRange PortraitOptions SubjectOptions TrackingOptions SubjectSample VisionRange VisionStream VisionPoint VisionWorldPoint VisionShape VisionMatrix FaceHit ObjectHit FaceMesh BodyPart HandMesh HolisticPerson FaceDetectOptions ObjectDetectOptions FaceMeshOptions PoseMeshOptions HandMeshOptions HolisticOptions',
+  ai: 'BeatDetection MusicAnalysis SceneCuts SubjectPoint SubjectBox SubjectQuality SubjectPrompt SubjectSelection MaskStream SourceRange PortraitOptions SubjectOptions TrackingOptions SubjectSample VisionRange VisionStream VisionPoint VisionWorldPoint VisionShape VisionMatrix FaceHit ObjectHit FaceMesh BodyPart HandMesh HolisticPerson FaceDetectOptions ObjectDetectOptions FaceMeshOptions PoseMeshOptions HandMeshOptions HolisticOptions',
   cv: 'Gray8 Color Rect Component Contour KeyPoint CircleOptions',
   np: 'NDArrayRef Shape NumericList DType',
   debug: 'DebugPreview DebugMemory',
 }
 
-export function helpIndex(pages: Record<string, string>, visible: (keyof Sdk)[]) {
-  const groups = new Map<string, string[]>()
-  for (const name of visible) {
-    const group = name.includes('.') ? name.split('.')[0]! : 'global'
-    const lines = groups.get(group) ?? []
-    lines.push(name + '(' + shortForms[name] + ') · ' + summaries[name])
-    groups.set(group, lines)
+const groups = new Map<string, (keyof Sdk)[]>()
+for (const name of Object.keys(shortForms) as (keyof Sdk)[]) {
+  const group = name.includes('.') ? name.split('.')[0]! : 'global'
+  if (!groups.has(group)) groups.set(group, [])
+  groups.get(group)!.push(name)
+}
+
+export function methodDirectory(group: string, visible: (name: keyof Sdk) => boolean) {
+  const names = groups.get(group)?.filter(visible)
+  if (!names?.length) return
+  const lines = names.map((name) => name + '(' + shortForms[name] + ') · ' + summaries[name])
+  if (group === 'global') lines.push('options · 本次脚本参数')
+  if (group === 'media') lines.push('media.TIMELINE · 时间轴画面来源')
+  if (group === 'fs' && visible('fs.createVideo')) lines.push('VideoWriter · 视频写入器方法')
+  return lines.join('\n')
+}
+
+export function typeDirectory(name: string, visible: (type: string) => boolean) {
+  if (name === 'types') {
+    const keys = Object.keys(typeGroups) as (keyof typeof typeGroups)[]
+    return keys
+      .filter((key) => typeGroups[key].split(' ').some(visible))
+      .map((key) => 'types.' + key + ' · ' + (key === 'common' ? '基础类型' : modules[key]))
+      .join('\n')
   }
-  for (const [group, lines] of groups) {
-    if (group === 'global') lines.push('options · 本次脚本参数', 'state · 会话共享状态')
-    if (group === 'media') lines.push('media.TIMELINE · 时间轴画面来源')
-    if (group === 'fs' && pages.VideoWriter) lines.push('VideoWriter · 视频写入器方法')
-    pages[group] = lines.join('\n')
-  }
-  const types = []
-  for (const key of Object.keys(typeGroups) as (keyof typeof typeGroups)[]) {
-    const names = typeGroups[key].split(' ').filter((name) => Object.hasOwn(pages, name))
-    if (!names.length) continue
-    pages['types.' + key] = names.sort().join('、')
-    types.push('types.' + key + ' · ' + (key === 'common' ? '基础类型' : modules[key]))
-  }
-  pages.types = types.join('\n')
-  return Object.entries(modules)
-    .filter(([name]) =>
-      name === 'effect-js' ? !!pages['effects.compile'] : Object.hasOwn(pages, name),
-    )
-    .map(([name, label]) => name + ' · ' + label)
-    .join('\n')
+  const key = name.slice('types.'.length) as keyof typeof typeGroups
+  if (!Object.hasOwn(typeGroups, key)) return
+  const names = typeGroups[key].split(' ').filter(visible)
+  return names.length ? names.sort().join('、') : undefined
 }
 
 /** 模型只需要可见目录，正文和设备探测留给脚本运行时。 */

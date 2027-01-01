@@ -87,6 +87,9 @@ export interface AppendMessageInput {
 
 type SessionIdentity = Pick<AgentSession, 'id' | 'userId' | 'projectId'>
 
+// 仅在聊天存储格式发生不兼容变更时调整，独立于 SDK 的方法版本。
+const historyFormat = 2
+
 /** 事务可能已提交但尚未派发 complete。让事务自己的结束事件决定最终结果。 */
 function bindTransactionSignal(tx: IDBTransaction, signal?: AbortSignal) {
   const cancel = () => {
@@ -159,9 +162,9 @@ function messagePath(rows: AgentMessageRecord[], leafId: string | null): AgentMe
 export class AgentSessionStore {
   private queue: Promise<void> = Promise.resolve()
 
-  /** 账户与工程组成会话分区；同一工程的会话跨工具契约变更继续沿用。 */
+  /** 会话、消息和附件共享同一分区，只访问当前格式。 */
   owner(userId: string, projectId: string) {
-    return JSON.stringify([userId, projectId])
+    return JSON.stringify([historyFormat, userId, projectId])
   }
 
   /** 先固定新消息及其父节点，排队后仅核对会话头，绝不读取或改写父消息。 */

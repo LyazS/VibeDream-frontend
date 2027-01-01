@@ -51,6 +51,67 @@ async function openProject(page: Page, id: string) {
   await expect(page.locator('.loading-overlay')).toBeHidden()
 }
 
+function observeAnalysis(page: Page) {
+  const activity: string[] = []
+  page.on('request', (request) => {
+    const { pathname } = new URL(request.url())
+    if (
+      /^\/api\/(?:media\/indexing|ai\/tasks|providers\/dashscope\/uploads\/policy)|\/models\/|\.(?:onnx|ort)$|\/wasm\/(?:onnxruntime|mediapipe)\//.test(
+        pathname,
+      )
+    )
+      activity.push(pathname)
+  })
+  page.on('worker', (worker) => {
+    if (
+      /\/agent\/ptc\/|beatThis|musicAnalysis|transnetv2|mediapipe|inference\.worker|tracking\.worker/i.test(
+        worker.url(),
+      )
+    )
+      activity.push(worker.url())
+  })
+  return activity
+}
+
+test('edits, plays and reopens a marked clip without Agent or analysis services', async ({
+  page,
+}, testInfo) => {
+  const activity = observeAnalysis(page)
+  const id = await project(page)
+  await call(page, 'seedMedia', 'ordinary.webm', 'green-tone')
+  await importFiles(page, ['ordinary.webm'])
+  await expect.poll(() => call(page, 'getMedia')).toMatchObject([{ status: 'ready' }])
+  const [media] = await call(page, 'getMedia')
+  expect(await call(page, 'lookupAsset', '/ordinary.webm')).toBe(media.id)
+  await call(page, 'attachTrimmedClip', media.id, 32, 53)
+  const { split, restored } = await call(page, 'editWithMarkers')
+  expect(split).toEqual([[2], [10, 16]])
+  expect(restored).toEqual([[2, 10, 16]])
+  await openProject(page, id)
+  expect(await call(page, 'markerState')).toEqual(split)
+  await expect(page.locator('.timeline-markers-container > *')).toHaveCount(3)
+  await expect(page.locator('.agent-icon')).toHaveCount(0)
+  await expect(page.locator('.video-preview-engine .right-panel')).toBeHidden()
+  const menu = page.locator('.mx-context-menu')
+  await page.locator('input.zoom-slider').fill('100')
+  await page.locator('.unified-timeline-clip').first().click({ button: 'right' })
+  await expect(menu.getByText('Clear Manual Markers', { exact: true })).toBeVisible()
+  await expect(menu).not.toContainText(/Scene Detection|Beat Marks|Music Structure/)
+  await page.screenshot({ path: testInfo.outputPath('manual-marker-menu.png') })
+  await menu.getByText('Show in Media Library', { exact: true }).click()
+  await page.locator(`[data-library-asset-id="${media.id}"]`).click({ button: 'right' })
+  await expect(menu.getByText('Rename', { exact: true })).toBeVisible()
+  await expect(menu).not.toContainText(/Start Indexing|Music Structure/)
+  await page.keyboard.press('Escape')
+  await call(page, 'playback', 'play')
+  await expect.poll(() => call(page, 'playback', 'position')).toBeGreaterThan(1)
+  await call(page, 'playback', 'pause')
+  const output = await call(page, 'exportAndInspect')
+  expect(output.hasSound).toBe(true)
+  expect(output.pixel[1]).toBeGreaterThan(200)
+  expect(activity).toEqual([])
+})
+
 test('imports mixed files, links only media and keeps project copies after source deletion', async ({
   page,
 }) => {
@@ -272,6 +333,7 @@ test('keeps the clip and reauthorizes a persisted directory after closing the ed
 test('detects changed originals and saves the latest binding after a queued relink', async ({
   page,
 }) => {
+  const activity = observeAnalysis(page)
   const id = await project(page)
   const a = await call(page, 'seedMedia', 'a.webm')
   await call(page, 'seedMedia', 'b.webm')
@@ -296,7 +358,6 @@ test('detects changed originals and saves the latest binding after a queued reli
     page.getByText('The following linked media could not be exported', { exact: false }),
   ).toBeVisible()
   await expect(page.getByText(`${first.name} — Original changed`, { exact: false })).toBeVisible()
-  await expect(call(page, 'submitIndex', first.id)).rejects.toThrow('原件已变化')
   await call(page, 'seedMedia', 'renamed-original.webm')
   await call(page, 'chooseFiles', ['renamed-original.webm'])
   await call(page, 'holdMetadataWrite')
@@ -308,6 +369,7 @@ test('detects changed originals and saves the latest binding after a queued reli
   await openProject(page, id)
   expect(await call(page, 'readMedia', first.id)).toBe(a)
   await expect.poll(() => call(page, 'getClip')).toEqual(clip)
+  expect(activity).toEqual([])
 })
 
 test('allocates unique names for concurrent links with the same source name', async ({ page }) => {

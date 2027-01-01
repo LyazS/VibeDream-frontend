@@ -122,7 +122,7 @@ const cv = {
   release: method(
     'image: DisplayImage',
     'void',
-    '提前释放 Frame 或 Mat。后续使用或重复释放该句柄抛 invalid_handle。数组请用 np.release。',
+    '立即释放 Frame 或 Mat。丢弃变量不会释放像素，循环中用完就释放。后续使用或重复释放该句柄抛 invalid_handle。数组请用 np.release。',
     'const tmp=cv.clone(gray); cv.release(tmp)',
   ),
   threshold: method(
@@ -393,7 +393,7 @@ const np = {
   release: method(
     'a: NDArrayRef',
     'void',
-    '仅释放该数组句柄，已存在的其他视图仍可使用。重复释放或再次使用抛 invalid_handle。',
+    '立即释放该数组句柄。丢弃变量不会释放数组，其他视图仍可使用，共享数据在最后一个句柄释放后扣减。重复释放或再次使用抛 invalid_handle。',
     'const a=np.zeros(4); np.release(a)',
   ),
   slice: method(
@@ -568,7 +568,7 @@ const np = {
   'random.seed': method(
     'seed: number',
     'void',
-    '传 0–4294967295 的整数重置当前环境的随机序列。可用同一种子复现相同采样顺序。',
+    '传 0–4294967295 的整数重置本次脚本的随机序列。可用同一种子复现相同采样顺序。',
     'np.random.seed(42); outputText(np.random.random())',
   ),
   'random.random': method(
@@ -632,13 +632,13 @@ const debug = {
   assert: method(
     'condition: unknown, message?: string',
     'void',
-    '条件为假时抛 invalid_value，未捕获会中止当前脚本，保留可复用状态。',
+    '条件为假时抛 invalid_value，未捕获会中止当前脚本，保留已展示的输出。',
     'debug.assert(Number.isFinite(3),"评分异常")',
   ),
   memory: method(
     '',
     'DebugMemory',
-    '返回 QuickJS 分配器计入堆限额的字节数、图像和数组缓冲区去重后的字节数，以及存活的图像和数组句柄数。不含浏览器及算法临时内存。',
+    '返回计入 QuickJS 堆限额的字节数、去重后的媒体字节数和未释放的图像及数组句柄数。丢弃变量不会释放句柄，用 cv.release 或 np.release 主动释放，脚本结束统一清理。不含浏览器及算法临时内存。',
     'outputText(debug.memory())',
   ),
 }
@@ -711,9 +711,6 @@ export function localForms(key: string) {
   return ['(' + params + '): ' + result]
 }
 
-export const computeMethods = Object.fromEntries(
-  Object.entries(localMethods).filter(([key]) => !key.startsWith('debug.')),
-)
 export const computeSignatures = Object.fromEntries(
   Object.entries(localSignatures).filter(([key]) => !key.startsWith('debug.')),
 )

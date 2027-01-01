@@ -36,8 +36,6 @@ interface MediaAssetMetadata extends Record<string, unknown> {
   duration?: number
   source: BaseDataSourcePersistedData | LinkedFileLocation
   mediaStatus?: 'error' | 'cancelled' | 'missing'
-  indexing?: UnifiedMediaItemMetadata['indexing']
-  musicAnalysis?: UnifiedMediaItemMetadata['musicAnalysis']
 }
 
 const MEDIA_TYPES = ['video', 'image', 'audio', 'unknown']
@@ -58,21 +56,8 @@ function readMediaDuration(value: unknown): number | undefined {
 }
 
 /**
- * 可选分析结果是后续流水线写入的附加数据，结构不认识时丢弃该字段即可，
- * 不能因此把整个媒体资产判为无效。
- */
-function readOptionalObject<T>(value: unknown, key: string): T | undefined {
-  if (value === undefined) return undefined
-  if (!isPlainObject(value)) {
-    console.warn(`[AssetMedia] 忽略无效的 ${key}`, { value })
-    return undefined
-  }
-  return value as T
-}
-
-/**
  * 校验媒体 Meta。`mediaType` / `source` / `mediaStatus` 是结构字段，不合法时整份 Meta 无效；
- * 时长与分析结果属于附加数据，不合法时只丢弃字段。
+ * 时长属于附加数据，不合法时只丢弃字段。
  */
 function parseMediaMetadata(value: unknown): MediaAssetMetadata {
   if (value === undefined) {
@@ -106,25 +91,10 @@ function parseMediaMetadata(value: unknown): MediaAssetMetadata {
   }
 
   const duration = readMediaDuration(value.duration)
-  const indexing = readOptionalObject<NonNullable<UnifiedMediaItemMetadata['indexing']>>(
-    value.indexing,
-    'indexing',
-  )
-  const musicAnalysis = readOptionalObject<NonNullable<UnifiedMediaItemMetadata['musicAnalysis']>>(
-    value.musicAnalysis,
-    'musicAnalysis',
-  )
 
   // 其余字段原样保留，让未知扩展数据仍能随 Meta 往返。
   const extras: Record<string, unknown> = { ...value }
-  for (const key of [
-    'mediaType',
-    'source',
-    'mediaStatus',
-    'duration',
-    'indexing',
-    'musicAnalysis',
-  ]) {
+  for (const key of ['mediaType', 'source', 'mediaStatus', 'duration']) {
     delete extras[key]
   }
 
@@ -136,8 +106,6 @@ function parseMediaMetadata(value: unknown): MediaAssetMetadata {
       ? {}
       : { mediaStatus: mediaStatus as MediaAssetMetadata['mediaStatus'] }),
     ...(duration === undefined ? {} : { duration }),
-    ...(indexing === undefined ? {} : { indexing }),
-    ...(musicAnalysis === undefined ? {} : { musicAnalysis }),
   }
 }
 
@@ -211,13 +179,7 @@ export function createMediaFamilyDefinition(
         mediaType: metadata?.mediaType ?? 'unknown',
         duration: metadata?.duration,
         mediaStatus: metadata?.mediaStatus ?? 'pending',
-        metadata: metadata
-          ? {
-              ...(metadata.info ? { info: metadata.info } : {}),
-              ...(metadata.indexing ? { indexing: metadata.indexing } : {}),
-              ...(metadata.musicAnalysis ? { musicAnalysis: metadata.musicAnalysis } : {}),
-            }
-          : undefined,
+        metadata: metadata?.info ? { info: metadata.info } : undefined,
       })
     },
 
@@ -251,14 +213,7 @@ export function createMediaFamilyDefinition(
         mediaType: metadata.mediaType,
         duration: metadata.duration,
         mediaStatus: metadata.mediaStatus ?? 'pending',
-        metadata:
-          metadata.info || metadata.indexing || metadata.musicAnalysis
-            ? {
-                ...(metadata.info ? { info: metadata.info } : {}),
-                ...(metadata.indexing ? { indexing: metadata.indexing } : {}),
-                ...(metadata.musicAnalysis ? { musicAnalysis: metadata.musicAnalysis } : {}),
-              }
-            : undefined,
+        metadata: metadata.info ? { info: metadata.info } : undefined,
       })
     },
 

@@ -1,4 +1,6 @@
 import type { ToolCall } from '../transport/AgentClient'
+import { parseRunOutput } from '../ptc/shared/runOutput'
+import type { RunOutput } from '../ptc/shared/sdk.generated'
 import type { ToolResult } from '../runtime/toolTypes'
 import {
   MessagePartType,
@@ -9,6 +11,7 @@ import {
   type DisplayMessage,
   type InteractiveInterrupt,
   type PendingToolStatus,
+  type TextPart,
   type ToolCallPart,
 } from '../types'
 
@@ -175,4 +178,26 @@ export function toolResultMessage(part: ToolCallPart, result: ToolResult): Agent
       ...(text ? [{ type: MessagePartType.TEXT as const, text }] : []),
     ],
   }
+}
+
+// 只缓存本地结果的解析值。图片可用性与预算在每次请求中重新判定。
+const scriptResults = new WeakMap<
+  TextPart,
+  { text: string; success?: boolean; output: RunOutput | null }
+>()
+
+/** 普通文本错误返回 undefined，格式不符的结构化结果返回 null，禁止将其原文发给模型。 */
+export function scriptResult(message: AgentMessage): RunOutput | null | undefined {
+  if (message.toolName !== 'run_js') return
+  const part = message.parts.at(-1)
+  if (part?.type !== MessagePartType.TEXT) return
+  const { text } = part
+  if (typeof text !== 'string') return null
+  if (!text.trimStart().startsWith('{')) return
+  const success = message.toolSuccess
+  const cached = scriptResults.get(part)
+  if (cached && cached.text === text && cached.success === success) return cached.output
+  const output = parseRunOutput(text, success)
+  scriptResults.set(part, { text, success, output })
+  return output
 }

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { afterEach, expect, it, vi } from 'vitest'
-import { loadCachedModelBytes } from '@/core/onnx/modelCache'
+import { loadCachedModelBytes } from '@/core/agent/ptc/ai/onnx/modelCache'
 
 const digest = (value: string) => createHash('sha256').update(value).digest('hex')
 const config = {

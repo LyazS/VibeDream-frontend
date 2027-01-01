@@ -82,6 +82,13 @@ const version = createHash('sha256')
   .update(await readFile(manifestPath))
   .digest('hex')
   .slice(0, 16)
+// 错误码的运行时白名单和 TS 类型来自同一份 SDK 声明。
+function stringLiterals(node) {
+  if (ts.isUnionTypeNode(node)) return node.types.flatMap(stringLiterals)
+  if (ts.isTypeReferenceNode(node)) return stringLiterals(aliases.get(node.typeName.getText()).type)
+  if (ts.isLiteralTypeNode(node) && ts.isStringLiteral(node.literal)) return [node.literal.text]
+  throw Error('错误码必须是字符串字面量联合类型')
+}
 const content = [
   '// 由 npm run generate:ptc-sdk 从 docs/agent-js-sdk.d.ts 生成。',
   'export const sdkVersion = ' + JSON.stringify(version),
@@ -90,6 +97,8 @@ const content = [
   ),
   ...[...aliases].filter(([key]) => types.has(key)).map(([, node]) => 'export ' + node.getText()),
   'export interface Sdk {\n' + methods.join('\n') + '\n}',
+  'export const runErrorCodes: readonly string[] = ' +
+    JSON.stringify(stringLiterals(aliases.get('RunErrorCode').type)),
   'export const shortForms = ' + JSON.stringify(shortForms),
   'export const signatures = ' + JSON.stringify(Object.fromEntries(entries)),
   'export const definitions: Record<string,string> = ' + JSON.stringify(definitions),
@@ -116,14 +125,32 @@ const server = await createServer({
 })
 try {
   const { localMethods, localForms, cvConstants } = await server.ssrLoadModule('/' + manifestPath)
-  const { localTypes } = await server.ssrLoadModule('/src/core/agent/ptc/sdk/computeHelp.ts')
+  const { localTypes, referencedTypes } = await server.ssrLoadModule(
+    '/src/core/agent/ptc/sdk/computeHelp.ts',
+  )
+  // 在生成期反查类型的可见来源。本地计算类型有额外注释，优先使用。
+  const typeUsers = Object.create(null)
+  for (const key of Object.keys(localMethods))
+    for (const type of referencedTypes(localForms(key).join(' ')))
+      (typeUsers[type] ??= []).push(key)
+  for (const [key, entry] of entries)
+    for (const type of entry.types) (typeUsers[type] ??= []).push(key)
+  const usersPath = 'src/core/agent/ptc/sdk/typeUsers.generated.ts'
+  await generate(
+    usersPath,
+    await format(
+      '// 由 npm run generate:ptc-sdk 生成。\nexport const typeUsers: Record<string,string[]> = ' +
+        JSON.stringify(typeUsers),
+      { ...(await resolveConfig(usersPath)), filepath: usersPath },
+    ),
+  )
   const { sdkHelp } = await server.ssrLoadModule('/src/core/agent/ptc/sdk/help.ts')
   for (const name of Object.keys(localMethods))
     if (entries.has(name)) throw Error('重复的 SDK 方法 ' + name)
   const { capabilitySnapshot } = await server.ssrLoadModule(
     '/src/core/agent/ptc/shared/capabilitySnapshot.ts',
   )
-  const { pages } = sdkHelp(
+  const { page } = sdkHelp(
     capabilitySnapshot(() => true, {
       image: ['media.png', 'media.jpg', 'media.webp'],
       video: ['media.webm'],
@@ -133,16 +160,13 @@ try {
     ...entries.keys(),
     ...Object.keys(localMethods),
     ...Object.keys(cvConstants).map((k) => 'cv.' + k),
-    'state',
     'options',
     'media.TIMELINE',
     'VideoWriter.write',
     'VideoWriter.close',
     'VideoWriter.abort',
   ]
-  const typeNames = Object.keys(pages)
-    .filter((key) => /^[A-Z]/.test(key) && !key.includes('.'))
-    .sort()
+  const typeNames = Object.keys(typeUsers).sort()
   const declared = Object.keys(localMethods)
   function moduleType(module) {
     const body = []
@@ -221,10 +245,10 @@ try {
   for (const [group, names] of groups) {
     manual.push('## ' + group)
     const key = group === '全局' ? 'global' : group
-    if (pages[key] && group !== 'VideoWriter') manual.push('```text\n' + pages[key] + '\n```')
-    for (const key of names) manual.push(section(key, pages[key]))
+    if (page(key) && group !== 'VideoWriter') manual.push('```text\n' + page(key) + '\n```')
+    for (const key of names) manual.push(section(key, page(key)))
   }
-  manual.push('## 类型目录', ...typeNames.map((n) => section(n, pages[n])))
+  manual.push('## 类型目录', ...typeNames.map((n) => section(n, page(n))))
   await generate('../docs/agent-js-reference.md', manual.join('\n\n') + '\n')
 } finally {
   await server.close()

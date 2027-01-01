@@ -31,11 +31,7 @@ interface ActiveTaskItem {
 type ActiveTaskStatus = 'idle' | 'queued' | 'running'
 
 const ACTIVE_STATUSES = new Set(['idle', 'queued', 'running'] as const)
-const VISIBLE_ROOT_TYPES = new Set([
-  'media-ready',
-  'media-index-metadata-writeback',
-  'music-structure-analysis',
-])
+const VISIBLE_ROOT_TYPES = new Set(['media-ready'])
 
 const unifiedStore = useUnifiedStore()
 const { t } = useAppI18n()
@@ -79,10 +75,6 @@ function formatTaskTitle(task: TaskView) {
       return `${t('editor.taskCenter.titles.mediaReady')}：${name}`
     case 'timeline-item-ready':
       return `${t('editor.taskCenter.titles.timelineItemReady')}：${name}`
-    case 'media-index-metadata-writeback':
-      return `${t('editor.taskCenter.titles.mediaIndexing')}：${name}`
-    case 'music-structure-analysis':
-      return `${t('media.musicAnalysisTaskTitle')}：${name}`
     default:
       return task.title || task.id
   }
@@ -108,8 +100,6 @@ function resolveTaskObjectName(task: TaskView) {
 
   switch (getTaskType(task)) {
     case 'media-ready':
-    case 'media-index-metadata-writeback':
-    case 'music-structure-analysis':
       return unifiedStore.getMediaItem(key)?.name || key
     case 'timeline-item-ready':
       return resolveTimelineItemName(key) || key
